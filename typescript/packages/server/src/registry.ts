@@ -36,7 +36,6 @@ import type { ToolInstall } from '@struktoai/mirage-core/workspace/tools/types'
 import { WorkspaceRunner } from '@struktoai/mirage-core/workspace/runner'
 import type { RecordClient } from '@struktoai/mirage-core/workspace/record/types'
 import type { WorkspaceStateStore } from '@struktoai/mirage-core/workspace/store/base'
-import { compareCodePoints } from '@struktoai/mirage-core/utils/sort'
 import {
   connectionBindings,
   connectionRefs,
@@ -61,6 +60,7 @@ import { RequestTable } from './requests.ts'
 import type { WorkerConnections } from './workers/connections.ts'
 import { mirageHome } from './paths.ts'
 import { getLogger } from '@struktoai/mirage-core/utils/log'
+import { compareCodePoints } from '@struktoai/mirage-core/stdlib/str'
 
 const logger = getLogger('mirage.server.registry')
 

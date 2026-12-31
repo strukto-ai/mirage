@@ -37,7 +37,6 @@ from mirage.context import (
     current_caller,
     get_admission,
     get_current_session,
-    line_running,
 )
 from mirage.core.posix.constants import FIND
 from mirage.errors.types import QuotaExceededError
@@ -2077,7 +2076,11 @@ async def test_a_server_runs_outside_the_line_that_started_it(monkeypatch):
     class Server(Drain):
         async def serve(self, reader, writer):
             bound.append(
-                (get_current_session(), get_admission(), line_running())
+                (
+                    get_current_session(),
+                    get_admission(),
+                    current_caller().refusals is not None,
+                )
             )
             await super().serve(reader, writer)
 
@@ -2142,7 +2145,12 @@ async def test_a_line_returns_once_every_server_has_landed(monkeypatch):
                 await held.put((go, self))
                 await go.wait()
             await self.files.write("/data/landed.txt", b"x")
-            landed.append((line_running(), await self.run(lent_a_line())))
+            landed.append(
+                (
+                    current_caller().refusals is not None,
+                    await self.run(lent_a_line()),
+                )
+            )
             return []
 
     monkeypatch.setattr(mounts, "pipe_server", lambda transport: Server)
@@ -2213,7 +2221,7 @@ async def test_a_line_that_times_out_still_lands_its_writes(
 
     class Server(Drain):
         async def sync(self):
-            synced.append(line_running())
+            synced.append(current_caller().refusals is not None)
             if len(synced) > 1:
                 return []
             return [("/data/a.bin", QuotaExceededError(errno.EDQUOT, ""))]
@@ -2303,7 +2311,7 @@ async def test_a_line_whose_deadline_stops_its_landing_still_lands(
 
     class Server(Drain):
         async def sync(self):
-            synced.append(line_running())
+            synced.append(current_caller().refusals is not None)
             if len(synced) == 1:
                 clock.advance(1)
                 await asyncio.Event().wait()

@@ -23,16 +23,13 @@ import {
 } from '../../../../core/airtable/transport.ts'
 import { COMPUTED_TYPES, LINE_KEYS } from '../../../../core/airtable/constants.ts'
 import {
-  asRow,
-  asRows,
   deletionsJsonl,
   normalizeComment,
   recordsJsonl,
 } from '../../../../core/airtable/normalize.ts'
 import { IOResult } from '../../../../io/types.ts'
 import type { JsonObject } from '../../../../types.ts'
-import { isRecord } from '../../../../utils/records.ts'
-import { compareCodePoints } from '../../../../utils/sort.ts'
+import { isRecord, records, asObject } from '../../../../utils/records.ts'
 import type { CommandFnResult, Context } from '../../../types.ts'
 import { UsageError } from '../../../errors.ts'
 import type { FlagView } from '../../../spec/flag_view.ts'
@@ -48,6 +45,7 @@ import {
   stdinText,
 } from './util.ts'
 import { encodeText } from '../../../../shell/bytes.ts'
+import { compareCodePoints } from '../../../../stdlib/str.ts'
 
 type Rows = JsonObject[]
 
@@ -112,7 +110,7 @@ async function writable(
   cells: Rows,
 ): Promise<Rows> {
   const found = findTable(await listTables(client, baseId), table)
-  const fields = asRows(asRow(found).fields)
+  const fields = records(asObject(found).fields)
   const computed = new Set(
     fields.filter((f) => COMPUTED_TYPES.has(String(f.type))).map((f) => f.name),
   )

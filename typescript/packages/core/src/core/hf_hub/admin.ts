@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { asObject, records } from '../../utils/records.ts'
-import { rstripSlash } from '../../utils/slash.ts'
+import { rstripSlash } from '../../stdlib/str.ts'
 import type { HfAccountClient } from './client.ts'
 import {
   hubGet,

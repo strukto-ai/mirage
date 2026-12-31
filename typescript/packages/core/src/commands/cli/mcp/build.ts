@@ -20,7 +20,7 @@ import type { MachineHandle } from '../../../machine/handle.ts'
 import type { JsonValue } from '../../../types.ts'
 import { CommandSpec } from '../../spec/types.ts'
 import { commandClash, flagLeaf, flattened, inputsNote, jsonLeaf, takesFlags } from '../source.ts'
-import { CLI, CLIHandler, type CLIVerbFn, type FlagInput } from '../types.ts'
+import { CLI, CLIHandler, type FlagInput } from '../types.ts'
 import { toolReadOnly } from './annotations.ts'
 import { callTool, causes } from './call.ts'
 import { commandWord } from '../../../utils/naming.ts'
@@ -29,6 +29,7 @@ import { MCPToolsError } from './errors.ts'
 import { getPrompt, listPrompts, promptLeaves } from './prompts.ts'
 import { listResources, readResource, resourceLeaves } from './resources.ts'
 import type { MCPSource, MCPTool } from './types.ts'
+import { type CommandFn } from '../../types.ts'
 
 /**
  * Refuse a tool list no CLI can be made from: no tools and nothing else
@@ -78,17 +79,17 @@ export function buildCli(source: MCPSource): CLI {
   const handlers: Record<string, CLIHandler> = Object.fromEntries(
     source.tools.map((tool, index) => {
       const inputs = leaves[index]?.[1] ?? null
-      const fn: CLIVerbFn<MCPClient> = (client, paths, texts, ctx) =>
+      const fn: CommandFn<MCPClient> = (client, paths, texts, ctx) =>
         callTool(tool.name, inputs, client, paths, texts, ctx)
       return [commandWord(tool.name), new CLIHandler({ fn, write: !toolReadOnly(tool) })]
     }),
   )
-  const offered: [boolean, CommandSpec[], CLIVerbFn<MCPClient>[]][] = [
+  const offered: [boolean, CommandSpec[], CommandFn<MCPClient>[]][] = [
     [source.resources === true, resourceLeaves(), [listResources, readResource]],
     [source.prompts === true, promptLeaves(), [listPrompts, getPrompt]],
   ]
-  const served: [CommandSpec, CLIVerbFn<MCPClient>][] = offered.flatMap(([wanted, specs, fns]) =>
-    specs.flatMap((spec, index): [CommandSpec, CLIVerbFn<MCPClient>][] => {
+  const served: [CommandSpec, CommandFn<MCPClient>][] = offered.flatMap(([wanted, specs, fns]) =>
+    specs.flatMap((spec, index): [CommandSpec, CommandFn<MCPClient>][] => {
       const fn = fns[index]
       return wanted && fn !== undefined && !Object.hasOwn(handlers, spec.name) ? [[spec, fn]] : []
     }),

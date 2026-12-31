@@ -14,7 +14,7 @@
 
 import { asObject, pickString, stringOf } from '../../utils/records.ts'
 import * as kp from '../../utils/key_prefix.ts'
-import { rstripSlash } from '../../utils/slash.ts'
+import { rstripSlash } from '../../stdlib/str.ts'
 
 /**
  * One row of a Hub repository tree.

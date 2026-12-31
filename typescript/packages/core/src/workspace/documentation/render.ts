@@ -21,7 +21,6 @@ import { decide } from '../../policy/match/decide.ts'
 import { type CommandRead, Outcome } from '../../policy/types.ts'
 import { MountMode, PathSpec } from '../../types.ts'
 import { isGlob, pathVisible } from '../../utils/hidden.ts'
-import { compareCodePoints } from '../../utils/sort.ts'
 import type { MountEntry } from '../mount/mount.ts'
 import type { MountRegistry } from '../mount/registry.ts'
 import { readLine } from '../executor/command/reading.ts'
@@ -30,7 +29,7 @@ import type { SessionState } from '../session/session.ts'
 import { ASKS, CHANGES, INDEX_KEY, INTRO, READS, REFUSED, WALKS } from './constants.ts'
 import type { Change } from './types.ts'
 import { lineFacts } from '../lookup/index.ts'
-import { rstripSlash } from '../../utils/slash.ts'
+import { rstripSlash, compareCodePoints } from '../../stdlib/str.ts'
 
 const SHARED: ReadonlySet<string> = new Set(
   [...GENERIC_COMMANDS, ...GENERAL_COMMANDS].map((c) => c.name),

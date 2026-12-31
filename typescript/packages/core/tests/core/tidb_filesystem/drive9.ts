@@ -18,7 +18,7 @@ import { debuglog } from 'node:util'
 import { TiDBFilesystemClient } from '../../../src/core/tidb_filesystem/client.ts'
 import { PathSpec } from '../../../src/types.ts'
 import { mountKey } from '../../../src/utils/key_prefix.ts'
-import { rstripSlash } from '../../../src/utils/slash.ts'
+import { rstripSlash } from '../../../src/stdlib/str.ts'
 import { parseConfigWithSchema } from '../../../src/vfs/secrets.ts'
 import { TiDBFilesystemConfig } from '../../../src/vfs/tidb_filesystem/config.ts'
 

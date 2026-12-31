@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { Readable } from 'node:stream'
-import { stderr, stdout } from 'node:process'
+import { stdout } from 'node:process'
 import { MountMode } from '@struktoai/mirage-core/types'
 import { RAMVFS } from '@struktoai/mirage-core/vfs/ram/ram'
 import { Workspace } from '@struktoai/mirage-node'
@@ -21,6 +21,7 @@ import { describe, expect, it, vi } from 'vitest'
 import * as ioSerde from '../io_serde.ts'
 import * as mcp from '../mcp/server.ts'
 import { MirageRpcServer } from './server.ts'
+import { captureLogs } from '@struktoai/mirage-core/test-utils'
 
 function server(): MirageRpcServer {
   return new MirageRpcServer(new Workspace({ '/': new RAMVFS() }, { mode: MountMode.WRITE }))
@@ -225,7 +226,7 @@ describe('MirageRpcServer', () => {
   it('redacts unknown failures in both message and data', async () => {
     const err = new Error('token=secret')
     const answered = vi.spyOn(ioSerde, 'answered').mockRejectedValue(err)
-    const diagnostics = vi.spyOn(stderr, 'write').mockReturnValue(true)
+    const logs = captureLogs()
     const protocolOutput = vi.spyOn(stdout, 'write').mockReturnValue(true)
     try {
       expect((await call(server(), 'vfs/read', { path: '/x' })).error).toEqual({
@@ -233,11 +234,13 @@ describe('MirageRpcServer', () => {
         message: 'internal server error',
         data: { code: 'internal', message: 'internal server error' },
       })
-      expect(diagnostics.mock.calls.map(([chunk]) => String(chunk)).join('')).toContain(err.stack)
+      expect(logs.records).toMatchObject([
+        { name: 'mirage.server.rpc.server', level: 'debug', error: err },
+      ])
       expect(protocolOutput).not.toHaveBeenCalled()
     } finally {
       answered.mockRestore()
-      diagnostics.mockRestore()
+      logs.restore()
       protocolOutput.mockRestore()
     }
   })

@@ -18,7 +18,7 @@ import { markLost } from '../observe/context.ts'
 import type { PathSpec } from '../types.ts'
 import { currentCaller, liveCallers, bindCaller } from '../context/session_context.ts'
 import { keyPath, underPath } from '../utils/key_prefix.ts'
-import { rstripSlash } from '../utils/slash.ts'
+import { rstripSlash } from '../stdlib/str.ts'
 import {
   ANY_WRITE,
   ABSENT_WRITE,

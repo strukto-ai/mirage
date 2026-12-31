@@ -32,7 +32,7 @@ import {
 import { write } from '../../core/sql/fs/write.ts'
 import type { RunResult } from '../../runtime/types.ts'
 import { PathSpec } from '../../types.ts'
-import { concat } from '../../utils/bytes.ts'
+import { concat } from '../../stdlib/bytes.ts'
 import { GuestHelper } from './guest_helper.ts'
 import { installGuest, locateGuest, MachineGuestTransport } from './transport.ts'
 import type { GuestInstall, SyncExecRequest, SyncFrame } from './types.ts'

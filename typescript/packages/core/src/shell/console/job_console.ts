@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { concat } from '../../utils/bytes.ts'
+import { concat } from '../../stdlib/bytes.ts'
 import {
   Channel,
   type ConsoleChunk,

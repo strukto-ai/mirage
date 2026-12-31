@@ -18,7 +18,7 @@ import { posixPhrase } from './posix.ts'
 import { encodeText } from '../shell/bytes.ts'
 import { dropTrailingSegments, respellOne } from '../utils/path.ts'
 import { quotesOperands, shellQuote, shellQuoteAlways } from '../utils/quote.ts'
-import { rstripSlash } from '../utils/slash.ts'
+import { rstripSlash } from '../stdlib/str.ts'
 
 // Re-spell a reported path the way its operand was typed. Backends name paths
 // in virtual space, but a command quotes the operand as the user wrote it:

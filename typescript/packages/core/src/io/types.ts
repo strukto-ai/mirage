@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { FileStat, PathSpec, Producer, PolicyDecision } from '../types.ts'
-import { concat } from '../utils/bytes.ts'
+import { concat } from '../stdlib/bytes.ts'
 import { ebadf, fsError } from '../errors/fs.ts'
 import { chunks } from './cooperative.ts'
 import { checkMemory } from './memory.ts'

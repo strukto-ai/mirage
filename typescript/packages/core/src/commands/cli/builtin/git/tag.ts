@@ -56,9 +56,9 @@ import { Abbreviator, repoArgs, shortId, type Repo } from './repo.ts'
 import { opened } from './session.ts'
 import { resolveObject } from './revparse.ts'
 import { checkSwitches, verbUsage, requireVfs } from './util.ts'
-import { compareCodePoints } from '../../../../utils/sort.ts'
 import { systemNow } from '../../../../utils/clock.ts'
 import { encodeText } from '../../../../shell/bytes.ts'
+import { compareCodePoints } from '../../../../stdlib/str.ts'
 
 // git's own formats for a tag listing: the name, or under -n<num> the name
 // padded to 15 columns and that many lines of the message.

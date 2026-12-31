@@ -65,8 +65,7 @@ import { entries, shows } from './diff_output.ts'
 import { excludedRef, listedRefs, loadRefs, otherHeads, resolveSymbolic } from './refs.ts'
 import { commitFacts, configBool, configValues, repoArgs, type Repo } from './repo.ts'
 import { fnmatch } from '../../../../utils/fnmatch.ts'
-import { compareCodePoints } from '../../../../utils/sort.ts'
-import { sha1Hex } from '../../../../utils/hash.ts'
+import { sha1Hex } from '../../../../stdlib/hashlib.ts'
 import { loadMailmap, mappedIdentity, useMailmap } from './mailmap.ts'
 import { dateClock, parseDateMode } from './dates.ts'
 import { maybeBool, splitMarked, startPoint } from './util.ts'
@@ -91,6 +90,7 @@ import {
   type Pickaxe,
 } from './types.ts'
 import { getLogger } from '../../../../utils/log.ts'
+import { compareCodePoints } from '../../../../stdlib/str.ts'
 
 const logger = getLogger('mirage.commands.cli.builtin.git.history')
 

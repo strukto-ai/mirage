@@ -17,13 +17,13 @@ import type { AirtableClient } from '../client.ts'
 import { enoent } from '../../../errors/fs.ts'
 import type { FileStat } from '../../../types.ts'
 import { ContentType, DirListing, FileType } from '../../../types.ts'
-import { stringOf } from '../../../utils/records.ts'
+import { stringOf, records } from '../../../utils/records.ts'
 import { makeReaddir } from '../../hierarchy/fs/readdir.ts'
 import type { ScopeMatch } from '../../hierarchy/scope.ts'
 import { entryStat } from '../../hierarchy/fs/stat.ts'
 import { listBases, listTables } from '../transport.ts'
 import { AirtableApiError } from '../errors.ts'
-import { asRows, normalizeBase, normalizeTable } from '../normalize.ts'
+import { normalizeBase, normalizeTable } from '../normalize.ts'
 import { baseDirname, tableDirname, viewFilename } from '../pathing.ts'
 import { detectScope } from '../scope.ts'
 
@@ -63,7 +63,7 @@ export function tableChildren(table: Record<string, unknown>, baseId: string): F
 
 /** A table's saved views, one size-unknown .jsonl file each. */
 export function viewChildren(table: Record<string, unknown>): FileStat[] {
-  return asRows(table.views).map((view) => VIEW(viewFilename(view), stringOf(view, 'id')))
+  return records(table.views).map((view) => VIEW(viewFilename(view), stringOf(view, 'id')))
 }
 
 async function listBasesDir(client: AirtableClient, _match: ScopeMatch): Promise<FileStat[]> {

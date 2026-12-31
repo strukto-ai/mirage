@@ -65,8 +65,7 @@ def is_key_gone(exc: Exception) -> bool:
     """Whether a conditioned request found its key gone.
 
     Any 404 but a missing bucket, whatever its code (``NoSuchKey``, a
-    bodiless 404, ``NoSuchVersion``). Mirrors TS ``isNotFoundError`` with
-    ``isMissingBucket``.
+    bodiless 404, ``NoSuchVersion``).
 
     Args:
         exc (Exception): the error the request raised.

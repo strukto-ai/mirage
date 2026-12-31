@@ -14,7 +14,7 @@
 
 import { FileChangeKind, FileEvent, PathSpec } from '../types.ts'
 import { rekey, underPath } from '../utils/key_prefix.ts'
-import { rstripSlash } from '../utils/slash.ts'
+import { rstripSlash } from '../stdlib/str.ts'
 
 export function specFor(root: PathSpec, virtual: string): PathSpec {
   return PathSpec.fromStrPath(virtual, rekey(root.virtual, root.vfsPath, virtual))

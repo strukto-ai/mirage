@@ -36,11 +36,11 @@ import {
 import { encodeText } from '../../../shell/bytes.ts'
 import { NULL_DEVICE, PIPE_LINK, STDIN_PATHS } from '../../../shell/constants.ts'
 import { STDIN_HEADER_NAME } from './constants.ts'
-import { mergeSignals } from '../../../utils/abort.ts'
 import { windowSizes } from '../../../utils/ranges.ts'
 import { chunks } from '../../../io/cooperative.ts'
 import { revisionFor } from '../../../observe/context.ts'
 import type { MountView } from '../../../view/types.ts'
+import { mergeSignals } from '../../../stdlib/asyncio.ts'
 
 export async function readStdinAsync(stdin: ByteSource | null): Promise<Uint8Array | null> {
   return stdin === null ? null : materialize(stdin)

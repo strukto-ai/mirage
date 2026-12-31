@@ -139,12 +139,12 @@ def test_deletions_render_one_line_each():
 
 
 def test_only_json_objects_count_as_rows():
-    assert normalize.as_row({"a": 1}) == {"a": 1}
-    assert normalize.as_row([{"a": 1}]) == {}
-    assert normalize.as_row(None) == {}
-    assert normalize.as_rows([{"a": 1}, "x", None, [2], {"b": 2}]) == [
+    assert normalize.as_object({"a": 1}) == {"a": 1}
+    assert normalize.as_object([{"a": 1}]) == {}
+    assert normalize.as_object(None) == {}
+    assert normalize.records([{"a": 1}, "x", None, [2], {"b": 2}]) == [
         {"a": 1},
         {"b": 2},
     ]
-    assert normalize.as_rows({"a": 1}) == []
-    assert normalize.as_rows(None) == []
+    assert normalize.records({"a": 1}) == []
+    assert normalize.records(None) == []

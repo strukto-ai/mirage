@@ -15,7 +15,7 @@
 import { VFSName } from '../types.ts'
 import type { Clock } from '../utils/clock.ts'
 import { underPath } from '../utils/key_prefix.ts'
-import { rstripSlash } from '../utils/slash.ts'
+import { rstripSlash } from '../stdlib/str.ts'
 import {
   OP_LOG_RECORDS,
   STAMP_FINGERPRINT_OPS,

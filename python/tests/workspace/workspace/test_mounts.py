@@ -12,7 +12,6 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import asyncio
 
 import pytest
 
@@ -139,24 +138,6 @@ def test_limits_are_copied_not_aliased():
     )
     source["wget"] = guard
     assert set(specs[0].command_limits) == {"curl"}
-
-
-def test_a_coroutine_is_refused_naming_the_await():
-    # 0.0.5 made build_vfs async, so every caller written against
-    # 0.0.3/0.0.4 handed the mount table an un-awaited coroutine and got
-    # `'coroutine' object has no attribute 'set_index'` from
-    # install_mounts. The mount and the fix have to be in the message.
-    coro = asyncio.sleep(0)
-    try:
-        with pytest.raises(TypeError) as excinfo:
-            normalize_mounts(
-                {"/gh": (coro, MountMode.READ)}, MountMode.WRITE, ReadSpec()
-            )
-    finally:
-        coro.close()
-    message = str(excinfo.value)
-    assert "'/gh'" in message
-    assert "await" in message
 
 
 @pytest.mark.parametrize("value", ["not-a-VFS", 42, None])

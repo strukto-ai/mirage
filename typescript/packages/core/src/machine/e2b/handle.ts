@@ -14,7 +14,6 @@
 
 import { feed } from '../../io/stream.ts'
 import type { ByteSource } from '../../io/types.ts'
-import { abortable } from '../../utils/abort.ts'
 import { currentCaller } from '../../context/session_context.ts'
 import { MachineHandle } from '../handle.ts'
 import { PIPE_TRANSPORT, type PipeTransport } from '../mixin.ts'
@@ -22,7 +21,7 @@ import { registerMachine } from '../registry.ts'
 import type { MachinePipe, MachineStart } from '../types.ts'
 import type { OutputFn, PipeWriter, RunResult } from '../../runtime/types.ts'
 import type { ConfigFields } from '../../runtime/config.ts'
-import { concat } from '../../utils/bytes.ts'
+import { concat } from '../../stdlib/bytes.ts'
 import { checkOnPause, requireId } from '../config.ts'
 import { ConnectionLostError } from '../errors.ts'
 import {
@@ -59,6 +58,7 @@ import { SandboxTimeout } from './timeout.ts'
 import { E2BConfig } from './config.ts'
 import type { CommandHandle, CommandResult, Sandbox } from 'e2b'
 import { getLogger } from '../../utils/log.ts'
+import { abortable } from '../../stdlib/asyncio.ts'
 
 const logger = getLogger('mirage.machine.e2b.handle')
 

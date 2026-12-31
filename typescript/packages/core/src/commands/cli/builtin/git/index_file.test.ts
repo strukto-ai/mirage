@@ -15,12 +15,12 @@
 import { describe, expect, it } from 'vitest'
 import { RAMVFS } from '../../../../vfs/ram/ram.ts'
 import { FileStat, FileType, MountMode, PathSpec } from '../../../../types.ts'
-import { Digest } from '../../../../utils/hash.ts'
-import { toHex } from '../../../../utils/hex.ts'
+import { Digest } from '../../../../stdlib/hashlib.ts'
 import { Workspace } from '../../../../workspace/workspace/workspace.ts'
 import { GIT } from './index.ts'
 import { displaced, unchanged, withFingerprint } from './index_file.ts'
 import type { RepoLocation, StagedEntry } from './types.ts'
+import { toHex } from '../../../../stdlib/bytes.ts'
 
 const INDEX = '/r/a/.git/index'
 const ENTRY: StagedEntry = { oid: '0'.repeat(40), mode: 0o100644, size: 3 }

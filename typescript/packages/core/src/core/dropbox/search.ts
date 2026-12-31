@@ -15,7 +15,7 @@
 import type { DropboxClient } from './client.ts'
 import type { PathSpec } from '../../types.ts'
 import { mountedPath } from '../../utils/key_prefix.ts'
-import { rstripSlash, stripSlash } from '../../utils/slash.ts'
+import { rstripSlash, stripSlash } from '../../stdlib/str.ts'
 import { searchFiles } from './api.ts'
 import { DropboxApiError } from './errors.ts'
 import { checkPath, dropboxPathOf } from './paths.ts'

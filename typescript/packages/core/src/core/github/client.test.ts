@@ -16,21 +16,6 @@ import { expect, it } from 'vitest'
 import { BackendClient } from '../api/base.ts'
 import { GitHubClient } from './client.ts'
 
-it('keeps a custom transport separate when its credentials cannot be verified', () => {
-  const config = { token: 't' }
-  const custom = {
-    get: () => Promise.resolve({}),
-    requestRaw: () => Promise.reject(new Error('unused')),
-    token: () => Promise.resolve('t'),
-  }
-  const account = new GitHubClient(config)
-  const peer = new GitHubClient(config, custom)
-  account.join([peer])
-  peer.join([account])
-  expect(account.transport).not.toBe(custom)
-  expect(peer.transport).toBe(custom)
-})
-
 it('only the original app scope can share a transport', () => {
   const app = {
     appId: 7,

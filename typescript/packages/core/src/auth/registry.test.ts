@@ -15,11 +15,11 @@
 import { expect, it, vi } from 'vitest'
 import { GitHubClient } from '../core/github/client.ts'
 import '../clis/gh.ts'
-import * as app from './github_app.ts'
 import { toStateDict } from '../workspace/snapshot/state.ts'
 import { Workspace } from '../workspace/workspace/workspace.ts'
 import { ConnectionRegistry } from './registry.ts'
 import type { Connection } from './types.ts'
+import { HttpGitHubTransport } from '../core/github/transport.ts'
 
 const token = 'initial-token'
 const gh = { source: { cli: 'gh' }, connection: 'work' }
@@ -108,10 +108,9 @@ it('keeps workspace accounts private from copies', async () => {
 
 it('renews one App token across live tools', async () => {
   const mint = vi
-    .fn<() => Promise<app.MintedToken>>()
+    .spyOn(HttpGitHubTransport.prototype, 'mint')
     .mockResolvedValueOnce(['expired', 0])
     .mockResolvedValueOnce(['renewed', Date.now() / 1000 + 3600])
-  const minter = vi.spyOn(app, 'appMinter').mockReturnValue(mint)
   const fields = { 'app.app_id': 7, 'app.installation_id': 42, 'app.private_key': token }
   const ws = new Workspace({}, { connections: { work: { type: 'github', fields } } })
   try {
@@ -139,7 +138,7 @@ it('renews one App token across live tools', async () => {
     expect(state).not.toContain(token)
     expect(state).not.toContain('renewed')
   } finally {
-    minter.mockRestore()
+    mint.mockRestore()
     await ws.close()
   }
 })

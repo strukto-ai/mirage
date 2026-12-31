@@ -23,13 +23,12 @@ import { YieldBudget } from '../../io/yield_budget.ts'
 import { operationSpan } from '../../observe/trace.ts'
 import { PolicyError } from '../../policy/errors.ts'
 import { type FileEntry, type FileRead, FileStat, FileType, type PathSpec } from '../../types.ts'
-import { hasAborted } from '../../utils/abort.ts'
 import { getLogger } from '../../utils/log.ts'
 import { byteLength } from '../../utils/sanitize.ts'
-import { rstripSlash } from '../../utils/slash.ts'
-import { compareComponents } from '../../utils/sort.ts'
+import { rstripSlash, compareComponents } from '../../stdlib/str.ts'
 import { WALK_ROWS } from '../planner/constants.ts'
 import type { SearchPage } from './types.ts'
+import { hasAborted } from '../../stdlib/asyncio.ts'
 
 const logger = getLogger('mirage.workspace.dispatcher.search_batch')
 

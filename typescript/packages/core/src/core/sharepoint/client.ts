@@ -14,7 +14,7 @@
 
 import * as z from 'zod'
 import { MsGraphConfig, optionalText, resolveMsGraphConfig } from '../msgraph/config.ts'
-import { stripSlash } from '../../utils/slash.ts'
+import { stripSlash } from '../../stdlib/str.ts'
 import { BackendClient } from '../api/base.ts'
 
 export interface SharePointConfig extends MsGraphConfig {

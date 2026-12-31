@@ -24,7 +24,7 @@ import { GITLINK_MODE } from './constants.ts'
 import { GIT } from './index.ts'
 import { filePatch } from './patch.ts'
 import { Abbreviator, addShallow, openRepo, readConfig, uniqueWidth } from './repo.ts'
-import { compareCodePoints } from '../../../../utils/sort.ts'
+import { compareCodePoints } from '../../../../stdlib/str.ts'
 
 const DEC = new TextDecoder()
 

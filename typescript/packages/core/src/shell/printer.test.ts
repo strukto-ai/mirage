@@ -13,12 +13,13 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { expect, it } from 'vitest'
-import { parseShell, printShellNode, ShellTreeNode } from '../rs/shell.ts'
+import { parseShell, printShellNode } from '../rs/shell.ts'
 import { byteChar, encodeText } from './bytes.ts'
 import { parse } from './parse/parse.ts'
 import { ParseScope } from './parse/scope.ts'
 import { commandText, jobTexts, loopHead, storedFunctionText } from './printer.ts'
 import type { TSNodeLike } from './types.ts'
+import { ShellNode } from '../rs/wasm/tree.ts'
 
 it("reads the definition's redirects", () => {
   const source = 'f() { echo a; } >o 2>&1'
@@ -65,7 +66,7 @@ it('rejects invalid indices, modes and released nodes and keeps later requests u
 
   const tree = parseShell('echo later')
   try {
-    expect(() => printShellNode(new ShellTreeNode(tree, 9999), 'command')).toThrow(
+    expect(() => printShellNode(new ShellNode(tree, 9999), 'command')).toThrow(
       'invalid shell printer node',
     )
     const later = tree.rootNode.namedChildren[0]

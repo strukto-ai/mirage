@@ -125,7 +125,7 @@ class VFS:
     # (ETag, md5, commit SHA, etc.) that distinguishes content versions.
     # When False (the default), reads are treated as live-only at replay
     # time: no fingerprint is recorded at snapshot, no drift check fires
-    # at load. See docs/home/snapshot.mdx for the contract.
+    # at load.
     supports_snapshot: bool = False
 
     # Whether stat() can size every regular file without fetching its

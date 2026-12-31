@@ -21,20 +21,16 @@ from mirage.core.langfuse.errors import LangfuseApiError
 from mirage.core.langfuse.fs.stat import stat
 from mirage.core.render.json import json_bytes
 from mirage.types import ContentType, FileStat, FileType, PathSpec
-from mirage.vfs.langfuse.config import LangfuseConfig
 from mirage.vfs.langfuse.langfuse import LangfuseVFS
 from mirage.workspace import Workspace
+from tests.fixtures.langfuse_api import langfuse
 from tests.fixtures.vfs_io import vfs_over
 
 
 @pytest.fixture
 def client():
-    config = LangfuseConfig(
-        public_key="pk-test",
-        secret_key="sk-test",
-    )
-    with patch("mirage.core.langfuse.client.Langfuse"):
-        return LangfuseClient(config=config)
+    client, _ = langfuse()
+    return client
 
 
 def _path(virtual: str) -> PathSpec:
@@ -194,11 +190,7 @@ async def test_stat_unlisted_prompt_version_raises(client):
 async def test_stat_finds_a_trace_the_bounded_listing_left_out():
     """read fetches a trace by id whatever the listing holds, so stat
     must too: the listing is one page of default_trace_limit traces."""
-    config = LangfuseConfig(
-        public_key="pk-test", secret_key="sk-test", default_trace_limit=1
-    )
-    with patch("mirage.core.langfuse.client.Langfuse"):
-        client = LangfuseClient(config=config)
+    client, _ = langfuse(default_trace_limit=1)
     trace = {"id": "t_old", "name": "chat"}
     with (
         listed("fetch_traces", [{"traceId": "t_new"}]),

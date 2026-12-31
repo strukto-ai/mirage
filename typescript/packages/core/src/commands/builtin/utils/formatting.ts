@@ -25,12 +25,10 @@ import { parseIso } from '../../../utils/dates.ts'
 import {
   blockCount,
   contentSize,
-  fileMode,
   linkCount,
   posixMode,
   sizeUnknown,
 } from '../../../utils/stat_view.ts'
-import { UTC_ZONE, type Zone } from '../../../utils/timezone.ts'
 import {
   EPOCH_LS_TIME,
   FIND_FUTURE_SECONDS,
@@ -54,6 +52,8 @@ import { gnuStrftime } from './strftime.ts'
 import { encodeText } from '../../../shell/bytes.ts'
 import { ALL_MODE_BITS, BLOCK_UNIT } from '../../../utils/constants.ts'
 import type { BlockSize, LsColumns } from './types.ts'
+import { UTC_ZONE, type Zone } from '../../../stdlib/zoneinfo.ts'
+import { filemode } from '../../../stdlib/stat.ts'
 
 // What a stat field a VFS cannot know renders as, in `stat -c` and in
 // the inode column of `find -ls`.
@@ -153,7 +153,7 @@ export function humanSize(n: number): string {
 
 export function lsModeString(s: FileStat): string {
   const mode = posixMode(s)
-  return fileMode(s.mode === null ? mode : (mode & ~ALL_MODE_BITS) | (s.mode & ALL_MODE_BITS))
+  return filemode(s.mode === null ? mode : (mode & ~ALL_MODE_BITS) | (s.mode & ALL_MODE_BITS))
 }
 
 // A stat timestamp as a Date, null when unknown or unreadable; one with no

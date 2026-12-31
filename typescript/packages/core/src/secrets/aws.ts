@@ -13,10 +13,10 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { getLogger } from '../utils/log.ts'
-import { compareCodePoints } from '../utils/sort.ts'
 import type { AWSSMConfig } from './config.ts'
 import { SecretsError } from './errors.ts'
 import type { ResolvedSecret } from './types.ts'
+import { compareCodePoints } from '../stdlib/str.ts'
 
 const logger = getLogger('mirage.secrets.aws')
 

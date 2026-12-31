@@ -23,7 +23,6 @@ import {
   RUN_START_WAIT_SECONDS,
   notRunningHint,
 } from '@struktoai/mirage-core/machine/constants'
-import { abortable } from '@struktoai/mirage-core/utils/abort'
 import {
   CONTAINER_GONE,
   DOCKER_HINT,
@@ -35,6 +34,7 @@ import {
 import { reportedState } from '../program.ts'
 import { ProgramMachine } from '../transport.ts'
 import { getLogger } from '@struktoai/mirage-core/utils/log'
+import { abortable } from '@struktoai/mirage-core/stdlib/asyncio'
 
 const logger = getLogger('mirage.machine.docker.handle')
 

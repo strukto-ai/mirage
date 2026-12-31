@@ -44,9 +44,8 @@ import {
 import { Consumer, type ExternalTarget, type FunctionTarget } from './types.ts'
 import { resolvePath } from '../../utils/path.ts'
 import { shellQuote } from '../../utils/quote.ts'
-import { stripSlash } from '../../utils/slash.ts'
+import { stripSlash, compareCodePoints } from '../../stdlib/str.ts'
 import { BinViewVFS } from '../../vfs/bin/bin.ts'
-import { compareCodePoints } from '../../utils/sort.ts'
 import { getLogger } from '../../utils/log.ts'
 import { CycleError } from '../../utils/errors.ts'
 

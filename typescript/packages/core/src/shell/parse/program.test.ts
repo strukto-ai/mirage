@@ -1,8 +1,8 @@
 import { assert, describe, expect, it } from 'vitest'
-import { ShellTreeNode } from '../../rs/shell.ts'
 import { getFunctionBody } from '../helpers.ts'
 import { retainPrograms, shellNode } from './program.ts'
 import { parseProgram } from './parse.ts'
+import { ShellNode } from '../../rs/wasm/tree.ts'
 
 describe('owned programs', () => {
   it('retains invocation nodes independently of the parsing scope', () => {
@@ -31,7 +31,7 @@ it('drops the final tree and maps while stale nodes remain reachable', () => {
   assert(child)
   expect(child.children[0]?.parent).toBe(child)
   const borrowed = root.borrowed
-  assert(borrowed instanceof ShellTreeNode)
+  assert(borrowed instanceof ShellNode)
   const tree = borrowed.tree
   expect(program.offsets).toBeUndefined()
   const hold = program.retain()

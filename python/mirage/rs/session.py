@@ -13,7 +13,6 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 from collections.abc import Callable, Iterator, Mapping, MutableMapping
-from functools import lru_cache
 
 from mirage._rs import Shell
 from mirage.rs.shell import RawValue, ShellRecord
@@ -22,17 +21,10 @@ from mirage.shell.variable import (
     ManagedRef,
     ShellValue,
     ShellVar,
-    VarAttr,
     attr_letters,
+    attrs_from_letters,
 )
 from mirage.utils.ids import SystemIdSource
-
-_LETTERS = {attr.value: attr for attr in VarAttr}
-
-
-@lru_cache(maxsize=256)
-def _attrs(cluster: str) -> frozenset[VarAttr]:
-    return frozenset(_LETTERS[c] for c in cluster if c in _LETTERS)
 
 
 def var_of(record: ShellRecord) -> ShellVar:
@@ -50,7 +42,7 @@ def var_of(record: ShellRecord) -> ShellVar:
         value = raw  # type: ignore[assignment]
     return ShellVar(
         value,
-        _attrs(cluster),
+        attrs_from_letters(cluster),
         None if managed is None else ManagedRef(*managed),
     )
 

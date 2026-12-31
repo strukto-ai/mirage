@@ -17,7 +17,6 @@ import { IOResult } from '../../../../io/types.ts'
 import type { PathSpec } from '../../../../types.ts'
 import { systemNow } from '../../../../utils/clock.ts'
 import { SYSTEM_IDS, type IdSource } from '../../../../utils/ids.ts'
-import { compareCodePoints } from '../../../../utils/sort.ts'
 import type { CommandFnResult, Context } from '../../../types.ts'
 import { FlagView } from '../../../spec/flag_view.ts'
 import { FetchHeadReadOnlyError, GitError, MissingRepositoryError } from './errors.ts'
@@ -68,6 +67,7 @@ import {
   SYMREF_PREFIX,
   TAG_PREFIX,
 } from './constants.ts'
+import { compareCodePoints } from '../../../../stdlib/str.ts'
 
 const FETCH_HEAD = 'FETCH_HEAD'
 const ALL_TAGS = 'refs/tags/*:refs/tags/*'

@@ -25,7 +25,6 @@ import {
   ZERO,
 } from './constants.ts'
 import { dateClock } from './dates.ts'
-import { compareCodePoints } from '../../../../utils/sort.ts'
 
 import { IOResult } from '../../../../io/types.ts'
 import type { CommandFnResult, Context } from '../../../types.ts'
@@ -114,6 +113,7 @@ import {
 import { systemNow } from '../../../../utils/clock.ts'
 import { GLOB_CHARS } from '../../../../utils/constants.ts'
 import { decodeText, encodeText } from '../../../../shell/bytes.ts'
+import { compareCodePoints } from '../../../../stdlib/str.ts'
 
 const REMOTE = 'remotes/'
 const AUTO_SETUP_MERGE = 'branch.autosetupmerge'

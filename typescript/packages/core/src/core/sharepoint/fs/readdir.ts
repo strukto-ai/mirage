@@ -14,9 +14,9 @@
 
 import type { SharePointClient } from '../client.ts'
 import { type DirListing, FileStat, FileType, type PathSpec } from '../../../types.ts'
-import { compareCodePoints } from '../../../utils/sort.ts'
 import { batchTree, directoryPath, readdirItems } from '../../msgraph/drive.ts'
 import { driveLoc, listDrives, listSites, resolve } from '../resolve.ts'
+import { compareCodePoints } from '../../../stdlib/str.ts'
 
 // A namespace level (the sites, or one site's libraries) as rows. Mirrors
 // Python's `_folders`.

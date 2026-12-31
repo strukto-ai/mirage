@@ -16,7 +16,7 @@ import type { JsonObject } from '../../types.ts'
 import { decodedPointer } from '../../core/openapi/spec.ts'
 import type { Operation } from './search/types.ts'
 import { isRecord } from '../../utils/records.ts'
-import { compareCodePoints } from '../../utils/sort.ts'
+import { compareCodePoints } from '../../stdlib/str.ts'
 
 const LIMIT = 16_384
 const NODES = 512

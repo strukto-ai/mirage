@@ -21,7 +21,7 @@ import { descendantPath } from '../utils/paths.ts'
 import { depthFirst } from '../utils/tree.ts'
 import { parent } from '../../../utils/path.ts'
 import type { MountView } from '../../../view/types.ts'
-import { rstripSlash } from '../../../utils/slash.ts'
+import { rstripSlash } from '../../../stdlib/str.ts'
 import type { Nested } from '../utils/types.ts'
 
 // rm's answer to a line with no operand, in GNU's words: nothing at all under

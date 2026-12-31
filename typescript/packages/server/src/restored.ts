@@ -32,7 +32,6 @@ import {
 } from '@struktoai/mirage-core/types'
 import { normDir } from '@struktoai/mirage-core/utils/path'
 import { isPlainObject } from '@struktoai/mirage-core/utils/records'
-import { sortedJson } from '@struktoai/mirage-core/utils/sort'
 import { CodeModeLimits } from '@struktoai/mirage-core/workspace/code_mode/config'
 import { DEFAULT_PROFILE, MAX_ENV } from '@struktoai/mirage-core/workspace/session/constants'
 import {
@@ -57,6 +56,7 @@ import type {
 import { type OverrideShape, overrideTools } from './clone.ts'
 import { TOOL_SOURCES } from '@struktoai/mirage-core/workspace/snapshot/constants'
 import { BUILTIN_GRAMMARS } from '@struktoai/mirage-core/workspace/session/validate'
+import { sortedJson } from '@struktoai/mirage-core/stdlib/json'
 
 // The settings a snapshot records, at the values a config that leaves them
 // out gets: the config shown names the others only.
@@ -139,7 +139,6 @@ export function restoredConfig(
     [StateKey.MAX_ENV]: underCeiling(MAX_ENV, ceilings.maxEnv),
   }
   for (const [key, fallback] of Object.entries(defaults)) {
-    // One a snapshot from before it existed leaves out is restored as its default.
     const held = saved[key]
     if (held !== undefined && sortedJson(held) !== sortedJson(fallback)) view[key] = held
   }

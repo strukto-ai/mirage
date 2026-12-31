@@ -12,29 +12,23 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { commandScope } from '../../cache/index/scope.ts'
 import { DEFAULT_READ_SPEC } from '../../types.ts'
-import { HttpSlackTransport, NodeSlackTransport } from './transport.ts'
+import { HttpSlackTransport } from './transport.ts'
 import { SlackApiError } from './errors.ts'
+import { type SlackConfig } from './config.ts'
 
 class TestTransport extends HttpSlackTransport {
-  constructor(
-    private readonly base: string,
-    private readonly auth: Record<string, string>,
-    public readonly fetchImpl: typeof fetch,
-  ) {
-    super()
-    // Inject the fetch implementation into the base class via a private hook.
-    ;(this as unknown as { fetch: typeof fetch }).fetch = fetchImpl
-  }
-  protected baseUrl(): string {
-    return this.base
-  }
-  protected authHeaders(_endpoint?: string): Record<string, string> {
-    return this.auth
+  constructor(config: Partial<SlackConfig>, send: typeof fetch) {
+    super({ token: 'x', ...config })
+    vi.stubGlobal('fetch', send)
   }
 }
+
+afterEach(() => {
+  vi.unstubAllGlobals()
+})
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -52,11 +46,7 @@ describe('HttpSlackTransport', () => {
       observedMethod = init?.method ?? 'GET'
       return Promise.resolve(jsonResponse({ ok: true, members: [] }))
     }
-    const t = new TestTransport(
-      'https://slack.com/api///',
-      { Authorization: 'Bearer x' },
-      fakeFetch,
-    )
+    const t = new TestTransport({ baseUrl: 'https://slack.com/api///' }, fakeFetch)
     const data = await t.call('users.list', { limit: '5' })
     expect(observedMethod).toBe('GET')
     expect(observedUrl).toBe('https://slack.com/api/users.list?limit=5')
@@ -67,7 +57,7 @@ describe('HttpSlackTransport', () => {
     'omits the private download URL on failure (stream %s)',
     async (stream) => {
       const url = 'https://cdn.test/report?signature=secret'
-      const t = new TestTransport('https://slack.com/api', {}, () =>
+      const t = new TestTransport({}, () =>
         Promise.resolve(new Response(url, { status: 403, statusText: 'Forbidden' })),
       )
       const read = stream ? t.downloadFileStream(url).next() : t.downloadFile(url)
@@ -83,7 +73,7 @@ describe('HttpSlackTransport', () => {
       observedBody = init?.body as string
       return Promise.resolve(jsonResponse({ ok: true, ts: '1.0' }))
     }
-    const t = new TestTransport('https://slack.com/api', { Authorization: 'Bearer x' }, fakeFetch)
+    const t = new TestTransport({}, fakeFetch)
     await t.call('chat.postMessage', undefined, { channel: 'C1', text: 'hi' })
     expect(observedMethod).toBe('POST')
     expect(observedBody).toBe(JSON.stringify({ channel: 'C1', text: 'hi' }))
@@ -92,7 +82,7 @@ describe('HttpSlackTransport', () => {
   it('throws SlackApiError when ok=false', async () => {
     const fakeFetch: typeof fetch = () =>
       Promise.resolve(jsonResponse({ ok: false, error: 'channel_not_found' }))
-    const t = new TestTransport('https://slack.com/api', {}, fakeFetch)
+    const t = new TestTransport({}, fakeFetch)
     await expect(t.call('conversations.history', { channel: 'C1' })).rejects.toBeInstanceOf(
       SlackApiError,
     )
@@ -109,9 +99,7 @@ describe('HttpSlackTransport', () => {
       { ok: true },
       { ok: true, topic: 'new' },
     ]
-    const t = new TestTransport('https://slack.com/api', {}, () =>
-      Promise.resolve(jsonResponse(replies.shift())),
-    )
+    const t = new TestTransport({}, () => Promise.resolve(jsonResponse(replies.shift())))
     t.answers.govern(DEFAULT_READ_SPEC)
     await commandScope(async () => {
       await expect(t.call('conversations.info')).rejects.toBeInstanceOf(SlackApiError)
@@ -132,7 +120,7 @@ describe('HttpSlackTransport', () => {
           provided: 'channels:read,users:read',
         }),
       )
-    const t = new TestTransport('https://slack.com/api', {}, fakeFetch)
+    const t = new TestTransport({}, fakeFetch)
     let caught: unknown = null
     try {
       await t.call('conversations.list')
@@ -150,7 +138,7 @@ describe('HttpSlackTransport', () => {
   it('missing_scope without needed field falls back to base message', async () => {
     const fakeFetch: typeof fetch = () =>
       Promise.resolve(jsonResponse({ ok: false, error: 'missing_scope' }))
-    const t = new TestTransport('https://slack.com/api', {}, fakeFetch)
+    const t = new TestTransport({}, fakeFetch)
     await expect(t.call('conversations.list')).rejects.toThrow(
       /Slack API error \(conversations\.list\): missing_scope$/,
     )
@@ -166,7 +154,7 @@ describe('HttpSlackTransport', () => {
           provided: '',
         }),
       )
-    const t = new TestTransport('https://slack.com/api', {}, fakeFetch)
+    const t = new TestTransport({}, fakeFetch)
     await expect(t.call('conversations.list')).rejects.toThrow(/provided: \(none\)/)
   })
 
@@ -176,15 +164,10 @@ describe('HttpSlackTransport', () => {
       observedHeaders = init?.headers
       return Promise.resolve(jsonResponse({ ok: true }))
     }
-    const t = new TestTransport(
-      'https://slack.com/api',
-      { Authorization: 'Bearer xyz', 'X-User': 'u1' },
-      fakeFetch,
-    )
+    const t = new TestTransport({ token: 'xyz' }, fakeFetch)
     await t.call('auth.test')
     const h = new Headers(observedHeaders)
     expect(h.get('Authorization')).toBe('Bearer xyz')
-    expect(h.get('X-User')).toBe('u1')
     expect(h.get('Content-Type')).toMatch(/application\/json/)
   })
 
@@ -195,8 +178,7 @@ describe('HttpSlackTransport', () => {
       observedHeaders.push(h.get('Authorization') ?? '')
       return Promise.resolve(jsonResponse({ ok: true }))
     }
-    const t = new NodeSlackTransport('main-token', 'search-token')
-    ;(t as unknown as { fetch: typeof fetch }).fetch = fakeFetch
+    const t = new TestTransport({ token: 'main-token', searchToken: 'search-token' }, fakeFetch)
 
     await t.call('search.messages')
     await t.call('conversations.list')
@@ -205,7 +187,7 @@ describe('HttpSlackTransport', () => {
   })
 
   it('sends through a fetch the host wraps after the transport is built', async () => {
-    const t = new NodeSlackTransport('main-token')
+    const t = new HttpSlackTransport({ token: 'main-token' })
     const original = globalThis.fetch
     const seen: string[] = []
     globalThis.fetch = (url) => {
@@ -225,10 +207,8 @@ it.each([200, 403])(
   'requires boolean success and masks Slack errors at HTTP %i',
   async (status) => {
     const response = { ok: 'false', error: 'invalid_auth', details: ['xoxb-test-token'] }
-    const transport = new TestTransport(
-      'https://slack.test',
-      { Authorization: 'Bearer xoxb-test-token' },
-      () => Promise.resolve(jsonResponse(response, status)),
+    const transport = new TestTransport({ token: 'xoxb-test-token' }, () =>
+      Promise.resolve(jsonResponse(response, status)),
     )
     await expect(transport.call('auth.test')).rejects.toMatchObject({
       slackError: 'invalid_auth',

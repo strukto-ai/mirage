@@ -22,24 +22,13 @@ import {
   SqlWorkspaceStateStore,
   DurableObjectSqlDriver,
   type D1DatabaseLike,
-  type DurableObjectStorageLike,
-  type DurableObjectSyncStorageLike,
 } from './sql.ts'
 
 describe('Cloudflare SQL driver contracts', () => {
-  it('accepts legacy and confirmable storages on DurableObjectSqlDriver and keeps it out of sync activation', async () => {
-    const legacy: DurableObjectStorageLike = new ObjectStorage()
-    const legacyDriver = new DurableObjectSqlDriver(legacy)
-    expect(legacyDriver.exclusive).toBe(true)
-    expect('sync' in legacyDriver).toBe(false)
-    await expect(activateSyncDriver('/work', legacyDriver)).rejects.toThrow('sync() confirmation')
-
-    const confirmable: DurableObjectSyncStorageLike = Object.assign(new ObjectStorage(), {
-      sync: () => Promise.resolve(),
-    })
-    const directDriver = new DurableObjectSqlDriver(confirmable)
-    expect('sync' in directDriver).toBe(false)
-    await expect(activateSyncDriver('/work', directDriver)).rejects.toThrow('sync() confirmation')
+  it('keeps DurableObjectSqlDriver out of sync activation', async () => {
+    const driver = new DurableObjectSqlDriver(new ObjectStorage())
+    expect(driver.exclusive).toBe(true)
+    await expect(activateSyncDriver('/work', driver)).rejects.toThrow('sync() confirmation')
   })
 
   it('isolates durable values and charges restored entries before writing', async () => {

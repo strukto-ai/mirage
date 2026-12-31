@@ -14,7 +14,6 @@
 import { VERSION } from '../../version.ts'
 import { flagOccurrences } from '../spec/flag_view.ts'
 import { HELP_OPTION, FLOAT_VALUE, INT_VALUE, NEGATIVE_NUMBER } from '../spec/constants.ts'
-import { compareCodePoints } from '../../utils/sort.ts'
 import { compileSpec, type CompiledSpec, expandLong } from '../spec/compile.ts'
 import { type ParsedArgs, parseCommand } from '../spec/parser.ts'
 import {
@@ -71,6 +70,7 @@ import {
   gitOptionRefusal,
 } from './refusal.ts'
 import { encodeText } from '../../shell/bytes.ts'
+import { compareCodePoints } from '../../stdlib/str.ts'
 
 // A textual rest operand is a CLI node's pass-through form: parsed under
 // unknownIsOperand, it takes the undeclared dashed tokens the node does not

@@ -64,7 +64,7 @@ export class LinearAccount {
 
   /** A Mirage client on the workspace. */
   client(options: { teamIds?: readonly string[] } = {}): LinearClient {
-    return new LinearClient(this.transport(), options)
+    return new LinearClient({ ...this.config(), ...options })
   }
 
   /** The data Linear answers one GraphQL document with, asked as another client does. */

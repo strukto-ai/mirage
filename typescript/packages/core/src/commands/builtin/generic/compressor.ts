@@ -18,7 +18,7 @@ import { ByteSpool } from '../../../io/spool.ts'
 import { OutputStream, closeQuietly, counted, drain } from '../../../io/stream.ts'
 import { IOResult, type ByteSource } from '../../../io/types.ts'
 import { encodeText } from '../../../shell/bytes.ts'
-import { concat } from '../../../utils/bytes.ts'
+import { concat } from '../../../stdlib/bytes.ts'
 import { type JsonValue, LineFacts, PathSpec, type StatFn } from '../../../types.ts'
 import {
   type CodecNotes,
@@ -26,7 +26,7 @@ import {
   decodeStream,
   encodeStream,
 } from '../../../utils/compress.ts'
-import { stripSlash } from '../../../utils/slash.ts'
+import { stripSlash } from '../../../stdlib/str.ts'
 import type { CommandFnResult } from '../../types.ts'
 import type { FlagView } from '../../spec/flag_view.ts'
 import { STDIN_OPERAND } from '../utils/constants.ts'

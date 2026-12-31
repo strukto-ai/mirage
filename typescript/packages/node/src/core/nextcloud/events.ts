@@ -18,7 +18,7 @@ import {
   type JsonValue,
   type PathSpec,
 } from '@struktoai/mirage-core/types'
-import { rstripSlash, stripSlash } from '@struktoai/mirage-core/utils/slash'
+import { rstripSlash, stripSlash } from '@struktoai/mirage-core/stdlib/str'
 import { eventAt, field, textField } from '@struktoai/mirage-core/events/index'
 import type { NextcloudClient } from './client.ts'
 

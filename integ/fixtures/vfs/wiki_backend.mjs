@@ -18,7 +18,7 @@ import {
   FileType,
 } from '@struktoai/mirage-core'
 import { materialize } from '@struktoai/mirage-core/io/types'
-import { rstripSlash, stripSlash } from '@struktoai/mirage-core/utils/slash'
+import { rstripSlash, stripSlash } from '@struktoai/mirage-core/stdlib/str'
 
 const PAGES = { 'notes.md': 'agents just speak bash\n' }
 const FEED = { 'status.md': 'All systems go.\n' }

@@ -14,12 +14,13 @@
 
 import { beforeEach, expect, it, vi } from 'vitest'
 import { EmailClient } from '../../../../core/email/client.ts'
-import { buildEmailConfig } from '../../../../core/email/config.ts'
+import { EmailConfig } from '../../../../core/email/config.ts'
 import { materialize } from '../../../../io/types.ts'
 import { PathSpec } from '../../../../types.ts'
 import type { Context } from '../../../types.ts'
 import { leafVerb } from '../../../../../tests/fixtures/cli_leaf.ts'
 import { HIMALAYA } from './index.ts'
+import { parseConfigWithSchema } from '../../../../vfs/secrets.ts'
 
 const listEnvelopes = leafVerb(HIMALAYA, 'envelope list')
 
@@ -34,7 +35,12 @@ vi.mock('../../../../core/email/transport.ts', async (importOriginal) => ({
 }))
 
 const EMAIL = new EmailClient(
-  buildEmailConfig({ imapHost: 'h', smtpHost: 'h', username: 'u', password: 'p' }),
+  parseConfigWithSchema(EmailConfig, {
+    imapHost: 'h',
+    smtpHost: 'h',
+    username: 'u',
+    password: 'p',
+  }),
 )
 
 function header(uid: string, day: number): Record<string, unknown> {

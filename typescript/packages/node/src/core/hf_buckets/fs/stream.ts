@@ -15,7 +15,7 @@
 import { recordStream } from '@struktoai/mirage-core/observe/context'
 import type { PathSpec } from '@struktoai/mirage-core/types'
 import { eisdir, enoent } from '@struktoai/mirage-core/errors/fs'
-import { stripSlash } from '@struktoai/mirage-core/utils/slash'
+import { stripSlash } from '@struktoai/mirage-core/stdlib/str'
 import type { HfBucketsClient } from '../client.ts'
 import { hubStream } from '@struktoai/mirage-core/core/hf_hub/transport'
 import { REFUSED_STATUSES } from '@struktoai/mirage-core/core/hf_hub/constants'

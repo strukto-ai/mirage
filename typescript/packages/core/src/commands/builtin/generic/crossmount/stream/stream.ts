@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { concat } from '../../../../../utils/bytes.ts'
+import { concat } from '../../../../../stdlib/bytes.ts'
 import { OutputStream, asyncChain, closeQuietly, drain } from '../../../../../io/stream.ts'
 import { readFailExitCodeFromLine } from '../../../../spec/usage.ts'
 import { IOResult, OutputState, materialize, type ByteSource } from '../../../../../io/types.ts'

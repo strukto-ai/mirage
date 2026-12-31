@@ -19,7 +19,7 @@ from contextlib import aclosing
 from typing import Any, Literal
 from urllib.parse import quote
 
-from pydantic import BaseModel, ConfigDict, Field, SecretStr, TypeAdapter
+from pydantic import BaseModel, ConfigDict, Field, SecretStr
 
 from mirage.core.api.client import NO_RETRY, api_request, api_stream
 from mirage.core.api.types import ReadMode
@@ -49,8 +49,6 @@ class _DirectoryPage(BaseModel):
 
 Endpoint = Literal["files", "directories"]
 
-_LENGTH = TypeAdapter(int)
-_BYTES = TypeAdapter(bytes)
 # The Files API takes a file in one PUT of at most 5 GiB.
 MAX_UPLOAD_SIZE = 5 * 1024**3
 
@@ -120,7 +118,7 @@ async def get_metadata(
     )
     length = response.headers.get("content-length")
     return FileMetadata(
-        None if length is None else _LENGTH.validate_python(length),
+        int(length) if length is not None and length.isdecimal() else None,
         response.headers.get("last-modified"),
     )
 
@@ -177,10 +175,10 @@ async def download(
     *,
     window: ByteWindow | None = None,
 ) -> bytes:
-    response = await _request(
+    data: bytes = await _request(
         client, "GET", "files", remote_path, read="bytes", window=window
     )
-    return _BYTES.validate_python(response, strict=True)
+    return data
 
 
 async def download_stream(

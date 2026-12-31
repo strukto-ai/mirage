@@ -15,7 +15,7 @@ import {
   type PathSpec,
 } from '@struktoai/mirage-core'
 import { type ByteSource, materialize } from '@struktoai/mirage-core/io/types'
-import { rstripSlash, stripSlash } from '@struktoai/mirage-core/utils/slash'
+import { rstripSlash, stripSlash } from '@struktoai/mirage-core/stdlib/str'
 
 type Pages = Record<string, string>
 

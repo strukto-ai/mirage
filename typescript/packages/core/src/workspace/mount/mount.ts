@@ -113,14 +113,13 @@ import {
   Effect,
 } from '../../types.ts'
 import { Activity } from '../../utils/activity.ts'
-import { concat } from '../../utils/bytes.ts'
+import { concat } from '../../stdlib/bytes.ts'
 import { getExtension } from '../../utils/filetype.ts'
 import { pathVisible } from '../../utils/hidden.ts'
 import { type IdSource, SystemIdSource } from '../../utils/ids.ts'
 import { mountKey } from '../../utils/key_prefix.ts'
 import { norm, ownerPrefix, parent as folderOf } from '../../utils/path.ts'
-import { rstripSlash, stripSlash } from '../../utils/slash.ts'
-import { compareCodePoints } from '../../utils/sort.ts'
+import { rstripSlash, stripSlash, compareCodePoints } from '../../stdlib/str.ts'
 import type { VFS } from '../../vfs/base.ts'
 import { declared, declaredCalls, methodName } from '../../vfs/call.ts'
 import { WRITE_EFFECTS } from '../../vfs/constants.ts'
@@ -213,7 +212,7 @@ function dstArg(value: unknown): PathSpec {
   return value
 }
 
-export interface MountInit {
+export interface MountEntryInit {
   prefix: string
   vfs: VFS
   mode?: MountMode
@@ -353,7 +352,7 @@ export class MountEntry {
   // resolution. null until first built; invalidated on register.
   private prefixIndex: Map<string, number[]> | null = null
 
-  constructor(init: MountInit) {
+  constructor(init: MountEntryInit) {
     const prefix = init.prefix
     if (!prefix.startsWith('/')) {
       throw new Error(`prefix must start with /: ${prefix}`)
@@ -409,6 +408,14 @@ export class MountEntry {
   /** Whether this mount answers the op `name`. */
   answers(name: string): boolean {
     return this.callers(name, null).length > 0
+  }
+
+  /**
+   * Whether this mount answers the op `name` at `virtual`, whose extension may
+   * name a renderer. Mirrors Python's `answers_at`.
+   */
+  answersAt(name: string, virtual: string): boolean {
+    return this.callers(name, getExtension(virtual)).length > 0
   }
 
   /**

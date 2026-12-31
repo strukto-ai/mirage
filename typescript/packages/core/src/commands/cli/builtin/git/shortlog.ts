@@ -1,7 +1,6 @@
 import type { ConfigClient } from '../../../../core/api/base.ts'
 import { loadMailmap, mappedIdentity } from './mailmap.ts'
 import { IOResult } from '../../../../io/types.ts'
-import { compareCodePoints } from '../../../../utils/sort.ts'
 import type { PathSpec } from '../../../../types.ts'
 import type { CommandFnResult, Context } from '../../../types.ts'
 import { FlagView } from '../../../spec/flag_view.ts'
@@ -11,6 +10,7 @@ import { bareOption, parseFlags, select, walkEnds, walkOperands } from './histor
 import { opened } from './session.ts'
 import { optionOperand, verbUsage } from './util.ts'
 import { encodeText } from '../../../../shell/bytes.ts'
+import { compareCodePoints } from '../../../../stdlib/str.ts'
 
 /** Summarize repository history by author. */
 export async function shortlog(

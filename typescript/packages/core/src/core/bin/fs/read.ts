@@ -15,7 +15,7 @@
 import type { BinClient } from '../client.ts'
 import type { PathSpec } from '../../../types.ts'
 import { eisdir, enoent } from '../../../errors/fs.ts'
-import { stripSlash } from '../../../utils/slash.ts'
+import { stripSlash } from '../../../stdlib/str.ts'
 import { renderStub } from '../render.ts'
 
 /** Render one program's file, fresh on every call. */

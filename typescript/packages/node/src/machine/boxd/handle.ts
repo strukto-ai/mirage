@@ -30,12 +30,12 @@ import { MachineHandle } from '@struktoai/mirage-core/machine/handle'
 import { registerMachine } from '@struktoai/mirage-core/machine/registry'
 import type { ConfigFields } from '@struktoai/mirage-core/runtime/config'
 import type { OutputFn, RunResult } from '@struktoai/mirage-core/runtime/types'
-import { abortable } from '@struktoai/mirage-core/utils/abort'
 import type { Boxd, ExecStream } from '@boxd-sh/sdk'
 import { BoxdConfig } from './config.ts'
 import { MACHINE_GONE } from './constants.ts'
 import { loadSdk, type BoxdSdk } from './sdk.ts'
 import { getLogger } from '@struktoai/mirage-core/utils/log'
+import { abortable } from '@struktoai/mirage-core/stdlib/asyncio'
 
 const logger = getLogger('mirage.machine.boxd.handle')
 

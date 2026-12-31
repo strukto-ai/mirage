@@ -23,7 +23,6 @@ import type { Policy } from '../../policy/base.ts'
 import type { Action, CommandResultContext } from '../../policy/types.ts'
 import type { DispatchFn } from '../../runtime/types.ts'
 import { MountMode } from '../../types.ts'
-import { makeAbortError } from '../../utils/abort.ts'
 import { RAMVFS } from '../../vfs/ram/ram.ts'
 import { Workspace } from '../workspace/workspace.ts'
 import { LineEnded, PipeClosed } from '../../io/errors.ts'
@@ -46,6 +45,7 @@ import { handleConnection, handlePipe, handleSubshell } from './pipes.ts'
 import { CommandTimeoutError } from '../../errors/types.ts'
 import { shellLines, simulate } from '../../../tests/sim/driver.ts'
 import { makeIntegrationWS } from '../../../tests/workspace/fixtures/integration_fixture.ts'
+import { makeAbortError } from '../../stdlib/asyncio.ts'
 
 const noDispatch: DispatchFn = () => {
   throw new Error('dispatch should not have been called')

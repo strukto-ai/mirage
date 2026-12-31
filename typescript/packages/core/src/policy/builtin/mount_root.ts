@@ -23,7 +23,7 @@ import { compileSpec, expandLong, expandTableLong } from '../../commands/spec/co
 import { GNU_LONG_OPTIONS } from '../../commands/spec/long_options.ts'
 import type { PathSpec } from '../../types.ts'
 import { ebusy, eexist, einval, eisdir } from '../../errors/fs.ts'
-import { rstripSlash } from '../../utils/slash.ts'
+import { rstripSlash } from '../../stdlib/str.ts'
 
 /**
  * Spot ln's -s/--symbolic by raw token scan. The policy fires before flag

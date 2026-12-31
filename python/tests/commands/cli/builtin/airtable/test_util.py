@@ -18,7 +18,6 @@ from mirage.commands.cli.builtin.airtable.util import (
     find_table,
     json_object,
     one_operand,
-    parse_json,
     scoped_base,
     stdin_text,
 )
@@ -43,11 +42,7 @@ def test_a_table_is_found_by_id_before_name():
     assert find_table(tables, "missing") is None
 
 
-def test_json_is_strict_about_non_finite_numbers():
-    assert parse_json('{"a": 1.5}') == {"a": 1.5}
-    for text in ("NaN", "[Infinity]", '{"a": -Infinity}'):
-        with pytest.raises(ValueError):
-            parse_json(text)
+def test_a_json_flag_must_hold_an_object():
     with pytest.raises(UsageError) as exc:
         json_object("--fields", "[]")
     assert exc.value.exit_code == 2

@@ -16,7 +16,7 @@ import { materialize, type ByteSource } from '../../../io/types.ts'
 import { mountKey } from '../../../utils/key_prefix.ts'
 import { describe, expect, it } from 'vitest'
 import { FileStat, FileType, PathSpec } from '../../../types.ts'
-import { rstripSlash } from '../../../utils/slash.ts'
+import { rstripSlash } from '../../../stdlib/str.ts'
 import type { Context } from '../../types.ts'
 import { rgGeneric } from './rg.ts'
 

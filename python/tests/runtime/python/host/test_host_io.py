@@ -21,7 +21,8 @@ from collections.abc import AsyncIterator
 import pytest
 
 from mirage import MountMode, Workspace
-from mirage.bridge.sync import callers_own, run_async_from_sync
+from mirage.bridge.sync import run_async_from_sync
+from mirage.context.serving import callers_own
 from mirage.execution.process.types import SpawnRequest
 from mirage.observe.store import RAMObserverStore
 from mirage.policy import Policy
@@ -211,6 +212,28 @@ with Workspace({"/": RAMVFS()}, mode=MountMode.WRITE) as ws:
         sys.settrace(None)
         threading.settrace(None)
 """
+
+
+# Both tracers take a file as seen before they look its path up. One that
+# takes it only after, as coverage does, asks again at every line until the
+# lookup returns, on whichever thread runs one.
+REMEMBERED = """\
+        seen.add(name)
+        os.path.realpath(name)
+"""
+TRACERS = pytest.mark.parametrize(
+    "lookup",
+    [
+        pytest.param(REMEMBERED, id="seen-first"),
+        pytest.param(
+            """\
+        os.path.realpath(name)
+        seen.add(name)
+""",
+            id="seen-after",
+        ),
+    ],
+)
 
 
 # What the workspace asks of the host for a line an async caller awaits: the
@@ -640,9 +663,12 @@ class TestServing:
             "loaded ['client', 'host']",
         ]
 
-    def test_a_tracer_that_resolves_paths_does_not_stop_the_block(self):
+    @TRACERS
+    def test_a_tracer_that_resolves_paths_does_not_stop_the_block(
+        self, lookup
+    ):
         proc = subprocess.run(
-            [sys.executable, "-c", TRACED_BLOCK],
+            [sys.executable, "-c", TRACED_BLOCK.replace(REMEMBERED, lookup)],
             capture_output=True,
             text=True,
             timeout=90,
@@ -650,9 +676,13 @@ class TestServing:
         assert proc.returncode == 0, proc.stderr
         assert proc.stdout.splitlines() == ["exists False", "read kept"]
 
-    def test_a_tracer_does_not_stop_an_async_call_inside_the_block(self):
+    @TRACERS
+    def test_a_tracer_does_not_stop_an_async_call_inside_the_block(
+        self, lookup
+    ):
+        script = TRACED_ASYNC_CALLS.replace(REMEMBERED, lookup)
         proc = subprocess.run(
-            [sys.executable, "-c", TRACED_ASYNC_CALLS],
+            [sys.executable, "-c", script],
             capture_output=True,
             text=True,
             timeout=90,

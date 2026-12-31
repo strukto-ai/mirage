@@ -18,13 +18,13 @@ import type { Policy } from '../../policy/base.ts'
 import { Policies } from '../../policy/policies.ts'
 import type { NetworkContext, NetworkResultContext } from '../../policy/types.ts'
 import { Limit } from '../../types.ts'
-import type * as AsyncContext from '../../utils/async_context.ts'
+import type * as AsyncContext from '../../stdlib/contextvars.ts'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { watch } from './gateway.ts'
 import { watchNetwork } from './network.ts'
 
 // A page cannot tell one task's binding from another's.
-vi.mock('../../utils/async_context.ts', async (importOriginal) => {
+vi.mock('../../stdlib/contextvars.ts', async (importOriginal) => {
   const actual = await importOriginal<typeof AsyncContext>()
   return {
     ...actual,

@@ -16,11 +16,11 @@ import type { TiDBFilesystemClient } from '../client.ts'
 import { enotdir } from '../../../errors/fs.ts'
 import type { FileStat, PathSpec } from '../../../types.ts'
 import { ancestors, norm } from '../../../utils/path.ts'
-import { compareCodePoints } from '../../../utils/sort.ts'
 import { listEntries } from '../transport.ts'
 import { folderOf, kindsOf, lookupError } from './dest.ts'
 import { backendPath } from '../path.ts'
 import { fileStat } from './stat.ts'
+import { compareCodePoints } from '../../../stdlib/str.ts'
 
 /**
  * A folder's rows from one listing, sorted by name. drive9 lists a missing

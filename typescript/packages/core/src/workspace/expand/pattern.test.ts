@@ -41,15 +41,6 @@ async function expand(snippet: string, env: Record<string, string> = {}): Promis
 }
 
 describe('escapeGlob', () => {
-  it.each([
-    ['plain', 'plain'],
-    ['a*b', 'a[*]b'],
-    ['?x[', '[?]x[[]'],
-    [']', ']'],
-  ])('encodes %j as %j', (text, expected) => {
-    expect(escapeGlob(text)).toBe(expected)
-  })
-
   it('matches itself and nothing else', () => {
     expect(fnmatch('a*b', escapeGlob('a*b'))).toBe(true)
     expect(fnmatch('aXb', escapeGlob('a*b'))).toBe(false)
@@ -60,11 +51,11 @@ describe('escapeGlob', () => {
 
 describe('expandPattern', () => {
   it('keeps a single-quoted pattern literal', async () => {
-    expect(await expand("'*'")).toBe('[*]')
+    expect(await expand("'*'")).toBe(escapeGlob('*'))
   })
 
   it('keeps a double-quoted pattern literal', async () => {
-    expect(await expand('"*"')).toBe('[*]')
+    expect(await expand('"*"')).toBe(escapeGlob('*'))
   })
 
   it('keeps globs live in an unquoted word', async () => {
@@ -72,7 +63,7 @@ describe('expandPattern', () => {
   })
 
   it('escapes the value of a quoted expansion', async () => {
-    expect(await expand('"$x"', { x: '*' })).toBe('[*]')
+    expect(await expand('"$x"', { x: '*' })).toBe(escapeGlob('*'))
   })
 
   it('keeps an unquoted expansion a live pattern', async () => {
@@ -80,21 +71,21 @@ describe('expandPattern', () => {
   })
 
   it('honours backslash escapes in an unquoted word', async () => {
-    expect(await expand('a\\*b')).toBe('a[*]b')
-    expect(await expand('\\?')).toBe('[?]')
+    expect(await expand('a\\*b')).toBe(escapeGlob('a*b'))
+    expect(await expand('\\?')).toBe(escapeGlob('?'))
   })
 
   it('decodes then escapes an ANSI-C pattern', async () => {
-    expect(await expand("$'a\\t*'")).toBe('a\t[*]')
+    expect(await expand("$'a\\t*'")).toBe(`a\t${escapeGlob('*')}`)
   })
 
   it('treats a translated string pattern as literal', async () => {
-    expect(await expand('$"a?"')).toBe('a[?]')
+    expect(await expand('$"a?"')).toBe(escapeGlob('a?'))
   })
 
   it('mixes literal and live segments in a concatenation', async () => {
     expect(await expand("'a'*")).toBe('a*')
-    expect(await expand('\'*\'"?"')).toBe('[*][?]')
+    expect(await expand('\'*\'"?"')).toBe(escapeGlob('*?'))
   })
 
   it('expands a leading tilde in an unquoted pattern', async () => {
@@ -107,5 +98,12 @@ describe('expandPattern', () => {
 
   it('keeps an escaped tilde literal', async () => {
     expect(await expand('\\~', { HOME: '/home/u' })).toBe('~')
+  })
+
+  it('reads a backslash in the value of an expansion as a quote', async () => {
+    expect(await expand('$x', { x: '\\*x*' })).toBe(`${escapeGlob('*')}x*`)
+    expect(await expand('$x', { x: '[a\\-c]' })).toBe(`[a${escapeGlob('-')}c]`)
+    expect(await expand('$x', { x: 'a\\' })).toBe('a\\')
+    expect(await expand('"$x"', { x: '\\*' })).toBe(escapeGlob('\\*'))
   })
 })

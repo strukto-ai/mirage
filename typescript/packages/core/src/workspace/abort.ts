@@ -15,7 +15,6 @@
 import { closeQuietly } from '../io/stream.ts'
 import type { ByteSource } from '../io/types.ts'
 import { YieldBudget } from '../io/yield_budget.ts'
-import { makeAbortError } from '../utils/abort.ts'
 import {
   type CallerDispatchFn,
   currentCaller,
@@ -25,6 +24,7 @@ import {
 } from '../context/session_context.ts'
 import type { StatusWriter } from './types.ts'
 import type { SessionState } from './session/session.ts'
+import { makeAbortError } from '../stdlib/asyncio.ts'
 
 /**
  * Run `fn` as the body of the line `signal` belongs to. Everything the

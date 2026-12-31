@@ -27,7 +27,7 @@ import {
   PathNotInRevisionError,
   UsageError,
 } from './errors.ts'
-import { OBJECT_TYPES } from './constants.ts'
+import { OBJECT_TYPES, HEX_ID } from './constants.ts'
 import { quotePath } from './render.ts'
 import { configBool, rawObject, readCommit, repoArgs, type Repo } from './repo.ts'
 import { resolveObject } from './revparse.ts'
@@ -44,7 +44,6 @@ const QUERIES = ['t', 's', 'e', 'p']
 const BATCH_FORMAT = '%(objectname) %(objecttype) %(objectsize)'
 const FORMAT_ATOM = /%\(([^)]*)\)/g
 const BATCH_ATOMS: ReadonlySet<string> = new Set(['objectname', 'objecttype', 'objectsize', 'rest'])
-const HEX_ID = /^[0-9a-f]{40}$/
 
 /** The object a name stands for, in cat-file's words when it stands for none. */
 async function namedObject(repo: Repo, name: string): Promise<GitObject> {

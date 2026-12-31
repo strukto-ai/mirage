@@ -109,7 +109,7 @@ from mirage.shell.voice import shell_voice
 from mirage.shell.xtrace import trace_command
 from mirage.types import PathSpec, Producer, word_text
 from mirage.utils.errors import CycleError, MirageAbortError
-from mirage.utils.glob_walk import glob_pattern, unmark_globs
+from mirage.utils.glob_walk import unmark_globs
 from mirage.utils.path import glob_prefix_match, parent, resolve_path
 from mirage.workspace.dispatcher.reader import NamespaceReader
 from mirage.workspace.evaluation import EvaluationContext
@@ -866,8 +866,7 @@ def _rm_unseen(
         if not isinstance(item, PathSpec):
             continue
         if item.pattern:
-            pattern = glob_pattern(item.virtual)
-            kept[pattern] = _unmet(namespace, session, pattern)
+            kept[item.virtual] = _unmet(namespace, session, item.virtual)
         elif not links.visible(item.virtual):
             hidden.add(item.virtual)
     return kept, frozenset(hidden)
@@ -2116,12 +2115,10 @@ async def _purge_removed(
             # protects (GNU keeps it through `rm -rf dlink/`).
             continue
         if item.pattern:
-            # A quoted metacharacter is a literal here too,
-            # so the node table is matched with the same
-            # pattern the backend resolved with.
-            pattern = glob_pattern(item.virtual)
+            # The node table is matched with the pattern the
+            # backend resolved with, its quote marks in place.
             await namespace.unlink_glob(
-                pattern, keep=kept.get(pattern, frozenset())
+                item.virtual, keep=kept.get(item.virtual, frozenset())
             )
         elif item.virtual not in hidden:
             await namespace.unlink(item.virtual)

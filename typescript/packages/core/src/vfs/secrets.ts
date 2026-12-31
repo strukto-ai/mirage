@@ -83,10 +83,7 @@ export function refuseUnknownKeys(
   normalizer: FieldNormalizer = {},
 ): void {
   const known = new Set(fields)
-  const drop = new Set(normalizer.drop ?? [])
-  const unknown = Object.keys(input).filter(
-    (key) => !drop.has(key) && !known.has(normalizedKey(key, normalizer)),
-  )
+  const unknown = Object.keys(input).filter((key) => !known.has(normalizedKey(key, normalizer)))
   if (unknown.length === 0) return
   throw new z.ZodError(
     unknown.map((key) => ({

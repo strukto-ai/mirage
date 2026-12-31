@@ -16,8 +16,8 @@ import type { SpanContext } from '@opentelemetry/api'
 import type { LineId } from '../types.ts'
 import { YieldBudget } from '../../io/yield_budget.ts'
 import type { CodeControl } from '../../runtime/types.ts'
-import { makeAbortError } from '../../utils/abort.ts'
 import type { Line } from './types.ts'
+import { makeAbortError } from '../../stdlib/asyncio.ts'
 
 /**
  * One line as the workspace running it holds it: its record, the yield

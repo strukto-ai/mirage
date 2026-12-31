@@ -174,14 +174,11 @@ describe('load admission', () => {
     }
   })
 
-  it.each<[string, Edit]>([
-    ['as saved', () => undefined],
-    ['saved before a setting', (manifest) => delete manifest.code_mode_limits],
-  ])('loads a snapshot of an admitted workspace (%s)', async (_name, edit) => {
+  it('loads a snapshot of an admitted workspace', async () => {
     const policy = new OnlyRam()
     const app = buildApp({ policies: [policy] })
     try {
-      expect((await load(app, edit)).statusCode).toBe(201)
+      expect((await load(app, () => undefined)).statusCode).toBe(201)
       expect(policy.seen.at(-1)?.mounts).toMatchObject({ '/data': { vfs: 'ram', mode: 'write' } })
     } finally {
       await app.close()

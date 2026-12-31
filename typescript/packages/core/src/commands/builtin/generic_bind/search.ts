@@ -18,13 +18,17 @@ import { closeQuietly, OutputStream } from '../../../io/stream.ts'
 import type { ByteSource } from '../../../io/types.ts'
 import type { OpenStream } from '../../../rs/stream.ts'
 import { YieldBudget } from '../../../io/yield_budget.ts'
-import { concat } from '../../../utils/bytes.ts'
+import { concat } from '../../../stdlib/bytes.ts'
 import { bomOf } from '../../../utils/encoding.ts'
 import { getExtension, nameMatches } from '../../../utils/filetype.ts'
 import { globLevel } from '../../../utils/glob_walk.ts'
 import { globPrefixMatch, parent, respellOne } from '../../../utils/path.ts'
-import { compareCodePoints, compareComponents } from '../../../utils/sort.ts'
-import { rstripSlash, stripSlash } from '../../../utils/slash.ts'
+import {
+  rstripSlash,
+  stripSlash,
+  compareCodePoints,
+  compareComponents,
+} from '../../../stdlib/str.ts'
 import { mountKey, underPath } from '../../../utils/key_prefix.ts'
 import {
   fsStrerror,
@@ -101,9 +105,9 @@ import {
 import { isStdin } from '../utils/stream.ts'
 import { dispatchedCall, feedsPipe, type CommandFiles } from './files.ts'
 import { getLogger } from '../../../utils/log.ts'
-import { hasAborted, mergeSignals } from '../../../utils/abort.ts'
-import { asyncContextIsolatesTasks } from '../../../utils/async_context.ts'
+import { asyncContextIsolatesTasks } from '../../../stdlib/contextvars.ts'
 import { CycleError } from '../../../utils/errors.ts'
+import { hasAborted, mergeSignals } from '../../../stdlib/asyncio.ts'
 
 const logger = getLogger('mirage.commands.builtin.generic_bind.search')
 

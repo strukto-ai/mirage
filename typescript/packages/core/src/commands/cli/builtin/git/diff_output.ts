@@ -54,8 +54,8 @@ import { decoded, readable, shownEntries } from './seen.ts'
 import { diffstat, statTable } from './summary.ts'
 import { matches } from './pickaxe.ts'
 import { treeEntries } from './tree.ts'
-import { compareCodePoints } from '../../../../utils/sort.ts'
 import { decodeText } from '../../../../shell/bytes.ts'
+import { compareCodePoints } from '../../../../stdlib/str.ts'
 
 const RENAME_SCORE = 50
 const MAX_CONTEXT = 2 ** 31 - 1

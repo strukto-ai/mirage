@@ -14,7 +14,7 @@
 
 import { PaginationStalledError } from '../api/errors.ts'
 import { callerSignal, currentCaller } from '../../context/session_context.ts'
-import { abortable, runCancellable, hasAborted, makeAbortError } from '../../utils/abort.ts'
+import { runCancellable } from '../../utils/abort.ts'
 import { MoveError } from '../../errors/types.ts'
 import { CONDITION_SUPPORT } from './constants.ts'
 import { ByteSpool } from '../../io/spool.ts'
@@ -24,8 +24,7 @@ import { toIsoZ } from '../../utils/dates.ts'
 import type { S3StorageClient } from './client.ts'
 import { VFSName } from '../../types.ts'
 import { eacces, enoent, enotsup, unnamedFsError } from '../../errors/fs.ts'
-import { rstripSlash } from '../../utils/slash.ts'
-import { compareCodePoints } from '../../utils/sort.ts'
+import { rstripSlash, compareCodePoints } from '../../stdlib/str.ts'
 import {
   ABSENT_WRITE,
   ANY_WRITE,
@@ -60,6 +59,7 @@ import {
 } from './constants.ts'
 import { getLogger } from '../../utils/log.ts'
 import { ABORT_JOIN_MS } from '../../utils/constants.ts'
+import { abortable, hasAborted, makeAbortError } from '../../stdlib/asyncio.ts'
 
 const logger = getLogger('mirage.core.s3.driver')
 

@@ -12,7 +12,6 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { compareCodePoints } from '@struktoai/mirage-core/utils/sort'
 import type { RedisRestore, RedisStoreLike } from '@struktoai/mirage-core/vfs/redis/store'
 import {
   APPEND_STAGE_SCRIPT,
@@ -26,6 +25,7 @@ import {
 } from '@struktoai/mirage-core/vfs/redis/constants'
 import { escapeGlob } from '@struktoai/mirage-core/vfs/redis/store'
 import { RespClient, RespError, type Connect, type RespArg, type RespReply } from './resp.ts'
+import { compareCodePoints } from '@struktoai/mirage-core/stdlib/str'
 
 export interface RedisStoreOptions {
   url?: string

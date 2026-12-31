@@ -77,16 +77,10 @@ def _error_of(
     resp: aiohttp.ClientResponse, text: str, *, label: str, url: str
 ) -> Exception:
     return BoxApiError(
-        f"Box {label} {url} -> {resp.status} {text}",
+        f"Box {label} {url} → {resp.status} {text}",
         resp.status,
         conflict_of(text),
     )
-
-
-def _flow_error(
-    resp: aiohttp.ClientResponse, text: str, *, flow: str
-) -> Exception:
-    return BoxApiError(f"{flow} -> {resp.status} {text}", resp.status)
 
 
 async def refresh_access_token(
@@ -114,7 +108,9 @@ async def refresh_access_token(
     body = await api_request(
         "POST",
         token_url_of(config),
-        error_of=partial(_flow_error, flow="Box token refresh"),
+        error_of=lambda resp, text: BoxApiError(
+            f"Box token refresh → {resp.status} {text}", resp.status
+        ),
         data=data,
     )
     return (body["access_token"], body["refresh_token"], body["expires_in"])
@@ -144,7 +140,9 @@ async def fetch_ccg_token(config: BoxConfig) -> tuple[str, int]:
     body = await api_request(
         "POST",
         token_url_of(config),
-        error_of=partial(_flow_error, flow="Box CCG token"),
+        error_of=lambda resp, text: BoxApiError(
+            f"Box CCG token → {resp.status} {text}", resp.status
+        ),
         data=data,
     )
     return body["access_token"], body["expires_in"]
@@ -294,7 +292,7 @@ async def box_get_stream(
         if resp.status >= 400:
             text = await resp.text()
             raise BoxApiError(
-                f"Box GET {url} -> {resp.status} {text}", resp.status
+                f"Box GET {url} → {resp.status} {text}", resp.status
             )
         async for chunk in resp.content.iter_chunked(chunk_size):
             yield chunk

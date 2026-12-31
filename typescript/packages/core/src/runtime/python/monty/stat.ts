@@ -12,10 +12,11 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { S_IFDIR, S_IFMT, S_IFREG } from '../../../utils/constants.ts'
+import { S_IFMT } from '../../../utils/constants.ts'
 import { posixStat } from '../../stat.ts'
 import type { VFSStat } from '../../types.ts'
 import type { MontyFsBits } from './loader.ts'
+import { S_IFDIR, S_IFREG } from '../../../stdlib/stat.ts'
 
 /**
  * The row's type bits, the one rule every answer derived from a mode
@@ -80,8 +81,8 @@ export function statFields(st: VFSStat, path: string, prefix: string) {
  *
  * Wrapped in the engine's `ClassInstance` rather than returned bare:
  * a plain object converts structurally and arrives as a dict, so
- * `st.st_size` raised AttributeError. The wrapper (new in
- * @pydantic/monty 0.0.22) sends the object as a class instance with
+ * `st.st_size` raised AttributeError. The wrapper
+ * sends the object as a class instance with
  * its own name, so attribute access and `repr` both read as CPython's.
  * The sequence half of a real `stat_result` does not cross: the guest
  * cannot subscript, iterate or take `len` of the answer, because the

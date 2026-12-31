@@ -136,7 +136,7 @@ export class MirageFS {
     },
   ): void {
     void pending.then(done, (err: unknown) => {
-      cb(classifyError(err))
+      cb(-classifyError(err))
     })
   }
 
@@ -227,7 +227,7 @@ export class MirageFS {
         // No value is how fuse-native is told to report ENOATTR (macOS)
         // or ENODATA (linux) for an attribute that is not set.
         if (classify(err) === 'NO_XATTR') cb(0)
-        else cb(classifyError(err))
+        else cb(-classifyError(err))
       },
     )
   }

@@ -21,7 +21,6 @@ import { IOResult } from '../../../io/types.ts'
 import type { ByteSource } from '../../../io/types.ts'
 import { FileType, PathSpec } from '../../../types.ts'
 import { eisdir } from '../../../errors/fs.ts'
-import { hasAborted, makeAbortError } from '../../../utils/abort.ts'
 import type { DispatchFn, ShellFn } from '../../../runtime/types.ts'
 import { currentCaller, bindCaller, type Caller } from '../../../context/session_context.ts'
 import type { FollowOperands } from '../../../view/types.ts'
@@ -29,6 +28,7 @@ import { Files } from '../../../workspace/files.ts'
 import type { FlagValue } from '../../spec/types.ts'
 import type { GenericCommand } from './adapter.ts'
 import { dispatchStat, virtualFlags, virtualKey } from '../utils/paths.ts'
+import { hasAborted, makeAbortError } from '../../../stdlib/asyncio.ts'
 
 /** A streamed read that opens as the command that asked for it: at the first
  * pull, which can come after that command ended, so under the command's

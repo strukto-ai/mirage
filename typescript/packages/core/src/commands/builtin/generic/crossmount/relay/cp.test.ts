@@ -17,7 +17,7 @@ import { IOResult, materialize, type ByteSource } from '../../../../../io/types.
 import { ContentType, FileStat, FileType, PathSpec } from '../../../../../types.ts'
 import { enoent, exdev } from '../../../../../errors/fs.ts'
 import { mountKey } from '../../../../../utils/key_prefix.ts'
-import { rstripSlash } from '../../../../../utils/slash.ts'
+import { rstripSlash } from '../../../../../stdlib/str.ts'
 import type { DispatchFn } from '../../../../../runtime/types.ts'
 import { runCp } from './cp.ts'
 

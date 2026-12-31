@@ -26,11 +26,10 @@ import { coerceRuntimeConfig, type ConfigFields } from '../runtime/config.ts'
 import type { MachineMemory, MountType, RunStatus, ScanFacts } from './types.ts'
 import type { OutputFn, RunAnswer, RunResult } from '../runtime/types.ts'
 import { CANNOT_EXECUTE_STATUS, NOT_FOUND_STATUS } from '../shell/constants.ts'
-import { abortable, makeAbortError, mergeSignals, settledWithin } from '../utils/abort.ts'
-import { concat, findBytes, startsWith } from '../utils/bytes.ts'
+import { concat, findBytes, startsWith } from '../stdlib/bytes.ts'
 import { boundSystemClock } from '../utils/clock.ts'
 import { shellQuote } from '../utils/quote.ts'
-import { rstripSlash } from '../utils/slash.ts'
+import { rstripSlash } from '../stdlib/str.ts'
 import { MachineConfig, boolOf, checkMountType, readAheadBytes } from './config.ts'
 import {
   MACHINE_LINE,
@@ -78,6 +77,7 @@ import { supervisorArgv } from './sync/supervisor.ts'
 import type { SyncedRun, SyncFrame, SyncLaunch } from './sync/types.ts'
 import { getLogger } from '../utils/log.ts'
 import { DEFAULT_UMASK } from '../context/constants.ts'
+import { abortable, makeAbortError, mergeSignals, settledWithin } from '../stdlib/asyncio.ts'
 
 const logger = getLogger('mirage.machine.handle')
 

@@ -127,11 +127,7 @@ export async function* readStream(
 ): AsyncGenerator<Uint8Array, void> {
   if (detectScope(path).kind === 'file_blob') {
     const url = await blobUrl(client, path, entry)
-    const source =
-      client.transport.downloadFileStream === undefined
-        ? await downloadFile(client.transport, url)
-        : client.transport.downloadFileStream(url, signal)
-    yield* chunks(source, signal)
+    yield* chunks(client.transport.downloadFileStream(url, signal), signal)
   } else {
     yield* chunks(await read(client, path, entry, parent), signal)
   }

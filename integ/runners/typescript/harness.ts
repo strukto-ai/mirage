@@ -17,7 +17,7 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } 
 import { tmpdir } from 'node:os'
 import { dirname, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { rstripSlash } from '@struktoai/mirage-core/utils/slash'
+import { rstripSlash } from '@struktoai/mirage-core/stdlib/str'
 import { resolveReadSpec } from '@struktoai/mirage-core/workspace/mount/read_policy'
 import type { ReadSpec } from '@struktoai/mirage-node'
 import {

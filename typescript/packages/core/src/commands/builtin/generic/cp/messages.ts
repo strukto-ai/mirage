@@ -26,9 +26,9 @@ import { posixPhrase } from '../../../../errors/posix.ts'
 import { type CpFlags, isPrimitiveCopy } from './types.ts'
 import { isFsError, fsStrerror } from '../../../../errors/fs.ts'
 import { getLogger } from '../../../../utils/log.ts'
-import { compareCodePoints } from '../../../../utils/sort.ts'
 import { spelledFrom } from '../../utils/paths.ts'
 import { isDirectory } from '../../utils/copy.ts'
+import { compareCodePoints } from '../../../../stdlib/str.ts'
 
 const logger = getLogger('mirage.commands.builtin.generic.cp.messages')
 

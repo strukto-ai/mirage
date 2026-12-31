@@ -14,8 +14,8 @@
 
 import * as z from 'zod'
 import { ApprovalSnapshot, approvalQuery, recordWire } from '../rs/approvals.ts'
-import { concat } from '../utils/bytes.ts'
-import { asyncContextIsolatesTasks } from '../utils/async_context.ts'
+import { concat } from '../stdlib/bytes.ts'
+import { asyncContextIsolatesTasks } from '../stdlib/contextvars.ts'
 import {
   type Caller,
   currentCaller,
@@ -23,7 +23,7 @@ import {
   liveCallers,
   bindCaller,
 } from '../context/session_context.ts'
-import { sha256Hex } from '../utils/hash.ts'
+import { sha256Hex } from '../stdlib/hashlib.ts'
 import type { PolicyDecision } from '../types.ts'
 import { PolicyDenied } from './errors.ts'
 import { DecisionOwner, Outcome } from './types.ts'

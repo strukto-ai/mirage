@@ -27,7 +27,7 @@ import { MountMode } from '../../../../types.ts'
 import { RAMVFS } from '../../../../vfs/ram/ram.ts'
 import { Workspace } from '../../../workspace/workspace.ts'
 
-// Mirrors python/tests/workspace/executor/builtins/lookup/test_handle.py.
+// Mirrors python/tests/workspace/executor/builtins/lookup/test_lookup.py.
 
 const MOUNT_COMMANDS = new Set(['cat', 'grep', 'ls', 'jq'])
 

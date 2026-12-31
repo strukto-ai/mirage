@@ -1,5 +1,5 @@
 import { CapacityState, type CapacityResult } from '@struktoai/mirage-core/types'
-import { rstripSlash } from '@struktoai/mirage-core/utils/slash'
+import { rstripSlash } from '@struktoai/mirage-core/stdlib/str'
 import type { NextcloudClient } from '../client.ts'
 import { QUOTA_PROPFIND, SPACE_UNLIMITED } from '../constants.ts'
 import { answered, davRequest } from '../dav.ts'

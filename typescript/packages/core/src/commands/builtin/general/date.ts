@@ -36,10 +36,11 @@ import { extraOperandError, usageExitCode, usageHint } from '../../spec/usage.ts
 import { UsageError } from '../../errors.ts'
 import { CommandName } from '../../spec/types.ts'
 import { FlagView } from '../../spec/flag_view.ts'
-import { UTC_ZONE, zoneFromEnv, type Zone } from '../../../utils/timezone.ts'
+import { zoneFromEnv } from '../../../utils/timezone.ts'
 import { systemDate } from '../../../utils/clock.ts'
 import { byteView, encodeText } from '../../../shell/bytes.ts'
 import type { CommandFnResult, Context } from '../../types.ts'
+import { UTC_ZONE, type Zone } from '../../../stdlib/zoneinfo.ts'
 
 const ENC = new TextEncoder()
 

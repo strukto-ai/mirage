@@ -237,6 +237,74 @@
         "stdout": "hit\n",
         "stderr": ""
       }
+    },
+    {
+      "id": "case_quoted_members_of_a_bracket_expression",
+      "seq": 930177,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "case ']' in [a\\]b]) echo -n 1;; esac; case b in [a\"]\"b]) echo -n 2;; esac; case b in [a\\-c]) echo -n no;; esac; case - in [a\"-\"c]) echo -n 3;; esac; case ^ in [\\^a]) echo -n 4;; esac; case b in [\"^\"a]) echo -n no;; esac; case '[' in [\\[a]) echo -n 5;; esac; [[ - == [\"a-c\"] ]] && echo -n 6; [[ b == [\"a-c\"] ]] || echo -n 7; s='a-b]c'; echo \" ${s//[\\-\\]]/_} ${s%%[\"-\"]*}\"",
+      "expect": {
+        "exit": 0,
+        "stdout": "1234567 a_b_c a\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "case_backslash_from_a_variable_quotes",
+      "seq": 930178,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "p='\\*x'; case '*x' in $p) echo -n 1;; esac; case ax in $p) echo -n no;; esac; p='[a\\-c]'; case b in $p) echo -n no;; esac; [[ - == $p ]] && echo -n 2; p='a\\b'; [[ ab == $p ]] && echo -n 3; [[ 'a\\b' == $p ]] || echo -n 4; p='\\[*\\]'; s='[v]'; [[ $s == $p ]] && echo -n 5; case \"$s\" in \"$p\") echo -n no;; esac; re='a\\.b'; [[ a.b =~ $re && ! axb =~ $re ]] && echo -n 6; p='\\*'; s='*a'; echo \" ${s#$p} ${s//$p/-} ${s#\"$p\"}\"",
+      "expect": {
+        "exit": 0,
+        "stdout": "123456 a -a *a\n",
+        "stderr": ""
+      }
     }
   ]
 }

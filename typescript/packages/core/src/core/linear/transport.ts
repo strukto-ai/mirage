@@ -23,7 +23,7 @@ import { asArray, asObject, isRecord, stringOf } from '../../utils/records.ts'
 
 import { enoent, isAborting } from '../../errors/fs.ts'
 import { LinearApiError } from './errors.ts'
-import type { LinearTransport } from './graphql.ts'
+import type { HttpLinearTransport } from './graphql.ts'
 import { connectionPages, nextCursor, paginateConnection } from './paginate.ts'
 import {
   FILTERED_ISSUES_QUERY,
@@ -61,22 +61,23 @@ import { type IssueFields, RelationType } from './types.ts'
 export async function filteredTeams(client: LinearClient): Promise<Record<string, unknown>[]> {
   let teams = await paginateConnection(client.transport, TEAM_LIST_QUERY, {}, ['teams'])
   if (teams.some((team) => !stringOf(team, 'id'))) throw new LinearApiError('team returned no id')
-  if (client.teamIds !== null && client.teamIds.length > 0) {
-    const allowed = new Set(client.teamIds)
+  const { teamIds } = client.config
+  if (teamIds?.length) {
+    const allowed = new Set(teamIds)
     teams = teams.filter((t) => allowed.has(stringOf(t, 'id')))
   }
   return teams
 }
 
 export async function listTeamMembers(
-  transport: LinearTransport,
+  transport: HttpLinearTransport,
   teamId: string,
 ): Promise<Record<string, unknown>[]> {
   return paginateConnection(transport, TEAM_MEMBERS_QUERY, { teamId }, ['team', 'members'])
 }
 
 export function listFilteredIssues(
-  transport: LinearTransport,
+  transport: HttpLinearTransport,
   teamId: string,
   filters: Record<string, unknown>,
   priority: boolean,
@@ -90,7 +91,7 @@ export function listFilteredIssues(
 }
 
 export function projectIssuePages(
-  transport: LinearTransport,
+  transport: HttpLinearTransport,
   teamId: string,
   projects: readonly string[],
 ): AsyncGenerator<Record<string, unknown>[]> {
@@ -104,28 +105,28 @@ export function projectIssuePages(
 }
 
 export function teamProjectPages(
-  transport: LinearTransport,
+  transport: HttpLinearTransport,
   teamId: string,
 ): AsyncGenerator<Record<string, unknown>[]> {
   return connectionPages(transport, TEAM_PROJECTS_QUERY, { teamId }, ['team', 'projects'])
 }
 
 export async function listTeamCycles(
-  transport: LinearTransport,
+  transport: HttpLinearTransport,
   teamId: string,
 ): Promise<Record<string, unknown>[]> {
   return paginateConnection(transport, TEAM_CYCLES_QUERY, { teamId }, ['team', 'cycles'])
 }
 
 export async function listTeamLabels(
-  transport: LinearTransport,
+  transport: HttpLinearTransport,
   teamId: string,
 ): Promise<Record<string, unknown>[]> {
   return paginateConnection(transport, TEAM_LABELS_QUERY, { teamId }, ['team', 'labels'])
 }
 
 export async function listTeamDocuments(
-  transport: LinearTransport,
+  transport: HttpLinearTransport,
   teamId: string,
 ): Promise<Record<string, unknown>[]> {
   return paginateConnection(transport, TEAM_DOCUMENTS_QUERY, { teamId }, ['documents'])
@@ -148,7 +149,7 @@ export async function resolveTeam(
 }
 
 export async function getIssue(
-  transport: LinearTransport,
+  transport: HttpLinearTransport,
   issueId: string,
 ): Promise<Record<string, unknown>> {
   const data = await transport.graphql(ISSUE_QUERY, { issueId })
@@ -160,7 +161,7 @@ export async function getIssue(
 }
 
 export async function listIssueComments(
-  transport: LinearTransport,
+  transport: HttpLinearTransport,
   issueId: string,
 ): Promise<Record<string, unknown>[]> {
   return paginateConnection(transport, ISSUE_COMMENTS_QUERY, { issueId }, ['issue', 'comments'])
@@ -171,8 +172,8 @@ export async function checkIssueScope(
   reference: string,
   comment = false,
 ): Promise<void> {
-  const ids = client.teamIds
-  if (ids === null || ids.length === 0) return
+  const ids = client.config.teamIds
+  if (!ids?.length) return
   const query = comment ? COMMENT_TEAM_QUERY : ISSUE_TEAM_QUERY
   const data = await client.transport.graphql(query, { id: reference })
   const issue = asObject(comment ? asObject(data.comment).issue : data.issue)
@@ -187,7 +188,7 @@ function lookupId(connection: unknown, reference: string): string {
 }
 
 export async function resolveIssueId(
-  transport: LinearTransport,
+  transport: HttpLinearTransport,
   issueKey: string,
 ): Promise<string> {
   const dash = issueKey.indexOf('-')
@@ -203,12 +204,12 @@ export async function resolveIssueId(
 }
 
 /** The user the installed key acts as. */
-export async function getViewer(transport: LinearTransport): Promise<Record<string, unknown>> {
+export async function getViewer(transport: HttpLinearTransport): Promise<Record<string, unknown>> {
   return (await transport.graphql(VIEWER_QUERY)).viewer as Record<string, unknown>
 }
 
 export async function resolveUserId(
-  transport: LinearTransport,
+  transport: HttpLinearTransport,
   assigneeEmail: string,
 ): Promise<string> {
   const data = await transport.graphql(USER_LOOKUP_QUERY, { email: assigneeEmail })
@@ -223,7 +224,7 @@ export interface IssueCreateInput {
 }
 
 export async function issueCreate(
-  transport: LinearTransport,
+  transport: HttpLinearTransport,
   input: IssueCreateInput,
 ): Promise<Record<string, unknown>> {
   if (input.teamId === '') {
@@ -252,7 +253,7 @@ export interface IssueUpdateInput {
 }
 
 export async function issueUpdate(
-  transport: LinearTransport,
+  transport: HttpLinearTransport,
   input: IssueUpdateInput,
 ): Promise<Record<string, unknown>> {
   const payload: Record<string, unknown> = { ...input.fields }
@@ -268,7 +269,7 @@ export async function issueUpdate(
 }
 
 export async function commentCreate(
-  transport: LinearTransport,
+  transport: HttpLinearTransport,
   issueId: string,
   body: string,
 ): Promise<Record<string, unknown>> {
@@ -285,7 +286,7 @@ export async function commentCreate(
 }
 
 export async function commentUpdate(
-  transport: LinearTransport,
+  transport: HttpLinearTransport,
   commentId: string,
   body: string,
 ): Promise<Record<string, unknown>> {
@@ -314,10 +315,10 @@ export async function searchIssues(
   teamId?: string,
 ): Promise<Record<string, unknown>[]> {
   const variables: Record<string, unknown> = { term: query, first: 50 }
-  const { transport, teamIds } = client
+  const { transport, config } = client
   if (comments) variables.includeComments = true
   if (teamId) variables.filter = { team: { id: { eq: teamId } } }
-  else if (teamIds && teamIds.length > 0) variables.filter = { team: { id: { in: teamIds } } }
+  else if (config.teamIds?.length) variables.filter = { team: { id: { in: config.teamIds } } }
   const data = await transport.graphql(ISSUE_SEARCH_QUERY, variables)
   const search = data.searchIssues
   const nodes =
@@ -377,7 +378,7 @@ function relationIssue(value: unknown): z.infer<typeof RELATION_ISSUE_SCHEMA> {
 }
 
 export async function getRelationIssue(
-  transport: LinearTransport,
+  transport: HttpLinearTransport,
   reference: string,
 ): Promise<z.infer<typeof RELATION_ISSUE_SCHEMA>> {
   const data = await transport.graphql(RELATION_ISSUE_QUERY, { issueId: reference })
@@ -386,7 +387,7 @@ export async function getRelationIssue(
 }
 
 export async function listIssueRelations(
-  transport: LinearTransport,
+  transport: HttpLinearTransport,
   issueId: string,
   incoming = false,
 ): Promise<Relation[]> {
@@ -409,7 +410,7 @@ export async function listIssueRelations(
 }
 
 async function relationMutation(
-  transport: LinearTransport,
+  transport: HttpLinearTransport,
   query: string,
   variables: Record<string, unknown>,
   operation: 'create' | 'delete',
@@ -431,7 +432,7 @@ async function relationMutation(
 }
 
 export async function issueRelationCreate(
-  transport: LinearTransport,
+  transport: HttpLinearTransport,
   payload: Record<string, string>,
 ): Promise<Relation> {
   const data = await relationMutation(
@@ -465,7 +466,7 @@ export async function issueRelationCreate(
 }
 
 export async function issueRelationDelete(
-  transport: LinearTransport,
+  transport: HttpLinearTransport,
   relationId: string,
 ): Promise<void> {
   const data = await relationMutation(
@@ -491,7 +492,7 @@ function selection(name: string, more = false): string {
 
 /** Load the issue and the first pages together. Follow only unfinished connections. */
 export async function issueDetails(
-  transport: LinearTransport,
+  transport: HttpLinearTransport,
   key: string,
   comments: boolean,
 ): Promise<Record<string, unknown> | null> {
@@ -521,7 +522,7 @@ export async function issueDetails(
 }
 
 export async function commentList(
-  transport: LinearTransport,
+  transport: HttpLinearTransport,
   key: string,
 ): Promise<Record<string, unknown>[]> {
   return paginateConnection(transport, COMMENT_LIST_QUERY, { id: key }, ['issue', 'comments'])

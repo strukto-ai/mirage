@@ -31,7 +31,7 @@ import { currentCaller } from '../../../context/session_context.ts'
 import { hiddenUnder, pathVisible } from '../../../utils/hidden.ts'
 import { norm } from '../../../utils/path.ts'
 import { singleQuote } from '../../../utils/quote.ts'
-import { rstripSlash } from '../../../utils/slash.ts'
+import { rstripSlash } from '../../../stdlib/str.ts'
 
 /**
  * A machine's entry as `stat` renders it: its kind, mode, times and owners

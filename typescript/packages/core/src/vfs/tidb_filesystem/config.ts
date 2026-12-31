@@ -15,7 +15,7 @@
 import * as z from 'zod'
 import { TimeoutConfig } from '../../core/api/config.ts'
 import { normalizeRootPath } from '../../utils/key_prefix.ts'
-import { rstripSlash } from '../../utils/slash.ts'
+import { rstripSlash } from '../../stdlib/str.ts'
 import type { ConfigOf } from '../secrets.ts'
 import { secretStr } from '../secrets.ts'
 

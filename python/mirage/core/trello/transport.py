@@ -14,8 +14,9 @@
 
 from typing import Any
 
-from mirage.core.api.client import SessionPool, api_request
+from mirage.core.api.client import api_request
 from mirage.core.api.errors import ApiError
+from mirage.core.api.session import SessionPool
 from mirage.core.trello.config import TrelloConfig
 from mirage.secrets.summary import mask_values
 from mirage.vfs.secrets import reveal_secret

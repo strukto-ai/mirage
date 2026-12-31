@@ -86,7 +86,7 @@ import {
   type TSNodeLike,
 } from '../../../../shell/types.ts'
 import { FileType, PathSpec } from '../../../../types.ts'
-import { concat } from '../../../../utils/bytes.ts'
+import { concat } from '../../../../stdlib/bytes.ts'
 import type { ExecuteFn } from '../../../expand/types.ts'
 import type { MountRegistry } from '../../../mount/registry.ts'
 import type { SessionState } from '../../../session/session.ts'

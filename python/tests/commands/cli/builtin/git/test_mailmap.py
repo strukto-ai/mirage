@@ -105,3 +105,18 @@ def test_only_a_first_column_hash_is_a_comment():
 def test_an_empty_second_email_matches_an_empty_recorded_one():
     mapping = parse_mailmap("Named <named@example.com> Nobody <>\n")
     assert mapped_identity("Nobody <>", mapping) == "Named <named@example.com>"
+
+
+def test_only_ascii_letters_fold():
+    mapping = parse_mailmap(
+        "A <a@x> <C@X>\nB <b@x> <É@x>\nC <c@x> ÉRIC <e@x>\n"
+    )
+    assert mapped_identity("q <c@x>", mapping) == "A <a@x>"
+    assert mapped_identity("q <É@x>", mapping) == "B <b@x>"
+    assert mapped_identity("q <é@x>", mapping) == "q <é@x>"
+    assert mapped_identity("éric <e@x>", mapping) == "éric <e@x>"
+
+
+def test_only_a_newline_ends_a_line():
+    mapping = parse_mailmap("J\x0bK <j@x> <old@x>\n")
+    assert mapped_identity("q <old@x>", mapping) == "J\x0bK <j@x>"

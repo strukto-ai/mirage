@@ -14,11 +14,11 @@
 
 import { FunctionError } from '../../../runtime/errors.ts'
 import type { JsonValue } from '../../../types.ts'
-import { compareCodePoints } from '../../../utils/sort.ts'
 import { SEARCH_LIMIT } from '../constants.ts'
 import { declaration } from '../declarations.ts'
 import { checked, rank } from './query.ts'
 import type { Operation } from './types.ts'
+import { compareCodePoints } from '../../../stdlib/str.ts'
 
 export const SEARCH_DESCRIPTION = [
   'Search by source, operation or parameter with',

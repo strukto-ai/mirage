@@ -30,6 +30,7 @@ import {
   WORD_BITS,
   WORD_MASK,
 } from './constants.ts'
+import { urandom } from '../stdlib/os.ts'
 
 /**
  * The millisecond and counter of the next id after `lastMs`. Two ids minted in
@@ -201,14 +202,9 @@ export class SystemIdSource implements IdSource {
     return bytes
   }
 
-  /** `count` bytes from the platform's secure generator, filled a quota at a time. */
+  /** `count` bytes from the platform's secure generator. */
   secureBytes(count: number): Uint8Array {
-    const quota = 65536
-    const bytes = new Uint8Array(count)
-    for (let at = 0; at < count; at += quota) {
-      globalThis.crypto.getRandomValues(bytes.subarray(at, Math.min(at + quota, count)))
-    }
-    return bytes
+    return urandom(count)
   }
 }
 

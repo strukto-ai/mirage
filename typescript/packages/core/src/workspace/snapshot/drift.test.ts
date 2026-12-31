@@ -15,7 +15,7 @@
 import { describe, expect, it } from 'vitest'
 import { OpLog, OpRecord } from '../../observe/record.ts'
 import { DriftPolicy, FileStat, FileType } from '../../types.ts'
-import { rstripSlash } from '../../utils/slash.ts'
+import { rstripSlash } from '../../stdlib/str.ts'
 import { VFS } from '../../vfs/base.ts'
 import type { MountEntry } from '../mount/mount.ts'
 import {

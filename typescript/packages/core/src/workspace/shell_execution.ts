@@ -1,5 +1,4 @@
-import { makeAbortError } from '../utils/abort.ts'
-import { concat } from '../utils/bytes.ts'
+import { concat } from '../stdlib/bytes.ts'
 import { OutputPipe } from '../io/output.ts'
 import { PIPE_CAPACITY } from '../io/constants.ts'
 import type { OutputEvent } from '../io/types.ts'
@@ -8,6 +7,7 @@ import { Channel } from '../shell/console/types.ts'
 import { PipeClosed } from '../io/errors.ts'
 import type { LineHandle } from '../execution/line/handle.ts'
 import { ExecuteResult } from './workspace/types.ts'
+import { makeAbortError } from '../stdlib/asyncio.ts'
 
 class ShellOutput extends JobConsole {
   readonly pipe: OutputPipe

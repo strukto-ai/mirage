@@ -15,6 +15,7 @@
 import asyncio
 import gzip
 import json
+import logging
 from collections.abc import AsyncGenerator, Iterable
 from unittest.mock import AsyncMock, MagicMock
 
@@ -29,14 +30,11 @@ from yarl import URL
 
 from mirage.core.api.client import (
     NO_RETRY,
-    SessionPool,
     _body_delay,
     api_request,
     api_stream,
     floored_delay,
     header_delay,
-    resolve_session,
-    stall_timeout,
     status_error,
 )
 from mirage.core.api.constants import ERROR_BODY_BYTES
@@ -402,124 +400,6 @@ async def test_transport_retry_covers_timeouts():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("retry_connection", [None, False])
-@pytest.mark.parametrize("recreate", ["close", "loop"])
-async def test_pool_connection_replay_policy_survives_recreation(
-    retry_connection, recreate
-):
-    requests = []
-
-    async def disconnect(request):
-        requests.append(await request.read())
-        assert request.transport is not None
-        request.transport.close()
-        return web.Response(status=204)
-
-    app = web.Application()
-    app.router.add_put("/file", disconnect)
-    pool = (
-        SessionPool()
-        if retry_connection is None
-        else SessionPool(retry_connection=retry_connection)
-    )
-    try:
-        async with TestServer(app) as server:
-            for generation in (1, 2):
-                with pytest.raises(aiohttp.ClientConnectionError):
-                    await api_request(
-                        "PUT",
-                        str(server.make_url("/file")),
-                        error_of=_error_of,
-                        data=b"committed",
-                        session=pool,
-                        retry=NO_RETRY,
-                    )
-                assert requests == [b"committed"] * (
-                    generation * (1 if retry_connection is False else 2)
-                )
-                if recreate == "close":
-                    await pool.close()
-                else:
-                    stale = pool.get()
-                    dead = asyncio.new_event_loop()
-                    dead.close()
-                    pool._loop = dead
-                    assert pool.get() is not stale
-                    await stale.close()
-    finally:
-        await pool.close()
-
-
-@pytest.mark.asyncio
-async def test_a_pool_is_one_session_reused_and_recreated_after_close():
-    pool = SessionPool()
-    first = pool.get()
-    assert pool.get() is first
-    await pool.close()
-    assert first.closed
-    second = pool.get()
-    assert second is not first
-    await pool.close()
-
-
-@pytest.mark.asyncio
-async def test_the_pool_replaces_a_session_from_a_dead_loop():
-    pool = SessionPool()
-    first = pool.get()
-    dead = asyncio.new_event_loop()
-    dead.close()
-    pool._loop = dead
-    second = pool.get()
-    assert second is not first
-    assert pool.get() is second
-    await first.close()
-    await pool.close()
-
-
-@pytest.mark.asyncio
-async def test_resolve_session_materializes_a_pool_without_owning_it():
-    pool = SessionPool()
-    sess, own = resolve_session(pool)
-    assert sess is pool.get()
-    assert own is False
-    await pool.close()
-
-
-@pytest.mark.asyncio
-async def test_resolve_session_borrows_a_live_session():
-    async with aiohttp.ClientSession() as session:
-        sess, own = resolve_session(session)
-        assert sess is session
-        assert own is False
-
-
-@pytest.mark.asyncio
-async def test_resolve_session_owns_one_when_absent():
-    sess, own = resolve_session(None)
-    assert own is True
-    assert not sess.closed
-    await sess.close()
-
-
-@pytest.mark.asyncio
-async def test_a_pool_rides_api_request_and_stays_open():
-    pool = SessionPool()
-    with aioresponses() as m:
-        m.get(TARGET, payload={"n": 1})
-        m.get(TARGET, payload={"n": 2})
-        first = await api_request(
-            "GET", TARGET, error_of=_error_of, session=pool
-        )
-        second = await api_request(
-            "GET", TARGET, error_of=_error_of, session=pool
-        )
-    assert first == {"n": 1}
-    assert second == {"n": 2}
-    assert not pool.get().closed
-    await pool.close()
-
-
-@pytest.mark.asyncio
 async def test_a_vetoed_retryable_status_maps_through_the_hook_at_once():
     retry = RetryPolicy(
         statuses=frozenset({429}),
@@ -733,6 +613,49 @@ async def test_stream_retries_opening_the_response():
         ]
     assert parts == [b"done"]
     assert waits == [3.0, 2.0]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("stream", [False, True], ids=["request", "stream"])
+async def test_a_retry_is_logged_at_debug_without_its_address(caplog, stream):
+    # aiohttp's own timeout quotes the whole address, query included.
+    target = f"{TARGET}?token=k3y"
+    timed_out = aiohttp.ConnectionTimeoutError(
+        f"Connection timeout to host {target}"
+    )
+
+    async def _no_wait(seconds: float) -> None:
+        del seconds
+
+    retry = RetryPolicy(
+        statuses=frozenset({503}), max_retries=2, retry_transport=True
+    )
+    caplog.set_level(logging.DEBUG, logger="mirage.core.api.client")
+    with aioresponses() as mocked:
+        mocked.get(target, status=503, headers={"Retry-After": "3"})
+        mocked.get(target, exception=timed_out)
+        mocked.get(target, body=b"1")
+        if stream:
+            async for _ in api_stream(
+                target, error_of=_error_of, retry=retry, sleep=_no_wait
+            ):
+                pass
+        else:
+            await api_request(
+                "GET", target, error_of=_error_of, retry=retry, sleep=_no_wait
+            )
+    host = URL(TARGET).host
+    assert [
+        (record.levelno, record.getMessage())
+        for record in caplog.records
+        if record.name == "mirage.core.api.client"
+    ] == [
+        (logging.DEBUG, f"GET to {host} ended in HTTP 503, sent again in 3s"),
+        (
+            logging.DEBUG,
+            f"GET to {host} ended in ConnectionTimeoutError, sent again in 2s",
+        ),
+    ]
 
 
 async def _first_then_drop(size: int) -> AsyncGenerator[bytes, None]:
@@ -1103,69 +1026,6 @@ async def test_binary_limit_keeps_http_errors_and_status_retries():
         )
         assert result == b"ok"
         assert len(mocked.requests[("GET", URL(TARGET))]) == 2
-
-
-def test_stall_timeout_bounds_progress_not_the_whole_request():
-    bound = stall_timeout(5)
-    assert (bound.total, bound.sock_connect, bound.sock_read) == (None, 5, 5)
-
-
-async def _serve_chunks(gaps: list[float]) -> asyncio.Server:
-    async def answer(
-        reader: asyncio.StreamReader, writer: asyncio.StreamWriter
-    ) -> None:
-        try:
-            await reader.readuntil(b"\r\n\r\n")
-            writer.write(
-                b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n"
-            )
-            for gap in gaps:
-                await writer.drain()
-                if gap:
-                    try:
-                        async with asyncio.timeout(gap):
-                            await reader.read()
-                    except TimeoutError:
-                        pass
-                    else:
-                        return
-                writer.write(b"1\r\nx\r\n")
-            writer.write(b"0\r\n\r\n")
-            await writer.drain()
-        finally:
-            writer.close()
-
-    return await asyncio.start_server(answer, "127.0.0.1", 0)
-
-
-@pytest.mark.asyncio
-async def test_a_stream_that_keeps_flowing_outlives_the_stall_bound():
-    async with await _serve_chunks([0.1] * 6) as server:
-        port = server.sockets[0].getsockname()[1]
-        body = b"".join(
-            [
-                c
-                async for c in api_stream(
-                    f"http://127.0.0.1:{port}/",
-                    error_of=_error_of,
-                    timeout=0.3,
-                )
-            ]
-        )
-    assert body == b"x" * 6
-
-
-@pytest.mark.asyncio
-async def test_a_stream_that_stops_flowing_fails_at_the_stall_bound():
-    async with await _serve_chunks([0, 5]) as server:
-        port = server.sockets[0].getsockname()[1]
-        chunks = []
-        with pytest.raises(asyncio.TimeoutError):
-            async for chunk in api_stream(
-                f"http://127.0.0.1:{port}/", error_of=_error_of, timeout=0.3
-            ):
-                chunks.append(chunk)
-        assert b"".join(chunks) == b"x"
 
 
 @pytest.mark.asyncio

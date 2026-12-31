@@ -2,7 +2,7 @@ import type { Operator } from 'opendal'
 import type { PathSpec } from '@struktoai/mirage-core/types'
 import { eexist, enoent, enotdir } from '@struktoai/mirage-core/errors/fs'
 import { mountedPath } from '@struktoai/mirage-core/utils/key_prefix'
-import { rstripSlash } from '@struktoai/mirage-core/utils/slash'
+import { rstripSlash } from '@struktoai/mirage-core/stdlib/str'
 import type { NextcloudClient } from '../client.ts'
 import { isNotFound, nextcloudKey } from '../util.ts'
 

@@ -19,13 +19,13 @@ import { RAMVFS } from '../../vfs/ram/ram.ts'
 import { commandRecords, recordStream, recordingScope } from '../../observe/context.ts'
 import { readVersioned } from '../../cache/context.ts'
 import type { Handed } from '../../vfs/types.ts'
-import { compareCodePoints } from '../../utils/sort.ts'
 import { enoent } from '../../errors/fs.ts'
 import { MountMode, PathSpec } from '../../types.ts'
 import { Workspace } from '../workspace/workspace.ts'
 import { MountEntry } from './mount.ts'
 import { MemoryExhausted } from '../../io/errors.ts'
 import { MemoryBudget, runWithMemory } from '../../io/memory.ts'
+import { compareCodePoints } from '../../stdlib/str.ts'
 
 // A follow whose stream holds something open before it is pulled.
 class EagerFollow extends RAMVFS {

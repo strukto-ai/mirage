@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { asArray, asObject, pickString, stringOf } from '../../utils/records.ts'
-import type { GitHubTransport } from './transport.ts'
+import type { HttpGitHubTransport } from './transport.ts'
 
 /**
  * The authenticated account's login name: for an App, the account the
@@ -21,13 +21,13 @@ import type { GitHubTransport } from './transport.ts'
  * installation token cannot ask `/user`.
  *
  * Args:
- *   transport (GitHubTransport): the API client.
+ *   transport (HttpGitHubTransport): the API client.
  *   app (boolean): whether the transport rides an App installation.
  *
  * Returns:
  *   string: the login, empty when the account reports none.
  */
-export async function login(transport: GitHubTransport, app = false): Promise<string> {
+export async function login(transport: HttpGitHubTransport, app = false): Promise<string> {
   if (app) {
     const listed = await transport.get('/installation/repositories', { per_page: '1' })
     const repos = asArray(listed.repositories)

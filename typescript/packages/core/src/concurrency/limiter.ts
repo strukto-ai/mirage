@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { abortable, hasAborted, makeAbortError, mergeSignals } from '../utils/abort.ts'
+import { abortable, hasAborted, makeAbortError, mergeSignals } from '../stdlib/asyncio.ts'
 
 /**
  * Limit concurrent async operations within one process.

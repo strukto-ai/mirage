@@ -22,9 +22,7 @@ import { GlobLimitError } from '../errors/types.ts'
 import { fnmatch, patternParts } from './fnmatch.ts'
 import { Glob } from '../rs/glob.ts'
 import { rekey } from './key_prefix.ts'
-import { rstripSlash } from './slash.ts'
-import { compareCodePoints } from './sort.ts'
-import { rstripChars } from './text.ts'
+import { rstripSlash, rstripChars, compareCodePoints } from '../stdlib/str.ts'
 import { getLogger } from '../utils/log.ts'
 import { GLOB_CHARS, EXTGLOB_RE, QUOTED_CHARS } from './constants.ts'
 
@@ -117,19 +115,10 @@ export function globSpan(pattern: string | null | undefined): [string, string] |
 const GLOB_MARKS: Readonly<Record<string, string>> = Object.fromEntries(
   Object.entries(QUOTED_CHARS).map(([mark, ch]) => [ch, mark]),
 )
-const GLOB_CLASSES: Readonly<Record<string, string>> = Object.fromEntries(
-  Object.entries(QUOTED_CHARS)
-    .filter(([, ch]) => GLOB_CHARS.includes(ch))
-    .map(([mark, ch]) => [mark, `[${ch}]`]),
-)
 
 // One native pass, not a per-character rebuild: every expanded word is
 // marked and unmarked, so a JS-level loop made the cost quadratic in a
 // loop that grows one word (`while true; do export X=$X.; done`).
-function respell(text: string, spellings: Readonly<Record<string, string>>): string {
-  return text.replace(/[\uFDD0-\uFDD8]/g, (mark) => spellings[mark] ?? mark)
-}
-
 export function hasGlob(segment: string, access?: SessionAccess): boolean {
   return (
     GLOB_CHARS.some((ch) => segment.includes(ch)) ||
@@ -137,14 +126,19 @@ export function hasGlob(segment: string, access?: SessionAccess): boolean {
   )
 }
 
-// Quote every glob character, the way enclosing quotes would.
+// Quote every glob character, the way enclosing quotes would. No live `[` is
+// left for a `]`, `-` or `^` to be read by.
+//
+// One native pass, not a per-character rebuild, as unmarkGlobs is: every
+// expanded word is marked and unmarked, so a JS-level loop made the cost
+// quadratic in a loop that grows one word (`while true; do export X=$X.; done`).
 export function markGlobs(text: string): string {
   return text.replace(/[*?[@+!()|]/g, (ch) => GLOB_MARKS[ch] ?? ch)
 }
 
 // The literal spelling: every quoted glob character as itself.
 export function unmarkGlobs(text: string): string {
-  return respell(text, QUOTED_CHARS)
+  return text.replace(/[\uFDD0-\uFDDB]/g, (mark) => QUOTED_CHARS[mark] ?? mark)
 }
 
 // Whether text still carries a glob character quoting made literal.
@@ -176,19 +170,6 @@ export function markEscapedGlobs(text: string): string {
     i += 1
   }
   return out
-}
-
-/**
- * A marked segment as the pattern fnmatch has to see.
- *
- * fnmatch has no escape character, so a quoted glob character is handed
- * over as its own one-character class, exactly what `escapeGlob` builds
- * for text that is literal throughout. Extended operators retain their
- * marks until matching: turning a quoted `@` into `[@]` inside `[a"@"]`
- * would create a nested bracket expression; unquoting it could create a group.
- */
-export function globPattern(segment: string): string {
-  return respell(segment, GLOB_CLASSES)
 }
 
 // Drop the marks from a spec, leaving the literal path it names.
@@ -230,15 +211,12 @@ export function literalWord(item: string | PathSpec): string | PathSpec {
 }
 
 /**
- * Encode text so the glob matcher reads every character literally.
- *
- * fnmatch has no escape character, so each special is wrapped in its own
- * one-character class: `*` becomes `[*]`. A `]` needs no treatment: outside
- * a class it is already literal, and no class can open because every `[`
- * gets wrapped. Extended operators retain the quote marks in `globPattern`.
+ * Quote text for the matcher, wherever in a pattern it goes: inside a bracket
+ * expression a quoted `]` ends nothing, a `-` makes no range and a `^` negates
+ * nothing.
  */
 export function escapeGlob(text: string): string {
-  return globPattern(markGlobs(text))
+  return text.replace(/[*?[@+!()|\]\-^]/g, (ch) => GLOB_MARKS[ch] ?? ch)
 }
 
 // Whether a pattern spec is a typed word (not a directory listing). A
@@ -560,7 +538,7 @@ export async function expandPattern<A, I>(
     // Made after the stats are asked, so a batch that fails leaves no matcher
     // to close.
     const matcher = new Glob(
-      globPattern(seg),
+      seg,
       extglobActive(access),
       !dotglobActive(access),
       'shell',

@@ -15,7 +15,7 @@
 import { enoent } from '../../errors/fs.ts'
 import { FileStat, FileType } from '../../types.ts'
 import type { Clock } from '../../utils/clock.ts'
-import { RAMIndex, RAW, Stored, type StoredRow } from '../../rs/ram_index.ts'
+import { RAW, Stored, type StoredRow } from '../../rs/ram_index.ts'
 import {
   LookupStatus,
   rowJson,
@@ -24,6 +24,7 @@ import {
   type LookupResult,
 } from './config.ts'
 import { IndexCacheStore } from './store.ts'
+import { RAMIndex } from '../../rs/wasm/ram_index.ts'
 
 /**
  * The row a stored stat answers with, null for one the backend must;

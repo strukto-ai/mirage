@@ -46,7 +46,7 @@ import { helpPage } from './standard.ts'
 import { SYNOPSES } from './synopsis.ts'
 import { CommandName } from './types.ts'
 import { decodeText, encodeText, lossyText } from '../../shell/bytes.ts'
-import { rstripNewlines } from '../../utils/text.ts'
+import { rstripNewlines } from '../../stdlib/str.ts'
 
 /**
  * GNU usage-error exit code for a command.

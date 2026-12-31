@@ -15,9 +15,9 @@
 import { chunks } from '../io/cooperative.ts'
 import { ByteSpool } from '../io/spool.ts'
 import type { ByteSource } from '../io/types.ts'
-import { abortable } from '../utils/abort.ts'
 import type { DiffOptions, InputFactory, PairOutcome, PairResult } from './diff_types.ts'
 import { mergeOutput, openStream } from './stream.ts'
+import { abortable } from '../stdlib/asyncio.ts'
 
 export const KEPT_BYTES = 16 * 1024 * 1024
 

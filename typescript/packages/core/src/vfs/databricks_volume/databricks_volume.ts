@@ -28,7 +28,7 @@ import { unlink as dbxUnlink } from '../../core/databricks_volume/fs/unlink.ts'
 import { write as dbxWrite } from '../../core/databricks_volume/fs/write.ts'
 import type { ByteSource } from '../../io/types.ts'
 import type { DirListing, FileStat, PathSpec } from '../../types.ts'
-import { rstripSlash } from '../../utils/slash.ts'
+import { rstripSlash } from '../../stdlib/str.ts'
 import { VFS } from '../base.ts'
 import type { Handed } from '../types.ts'
 

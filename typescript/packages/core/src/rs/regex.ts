@@ -12,13 +12,12 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import * as z from 'zod'
 import type { util } from 'zod'
 import { YieldBudget } from '../io/yield_budget.ts'
 import { byteView, fromByteView } from '../shell/bytes.ts'
-import { concat } from '../utils/bytes.ts'
+import { concat } from '../stdlib/bytes.ts'
 import { RegexError, SearchLimit, StreamRefusal } from './errors.ts'
-import { MovableStream } from './stream.ts'
+import { MovableStream } from './wasm/movable.ts'
 
 export type Span = [number, number]
 export type Groups = (Span | null)[]
@@ -28,14 +27,6 @@ export type LineSyntax = 'basic' | 'extended' | 'fixed' | 'perl'
 const UNSET = 0xffffffff
 const SPECIAL = /[\\.[\]()*+?{}|^$]/g
 const decoder = new TextDecoder()
-const posixMeta = z.object({
-  groups: z.number().int().nonnegative(),
-  needles: z.array(z.string()).nullable(),
-})
-const lineMeta = z.object({
-  warnings: z.array(z.string()),
-  needles: z.array(z.string()).nullable(),
-})
 
 /** `text` as a POSIX extended expression that matches only itself. Mirrors Python's posix_escape. */
 export function posixEscape(text: string): string {
@@ -232,7 +223,7 @@ export class PosixRegex {
       multiline,
     }
     this.streams = new StreamPool(config)
-    const meta = posixMeta.parse(this.streams.metadata)
+    const meta = this.streams.metadata as { groups: number; needles: string[] | null }
     this.groups = meta.groups
     this.needles = meta.needles
   }
@@ -341,7 +332,7 @@ export class LineRegex {
       origins: origins.map((origin) => byteView(origin)),
     }
     this.streams = new StreamPool(config)
-    const meta = lineMeta.parse(this.streams.metadata)
+    const meta = this.streams.metadata as { warnings: string[]; needles: string[] | null }
     this.warnings = meta.warnings
     this.needles = meta.needles
   }

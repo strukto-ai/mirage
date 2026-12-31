@@ -1,9 +1,8 @@
 import type { ConfigClient } from '../../../../core/api/base.ts'
-import { concat } from '../../../../utils/bytes.ts'
+import { concat } from '../../../../stdlib/bytes.ts'
 import { IOResult } from '../../../../io/types.ts'
 import { YieldBudget } from '../../../../io/yield_budget.ts'
 import { byteView, encodeText, fromByteView, utf8Locale } from '../../../../shell/bytes.ts'
-import { compareCodePoints } from '../../../../utils/sort.ts'
 import { RegexError, SearchLimit } from '../../../../rs/errors.ts'
 import {
   LineRegex,
@@ -67,6 +66,7 @@ import { resolveTree, treeEntries } from './tree.ts'
 import { checkSwitches, splitMarked, startPoint, verbUsage, requireVfs } from './util.ts'
 import { getLogger } from '../../../../utils/log.ts'
 import type { TreeEntry } from './types.ts'
+import { compareCodePoints } from '../../../../stdlib/str.ts'
 
 const logger = getLogger('mirage.commands.cli.builtin.git.grep')
 

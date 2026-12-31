@@ -14,7 +14,7 @@
 
 import { describe, expect, it } from 'vitest'
 import { DirListing, FileStat, FileType, PathSpec } from '../../types.ts'
-import { stripSlash } from '../../utils/slash.ts'
+import { stripSlash } from '../../stdlib/str.ts'
 import { fileEntry, parentSpec, rowsOf } from './probe.ts'
 
 function spec(mountPath: string): PathSpec {

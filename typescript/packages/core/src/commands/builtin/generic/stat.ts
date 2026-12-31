@@ -38,7 +38,7 @@ import type { DispatchFn } from '../../../runtime/types.ts'
 import { statEpoch } from '../../../utils/dates.ts'
 import { fsErrorLine } from '../../../errors/render.ts'
 import { enoent, fsStrerror, isFsError } from '../../../errors/fs.ts'
-import { concat } from '../../../utils/bytes.ts'
+import { concat } from '../../../stdlib/bytes.ts'
 import { shellQuoteAlways } from '../../../utils/quote.ts'
 import {
   blockCount,

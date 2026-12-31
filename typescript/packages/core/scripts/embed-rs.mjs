@@ -73,9 +73,9 @@ const MODULES = {
   },
 }
 
-// The modules synchronous code runs on (rs/stream.ts, rs/shell.ts), which Node
+// The modules synchronous code runs on (rs/wasm/{stream,shell}_module.ts), which Node
 // therefore compiles before their import resolves. Every other one compiles
-// on its first use, through rs/module.ts.
+// on its first use, through rs/wasm/module.ts.
 const SYNCHRONOUS = new Set(['mirage_rs', 'mirage_shell'])
 
 // Run cargo for its JSON messages; its diagnostics go straight to the terminal.

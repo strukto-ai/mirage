@@ -12,10 +12,9 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { apiRequest, apiStream } from '../api/client.ts'
+import { apiRequest, apiStream, statusError } from '../api/client.ts'
 import { fileIdName } from '../../utils/naming.ts'
 import { windowFor } from '../../utils/ranges.ts'
-import { ApiError } from '../api/errors.ts'
 
 /**
  * Whether a day's `files` directory lists an attachment.
@@ -39,13 +38,6 @@ export function fileBlobName(att: { id: string; filename?: string; title?: strin
   return fileIdName(att.id, att.filename, att.title)
 }
 
-function downloadError(response: Response): ApiError {
-  return new ApiError(
-    `discord download_file failed: ${String(response.status)} ${response.statusText}`,
-    response.status,
-  )
-}
-
 // Passes the window rather than a prepared header so the answer can be checked
 // against it: a CDN is free to ignore Range and reply 200 with the whole file,
 // which apiRequest's byte reader then trims.
@@ -57,7 +49,7 @@ export async function downloadFile(
 ): Promise<Uint8Array> {
   const window = windowFor(offset, size)
   return (await apiRequest('GET', url, {
-    errorOf: downloadError,
+    errorOf: statusError,
     timeout,
     read: 'bytes',
     ...(window !== undefined ? { window } : {}),
@@ -71,7 +63,7 @@ export function downloadFileStream(
   timeout?: number,
 ): AsyncGenerator<Uint8Array, void> {
   return apiStream(url, {
-    errorOf: downloadError,
+    errorOf: statusError,
     timeout,
     ...(signal === undefined ? {} : { signal }),
   })

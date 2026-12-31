@@ -79,6 +79,7 @@ from mirage.types import (
     ReadStreamFn,
     StatFn,
 )
+from mirage.utils.ascii import lower_ascii
 from mirage.utils.clock import system_date
 from mirage.utils.errors import MirageAbortError
 from mirage.utils.fnmatch import fnmatch
@@ -549,16 +550,6 @@ async def _diff_pair(
     return result
 
 
-def _fold(name: str) -> str:
-    """A name as --ignore-file-name-case compares it: its ASCII letters in
-    lower case, the only ones the pinned diff folds in any locale.
-
-    Args:
-        name (str): the name.
-    """
-    return "".join(ch.lower() if "A" <= ch <= "Z" else ch for ch in name)
-
-
 async def _entries(
     walk: _Walk, path: PathSpec, absent: bool, start: str | None = None
 ) -> set[str]:
@@ -585,7 +576,11 @@ async def _entries(
         )
         and (
             start is None
-            or (_fold(name) >= _fold(start) if fold else name >= start)
+            or (
+                lower_ascii(name) >= lower_ascii(start)
+                if fold
+                else name >= start
+            )
         )
     }
 
@@ -610,7 +605,7 @@ def _paired(
     """
 
     def order(name: str) -> tuple[str, str]:
-        return (_fold(name) if fold else name, name)
+        return (lower_ascii(name) if fold else name, name)
 
     # A name brought forward stays behind in its deque too, and is passed
     # over there once it has been paired, so no move shifts the rest.
@@ -666,7 +661,11 @@ async def _entry_name(walk: _Walk, folder: PathSpec, wanted: str) -> str:
     if wanted in names:
         return wanted
     return next(
-        (name for name in sorted(names) if _fold(name) == _fold(wanted)),
+        (
+            name
+            for name in sorted(names)
+            if lower_ascii(name) == lower_ascii(wanted)
+        ),
         wanted,
     )
 

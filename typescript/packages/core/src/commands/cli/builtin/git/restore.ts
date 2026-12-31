@@ -83,8 +83,7 @@ import type {
 } from './types.ts'
 import { checkSwitches, startPoint, requireVfs } from './util.ts'
 import { entryName } from '../../../../utils/remnants.ts'
-import { rstripSlash } from '../../../../utils/slash.ts'
-import { compareCodePoints } from '../../../../utils/sort.ts'
+import { rstripSlash, compareCodePoints } from '../../../../stdlib/str.ts'
 import type { Files } from '../../../../workspace/files.ts'
 import { encodeText } from '../../../../shell/bytes.ts'
 

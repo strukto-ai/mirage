@@ -55,9 +55,10 @@ REMOTE_RACY_WINDOW_NS = 60_000_000_000
 # the twin of TypeScript's ABORT_JOIN_MS.
 ABORT_JOIN_SECONDS = 0.25
 
-# What a quoted glob character is carried as until the pattern is matched,
-# and what opens an extended glob.
-QUOTED_CHARS = {chr(0xFDD0 + i): ch for i, ch in enumerate("*?[@+!()|")}
+# What a quoted glob character is carried as until the pattern is matched, the
+# last three special only inside a bracket expression, and what opens an
+# extended glob.
+QUOTED_CHARS = {chr(0xFDD0 + i): ch for i, ch in enumerate("*?[@+!()|]-^")}
 EXTGLOB_RE = re.compile(r"[@?*+!]\(")
 
 GLOB_CHARS = ("*", "?", "[")

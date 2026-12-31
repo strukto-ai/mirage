@@ -12,9 +12,13 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { HttpNotionTransport } from './transport.ts'
 import { sendFilePart } from './file_uploads.ts'
+
+afterEach(() => {
+  vi.unstubAllGlobals()
+})
 
 describe('sendFilePart', () => {
   it('sends a rate-limited part again unchanged', async () => {
@@ -28,7 +32,7 @@ describe('sendFilePart', () => {
           : new Response('{"id":"up-1"}', { status: 200 }),
       )
     }
-    ;(transport as unknown as { fetch: typeof fetch }).fetch = fakeFetch as typeof fetch
+    vi.stubGlobal('fetch', fakeFetch)
 
     const data = new Uint8Array([120, 0, 121])
     const result = await sendFilePart(transport, 'up-1', 'a b.txt', 'text/plain', data, 3)

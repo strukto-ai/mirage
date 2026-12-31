@@ -15,7 +15,6 @@ import { decodeText, encodeText } from '../../../../shell/bytes.ts'
 import git from 'isomorphic-git'
 import { VERSION } from '../../../../version.ts'
 
-import { compareCodePoints } from '../../../../utils/sort.ts'
 import { IOResult } from '../../../../io/types.ts'
 import type { CommandFnResult, Context } from '../../../types.ts'
 import { CommandSpec, Argument, type FlagValue } from '../../../spec/types.ts'
@@ -90,6 +89,7 @@ import {
 import { inGitDir } from './discover.ts'
 import type { RepoLocation, LogFlags, Walk, CommitFacts } from './types.ts'
 import type { Files } from '../../../../workspace/files.ts'
+import { compareCodePoints } from '../../../../stdlib/str.ts'
 
 const ENC = new TextEncoder()
 const SHOW_TOPLEVEL = '--show-toplevel'

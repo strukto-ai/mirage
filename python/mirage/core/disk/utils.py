@@ -19,7 +19,6 @@ import logging
 import os
 import stat
 import sys
-from collections.abc import Iterator
 from pathlib import Path
 from typing import BinaryIO
 
@@ -308,30 +307,3 @@ def read_entries(
     """
     with os.scandir(directory) as listing:
         return [entry for entry in listing if links or not entry.is_symlink()]
-
-
-def walk_entries(start: Path) -> Iterator[tuple[Path, list[str], list[str]]]:
-    """Walk visible entries, allowing callers to prune the directory list.
-
-    Args:
-        start (Path): checked host directory.
-    """
-    pending = [start]
-    while pending:
-        directory = pending.pop()
-        dirs: list[str] = []
-        files: list[str] = []
-        try:
-            entries = read_entries(directory)
-        except FileNotFoundError:
-            logger.debug(
-                "Directory vanished during disk traversal", exc_info=True
-            )
-            continue
-        for entry in entries:
-            if entry.is_dir(follow_symlinks=False):
-                dirs.append(entry.name)
-            else:
-                files.append(entry.name)
-        yield directory, dirs, files
-        pending.extend(directory / name for name in reversed(dirs))

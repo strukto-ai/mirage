@@ -58,15 +58,22 @@ impl Chunk {
 const SPLIT_SLICE: usize = 64 * 1024;
 
 /// Runs as the hosts' globbing reads them: each quoted glob character
-/// under its mark, everything else as it is.
+/// under its mark, everything else as it is. A `]`, `-` or `^` is one only
+/// where a live `[` before it may have opened a bracket expression.
 pub fn marked(runs: &[(Vec<u8>, bool)]) -> Vec<u8> {
     let mut out = Vec::new();
+    let mut bracket = false;
     for (text, quoted) in runs {
         if !quoted {
+            bracket |= text.contains(&b'[');
             out.extend_from_slice(text);
             continue;
         }
         for &byte in text {
+            if !bracket && b"]-^".contains(&byte) {
+                out.push(byte);
+                continue;
+            }
             match char::from_u32(glob::quote(u32::from(byte))) {
                 Some(mark) if mark != char::from(byte) => {
                     let mut buf = [0; 4];

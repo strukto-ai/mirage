@@ -16,7 +16,7 @@ import type { BackendClient } from '../../api/base.ts'
 import { ContentType, FileStat, FileType, type PathSpec } from '../../../types.ts'
 import { enoent } from '../../../errors/fs.ts'
 import { contentTypeForPath } from '../../../utils/filetype.ts'
-import { stripSlash } from '../../../utils/slash.ts'
+import { stripSlash } from '../../../stdlib/str.ts'
 import type { ExtraFn } from './readdir.ts'
 import { ROOT, type DetectFn, type ScopeMatch } from '../scope.ts'
 

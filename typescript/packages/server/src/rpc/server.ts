@@ -13,8 +13,6 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { Buffer } from 'node:buffer'
-import { stderr } from 'node:process'
-import { format } from 'node:util'
 import type { MirageToolOperations } from '@struktoai/mirage-core/workspace/agent/operations'
 import { PipeClosed } from '@struktoai/mirage-core/io/errors'
 import { BytePipe } from '@struktoai/mirage-core/io/pipe'
@@ -46,14 +44,9 @@ import {
   RPC_REQUEST_CANCELLED,
 } from './constants.ts'
 import { VFS_CALLS, type VfsCall } from '../vfs_calls.ts'
+import { getLogger } from '@struktoai/mirage-core/utils/log'
 
-// Diagnostics go to stderr, never stdout, which a stdio transport speaks on;
-// written whole, as a Worker's node:console cannot build a Console.
-const logger = {
-  debug: (...args: unknown[]): void => {
-    stderr.write(`${format(...args)}\n`)
-  },
-}
+const logger = getLogger('mirage.server.rpc.server')
 
 const PROTOCOL_VERSION = '1'
 type Params = Readonly<Record<string, unknown>>
@@ -234,7 +227,7 @@ export class MirageRpcServer {
       if (signal?.aborted === true) {
         return errorResponse(requestId, RPC_REQUEST_CANCELLED, 'request cancelled')
       }
-      logger.debug('rpc %s failed', method, err)
+      logger.debug?.(`rpc ${method} failed`, err)
       const error = fsError(err)
       const code = error.errno === 'ENOENT' ? RPC_NOT_FOUND : RPC_INTERNAL_ERROR
       return errorResponse(requestId, code, error.message, error.record())

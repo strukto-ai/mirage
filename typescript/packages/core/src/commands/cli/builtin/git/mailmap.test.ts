@@ -63,3 +63,16 @@ it('matches an empty recorded email with an empty second email', () => {
   const mapping = parseMailmap('Named <named@example.com> Nobody <>\n')
   expect(mappedIdentity('Nobody <>', mapping)).toBe('Named <named@example.com>')
 })
+
+it('folds only ASCII letters', () => {
+  const mapping = parseMailmap('A <a@x> <C@X>\nB <b@x> <É@x>\nC <c@x> ÉRIC <e@x>\n')
+  expect(mappedIdentity('q <c@x>', mapping)).toBe('A <a@x>')
+  expect(mappedIdentity('q <É@x>', mapping)).toBe('B <b@x>')
+  expect(mappedIdentity('q <é@x>', mapping)).toBe('q <é@x>')
+  expect(mappedIdentity('éric <e@x>', mapping)).toBe('éric <e@x>')
+})
+
+it('ends a line at a newline alone', () => {
+  const mapping = parseMailmap('J\x0bK <j@x> <old@x>\n')
+  expect(mappedIdentity('q <old@x>', mapping)).toBe('J\x0bK <j@x>')
+})

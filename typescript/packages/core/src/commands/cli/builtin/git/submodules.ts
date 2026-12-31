@@ -19,7 +19,6 @@ import { IOResult } from '../../../../io/types.ts'
 import { decodeText, encodeText } from '../../../../shell/bytes.ts'
 import { type FileStat, FileType, PathSpec } from '../../../../types.ts'
 import { underPath } from '../../../../utils/key_prefix.ts'
-import { compareCodePoints } from '../../../../utils/sort.ts'
 import { type Files, readerOf } from '../../../../workspace/files.ts'
 import { stageChanges } from './add.ts'
 import { gitlinks, headEntries, workChanges } from './changes.ts'
@@ -50,6 +49,7 @@ import type {
   ConfigLine,
 } from './types.ts'
 import { gitBool, withoutSection } from './util.ts'
+import { compareCodePoints } from '../../../../stdlib/str.ts'
 
 const GITMODULES = '.gitmodules'
 const SECTION = 'submodule'

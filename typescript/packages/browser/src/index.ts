@@ -61,7 +61,7 @@ export { QingStorVFS } from './vfs/qingstor/qingstor.ts'
 export { R2Config } from './vfs/r2/config.ts'
 export { R2VFS } from './vfs/r2/r2.ts'
 export { RedisVFS, type RedisVFSOptions, type RedisVFSState } from './vfs/redis/redis.ts'
-export { UpstashRedisStore, type UpstashRedisStoreOptions } from './vfs/redis/store.ts'
+export { UpstashRedisStore, type UpstashRedisStoreOptions } from './vfs/redis/upstash.ts'
 export { buildVfs, knownVfsNames, registerVfs, type VFSFactory } from './vfs/registry.ts'
 export type {
   S3BrowserOperation,

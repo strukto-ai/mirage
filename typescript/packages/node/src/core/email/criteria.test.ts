@@ -20,9 +20,9 @@ import {
   fetchRawMessage,
   listMessageUids,
   lockMailbox,
-  parseSearchCriteria,
   quoteString,
 } from '@struktoai/mirage-core/core/email/transport'
+import { parseSearchCriteria } from '@struktoai/mirage-core/core/email/imapflow'
 
 // The IMAP criteria string is the cross-language contract: python hands
 // it straight to imaplib, node has to rebuild imapflow's search object

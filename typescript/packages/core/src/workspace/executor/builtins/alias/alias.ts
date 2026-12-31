@@ -19,7 +19,6 @@ import { SHOPT_DEFAULTS } from '../../../../shell/constants.ts'
 import { aliasRewrite, getText } from '../../../../shell/helpers.ts'
 import type { TSNodeLike } from '../../../../shell/types.ts'
 import { singleQuote } from '../../../../utils/quote.ts'
-import { compareCodePoints } from '../../../../utils/sort.ts'
 import {
   ownRecord,
   sessionEntry,
@@ -32,6 +31,7 @@ import type { BuiltinCall } from '../types.ts'
 import { BAD_NAME_RE } from './constants.ts'
 import type { AliasMark } from './types.ts'
 import { checkEnv, entryBytes } from '../../../session/budget.ts'
+import { compareCodePoints } from '../../../../stdlib/str.ts'
 
 /** Define or print aliases. `mark` is the read the definition sits in:
  * bash expands aliases as it reads, so the commands of that read still see

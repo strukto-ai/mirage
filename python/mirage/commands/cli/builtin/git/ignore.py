@@ -12,14 +12,8 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import logging
 from codecs import BOM_UTF8
 from collections.abc import Sequence
-from io import BytesIO
-from typing import BinaryIO, cast
-
-from dulwich.ignore import Pattern, read_ignore_patterns
-from dulwich.wildmatch import MalformedPattern
 
 from mirage.commands.cli.builtin.git.constants import GITIGNORE, INFO_EXCLUDE
 from mirage.commands.cli.builtin.git.io import read_optional
@@ -28,11 +22,10 @@ from mirage.commands.cli.builtin.git.types import (
     IgnoreRule,
     RepoLocation,
 )
-from mirage.shell.bytes import decode_text, encode_text
+from mirage.commands.cli.builtin.git.wildmatch import SLASH, Wildmatch
+from mirage.shell.bytes import decode_text
 from mirage.types import PathSpec
 from mirage.workspace.files import Files
-
-logger = logging.getLogger(__name__)
 
 
 def _relative(prefix: str, path: str) -> str:
@@ -49,26 +42,45 @@ def _relative(prefix: str, path: str) -> str:
     return path[len(prefix) + 1 :] if prefix else path
 
 
+def _without_blanks(line: str) -> str:
+    """A line without the spaces that end it, but for one a backslash keeps.
+
+    Args:
+        line (str): the line.
+    """
+    kept = line.rstrip(" ")
+    quoted = (len(kept) - len(kept.rstrip("\\"))) % 2
+    return line[: len(kept) + quoted]
+
+
 def parse_rules(data: bytes) -> tuple[IgnoreRule, ...]:
     """Parse one ignore file into rules, in file order, past a byte order
-    mark and past a line git reads no pattern in.
+    mark, blank lines and comments.
 
     Args:
         data (bytes): the file's contents.
     """
     rules: list[IgnoreRule] = []
-    text = data.removeprefix(BOM_UTF8)
-    for number, raw in enumerate(text.split(b"\n"), start=1):
-        line = raw.rstrip(b"\r")
-        while line.endswith(b" ") and not line.endswith(b"\\ "):
-            line = line[:-1]
-        for spelled in read_ignore_patterns(cast(BinaryIO, BytesIO(line))):
-            try:
-                pattern = Pattern(spelled)
-            except MalformedPattern:
-                logger.debug("Skipped an ignore rule at line %d", number)
-                continue
-            rules.append(IgnoreRule(number, decode_text(line), pattern))
+    text = decode_text(data.removeprefix(BOM_UTF8))
+    for number, raw in enumerate(text.split("\n"), start=1):
+        line = _without_blanks(raw.removesuffix("\r"))
+        if not line or line.startswith("#"):
+            continue
+        negated = line.startswith("!")
+        pattern = line[1:] if negated else line
+        dir_only = pattern.endswith(SLASH)
+        pattern = pattern.removesuffix(SLASH)
+        anchored = SLASH in pattern
+        rules.append(
+            IgnoreRule(
+                number,
+                line,
+                Wildmatch(pattern.removeprefix(SLASH)),
+                negated,
+                dir_only,
+                anchored,
+            )
+        )
     return tuple(rules)
 
 
@@ -88,12 +100,14 @@ def _deciding(
         is_dir (bool): whether the path names a directory, which decides
             whether a ``build/`` pattern can match it.
     """
-    own = encode_text(_relative(prefix, path))
+    own = _relative(prefix, path)
+    name = own.rpartition(SLASH)[2]
     return next(
         (
             rule
             for rule in reversed(rules)
-            if rule.pattern.matches(own, is_dir)
+            if (is_dir or not rule.dir_only)
+            and rule.pattern.matches(own if rule.anchored else name)
         ),
         None,
     )
@@ -174,7 +188,7 @@ class IgnoreStack:
         for prefix, rules in reversed([*self._filters, ("", self._commanded)]):
             rule = _deciding(rules, prefix, path, is_dir)
             if rule is not None:
-                return rule.pattern.is_exclude
+                return not rule.negated
         return False
 
 

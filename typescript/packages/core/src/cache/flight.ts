@@ -14,11 +14,11 @@
 
 import type { OpRecord } from '../observe/record.ts'
 import { closeQuietly } from '../io/stream.ts'
-import { abortable, makeAbortError } from '../utils/abort.ts'
 import { CHUNK_SIZE, SPOOL_MEMORY_LIMIT } from '../io/constants.ts'
 import { checkMemory } from '../io/memory.ts'
 import { ByteSpool } from '../io/spool.ts'
 import { getLogger } from '../utils/log.ts'
+import { abortable, makeAbortError } from '../stdlib/asyncio.ts'
 
 const logger = getLogger('mirage.cache.flight')
 

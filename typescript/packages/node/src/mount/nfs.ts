@@ -18,12 +18,12 @@ import { constants as osConstants } from 'node:os'
 import { promisify } from 'node:util'
 import { NFSEngine, type NFSRequest } from '@struktoai/mirage-core/rs/nfs'
 import type { JsonValue } from '@struktoai/mirage-core/types'
-import { compareCodePoints } from '@struktoai/mirage-core/utils/sort'
 import { OPEN_HANDLES, RESERVED_PORTS, NFS_MOUNT_TIMEOUT } from './constants.ts'
 import type { MountCore } from '@struktoai/mirage-core/mount/core'
-import { classifyErrno } from './errors.ts'
+import { classifyError } from './errors.ts'
 import type { MountAttrs } from '@struktoai/mirage-core/mount/types'
 import { getLogger } from '@struktoai/mirage-core/utils/log'
+import { compareCodePoints } from '@struktoai/mirage-core/stdlib/str'
 
 const logger = getLogger('mirage.mount.nfs')
 
@@ -262,7 +262,7 @@ export class MirageNFSServer {
       }
     } catch (err) {
       logger.debug?.(`nfs: ${request.op} ${request.path}: ${String(err)}`)
-      const code = classifyErrno(err)
+      const code = classifyError(err)
       const name = Object.entries(osConstants.errno).find(([, errno]) => errno === code)?.[0]
       return [{ error: name ?? 'EIO' }, new Uint8Array()]
     }

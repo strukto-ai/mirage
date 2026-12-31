@@ -16,7 +16,7 @@ import { runTextCommand } from '../../../tests/fixtures/ram_command.ts'
 import { describe, expect, it } from 'vitest'
 import { RAMVFS } from './ram.ts'
 import { PathSpec } from '../../types.ts'
-import { md5Hex } from '../../utils/hash.ts'
+import { md5Of } from '../../test-utils.ts'
 
 const ENC = new TextEncoder()
 
@@ -29,12 +29,12 @@ function runMd5(
 }
 
 describe('md5', () => {
-  it('matches md5Hex for a single file', async () => {
+  it('prints the MD5 of a single file', async () => {
     const vfs = new RAMVFS()
     const data = ENC.encode('hello')
     vfs.store.files.set('/tmp/f.txt', data)
     vfs.store.dirs.add('/tmp')
-    const expected = md5Hex(data)
+    const expected = md5Of(data)
     const r = await runMd5(vfs, [PathSpec.fromStrPath('/tmp/f.txt')])
     expect(r.exitCode).toBe(0)
     expect(r.out).toBe(`${expected}  /tmp/f.txt\n`)
@@ -45,7 +45,7 @@ describe('md5', () => {
     const data = new Uint8Array()
     vfs.store.files.set('/tmp/empty.txt', data)
     vfs.store.dirs.add('/tmp')
-    const expected = md5Hex(data)
+    const expected = md5Of(data)
     const r = await runMd5(vfs, [PathSpec.fromStrPath('/tmp/empty.txt')])
     expect(r.exitCode).toBe(0)
     expect(r.out).toBe(`${expected}  /tmp/empty.txt\n`)
@@ -54,7 +54,7 @@ describe('md5', () => {
   it('hashes stdin when no paths', async () => {
     const vfs = new RAMVFS()
     const data = ENC.encode('disk content')
-    const expected = `${md5Hex(data)}  -\n`
+    const expected = `${md5Of(data)}  -\n`
     const r = await runMd5(vfs, [], data)
     expect(r.exitCode).toBe(0)
     expect(r.out).toBe(expected)
@@ -68,6 +68,6 @@ describe('md5', () => {
     vfs.store.files.set('/b.txt', d2)
     const r = await runMd5(vfs, [PathSpec.fromStrPath('/a.txt'), PathSpec.fromStrPath('/b.txt')])
     expect(r.exitCode).toBe(0)
-    expect(r.out).toBe(`${md5Hex(d1)}  /a.txt\n${md5Hex(d2)}  /b.txt\n`)
+    expect(r.out).toBe(`${md5Of(d1)}  /a.txt\n${md5Of(d2)}  /b.txt\n`)
   })
 })

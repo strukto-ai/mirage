@@ -12,8 +12,8 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { S_IFDIR, S_IFLNK, S_IFREG } from '../../utils/constants.ts'
 import { SqlDialect } from '../../vfs/sql/types.ts'
+import { S_IFDIR, S_IFLNK, S_IFREG } from '../../stdlib/stat.ts'
 
 /** The inode every path resolves from. */
 export const ROOT_INO = 1

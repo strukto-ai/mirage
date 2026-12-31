@@ -13,8 +13,8 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { LsTimeKind } from '../../../types.ts'
-import type { Zone } from '../../../utils/timezone.ts'
 import type { ByteSource } from '../../../io/types.ts'
+import type { Zone } from '../../../stdlib/zoneinfo.ts'
 
 export type AsyncReaddirFn = (path: string) => Promise<string[]>
 

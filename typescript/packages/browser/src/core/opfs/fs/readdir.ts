@@ -14,8 +14,7 @@
 
 import { type FileStat, PathSpec } from '@struktoai/mirage-core/types'
 import { enoent, enotdir } from '@struktoai/mirage-core/errors/fs'
-import { rstripSlash, stripSlash } from '@struktoai/mirage-core/utils/slash'
-import { compareCodePoints } from '@struktoai/mirage-core/utils/sort'
+import { rstripSlash, stripSlash, compareCodePoints } from '@struktoai/mirage-core/stdlib/str'
 import type { OPFSState } from '../client.ts'
 import { stat } from './stat.ts'
 import { isNotFound, isTypeMismatch, iterEntries, resolveDirHandle } from '../utils.ts'

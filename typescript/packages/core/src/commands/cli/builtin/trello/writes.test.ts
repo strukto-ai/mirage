@@ -23,8 +23,8 @@ import { context } from '../../../../../tests/workspace/fixtures/context.ts'
 import type { Files } from '../../../../workspace/files.ts'
 import type { FlagValue } from '../../../spec/types.ts'
 import type { CommandSpec } from '../../../spec/types.ts'
-import type { CLIVerbFn } from '../../types.ts'
 import { TRELLO } from './index.ts'
+import { type CommandFn } from '../../../types.ts'
 
 const DEC = new TextDecoder()
 const ENC = new TextEncoder()
@@ -66,7 +66,7 @@ function spec(path: string): CommandSpec {
   return node
 }
 
-function leaf(path: string): CLIVerbFn {
+function leaf(path: string): CommandFn {
   const fn = TRELLO.handlers[path]?.fn
   if (fn === null || fn === undefined) throw new Error(`trello ${path} has no handler`)
   return fn

@@ -14,7 +14,7 @@
 
 import { PathSpec, type ReaddirFn } from '../../../types.ts'
 import { respelled } from '../../../utils/key_prefix.ts'
-import { rstripSlash } from '../../../utils/slash.ts'
+import { rstripSlash } from '../../../stdlib/str.ts'
 import { wordRefusalError } from '../../spec/usage.ts'
 import { matchWord } from '../../spec/word_choice.ts'
 

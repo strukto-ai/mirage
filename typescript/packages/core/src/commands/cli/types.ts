@@ -20,8 +20,6 @@ import type { FlagFact } from '../../policy/types.ts'
 import { HOST, IN_PROCESS, SCRIPT_MACHINES } from '../../runtime/constants.ts'
 import { type ScriptSource } from '../../runtime/types.ts'
 import type { JsonValue, Limit, PathSpec } from '../../types.ts'
-import { abortable, hasAborted, makeAbortError } from '../../utils/abort.ts'
-import { compareCodePoints } from '../../utils/sort.ts'
 import type { CommandFn } from '../types.ts'
 import { argumentDest, compileSpec } from '../spec/compile.ts'
 import type { GraphQLSource } from '../../core/graphql/types.ts'
@@ -30,9 +28,8 @@ import type { FunctionsSource } from './functions/types.ts'
 import type { MCPSource } from './mcp/types.ts'
 import type { Argument } from '../spec/types.ts'
 import { CommandSpec, type CommandSpecInit, type FlagValue, type WordKind } from '../spec/types.ts'
-
-/** A CLI leaf takes the same arguments as a command, with the install's client. */
-export type CLIVerbFn<A extends BackendClient = BackendClient> = CommandFn<A>
+import { compareCodePoints } from '../../stdlib/str.ts'
+import { abortable, hasAborted, makeAbortError } from '../../stdlib/asyncio.ts'
 
 /**
  * A verb whose implementation loads on its first run. Only the resolved
@@ -40,9 +37,9 @@ export type CLIVerbFn<A extends BackendClient = BackendClient> = CommandFn<A>
  * requests never wait on another request's promise.
  */
 export function lazyVerb<A extends BackendClient = BackendClient>(
-  load: () => Promise<CLIVerbFn<A>>,
-): CLIVerbFn<A> {
-  let verb: CLIVerbFn<A> | undefined
+  load: () => Promise<CommandFn<A>>,
+): CommandFn<A> {
+  let verb: CommandFn<A> | undefined
   return (client, paths, texts, ctx) => {
     if (verb !== undefined) return verb(client, paths, texts, ctx)
     return (async () => {
@@ -165,7 +162,7 @@ export interface FlagInput {
 
 /** Execution and policy for one canonical command path. */
 export class CLIHandler {
-  readonly fn: CLIVerbFn | null
+  readonly fn: CommandFn | null
   readonly write: boolean
   readonly limit: Limit | null
   /** Options, by canonical spelling, that make a read-only leaf a writer on the line that carries them. */
@@ -178,7 +175,7 @@ export class CLIHandler {
   constructor(
     init: {
       // `never` accepts a leaf typed for any client.
-      fn?: CLIVerbFn<never> | null
+      fn?: CommandFn<never> | null
       write?: boolean
       limit?: Limit | null
       writeWhen?: readonly string[]
@@ -186,7 +183,7 @@ export class CLIHandler {
       outputSchema?: Readonly<Record<string, JsonValue>> | null
     } = {},
   ) {
-    this.fn = (init.fn ?? null) as CLIVerbFn | null
+    this.fn = (init.fn ?? null) as CommandFn | null
     this.write = init.write ?? false
     this.limit = init.limit ?? null
     this.writeWhen = init.writeWhen ?? []

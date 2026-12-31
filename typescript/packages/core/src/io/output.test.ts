@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { concat } from '../utils/bytes.ts'
+import { concat } from '../stdlib/bytes.ts'
 import { CHUNK_SIZE } from './constants.ts'
 import { PipeClosed } from './errors.ts'
 import { OutputPipe } from './output.ts'

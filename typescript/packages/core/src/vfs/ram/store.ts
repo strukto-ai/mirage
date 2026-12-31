@@ -15,8 +15,8 @@
 import { Made } from '../../utils/dates.ts'
 import { sortedPrefix } from '../../utils/key_prefix.ts'
 import { parent } from '../../utils/path.ts'
-import { compareCodePoints } from '../../utils/sort.ts'
 import type { StorageUsage } from '../capacity.ts'
+import { compareCodePoints } from '../../stdlib/str.ts'
 
 class KeyIndex {
   ordered: string[] | null = null;

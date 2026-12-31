@@ -16,7 +16,6 @@ import git from 'isomorphic-git'
 
 import { gnuBasename } from '../../../../utils/path.ts'
 import { entryName } from '../../../../utils/remnants.ts'
-import { compareCodePoints } from '../../../../utils/sort.ts'
 import { type FileStat, FileType, PathSpec } from '../../../../types.ts'
 import type { Files } from '../../../../workspace/files.ts'
 import { entryMode } from './add.ts'
@@ -29,6 +28,7 @@ import { DEV_NULL, ADDED, DELETED, MODIFIED, TYPE_CHANGED } from './constants.ts
 import type { Repo } from './repo.ts'
 import type { TreeEntry } from './types.ts'
 import { FileCount } from './worktree.ts'
+import { compareCodePoints } from '../../../../stdlib/str.ts'
 
 /** A path as it is named on the line, and what stands there. */
 type End = readonly [string, FileStat]

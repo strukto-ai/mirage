@@ -136,11 +136,7 @@ export class SlackVFS extends VFS<SlackClient> {
     text: string,
     opts: { wholeWord: boolean; ignoreCase: boolean },
   ): Promise<PathSpec[] | null> {
-    if (
-      !opts.wholeWord ||
-      this.walkLimit < 0 ||
-      !(this.client.transport.searchAvailable?.() ?? true)
-    )
+    if (!opts.wholeWord || this.walkLimit < 0 || !this.client.transport.searchAvailable())
       return Promise.resolve(null)
     return slackFilesContaining(this.client, text, [path])
   }

@@ -14,7 +14,7 @@
 
 import { decodeText } from '../../../shell/bytes.ts'
 import type { PathSpec } from '../../../types.ts'
-import { concat } from '../../../utils/bytes.ts'
+import { concat } from '../../../stdlib/bytes.ts'
 
 /**
  * The names a `--files0-from` list holds: NUL-terminated, the last one with or

@@ -112,7 +112,7 @@ async def _list_traces(
     client: LangfuseClient, match: ScopeMatch
 ) -> DirListing:
     traces = await fetch_traces(
-        client.api,
+        client.transport,
         session_id=match.slots.get("session_id"),
         limit=client.config.default_trace_limit,
         max_names=match.limit,
@@ -134,7 +134,7 @@ async def _list_sessions(
     # The sessions of one page of the newest traces: an older one that
     # drops off it has not been deleted, so the listing evicts nothing.
     sessions = await fetch_sessions(
-        client.api,
+        client.transport,
         limit=client.config.default_trace_limit,
         max_names=match.limit,
         from_timestamp=client.config.default_from_timestamp,
@@ -149,7 +149,7 @@ async def _list_sessions(
 async def _list_prompts(
     client: LangfuseClient, match: ScopeMatch
 ) -> DirListing:
-    prompts = await fetch_prompts(client.api, limit=match.limit)
+    prompts = await fetch_prompts(client.transport, limit=match.limit)
     names = list(dict.fromkeys(p.get("name", "") for p in prompts))
     return DirListing(
         entries=_dirs(names),
@@ -161,7 +161,7 @@ async def _list_prompt_versions(
     client: LangfuseClient, match: ScopeMatch
 ) -> list[FileStat]:
     prompt_name = match.slots["prompt_name"]
-    prompts = await fetch_prompts(client.api, name=prompt_name)
+    prompts = await fetch_prompts(client.transport, name=prompt_name)
     rows: list[FileStat] = []
     for p in prompts:
         if p.get("name") != prompt_name:
@@ -179,7 +179,7 @@ async def _list_prompt_versions(
 async def _list_datasets(
     client: LangfuseClient, match: ScopeMatch
 ) -> DirListing:
-    datasets = await fetch_datasets(client.api, match.limit)
+    datasets = await fetch_datasets(client.transport, match.limit)
     return DirListing(
         entries=_dirs([d.get("name", "") for d in datasets]),
         partial=match.limit is not None and len(datasets) >= match.limit,
@@ -190,7 +190,7 @@ async def _list_dataset(
     client: LangfuseClient, match: ScopeMatch
 ) -> list[FileStat] | None:
     try:
-        await fetch_dataset_id(client.api, match.slots["dataset_name"])
+        await fetch_dataset_id(client.transport, match.slots["dataset_name"])
     except LangfuseApiError as exc:
         if exc.status == 404:
             return None
@@ -210,7 +210,7 @@ async def _list_dataset_runs(
     client: LangfuseClient, match: ScopeMatch
 ) -> DirListing:
     runs = await fetch_dataset_runs(
-        client.api,
+        client.transport,
         match.slots["dataset_name"],
         limit=match.limit,
         accept=_visible_run,

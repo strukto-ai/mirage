@@ -47,7 +47,7 @@ import {
   type StreamOwner,
 } from '../../shell/console/index.ts'
 import { interleaved } from '../../shell/console/utils.ts'
-import { concat } from '../../utils/bytes.ts'
+import { concat } from '../../stdlib/bytes.ts'
 import { pipelineTransparent } from '../../shell/node_kind.ts'
 import { getNegatedCommand, getParts, getRedirects } from '../../shell/helpers.ts'
 import { literalText } from '../../shell/parse/names.ts'
@@ -60,8 +60,8 @@ import { NodeType as NT, type TSNodeLike } from '../../shell/types.ts'
 import type { SessionState } from '../session/session.ts'
 import { FileWriters } from './create.ts'
 import { abortedLine, lineStatusWriter } from '../abort.ts'
-import { makeAbortError } from '../../utils/abort.ts'
 import { isControlFlowError } from '../workspace/failure.ts'
+import { makeAbortError } from '../../stdlib/asyncio.ts'
 
 /**
  * Run a test, the left of `&&`/`||` or a negated command where bash ignores

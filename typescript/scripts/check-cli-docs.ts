@@ -17,7 +17,7 @@ import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 
 import * as Node from '@struktoai/mirage-node'
-import { compareCodePoints } from '@struktoai/mirage-core/utils/sort'
+import { compareCodePoints } from '@struktoai/mirage-core/stdlib/str'
 
 const DOCS = new URL('../../docs/typescript/cli/', import.meta.url)
 const SNIPPETS = new URL('../../docs/snippets/cli/', import.meta.url)

@@ -18,19 +18,19 @@ import gc
 import logging
 import threading
 from collections.abc import (
-    AsyncIterator,
     Awaitable,
     Callable,
     Coroutine,
     Iterator,
 )
 from contextlib import contextmanager
-from contextvars import ContextVar
+from contextvars import Context, ContextVar, copy_context
 from functools import partial, wraps
-from typing import Any, Concatenate, ParamSpec, Protocol, TypeVar, cast
+from typing import Any, Concatenate, ParamSpec, Protocol, TypeVar
 from weakref import WeakKeyDictionary, WeakSet
 
 from mirage.concurrency.limiter import run_blocking, settle
+from mirage.context.serving import SERVING, serving
 
 logger = logging.getLogger(__name__)
 
@@ -40,12 +40,6 @@ S = TypeVar("S")
 AUXILIARY_LOOP: ContextVar[bool] = ContextVar(
     "mirage_auxiliary_loop", default=False
 )
-# Set in a coroutine run for a caller: what runs there is the workspace's
-# own code, on whichever loop and thread serve the call, and the caller's
-# only once it returns. False while the workspace runs an iterator the
-# caller handed it, which is the caller's own code (``callers_own``), and
-# None where nothing said.
-SERVING: ContextVar[bool | None] = ContextVar("mirage_serving", default=None)
 BLOCKED: WeakSet[asyncio.AbstractEventLoop] = WeakSet()
 # Whether the garbage collector is running on this thread now, which
 # ``gc.callbacks`` reports at a collection's start and stop, and the work
@@ -164,68 +158,6 @@ def blocking() -> Iterator[None]:
         BLOCKED.discard(loop)
 
 
-@contextmanager
-def serving() -> Iterator[None]:
-    """Mark the code run inside as the workspace serving a call, so the
-    patched ``open``/``os`` functions send its own calls to the host.
-
-    A synchronous caller's call is marked where the bridge runs it; an
-    async caller awaits the workspace on a loop of its own, so the
-    workspace marks those calls where it takes them. Either way a lookup
-    made on the way (a tracer resolving a source file) never goes back
-    into the workspace to wait on a lock the call holds.
-    """
-    token = SERVING.set(True)
-    try:
-        yield
-    finally:
-        SERVING.reset(token)
-
-
-@contextmanager
-def _as_caller() -> Iterator[None]:
-    token = SERVING.set(False)
-    try:
-        yield
-    finally:
-        SERVING.reset(token)
-
-
-class _CallersOwn(AsyncIterator[T]):
-    def __init__(self, source: AsyncIterator[T]) -> None:
-        self._source = source
-
-    def __aiter__(self) -> AsyncIterator[T]:
-        if hasattr(self._source, "__anext__"):
-            return self
-        with _as_caller():
-            return _CallersOwn(self._source.__aiter__())
-
-    async def __anext__(self) -> T:
-        with _as_caller():
-            return await self._source.__anext__()
-
-    async def aclose(self) -> None:
-        close = getattr(self._source, "aclose", None)
-        if close is not None:
-            with _as_caller():
-                await close()
-
-
-def callers_own(source: S) -> S:
-    """``source``, an iterator a caller handed the workspace, pulled and
-    closed as the caller's own code whoever pulls it: a generator that
-    opens a mounted path finds the mount's file. Bytes, and an iterator the
-    workspace's own code hands on, are passed as they are.
-
-    Args:
-        source (ByteSource | None): what a write or a line's stdin was given.
-    """
-    if SERVING.get() or not hasattr(source, "__aiter__"):
-        return source
-    return cast(S, _CallersOwn(cast(AsyncIterator[Any], source)))
-
-
 async def run_host_io(
     fn: Callable[P, T], *args: P.args, **kwargs: P.kwargs
 ) -> T:
@@ -243,9 +175,25 @@ async def run_host_io(
         return await run_blocking(fn, *args, **kwargs)
 
 
+def _marked(context: Context) -> Context:
+    """``context``, marked as serving a call before a line of ours runs in
+    it.
+
+    A tracer looks up a source file's path as its first line runs, and
+    again at every line until one of those lookups has returned (coverage
+    does). Were the mark set by a line of ours, that line's own lookup
+    would go to the workspace unmarked and start another call, whose lines
+    ask the same on another thread, without end.
+
+    Args:
+        context (Context): what the call is to run in.
+    """
+    context.run(SERVING.set, True)
+    return context
+
+
 async def _await_result(awaitable: Awaitable[T]) -> T:
-    with serving():
-        return await awaitable
+    return await awaitable
 
 
 def _run_in_new_loop(awaitable: Awaitable[T]) -> T:
@@ -308,25 +256,32 @@ def run_async_from_sync(
 
     if loop is not None and loop is not running_loop:
         if loop.is_running():
-            future = asyncio.run_coroutine_threadsafe(
-                _await_result(awaitable), loop
+            future = _marked(copy_context()).run(
+                asyncio.run_coroutine_threadsafe,
+                _await_result(awaitable),
+                loop,
             )
             return future.result()
         if running_loop is None:
-            return loop.run_until_complete(_await_result(awaitable))
+            return _marked(copy_context()).run(
+                loop.run_until_complete, _await_result(awaitable)
+            )
         with blocking(), concurrent.futures.ThreadPoolExecutor(1) as pool:
             return pool.submit(
-                loop.run_until_complete, _await_result(awaitable)
+                _marked(Context()).run,
+                loop.run_until_complete,
+                _await_result(awaitable),
             ).result()
     if running_loop is None:
-        return _run_in_new_loop(awaitable)
+        return _marked(copy_context()).run(_run_in_new_loop, awaitable)
     with blocking(), concurrent.futures.ThreadPoolExecutor(1) as pool:
-        return pool.submit(_run_in_new_loop, awaitable).result()
+        return pool.submit(
+            _marked(Context()).run, _run_in_new_loop, awaitable
+        ).result()
 
 
 async def _invoke(factory: Callable[[], Awaitable[T]]) -> T:
-    with serving():
-        return await factory()
+    return await factory()
 
 
 async def on_auxiliary_loop(factory: Callable[[], Awaitable[T]]) -> T:
@@ -470,7 +425,9 @@ class SyncBridge:
                 raise RuntimeError("Workspace is closing")
         pending = _invoke(factory)
         try:
-            queued = asyncio.run_coroutine_threadsafe(pending, loop)
+            queued = _marked(copy_context()).run(
+                asyncio.run_coroutine_threadsafe, pending, loop
+            )
         except BaseException:
             pending.close()
             raise

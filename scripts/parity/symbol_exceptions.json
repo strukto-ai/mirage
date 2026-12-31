@@ -1,9 +1,10 @@
 {
- "baseline": 514,
+ "baseline": 0,
  "modules": {
   "commands/cli/types": {
    "typescript_only": {
-    "lazyVerb": "Python defers built-in CLIs through PEP 562 lazy package barrels; TypeScript wraps leaf handlers with lazyVerb so specs and wrappers stay eager."
+    "lazyVerb": "Python defers built-in CLIs through PEP 562 lazy package barrels; TypeScript wraps leaf handlers with lazyVerb so specs and wrappers stay eager.",
+    "configClient": "Calls the class; a Python class is itself the factory."
    }
   },
   "commands/cli/builtin/ast_grep/engine": {
@@ -28,6 +29,9 @@
     "hmac": "Signature Version 4's digest steps through Web Crypto, for sigv4; boto3 signs Python's requests.",
     "sha256": "Signature Version 4's digest steps through Web Crypto, for sigv4; boto3 signs Python's requests.",
     "sigv4": "Signs a request with Signature Version 4 for fetchAwsSmSigned; boto3 signs Python's requests."
+   },
+   "python_only": {
+    "aws_session": "aioboto3 opens clients from a session, which holds the profile; the AWS SDK for JavaScript takes the profile as a credentials provider."
    }
   },
   "secrets/onepassword": {
@@ -77,13 +81,16 @@
     "_drain_then_stop": "Starlette apps learn of SIGTERM only through the server's own handler, so the lifespan wraps it to drain first; Fastify drains in a preClose hook, and the TypeScript daemon calls app.close() on the signal.",
     "_build_e2b_app": "FastAPI configures the companion ASGI app separately; Fastify registers its companion inline in buildApp.",
     "_e2b_http_error": "Starlette needs a handler for HTTPException; Fastify translates failures through e2bError.",
-    "_start_e2b": "Uvicorn starts on a prebound socket within the native lifespan without installing a second signal handler."
+    "_start_e2b": "Uvicorn starts on a prebound socket within the native lifespan without installing a second signal handler.",
+    "_lifespan": "An ASGI app opens and closes its endpoints in its lifespan; the TypeScript daemon does as its entry point starts and stops.",
+    "_watch_exit": "An ASGI app opens and closes its endpoints in its lifespan; the TypeScript daemon does as its entry point starts and stops."
    },
    "typescript_only": {
     "ListenCallback": "The Fastify listen overloads use a Node callback; Uvicorn starts the companion inside the native ASGI lifespan.",
     "listenTogether": "The Fastify listen entry point coordinates the two socket binds and rolls them back on failure.",
     "requestGuards": "Fastify registers shared origin and host checks plus disconnect tracking as request hooks; ASGI uses middleware.",
-    "e2bError": "Fastify translates companion HTTP, rate-limit, and Connect errors in one reply function."
+    "e2bError": "Fastify translates companion HTTP, rate-limit, and Connect errors in one reply function.",
+    "MirageApp": "Names what buildApp returns, plugins included; Python's is FastAPI."
    }
   },
   "server/metrics": {
@@ -106,7 +113,8 @@
   },
   "commands/builtin/rg_glob": {
    "typescript_only": {
-    "classPart": "A case-insensitive glob folds ASCII letters only, as globset does: Python compiles it with re.IGNORECASE | re.ASCII, and JavaScript's RegExp has no ASCII-only fold, so TypeScript writes each letter's other case into the class itself."
+    "classPart": "A case-insensitive glob folds ASCII letters only, as globset does: Python compiles it with re.IGNORECASE | re.ASCII, and JavaScript's RegExp has no ASCII-only fold, so TypeScript writes each letter's other case into the class itself.",
+    "escapeChar": "re.escape for one character, inside a class or out of one."
    }
   },
   "workspace/executor/builtins/help/help": {
@@ -130,7 +138,9 @@
     "pools": "Node watches a connection by wrapping net.Socket.prototype.connect and its lookup, with one fetch pool per rule; the browser by wrapping fetch and WebSocket. Python's audit hook needs none of these.",
     "releaseNetwork": "Node watches a connection by wrapping net.Socket.prototype.connect and its lookup, with one fetch pool per rule; the browser by wrapping fetch and WebSocket. Python's audit hook needs none of these.",
     "rulePool": "Node watches a connection by wrapping net.Socket.prototype.connect and its lookup, with one fetch pool per rule; the browser by wrapping fetch and WebSocket. Python's audit hook needs none of these.",
-    "sameNetwork": "TypeScript's Workspace.copy takes a network and refuses another rule over a shared live mount; Python's copy() takes no options, so it never compares two settings."
+    "sameNetwork": "TypeScript's Workspace.copy takes a network and refuses another rule over a shared live mount; Python's copy() takes no options, so it never compares two settings.",
+    "networkLets": "Ask the bound rule at each place a host opens a connection (fetch, net.connect, the gateway); Python's one watcher holds the rule.",
+    "networkRoute": "Ask the bound rule at each place a host opens a connection (fetch, net.connect, the gateway); Python's one watcher holds the rule."
    }
   },
   "commands/builtin/utils/http": {
@@ -139,17 +149,21 @@
     "insecureAgent": "Node's curl -k agent pools its sockets, so it keeps one per network rule; Python's httpx client is built per call and pools nothing across workspaces.",
     "ADDED": "Node's fetch adds Accept, Accept-Encoding, Accept-Language, Sec-Fetch-Mode and User-Agent to every request, so its dispatcher drops the ones a command did not name; Python's httpx client has its defaults cleared where it is built.",
     "onlyNamed": "Node's fetch adds Accept, Accept-Encoding, Accept-Language, Sec-Fetch-Mode and User-Agent to every request, so its dispatcher drops the ones a command did not name; Python's httpx client has its defaults cleared where it is built.",
-    "failure": "fetch rejects a deadline, a cancel and a refused connection alike, so one function tells them apart for the head and the body; httpx raises a distinct exception for each, caught at each await."
+    "failure": "fetch rejects a deadline, a cancel and a refused connection alike, so one function tells them apart for the head and the body; httpx raises a distinct exception for each, caught at each await.",
+    "MAX_REDIRECTS": "Core cannot open a connection that skips certificate checks or keeps a redirect chain, so a host registers a fetch that can and the chain is followed here; httpx does both.",
+    "agent": "Core cannot open a connection that skips certificate checks or keeps a redirect chain, so a host registers a fetch that can and the chain is followed here; httpx does both.",
+    "hostFetch": "Core cannot open a connection that skips certificate checks or keeps a redirect chain, so a host registers a fetch that can and the chain is followed here; httpx does both.",
+    "isHttpError": "Core cannot open a connection that skips certificate checks or keeps a redirect chain, so a host registers a fetch that can and the chain is followed here; httpx does both.",
+    "nextHop": "Core cannot open a connection that skips certificate checks or keeps a redirect chain, so a host registers a fetch that can and the chain is followed here; httpx does both.",
+    "registerHostFetch": "Core cannot open a connection that skips certificate checks or keeps a redirect chain, so a host registers a fetch that can and the chain is followed here; httpx does both."
+   },
+   "python_only": {
+    "_timeout": "httpx's timeout names no address, and Python catches it both while opening and while reading; TypeScript catches it in one place."
    }
   },
   "core/sql/sync": {
    "python_only": {
     "_borrowed": "Python's chunk reader closes its source when it stops early, so the stage hands the decoder a wrapper and closes the source itself, once. A TypeScript iterator needs no close once it ends."
-   }
-  },
-  "vfs/redis/store": {
-   "typescript_only": {
-    "STAGE_BLOCK_SCRIPT": "The browser store reaches Upstash over REST, whose raw-body requests a script cannot take, so a stage's block goes to a key of its own first. Python's store, like the Node and Cloudflare ones, sends the block to APPEND_STAGE_SCRIPT itself."
    }
   },
   "vfs/ram/store": {
@@ -160,7 +174,8 @@
   "utils/loader": {
    "python_only": {
     "lazy_exports": "The PEP 562 __getattr__ every Python package barrel binds; TypeScript barrels re-export statically and load nothing lazily.",
-    "optional_attr": "Python checks an optional extra with find_spec before importing the module that needs it; TypeScript imports an optional peer dynamically through loadOptionalPeer at first use."
+    "optional_attr": "Python checks an optional extra with find_spec before importing the module that needs it; TypeScript imports an optional peer dynamically through loadOptionalPeer at first use.",
+    "SCRIPT_MODULE_NAME": "The name importlib runs a script module under; Node imports the file by its URL."
    }
   },
   "utils/ids": {
@@ -170,16 +185,9 @@
   },
   "utils/abort": {
    "python_only": {
-    "run_abort_cleanup": "Python's abort grace cancels and joins the awaited cleanup at its deadline. TypeScript uses settledWithin to bound the wait for a promise."
-   },
-   "typescript_only": {
-    "SignalStop": "Python's timeout cancels its run and joins it whole; a JavaScript promise cannot be cancelled, so a stop that names a signal carries it as the abort reason, for the line and the handler to give the stopped run a stop's grace.",
-    "stopSignal": "Python's timeout cancels its run and joins it whole; a JavaScript promise cannot be cancelled, so a stop that names a signal carries it as the abort reason, for the line and the handler to give the stopped run a stop's grace.",
-    "Deadline": "Python runs monty on worker processes it kills at a deadline; a TypeScript host that runs it on its own thread (an edge isolate) fires no timer while a run holds that thread, so the run is handed the deadline it runs under, or a cap if sooner, as monty's own limit.",
-    "deadlines": "Python runs monty on worker processes it kills at a deadline; a TypeScript host that runs it on its own thread (an edge isolate) fires no timer while a run holds that thread, so the run is handed the deadline it runs under, or a cap if sooner, as monty's own limit.",
-    "runWithDeadline": "Python runs monty on worker processes it kills at a deadline; a TypeScript host that runs it on its own thread (an edge isolate) fires no timer while a run holds that thread, so the run is handed the deadline it runs under, or a cap if sooner, as monty's own limit.",
-    "boundDeadline": "Python runs monty on worker processes it kills at a deadline; a TypeScript host that runs it on its own thread (an edge isolate) fires no timer while a run holds that thread, so the run is handed the deadline it runs under, or a cap if sooner, as monty's own limit.",
-    "settledWithin": "Python waits with asyncio.wait and its timeout; a Promise has no such wait."
+    "run_abort_cleanup": "Python's abort grace cancels and joins the awaited cleanup at its deadline. TypeScript uses settledWithin to bound the wait for a promise.",
+    "ABORT_STALL_WARN_SECONDS": "A cancelled task is joined, however long it takes to unwind; a promise cannot be cancelled, so its caller is released after the grace.",
+    "_cancel_and_join": "A cancelled task is joined, however long it takes to unwind; a promise cannot be cancelled, so its caller is released after the grace."
    }
   },
   "commands/builtin/generic/tree": {
@@ -204,7 +212,6 @@
   "core/graphql/client": {
    "python_only": {
     "MAX_DEPTH": "How deep a reply may nest: Pydantic writes the Python server's answers and stops at 255 levels, where TypeScript's JSON.stringify has no such limit.",
-    "_finite": "Refuses NaN and a number past a double while json.loads reads them; JSON.parse refuses the first and JSON.stringify writes the second as null.",
     "SURROGATE_ESCAPE": "Finds the replies _parsed must check for a lone surrogate, which TypeScript's JSON.stringify escapes.",
     "_parsed": "Python's json.loads takes numbers, surrogates and nesting its own writers then fail on; TypeScript's JSON.parse and JSON.stringify agree."
    }
@@ -220,8 +227,6 @@
   },
   "rs/glob": {
    "typescript_only": {
-    "units": "Validates character-value arrays returned by Rust; Python checks integer units while constructing a string.",
-    "finalizer": "Closes Wasm slots for abandoned synchronous matcher objects; Python releases native streams by reference counting.",
     "matchers": "The compiled-pattern map behind globMatcher; Python's functools.lru_cache holds the same entries.",
     "scratch": "One reused buffer for the code units a synchronous call copies into Wasm; Python's str.encode builds them natively.",
     "tailMatchers": "The compiled-matcher map behind anyTailMatcher; Python's functools.lru_cache holds the same entries."
@@ -229,78 +234,12 @@
   },
   "rs/regex": {
    "typescript_only": {
-    "cache": "The compiled-pattern map behind posixRegex; Python's functools.lru_cache holds the same entries.",
-    "lineMeta": "Validates the line matcher's metadata at the JavaScript boundary; Python reads the same JSON record into typed fields.",
-    "posixMeta": "Validates the POSIX matcher's metadata at the JavaScript boundary; Python reads the same JSON record into a typed field."
-   }
-  },
-  "rs/nfs": {
-   "typescript_only": {
-    "Exports": "The raw ABI mirage-rs-wasm exports for its NFS server; the NFS engine runs on a wasm instance of its own; Python imports mirage-rs as a native PyO3 module, so it has no instance to compile."
-   }
-  },
-  "rs/shell": {
-   "python_only": {
-    "_alias_pairs": "Encodes alias names with Python's strict UTF-8 contract while values use shell bytes; TypeScript passes its map entries to the WASM item codec."
-   },
-   "typescript_only": {
-    "writeSource": "Copies the source and aliases into WASM memory for either parser entry point. Python passes bytes directly to PyO3.",
-    "quick": "Reaches the wasm engine with no shell handle; Python calls the same function as a static method of the PyO3 class Shell.",
-    "readCounted": "Reaches the wasm engine with no shell handle; Python calls the same function as a static method of the PyO3 class Shell.",
-    "readFields": "Reaches the wasm engine with no shell handle; Python calls the same function as a static method of the PyO3 class Shell.",
-    "readText": "Reaches the wasm engine with no shell handle; Python calls the same function as a static method of the PyO3 class Shell.",
-    "DeclarationItem": "The shape a declaration's operands cross the wasm engine ABI in; Python hands the PyO3 class its own tuples (mirage._rs.Shell.declare).",
-    "operandItem": "Encodes a declaration operand for the wasm engine ABI; Python hands the PyO3 class its own tuples (mirage._rs.Shell.declare).",
-    "printed": "Collects owned output from the wasm engine and releases large scratch storage after copying it; PyO3 supplies an owned Python bytes object.",
-    "Ask": "Python's shell and task are mirage-rs's own PyO3 classes (mirage._rs.Shell and ShellTask, rust/python/src/session.rs); TypeScript reaches the shell module's one engine export through this glue.",
-    "Item": "The wasm engine ABI's item codec (rust/shell-wasm/src/codec.rs); Python passes native objects to the PyO3 classes, so it has nothing to encode.",
-    "Outcome": "Python's shell and task are mirage-rs's own PyO3 classes (mirage._rs.Shell and ShellTask, rust/python/src/session.rs); TypeScript reaches the shell module's one engine export through this glue.",
-    "SURROGATE": "The wasm engine ABI's item codec (rust/shell-wasm/src/codec.rs); Python passes native objects to the PyO3 classes, so it has nothing to encode.",
-    "Shell": "Python's shell and task are mirage-rs's own PyO3 classes (mirage._rs.Shell and ShellTask, rust/python/src/session.rs); TypeScript reaches the shell module's one engine export through this glue.",
-    "ShellFrame": "Python's shell and task are mirage-rs's own PyO3 classes (mirage._rs.Shell and ShellTask, rust/python/src/session.rs); TypeScript reaches the shell module's one engine export through this glue.",
-    "ShellTask": "Python's shell and task are mirage-rs's own PyO3 classes (mirage._rs.Shell and ShellTask, rust/python/src/session.rs); TypeScript reaches the shell module's one engine export through this glue.",
-    "ShellTree": "Python's tree and node are mirage-rs's own PyO3 classes (mirage._rs.ShellTree and ShellNode); TypeScript wraps the wasm node table in classes of its own.",
-    "ShellTreeNode": "Python's tree and node are mirage-rs's own PyO3 classes (mirage._rs.ShellTree and ShellNode); TypeScript wraps the wasm node table in classes of its own.",
-    "WORDS": "The wasm instance loader and its node table's layout; Python imports mirage-rs as a native PyO3 module, so it has no instance to compile, read or recycle.",
-    "asRecord": "Python's shell and task are mirage-rs's own PyO3 classes (mirage._rs.Shell and ShellTask, rust/python/src/session.rs); TypeScript reaches the shell module's one engine export through this glue.",
-    "batch": "The wasm engine ABI's request transport: closed shells and a pending frame ride with the next request in one batch; Python calls the PyO3 classes directly, so it has no request to send.",
-    "bytesAt": "The wasm instance loader and its node table's layout; Python imports mirage-rs as a native PyO3 module, so it has no instance to compile, read or recycle.",
-    "closing": "The wasm engine ABI's request transport: closed shells and a pending frame ride with the next request in one batch; Python calls the PyO3 classes directly, so it has no request to send.",
-    "decodeItem": "The wasm engine ABI's item codec (rust/shell-wasm/src/codec.rs); Python passes native objects to the PyO3 classes, so it has nothing to encode.",
-    "drawId": "The id sources the shell module imports, one per shell; Python hands the PyO3 class a callable, which mirage-rs calls itself.",
-    "engine": "Python's shell and task are mirage-rs's own PyO3 classes (mirage._rs.Shell and ShellTask, rust/python/src/session.rs); TypeScript reaches the shell module's one engine export through this glue.",
-    "exports": "The wasm instance loader and its node table's layout; Python imports mirage-rs as a native PyO3 module, so it has no instance to compile, read or recycle.",
-    "fields": "The wasm instance loader and its node table's layout; Python imports mirage-rs as a native PyO3 module, so it has no instance to compile, read or recycle.",
-    "idSource": "The id sources the shell module imports, one per shell; Python hands the PyO3 class a callable, which mirage-rs calls itself.",
-    "idSources": "The id sources the shell module imports, one per shell; Python hands the PyO3 class a callable, which mirage-rs calls itself.",
-    "instance": "The wasm instance loader and its node table's layout; Python imports mirage-rs as a native PyO3 module, so it has no instance to compile, read or recycle.",
-    "kept": "Frees the shells, tasks and trees the wasm module holds once their wrapper is collected; Python releases the PyO3 objects by reference counting.",
-    "kinds": "The wasm instance loader and its node table's layout; Python imports mirage-rs as a native PyO3 module, so it has no instance to compile, read or recycle.",
-    "nextSource": "The id sources the shell module imports, one per shell; Python hands the PyO3 class a callable, which mirage-rs calls itself.",
-    "scratch": "The wasm engine ABI's item codec (rust/shell-wasm/src/codec.rs); Python passes native objects to the PyO3 classes, so it has nothing to encode.",
-    "send": "The wasm engine ABI's request transport: closed shells and a pending frame ride with the next request in one batch; Python calls the PyO3 classes directly, so it has no request to send.",
-    "shells": "Frees the shells, tasks and trees the wasm module holds once their wrapper is collected; Python releases the PyO3 objects by reference counting.",
-    "tasks": "Frees the shells, tasks and trees the wasm module holds once their wrapper is collected; Python releases the PyO3 objects by reference counting.",
-    "texts": "Python's shell and task are mirage-rs's own PyO3 classes (mirage._rs.Shell and ShellTask, rust/python/src/session.rs); TypeScript reaches the shell module's one engine export through this glue.",
-    "trees": "The wasm instance loader and its node table's layout; Python imports mirage-rs as a native PyO3 module, so it has no instance to compile, read or recycle."
+    "cache": "The compiled-pattern map behind posixRegex; Python's functools.lru_cache holds the same entries."
    }
   },
   "rs/stream": {
    "typescript_only": {
-    "Exports": "The raw ABI mirage-rs-wasm exports; the wasm instance loader; Python imports mirage-rs as a native PyO3 module, so it has no instance to compile, size or recycle.",
-    "MovableStream": "Reopens a cached matcher's stream on the live instance once a grown one retires; the wasm instance loader; Python imports mirage-rs as a native PyO3 module, so its streams never move.",
-    "movableFinalizer": "Closes the stream of a collected cached matcher; Python releases native streams by reference counting.",
-    "RECYCLE_BYTES": "Linear memory never shrinks, so a grown instance is dropped past this size; the wasm instance loader; Python imports mirage-rs as a native PyO3 module, so it has no instance to compile, size or recycle.",
-    "bytesAt": "Copies bytes out of linear memory; the wasm instance loader; Python imports mirage-rs as a native PyO3 module, so it has no instance to compile, size or recycle.",
-    "compiledModule": "Hands the compiled module to the browser workers a page starts without a copy; Python imports mirage-rs as a native PyO3 module, so it has no module to compile or share.",
-    "adoptModule": "Runs a browser worker on the module its page compiled; Python imports mirage-rs as a native PyO3 module, so it has no module to compile or share.",
-    "open": "Shares Wasm argument allocation between asynchronous and synchronous stream openers; Python constructs the native stream directly.",
-    "openStreamSync": "Synchronous pure utilities lazily initialize embedded Wasm; Python native streams open synchronously.",
-    "movables": "The matcher streams each instance holds, which close with it when it retires; the wasm instance loader; Python imports mirage-rs as a native PyO3 module, so it has no instance to compile, size or recycle.",
-    "openOnDemand": "Wait for a shared Wasm instance before opening a command stream. Python opens native streams synchronously.",
-    "StreamModule": "A Wasm module the TypeScript host compiles and instantiates itself; Python's native module needs no loader.",
-    "MAIN": "A Wasm module the TypeScript host compiles and instantiates itself; Python's native module needs no loader.",
-    "unbound": "Stands in for the functions a Wasm module imports, so an instance can be made; Python's native module links nothing from its host."
+    "openStreamSync": "Synchronous pure utilities lazily initialize embedded Wasm; Python native streams open synchronously."
    }
   },
   "fuse/constants": {
@@ -316,14 +255,33 @@
   "fuse/mount": {
    "python_only": {
     "_marshal_utimens": "mfusepy folds a timespec into one number and loses the utimensat markers, so the Python loader swaps in marshalling that reads them; fuse-native marshals in C, fixed by a pnpm patch.",
-    "_sigpipe_kept": "mfusepy runs libfuse's fuse_main, whose teardown sets an ignored SIGPIPE back to SIG_DFL; fuse-native calls fuse_mount, fuse_new and fuse_loop_mt itself and never installs libfuse's signal handlers, so node's SIGPIPE stays ignored."
+    "_sigpipe_kept": "mfusepy runs libfuse's fuse_main, whose teardown sets an ignored SIGPIPE back to SIG_DFL; fuse-native calls fuse_mount, fuse_new and fuse_loop_mt itself and never installs libfuse's signal handlers, so node's SIGPIPE stays ignored.",
+    "_await_ready": "mfusepy runs a FUSE loop on a thread and unmounts with its process; fuse-native mounts from the event loop through callbacks and leaves the unmount to the caller.",
+    "_prepare_mountpoint": "mfusepy runs a FUSE loop on a thread and unmounts with its process; fuse-native mounts from the event loop through callbacks and leaves the unmount to the caller.",
+    "_run_fuse": "mfusepy runs a FUSE loop on a thread and unmounts with its process; fuse-native mounts from the event loop through callbacks and leaves the unmount to the caller.",
+    "mount_background": "mfusepy runs a FUSE loop on a thread and unmounts with its process; fuse-native mounts from the event loop through callbacks and leaves the unmount to the caller."
+   },
+   "typescript_only": {
+    "FuseConstructor": "mfusepy runs a FUSE loop on a thread and unmounts with its process; fuse-native mounts from the event loop through callbacks and leaves the unmount to the caller.",
+    "FuseHandle": "mfusepy runs a FUSE loop on a thread and unmounts with its process; fuse-native mounts from the event loop through callbacks and leaves the unmount to the caller.",
+    "FuseInstance": "mfusepy runs a FUSE loop on a thread and unmounts with its process; fuse-native mounts from the event loop through callbacks and leaves the unmount to the caller.",
+    "MountOptions": "mfusepy runs a FUSE loop on a thread and unmounts with its process; fuse-native mounts from the event loop through callbacks and leaves the unmount to the caller.",
+    "appendMountOptions": "mfusepy runs a FUSE loop on a thread and unmounts with its process; fuse-native mounts from the event loop through callbacks and leaves the unmount to the caller.",
+    "driverHint": "mfusepy runs a FUSE loop on a thread and unmounts with its process; fuse-native mounts from the event loop through callbacks and leaves the unmount to the caller.",
+    "forceUnmount": "mfusepy runs a FUSE loop on a thread and unmounts with its process; fuse-native mounts from the event loop through callbacks and leaves the unmount to the caller.",
+    "mount": "mfusepy runs a FUSE loop on a thread and unmounts with its process; fuse-native mounts from the event loop through callbacks and leaves the unmount to the caller."
    }
   },
   "mount/sftp": {
    "python_only": {
     "epoch_ns": "asyncssh splits an SFTP time into whole seconds and a nanosecond part, which the mount core takes as epoch nanoseconds; ssh2 hands whole seconds, which TypeScript turns into a Date inline.",
     "PipeChannel": "asyncssh's SFTP handler writes to an SSH channel's writer and asks the channel whether it is closing, so a pipe is wrapped in the three calls it makes; ssh2's SFTP class pushes its answers to a callback, which TypeScript writes to the pipe directly.",
-    "PipeReader": "asyncssh's SFTP handler reads an SSH channel's stream, so a pipe is wrapped in the three calls it uses; ssh2's SFTP class takes pushed bytes, which TypeScript feeds from the pipe directly."
+    "PipeReader": "asyncssh's SFTP handler reads an SSH channel's stream, so a pipe is wrapped in the three calls it uses; ssh2's SFTP class takes pushed bytes, which TypeScript feeds from the pipe directly.",
+    "NS_PER_SECOND": "ssh2 hands over the protocol's requests, each answered with a status and an `ls -l` line; asyncssh does that and takes attributes and errors.",
+    "SFTP_TYPES": "ssh2 hands over the protocol's requests, each answered with a status and an `ls -l` line; asyncssh does that and takes attributes and errors.",
+    "filetype": "ssh2 hands over the protocol's requests, each answered with a status and an `ls -l` line; asyncssh does that and takes attributes and errors.",
+    "opened": "ssh2 hands over the protocol's requests, each answered with a status and an `ls -l` line; asyncssh does that and takes attributes and errors.",
+    "vfs_attrs": "ssh2 hands over the protocol's requests, each answered with a status and an `ls -l` line; asyncssh does that and takes attributes and errors."
    },
    "typescript_only": {
     "Attributes": "ssh2's own types need Node's, which core builds without, so core names the SFTP attributes it hands ssh2; asyncssh exports SFTPAttrs.",
@@ -333,12 +291,18 @@
     "buffer": "ssh2 answers only with a Node Buffer, which core makes from the host's global at run time; asyncssh takes bytes.",
     "handleKey": "ssh2 hands a handle as a Buffer, which core keys by its bytes without Buffer's methods; asyncssh hands back the object its open returned.",
     "modeOf": "ssh2 types every SFTP attribute as present, so TypeScript narrows the permissions a request may omit; asyncssh already reports an omitted one as None.",
-    "Ssh2Sftp": "ssh2 exports no type for its SFTP protocol class, which a sandbox pipe runs without an SSH connection; asyncssh runs its handler over any reader and writer."
+    "Ssh2Sftp": "ssh2 exports no type for its SFTP protocol class, which a sandbox pipe runs without an SSH connection; asyncssh runs its handler over any reader and writer.",
+    "MONTHS": "ssh2 hands over the protocol's requests, each answered with a status and an `ls -l` line; asyncssh does that and takes attributes and errors.",
+    "OpenHandle": "ssh2 hands over the protocol's requests, each answered with a status and an `ls -l` line; asyncssh does that and takes attributes and errors.",
+    "longname": "ssh2 hands over the protocol's requests, each answered with a status and an `ls -l` line; asyncssh does that and takes attributes and errors.",
+    "statusOf": "ssh2 hands over the protocol's requests, each answered with a status and an `ls -l` line; asyncssh does that and takes attributes and errors."
    }
   },
   "mount/errors": {
    "typescript_only": {
-    "messageCondition": "core's SFTP server reads conditions and node's kernel adapters read host errnos, so both share the message needles through this; Python's SFTP and kernel mounts both call classify_error, which applies them inline."
+    "messageCondition": "core's SFTP server reads conditions and node's kernel adapters read host errnos, so both share the message needles through this; Python's SFTP and kernel mounts both call classify_error, which applies them inline.",
+    "CONDITION_ERRNO": "Node reads the host's errno numbers from node:os by code; Python's posix module holds them by condition.",
+    "SFTPStatusError": "ssh2 hands over the protocol's requests, each answered with a status and an `ls -l` line; asyncssh does that and takes attributes and errors."
    }
   },
   "mount/constants": {
@@ -348,16 +312,17 @@
     "SFTP_VERSION": "asyncssh's run_sftp_server takes the version it answers; ssh2's SFTP class answers the client's INIT itself."
    },
    "typescript_only": {
-    "PIPE_PACKET_SIZE": "ssh2's SFTP class cuts its answers to its channel's packet size, which a sandbox pipe sets; asyncssh writes whole packets."
+    "PIPE_PACKET_SIZE": "ssh2's SFTP class cuts its answers to its channel's packet size, which a sandbox pipe sets; asyncssh writes whole packets.",
+    "OPEN": "ssh2 hands over the protocol's requests, each answered with a status and an `ls -l` line; asyncssh does that and takes attributes and errors.",
+    "STATUS": "ssh2 hands over the protocol's requests, each answered with a status and an `ls -l` line; asyncssh does that and takes attributes and errors.",
+    "POSIX_RENAME": "ssh2 leaves extensions to the server, so ours names this one and answers it; asyncssh does both."
    }
   },
   "machine/mounts": {
    "typescript_only": {
     "Served": "Python keeps each served prefix as a tuple with its task; TypeScript names the record, whose promise carries no done state of its own.",
-    "keysInOrder": "a JSON.stringify replacer that sorts object keys, so two views compare equal whatever order their mappings were built in; Python compares the view tuples directly, and dict equality already ignores key order.",
     "pipeServers": "the file server each transport's import registered (registerPipeServer); Python imports the transport's server module on the first mount (pipe_server).",
-    "registerPipeServer": "a host opts into serving files by importing mount/sftp or mount/fsproto, each registering its server for its transport, since a bundle that cannot run ssh2 (the browser) must not import mount/sftp; Python imports the server module directly.",
-    "sleep": "asyncio.sleep in Python."
+    "registerPipeServer": "a host opts into serving files by importing mount/sftp or mount/fsproto, each registering its server for its transport, since a bundle that cannot run ssh2 (the browser) must not import mount/sftp; Python imports the server module directly."
    }
   },
   "machine/constants": {
@@ -394,7 +359,8 @@
     "_drop": "end_tree drains a stopping child's output with a reader task per asyncio StreamReader; Node drops a stream's data by resuming it with no listener.",
     "_extra_channel": "run_program's extra_input makes a real pipe with os.pipe and hands its read end through pass_fds; Node cannot make a pipe, so spawnWithInput relays one through sh.",
     "_spawn": "run_program and open_program_pipe share one loop.subprocess_exec spawn that keeps the transport stop_tree closes; Node's spawn hands back a ChildProcess whose streams close themselves.",
-    "_write_all": "A thread fills _extra_channel's pipe so data larger than it holds never blocks the loop; Node writes its channel as a stream."
+    "_write_all": "A thread fills _extra_channel's pipe so data larger than it holds never blocks the loop; Node writes its channel as a stream.",
+    "Children": "asyncio keeps a child's transport apart from the child; Node's child process holds its own streams."
    },
    "typescript_only": {
     "EXTRA_INPUT_PATH": "Where the relay puts the extra input, always channel 5; Python names the pipe's own descriptor.",
@@ -426,6 +392,9 @@
    "typescript_only": {
     "abandon": "Racing a TypeScript promise does not stop its work, so the runner closes what a body hands back after its caller left; Python's timeout cancels the body itself.",
     "aborted": "TypeScript recognises an abort by the error's name; Python's cancellation is asyncio.CancelledError, which no voice words."
+   },
+   "python_only": {
+    "call_leaf": "A leaf may be a plain function, whose answer Python must not await; TypeScript awaits either."
    }
   },
   "workspace/executor/create": {
@@ -434,13 +403,6 @@
    },
    "typescript_only": {
     "inTurn": "Python takes a write's turn with the description's asyncio.Lock; JavaScript has none, so each write waits on the promise of the one before it."
-   }
-  },
-  "core/gmail/send": {
-   "typescript_only": {
-    "filenameParameter": "A part of the MIME text Python's email package writes.",
-    "textPart": "A part of the MIME text Python's email package writes.",
-    "wrappedBase64": "A part of the MIME text Python's email package writes."
    }
   },
   "core/hf_hub/transport": {
@@ -461,7 +423,9 @@
   },
   "core/disk/utils": {
    "python_only": {
-    "_libc": "Python reaches the native realpath on macOS through ctypes, loading libc once; Node's fs.realpath calls the native realpath itself."
+    "_libc": "Python reaches the native realpath on macOS through ctypes, loading libc once; Node's fs.realpath calls the native realpath itself.",
+    "open_flags": "Python's file calls block, so an operation checks its path and opens its file on one worker thread; Node's are asynchronous and take the flags as they are.",
+    "resolve_inside_sync": "Python's file calls block, so an operation checks its path and opens its file on one worker thread; Node's are asynchronous and take the flags as they are."
    },
    "typescript_only": {
     "probeName": "Python's path check runs whole on one worker thread; node:fs answers each lstat, open and realpath on its own trip, so TypeScript starts a name's probes together to wait once per name.",
@@ -476,7 +440,12 @@
   },
   "server/mcp/server": {
    "typescript_only": {
-    "createMirageMcpServer": "Python's lowlevel Server takes list and call handlers, so MirageMcpServer is a class that holds the tool table and answers both. TypeScript's McpServer registers each tool itself, so a factory registers the table and returns the server."
+    "createMirageMcpServer": "Python's lowlevel Server takes list and call handlers, so MirageMcpServer is a class that holds the tool table and answers both. TypeScript's McpServer registers each tool itself, so a factory registers the table and returns the server.",
+    "MirageMcpServerOptions": "Python's MCP SDK is served from a class; the TypeScript one from a server the function builds."
+   },
+   "python_only": {
+    "MirageMcpServer": "Python's MCP SDK is served from a class; the TypeScript one from a server the function builds.",
+    "_to_mcp": "Python's MCP SDK is served from a class; the TypeScript one from a server the function builds."
    }
   },
   "cli/rpc": {
@@ -505,7 +474,8 @@
     "edited": "asyncssh's line editor runs only for a pty with a terminal type, so Python runs LineDiscipline for the rest; ssh2 has no editor, so every TypeScript pty runs it."
    },
    "typescript_only": {
-    "DisciplineSink": "Python's LineDiscipline takes the sink's three callbacks as arguments."
+    "DisciplineSink": "Python's LineDiscipline takes the sink's three callbacks as arguments.",
+    "channelStdin": "ssh2 hands the daemon each step of a login and a channel; asyncssh keeps them in classes the server subclasses."
    }
   },
   "server/multipart": {
@@ -535,24 +505,29 @@
   "server/auth/middleware": {
    "python_only": {
     "CredentialRejected": "The shared ASGI credential verifier raises a typed refusal; the Fastify check returns the reason.",
-    "admit_account": "ASGI records the verified caller in scope state; Fastify writes the account to its decorated request."
+    "admit_account": "ASGI records the verified caller in scope state; Fastify writes the account to its decorated request.",
+    "AuthMiddleware": "ASGI wraps the app in a class; Fastify registers hooks."
    },
    "typescript_only": {
     "authenticator": "Fastify and the Cloudflare host share a function of the Authorization header. ASGI shares a CredentialVerifier instance instead.",
     "registerE2BAuth": "The Fastify companion registers its auth hook here; Python attaches SandboxAuthMiddleware.",
-    "unauthorized": "Fastify sends native credential refusals through a reply helper; ASGI sends them inline in AuthMiddleware."
+    "unauthorized": "Fastify sends native credential refusals through a reply helper; ASGI sends them inline in AuthMiddleware.",
+    "registerAuth": "ASGI wraps the app in a class; Fastify registers hooks."
    }
   },
   "server/routers/workspaces": {
    "typescript_only": {
     "answer": "Fastify sends a reply when send is called, so code holding a workspace id sets the status and returns the body, for Fastify to send once the id is released; FastAPI answers only after a route returns or raises, past its async with blocks.",
     "WorkspaceLogsQuery": "Fastify types a route's query string with an interface; FastAPI reads each parameter from the route function's signature.",
-    "createEphemeralWorkspace": "The RouteApp calls an adapter-facing entry point after resolving the saved template; Python calls the existing open_workspace with an ephemeral option."
+    "createEphemeralWorkspace": "The RouteApp calls an adapter-facing entry point after resolving the saved template; Python calls the existing open_workspace with an ephemeral option.",
+    "WorkspaceIdParams": "Fastify types a route's parameters as an interface and wires a plugin from its dependencies; FastAPI reads both from the handler's signature.",
+    "WorkspaceRoutesDeps": "Fastify types a route's parameters as an interface and wires a plugin from its dependencies; FastAPI reads both from the handler's signature."
    }
   },
   "workspace/snapshot/tar_io": {
    "python_only": {
-    "Writable": "Python snapshot targets accept binary file-like writers; TypeScript uses its existing stream types."
+    "Writable": "Python snapshot targets accept binary file-like writers; TypeScript uses its existing stream types.",
+    "_CHUNK": "How much of a file tarfile's copy reads at once; TypeScript's archive takes a stream."
    },
    "typescript_only": {
     "CompressMode": "TypeScript's byte-buffer snapshot takes an optional gz mode; Python's compress is a string argument.",
@@ -578,7 +553,8 @@
     "CODEX_SOCKET_MODULE": "Python loads the codex module by path, since it imports asyncssh, so a server without the ssh extra starts; TypeScript's codex module only types ssh2 and is imported directly.",
     "TUNNEL_CHUNK": "Python's route reads the SSH server's side of a socket pair, and a pipe its channel, in chunks; TypeScript pipes a ws stream and reads an ssh2 channel as an async iterable, which chunk for themselves.",
     "TUNNEL_MODULE": "Python loads asyncssh's module by path, so a server without the ssh extra starts; TypeScript imports the module dynamically by its literal path.",
-    "ROUTE_ACCOUNT": "asyncssh admits a tunneled login through a server object, which leaves the route's account on the connection for key_account to read; ssh2's admitTunnel callback returns it as the login's account values."
+    "ROUTE_ACCOUNT": "asyncssh admits a tunneled login through a server object, which leaves the route's account on the connection for key_account to read; ssh2's admitTunnel callback returns it as the login's account values.",
+    "SERVER_MODULE": "asyncssh is an extra, so the app imports the server by name when SSH is on; the TypeScript server depends on ssh2."
    }
   },
   "server/ssh/relay": {
@@ -594,11 +570,17 @@
   "server/ssh/server": {
    "python_only": {
     "LoginSSHServer": "asyncssh asks a server object whether to open a forward (connection_requested); ssh2 emits a tcpip event, which serveConnection answers.",
-    "TunnelSSHServer": "asyncssh admits a login through a server object, which leaves the route's account on the connection (ROUTE_ACCOUNT); ssh2's twin is the admitTunnel callback."
+    "TunnelSSHServer": "asyncssh admits a login through a server object, which leaves the route's account on the connection (ROUTE_ACCOUNT); ssh2's twin is the admitTunnel callback.",
+    "MirageSSHServer": "ssh2 hands the daemon each step of a login and a channel; asyncssh keeps them in classes the server subclasses."
    },
    "typescript_only": {
     "Admit": "ssh2 takes a login decision as a callback, typed here; asyncssh asks a server object (MirageSSHServer, TunnelSSHServer).",
-    "admitTunnel": "ssh2 admits a tunneled login through a callback; asyncssh's twin is the TunnelSSHServer class in session."
+    "admitTunnel": "ssh2 admits a tunneled login through a callback; asyncssh's twin is the TunnelSSHServer class in session.",
+    "authenticate": "ssh2 hands the daemon each step of a login and a channel; asyncssh keeps them in classes the server subclasses.",
+    "authorizedKey": "ssh2 hands the daemon each step of a login and a channel; asyncssh keeps them in classes the server subclasses.",
+    "loadSsh2": "ssh2 hands the daemon each step of a login and a channel; asyncssh keeps them in classes the server subclasses.",
+    "readAuthorizedKeys": "ssh2 hands the daemon each step of a login and a channel; asyncssh keeps them in classes the server subclasses.",
+    "serveConnection": "ssh2 hands the daemon each step of a login and a channel; asyncssh keeps them in classes the server subclasses."
    }
   },
   "server/ssh/types": {
@@ -610,7 +592,8 @@
    "typescript_only": {
     "ChannelRequest": "ssh2 hands each request's details to an event handler, which collects them in these shapes; asyncssh's process and connection objects carry them.",
     "Endpoint": "ssh2 hands each request's details to an event handler, which collects them in these shapes; asyncssh's process and connection objects carry them.",
-    "Login": "ssh2 hands each request's details to an event handler, which collects them in these shapes; asyncssh's process and connection objects carry them."
+    "Login": "ssh2 hands each request's details to an event handler, which collects them in these shapes; asyncssh's process and connection objects carry them.",
+    "SSHEndpoint": "ssh2 hands the daemon each step of a login and a channel; asyncssh keeps them in classes the server subclasses."
    }
   },
   "cli/login": {
@@ -639,12 +622,30 @@
   },
   "cache/index/redis": {
    "python_only": {
-    "_counts_listing_write": "Python counts a store method's listing write with this decorator, so the method body stays as it is; TypeScript has no method decorators here and wraps the body in ListingMemo.writing."
+    "_counts_listing_write": "Python counts a store method's listing write with this decorator, so the method body stays as it is; TypeScript has no method decorators here and wraps the body in ListingMemo.writing.",
+    "_text": "redis-py answers bytes unless the caller's client decodes them; the TypeScript clients answer strings."
+   },
+   "typescript_only": {
+    "RedisClientLike": "The part of a Redis client the store calls, so core names no driver: node-redis, Upstash and workerd's client each fill it in.",
+    "RedisPipeline": "The part of a Redis client the store calls, so core names no driver: node-redis, Upstash and workerd's client each fill it in."
    }
   },
   "vfs/secrets": {
    "typescript_only": {
-    "refuseRepeatedFields": "Python's models take one spelling of a field, so a second spelling is an extra field pydantic refuses; a TypeScript config takes either spelling, so the code entry point refuses one field named in both."
+    "refuseRepeatedFields": "Python's models take one spelling of a field, so a second spelling is an extra field pydantic refuses; a TypeScript config takes either spelling, so the code entry point refuses one field named in both.",
+    "FIELD_NORMALIZERS": "A YAML config spells its keys as Python does, so the schema's renames apply before zod reads it; pydantic refuses an unknown key itself.",
+    "parseConfigWithSchema": "A YAML config spells its keys as Python does, so the schema's renames apply before zod reads it; pydantic refuses an unknown key itself.",
+    "refuseUnknownKeys": "A YAML config spells its keys as Python does, so the schema's renames apply before zod reads it; pydantic refuses an unknown key itself.",
+    "RedactedFields": "Finds and masks the secret fields of a zod schema, in types and at run time; pydantic's SecretStr does both.",
+    "RedactedSchema": "Finds and masks the secret fields of a zod schema, in types and at run time; pydantic's SecretStr does both.",
+    "RedactedValue": "Finds and masks the secret fields of a zod schema, in types and at run time; pydantic's SecretStr does both.",
+    "SecretValue": "Finds and masks the secret fields of a zod schema, in types and at run time; pydantic's SecretStr does both.",
+    "Unwrapped": "Finds and masks the secret fields of a zod schema, in types and at run time; pydantic's SecretStr does both.",
+    "unwrapSchema": "Finds and masks the secret fields of a zod schema, in types and at run time; pydantic's SecretStr does both."
+   },
+   "python_only": {
+    "revealed_config_dump": "Finds and masks the secret fields of a zod schema, in types and at run time; pydantic's SecretStr does both.",
+    "secret_field_names": "Finds and masks the secret fields of a zod schema, in types and at run time; pydantic's SecretStr does both."
    }
   },
   "utils/yaml": {
@@ -654,7 +655,8 @@
     "_MERGE": "PyYAML flattens merge keys, again for each one in a mapping, and accepts repeated keys; yaml@2 refuses any repeated key, so Python refuses a mapping with several merge keys before construction.",
     "_one_merge": "PyYAML flattens merge keys, again for each one in a mapping, and accepts repeated keys; yaml@2 refuses any repeated key, so Python refuses a mapping with several merge keys before construction.",
     "_children": "PyYAML composes an alias as the node it names, so check_expansion walks a composed node's parts through this helper; yaml@2 keeps an alias as its own node, so TypeScript's parseYamlWith hands checkExpansion a parts function that reads each alias as the node it names.",
-    "_shares": "PyYAML composes an alias as the node it names, so Python first asks whether any node appears twice (refusing repeated merge keys on the way) and walks only a document that reuses one; yaml@2 refuses repeated keys while parsing, so TypeScript walks every document."
+    "_shares": "PyYAML composes an alias as the node it names, so Python first asks whether any node appears twice (refusing repeated merge keys on the way) and walks only a document that reuses one; yaml@2 refuses repeated keys while parsing, so TypeScript walks every document.",
+    "_BlockDumper": "PyYAML picks a string's style in a Dumper subclass; the yaml package takes an option."
    },
    "typescript_only": {
     "YamlDocument": "Core carries no YAML parser, and node and browser each bundle their own copy of the yaml package, whose classes do not cross copies; so each host hands its parser to parseYamlWith, described by shape. Python has one PyYAML, which parse_yaml reads with directly.",
@@ -668,6 +670,9 @@
    "typescript_only": {
     "REQUEST": "Zod validates the shared core's time-zone lookup request before passing it to the TypeScript zone provider.",
     "PLACEMENT": "Zod validates the shared core's parsed instant before constructing a TypeScript Date."
+   },
+   "python_only": {
+    "ns_to_iso": "Spells a host stat's nanoseconds as Node's Date rounds them, so a disk mount shows one time on both hosts."
    }
   },
   "config": {
@@ -675,7 +680,25 @@
     "validateIndexValues": "Python checks an index block's values through its pydantic models (str url and key_prefix, StrictFloat ttl); the TypeScript loader has no model for the block, so it checks the values by hand at the same entry point.",
     "prepareWorkspaceConfigFile": "Node rebases file references on the checked wire document before translating it into runtime options. Python rebases paths inside its single loader.",
     "ConfigHost": "TypeScript runs the config loader on more than one host: Node reads scripts and code references from disk and builds its own stores, an edge runtime has no disk. Python's loader runs on one host and reads files itself.",
-    "HOST": "Node's ConfigHost: what the shared loader in @struktoai/mirage-core/config reads from Node (files, module references, its VFS table and stores). Python has one loader and no host to bind."
+    "HOST": "Node's ConfigHost: what the shared loader in @struktoai/mirage-core/config reads from Node (files, module references, its VFS table and stores). Python has one loader and no host to bind.",
+    "loadWorkspaceConfig": "Core reads no file, so TypeScript loads a parsed config in core and a file in the Node package; Python's one function takes either.",
+    "loadWorkspaceConfigFile": "Core reads no file, so TypeScript loads a parsed config in core and a file in the Node package; Python's one function takes either.",
+    "checkWorkspaceConfig": "Core reads no file, so TypeScript loads a parsed config in core and a file in the Node package; Python's one function takes either.",
+    "checkWorkspaceConfigFile": "Core reads no file, so TypeScript loads a parsed config in core and a file in the Node package; Python's one function takes either.",
+    "prepareWorkspaceConfig": "Core reads no file, so TypeScript loads a parsed config in core and a file in the Node package; Python's one function takes either.",
+    "camelizeKeys": "A config is checked by hand and its keys turned to camelCase; Python's pydantic models are spelled as the file is and check themselves.",
+    "normalizeConfigKeys": "A config is checked by hand and its keys turned to camelCase; Python's pydantic models are spelled as the file is and check themselves.",
+    "validateConfigKeys": "A config is checked by hand and its keys turned to camelCase; Python's pydantic models are spelled as the file is and check themselves.",
+    "validateReadBlock": "A config is checked by hand and its keys turned to camelCase; Python's pydantic models are spelled as the file is and check themselves.",
+    "parseProfiles": "A config is checked by hand and its keys turned to camelCase; Python's pydantic models are spelled as the file is and check themselves.",
+    "looksLikeCliSpec": "A config is checked by hand and its keys turned to camelCase; Python's pydantic models are spelled as the file is and check themselves.",
+    "configToWorkspaceArgs": "Python's model carries it as the method to_workspace_kwargs; a TypeScript config is a plain object.",
+    "loadRuntimeClass": "Python's loader imports any class by its reference; here the loaded value is checked for a Runtime before it is called.",
+    "readProcessEnv": "os.environ holds only names that are set; Node's process.env may not exist, or hold undefined."
+   },
+   "python_only": {
+    "_redis_state_store": "The Redis store comes with an extra, loaded by name when a config asks for it; the Node package depends on its driver.",
+    "load_config": "Core reads no file, so TypeScript loads a parsed config in core and a file in the Node package; Python's one function takes either."
    }
   },
   "workspace/planner/walk": {
@@ -700,7 +723,17 @@
     "callerIterator": "A shared cold stream's pulls and close run as the caller that opened it; Python's flight pulls the stream itself, whose own contexts carry the caller, so it needs no wrapper.",
     "closeAs": "The close withCaller and callerIterator share, deferred while a conflicting fallback caller holds the context; Python's task-local context closes directly.",
     "accessBy": "A browser's async context cannot tell one command from another, so a call's view says which streams its caller has open; Python's context variables say whose call it is.",
-    "InnerLine": "A line another runs, for the outer one to wait for once both are stopped; Python cancels the inner task and joins it."
+    "InnerLine": "A line another runs, for the outer one to wait for once both are stopped; Python cancels the inner task and joins it.",
+    "LineAbortFrame": "A page has no AsyncLocalStorage, so a store of its own tells which callers are live when several lines run at once; a promise carries no cancellation either, so the caller holds its line's signal.",
+    "UNBOUND": "A page has no AsyncLocalStorage, so a store of its own tells which callers are live when several lines run at once; a promise carries no cancellation either, so the caller holds its line's signal.",
+    "lineFrames": "A page has no AsyncLocalStorage, so a store of its own tells which callers are live when several lines run at once; a promise carries no cancellation either, so the caller holds its line's signal.",
+    "liveCallers": "A page has no AsyncLocalStorage, so a store of its own tells which callers are live when several lines run at once; a promise carries no cancellation either, so the caller holds its line's signal.",
+    "liveSessions": "A page has no AsyncLocalStorage, so a store of its own tells which callers are live when several lines run at once; a promise carries no cancellation either, so the caller holds its line's signal.",
+    "sessionCaller": "A page has no AsyncLocalStorage, so a store of its own tells which callers are live when several lines run at once; a promise carries no cancellation either, so the caller holds its line's signal."
+   },
+   "python_only": {
+    "CallerToken": "A ContextVar binding is undone with its token; AsyncLocalStorage.run undoes its own when the callback settles.",
+    "reset_caller": "A ContextVar binding is undone with its token; AsyncLocalStorage.run undoes its own when the callback settles."
    }
   },
   "cli/vfs": {
@@ -766,7 +799,6 @@
   },
   "core/openapi/spec": {
    "typescript_only": {
-    "codePoints": "A JavaScript string's length counts UTF-16 units; the schema budget charges text in code points, which Python's len already counts.",
     "readYamlWith": "Core reads YAML specs only through a reader a host gives it, so a Cloudflare Worker that reads only JSON specs carries no YAML parser; Python has no bundle to keep small and reads YAML with PyYAML directly.",
     "textOf": "The parsed spec is typed unknown in TypeScript, so reading it narrows each value through these helpers; Python reads the dicts directly.",
     "yamlParse": "Core reads YAML specs only through a reader a host gives it, so a Cloudflare Worker that reads only JSON specs carries no YAML parser; Python has no bundle to keep small and reads YAML with PyYAML directly."
@@ -792,11 +824,6 @@
     "same": "Python compares two dicts with !=; a Map has no value equality."
    }
   },
-  "commands/cli/builtin/git/ls_files": {
-   "typescript_only": {
-    "parentOf": "Python has posixpath.dirname; the runtime-neutral core has no path module."
-   }
-  },
   "commands/cli/builtin/git/repo": {
    "python_only": {
     "overrides_text": "dulwich reads config from one file's bytes, so command-line values join that text; isomorphic-git asks a hook for each key, and fs.ts answers there."
@@ -805,7 +832,11 @@
     "addShallow": "Lists the commits a fetch cut in .git/shallow; Python's add_shallow sits in objects.py beside store_pack and the store that reads the file, a module TypeScript folds into repo.ts.",
     "grafted": "A shallow repository's boundary commit read parentless, for readCommit and commitFacts; Python grafts it once where its object store parses the commit (objects.GraftedCommit).",
     "refOid": "isomorphic-git has no ref table to hand a circling chain to, so each resolve goes through this; Python overrides follow on the one RefTable.",
-    "storedItems": "isomorphic-git's tree reader refuses a whole tree over one reserved name, so TypeScript parses the stored bytes; dulwich's Tree parses every name."
+    "storedItems": "isomorphic-git's tree reader refuses a whole tree over one reserved name, so TypeScript parses the stored bytes; dulwich's Tree parses every name.",
+    "commitFacts": "dulwich has it, with the object model, the index and the packs; TypeScript builds on isomorphic-git's plain functions and reads the rest itself.",
+    "expandedId": "dulwich has it, with the object model, the index and the packs; TypeScript builds on isomorphic-git's plain functions and reads the rest itself.",
+    "objectType": "dulwich has it, with the object model, the index and the packs; TypeScript builds on isomorphic-git's plain functions and reads the rest itself.",
+    "repoArgs": "dulwich has it, with the object model, the index and the packs; TypeScript builds on isomorphic-git's plain functions and reads the rest itself."
    }
   },
   "commands/cli/builtin/git/cat_file": {
@@ -831,6 +862,10 @@
   "workspace/workspace/mounts": {
    "typescript_only": {
     "WriteDefaults": "Python's normalize_mounts takes the write default, mode and caching as keyword arguments; TypeScript's positional signature takes them as one options object."
+   },
+   "python_only": {
+    "check_vfs": "Python's constructor hands its mount table here; TypeScript's registry places each mount as it is typed.",
+    "install_mounts": "Python's constructor hands its mount table here; TypeScript's registry places each mount as it is typed."
    }
   },
   "cache/context": {
@@ -849,7 +884,7 @@
   },
   "workspace/dispatcher/search_batch": {
    "python_only": {
-    "walk_place": "Python sorts and compares paths in walk order by a key; TypeScript compares two of them with compareComponents (utils/sort)."
+    "walk_place": "Python sorts and compares paths in walk order by a key; TypeScript compares two of them with compareComponents (stdlib/str)."
    }
   },
   "core/s3/driver": {
@@ -863,23 +898,47 @@
     "isLandedMove": "TypeScript errors are FsError objects tagged by field, so a landed move is read through a type guard, as isDotWalkError reads dotWalk; Python reads StaleWriteError.landed off the class.",
     "unnamedFsError": "TypeScript tags a code onto an Error that names no path (S3's DeleteObjects refusal names a key, not a path); Python raises the built-in PermissionError without a filename.",
     "isReadFailure": "TypeScript errors are FsError objects tagged by code, so a read that failed after the open is told by its code in READ_FAILURES; Python's READ_FAILURES is a tuple of OSError classes a caller tests with isinstance.",
-    "isEbadf": "TypeScript errors are FsError objects tagged by code, so a read from a closed or write-only descriptor is read through a type guard, as isEfbig reads EFBIG; Python catches BadDescriptorError by class."
+    "isEbadf": "TypeScript errors are FsError objects tagged by code, so a read from a closed or write-only descriptor is read through a type guard, as isEfbig reads EFBIG; Python catches BadDescriptorError by class.",
+    "hasCode": "A catch clause names no class, so each class or tuple of classes Python catches has a guard here.",
+    "isDotWalkError": "A catch clause names no class, so each class or tuple of classes Python catches has a guard here.",
+    "isEacces": "A catch clause names no class, so each class or tuple of classes Python catches has a guard here.",
+    "isEexist": "A catch clause names no class, so each class or tuple of classes Python catches has a guard here.",
+    "isEfbig": "A catch clause names no class, so each class or tuple of classes Python catches has a guard here.",
+    "isEisdir": "A catch clause names no class, so each class or tuple of classes Python catches has a guard here.",
+    "isEnoent": "A catch clause names no class, so each class or tuple of classes Python catches has a guard here.",
+    "isEnotdir": "A catch clause names no class, so each class or tuple of classes Python catches has a guard here.",
+    "isErofs": "A catch clause names no class, so each class or tuple of classes Python catches has a guard here.",
+    "isFsError": "A catch clause names no class, so each class or tuple of classes Python catches has a guard here.",
+    "isMissError": "A catch clause names no class, so each class or tuple of classes Python catches has a guard here.",
+    "isMissingOp": "A catch clause names no class, so each class or tuple of classes Python catches has a guard here.",
+    "isMissingPath": "A catch clause names no class, so each class or tuple of classes Python catches has a guard here.",
+    "isNoMount": "A catch clause names no class, so each class or tuple of classes Python catches has a guard here.",
+    "isRefusal": "A catch clause names no class, so each class or tuple of classes Python catches has a guard here.",
+    "isWalkError": "A catch clause names no class, so each class or tuple of classes Python catches has a guard here."
    },
    "python_only": {
-    "numbered": "pathlib reads an OSError's errno to tell a missing path from a broken one, so the Python file adapter renumbers an error a third-party mount raised without one; a TypeScript error carries its code, which is what node callers read."
+    "numbered": "pathlib reads an OSError's errno to tell a missing path from a broken one, so the Python file adapter renumbers an error a third-party mount raised without one; a TypeScript error carries its code, which is what node callers read.",
+    "_stamped": "Builds an OSError of the condition's class with errno, wording and file name; TypeScript's fsError stamps a plain Error."
    }
   },
   "errors/types": {
    "python_only": {
     "OperandError": "Python commands catch an operand's error by class, so the four conditions neither CPython nor mirage has a class for share this one; TypeScript catches them by code (isFsError)."
+   },
+   "typescript_only": {
+    "FsError": "The code and path stamped on an Error; Python raises OSError's subclasses, which carry them."
    }
   },
   "types": {
    "python_only": {
-    "CheckFn": "Python names the PrimitiveMove.check_unlink callable type beside MoveFn, as a forward reference to PathSpec; TypeScript types the field inline."
+    "CheckFn": "Python names the PrimitiveMove.check_unlink callable type beside MoveFn, as a forward reference to PathSpec; TypeScript types the field inline.",
+    "Aggr": "Pydantic reads how a limit field combines from the field's annotation, and Python's readers may answer bytes or an iterator, awaited or not.",
+    "PolymorphicReadFn": "Pydantic reads how a limit field combines from the field's annotation, and Python's readers may answer bytes or an iterator, awaited or not."
    },
    "typescript_only": {
-    "LIMIT_FIELDS": "Limit.layered walks every field in order; Python reads them off the pydantic model's model_fields, a TypeScript class has no field list to walk."
+    "LIMIT_FIELDS": "Limit.layered walks every field in order; Python reads them off the pydantic model's model_fields, a TypeScript class has no field list to walk.",
+    "LIMIT_AGGR": "Zod fields carry no annotation, so how each limit combines is a table; a read's offset and size are Python keywords.",
+    "ReadRange": "Zod fields carry no annotation, so how each limit combines is a table; a read's offset and size are Python keywords."
    }
   },
   "cache/file/redis": {
@@ -899,25 +958,37 @@
   "vfs/types": {
    "typescript_only": {
     "Handed": "Python hands the stats as keyword arguments a backend function declares; TypeScript has no keyword arguments, so they ride in one object.",
-    "HostFile": "Python names a disk state's file with pathlib.Path, which a state read back from JSON never holds; a TypeScript path is a string, which JSON does hold, so the state names its files with a class of its own."
+    "HostFile": "Python names a disk state's file with pathlib.Path, which a state read back from JSON never holds; a TypeScript path is a string, which JSON does hold, so the state names its files with a class of its own.",
+    "ConfigState": "The shape of a VFS's saved state; Python's get_state answers a dict.",
+    "VFSStateBase": "The shape of a VFS's saved state; Python's get_state answers a dict."
    }
   },
   "core/s3/transport": {
    "python_only": {
-    "is_key_gone": "Python reads a conditioned request's 404 off the botocore response (status and code) beside is_not_found; TypeScript composes isNotFoundError with isMissingBucket inline in the driver's lostCondition."
+    "is_key_gone": "Python reads a conditioned request's 404 off the botocore response (status and code) beside is_not_found; TypeScript composes isNotFoundError with isMissingBucket inline in the driver's lostCondition.",
+    "_client_kwargs": "aioboto3 takes its settings as keyword arguments, opens clients from a session, and leaves each body for the caller to release.",
+    "async_session": "aioboto3 takes its settings as keyword arguments, opens clients from a session, and leaves each body for the caller to release.",
+    "closing_body": "aioboto3 takes its settings as keyword arguments, opens clients from a session, and leaves each body for the caller to release."
    },
    "typescript_only": {
     "discardBody": "Python stops an unread body with the closing_body context manager; TypeScript has no async with, so a reader that gives up on a body calls discardBody, which cancels whichever stream the transport gave.",
     "openHandler": "Makes one JavaScript SDK HTTP handler for openReadConnections; aiobotocore keeps its connector inside the client.",
     "openReadConnections": "The HTTP handlers a mount's reads share, one that keeps connections and one that does not; Python's session keeps a whole client, whose retries take a new connection.",
     "isConnectionReset": "Tells openReadConnections to send a read again on a new connection; botocore's retry handler decides that inside the client.",
-    "isRead": "Tells openReadConnections a read from the SDK's requests for credentials, which go over the same handler; botocore sends those through a client of their own."
+    "isRead": "Tells openReadConnections a read from the SDK's requests for credentials, which go over the same handler; botocore sends those through a client of their own.",
+    "cachedModule": "The AWS SDK is an optional peer loaded on first use, and a browser swaps in presigned fetches for it; Python imports aioboto3 with its extra.",
+    "loadS3Module": "The AWS SDK is an optional peer loaded on first use, and a browser swaps in presigned fetches for it; Python imports aioboto3 with its extra.",
+    "streamToBuffer": "The AWS SDK is an optional peer loaded on first use, and a browser swaps in presigned fetches for it; Python imports aioboto3 with its extra."
    }
   },
   "runtime/mixin": {
    "typescript_only": {
     "CODE_MODE_RUNTIME": "The brand CodeModeMixin's implementers carry, since TypeScript has no multiple inheritance to detect a capability by type; Python's MontyRuntime and QuickJsRuntime inherit CodeModeMixin and isinstance reads it.",
-    "isCodeModeRuntime": "Reads the CODE_MODE_RUNTIME brand; Python asks isinstance(runtime, CodeModeMixin)."
+    "isCodeModeRuntime": "Reads the CODE_MODE_RUNTIME brand; Python asks isinstance(runtime, CodeModeMixin).",
+    "LINE_EXECUTOR": "A mixin is a mark on the instance, since a TypeScript class has one base; Python inherits it and asks isinstance.",
+    "PROCESS_EXECUTOR": "A mixin is a mark on the instance, since a TypeScript class has one base; Python inherits it and asks isinstance.",
+    "isLineExecutor": "A mixin is a mark on the instance, since a TypeScript class has one base; Python inherits it and asks isinstance.",
+    "isProcessExecutor": "A mixin is a mark on the instance, since a TypeScript class has one base; Python inherits it and asks isinstance."
    }
   },
   "runtime/binding": {
@@ -927,10 +998,12 @@
   },
   "utils/stat_view": {
    "python_only": {
-    "atime_ns": "Nanoseconds in python and milliseconds in TypeScript, as mtime_ns and mtimeMs: epoch nanoseconds are past 2**53, so a JS number cannot hold them exactly, while a python int can and preview1 asks in them."
+    "atime_ns": "Nanoseconds in python and milliseconds in TypeScript, as mtime_ns and mtimeMs: epoch nanoseconds are past 2**53, so a JS number cannot hold them exactly, while a python int can and preview1 asks in them.",
+    "mtime_ns": "Times compare as integers in Python's nanoseconds and as the milliseconds a Date holds in TypeScript."
    },
    "typescript_only": {
-    "atimeMs": "Nanoseconds in python and milliseconds in TypeScript, as mtime_ns and mtimeMs: epoch nanoseconds are past 2**53, so a JS number cannot hold them exactly, while a python int can and preview1 asks in them."
+    "atimeMs": "Nanoseconds in python and milliseconds in TypeScript, as mtime_ns and mtimeMs: epoch nanoseconds are past 2**53, so a JS number cannot hold them exactly, while a python int can and preview1 asks in them.",
+    "mtimeMs": "Times compare as integers in Python's nanoseconds and as the milliseconds a Date holds in TypeScript."
    }
   },
   "runtime/python/local/runtime": {
@@ -971,7 +1044,6 @@
   },
   "core/email/transport": {
    "python_only": {
-    "_text_lines": "Reads the text lines of an IMAPResponse from mirage's own Python IMAP client (core/email/imap); node's imapflow hands back parsed messages, so its client has no lines to read.",
     "_server_text": "aioimaplib hands back the raw response lines; imapflow has already parsed them onto the error."
    },
    "typescript_only": {
@@ -985,14 +1057,17 @@
   },
   "commands/cli/builtin/git/dates": {
    "python_only": {
-    "LATE_WALL": "A Python datetime holds no year past 9999, so from 9990 on a zone is read 400 years earlier for the standard-time search; a JavaScript Date holds those years."
+    "LATE_WALL": "A Python datetime holds no year past 9999, so from 9990 on a zone is read 400 years earlier for the standard-time search; a JavaScript Date holds those years.",
+    "_in_range": "datetime ends at year 9999; a Date reaches further."
    },
    "typescript_only": {
     "longNames": "Builds the one Intl formatter per zone that reads its long name; Python's tzinfo answers dst() with no formatter.",
     "LONG_NAMES": "One Intl formatter per zone for its long name, the only place Intl says whether an instant is daylight saving time; Python's tzinfo answers dst().",
     "POSIX_STANDARD": "Reads a POSIX TZ string's standard name, against which Intl's reading of the zone is matched; Python's PosixZone answers dst().",
     "SEASON_READINGS": "The offsets read around an instant for a zone Intl names only by offset; Python's tzinfo answers dst() for every zone.",
-    "daylightName": "Whether ICU counts an instant as daylight saving time, read off the zone's long name; Python reads tzinfo's dst()."
+    "daylightName": "Whether ICU counts an instant as daylight saving time, read off the zone's long name; Python reads tzinfo's dst().",
+    "localWall": "strftime spells a date's fields; JavaScript formats each by hand.",
+    "pad": "strftime spells a date's fields; JavaScript formats each by hand."
    }
   },
   "commands/builtin/utils/formatting": {
@@ -1008,11 +1083,19 @@
   "commands/builtin/utils/operands": {
    "typescript_only": {
     "guarded": "A JavaScript promise cannot be cancelled, so an operand's work under eachOperand refuses each call it would make once eachOperand's stop has fired; Python's each_operand cancels the operand's task instead."
+   },
+   "python_only": {
+    "_awaited_stream": "A Python reader may be a coroutine, an iterator or a function answering either; a TypeScript one always answers a promise or an iterable.",
+    "normalized_read": "A Python reader may be a coroutine, an iterator or a function answering either; a TypeScript one always answers a promise or an iterable."
    }
   },
   "runtime/types": {
    "python_only": {
     "ByteReader": "Python stream readers and asyncssh implement readexactly; TypeScript transports expose Web ReadableStreams."
+   },
+   "typescript_only": {
+    "BridgeDispatchFn": "A guest in WebAssembly passes names and plain values, so its file calls ride one typed function; Python's guests call the dispatcher.",
+    "BridgeOpAttrs": "A guest in WebAssembly passes names and plain values, so its file calls ride one typed function; Python's guests call the dispatcher."
    }
   },
   "core/box/transport": {
@@ -1083,7 +1166,9 @@
     "FirstDone": "asyncio.wait and asyncio.shield wake a future of their own before the waiter, a turn of the loop for each wait; this one wakes the waiter as the future ends. A JavaScript promise carries no cancellation to shield from, and a race or an await takes no turn of a loop.",
     "on_loop": "A hosted Python workspace runs on its runner's own event loop thread while the server's transports live on the server's, so work hops between the two; a JavaScript process has one event loop and nothing to hop between.",
     "owned_task": "asyncio starts a task a turn of the loop later and settles it through shield's callbacks, so owned work that never waits would still cost turns; Python 3.12 starts it eagerly. A TypeScript promise starts at once and an await that is already settled takes no turn.",
-    "shallow": "A Python coroutine resumes on the stack of every coroutine awaiting it, so the walker moves to a task of its own before a shell's nesting reaches the recursion limit; a JavaScript await always resumes from the microtask queue, on a stack of its own."
+    "shallow": "A Python coroutine resumes on the stack of every coroutine awaiting it, so the walker moves to a task of its own before a shell's nesting reaches the recursion limit; a JavaScript await always resumes from the microtask queue, on a stack of its own.",
+    "run_blocking": "A thread cannot be stopped, so a cancelled task waits for the blocking call it handed off; Node's calls are asynchronous and a promise is never cancelled.",
+    "settle": "A thread cannot be stopped, so a cancelled task waits for the blocking call it handed off; Node's calls are asynchronous and a promise is never cancelled."
    }
   },
   "rs/policy": {
@@ -1091,7 +1176,6 @@
     "byValue": "The compiled-matcher map behind admissionMatcher and visibilityMatcher, keyed by configuration; Python's functools.lru_cache holds the same entries.",
     "cached": "Looks a matcher up by its configuration, least recently asked dropped first; Python's functools.lru_cache does the same over the frozen value.",
     "compiled": "The matcher found by a built rule set's own object behind admissionMatcher; Python's functools.lru_cache finds it by the rule set's cached hash.",
-    "RuleRow": "Names one row of the stream's rule table, which TypeScript reads typed; Python reads the same JSON as mappings.",
     "configs": "The walk's visibility configs by visibility object behind visibilityConfig; Python's functools.lru_cache holds the same entries."
    }
   },
@@ -1101,12 +1185,15 @@
    },
    "typescript_only": {
     "SEALED": "The values sealed has already built, so a rule set rebuilt from another's trees is not copied twice; Python's _SealedMap is its own type, so _sealed tells one by isinstance.",
-    "WRITES": "The writes a built rule set's map or set refuses; Python's _SealedMap refuses them as methods of its class."
+    "WRITES": "The writes a built rule set's map or set refuses; Python's _SealedMap refuses them as methods of its class.",
+    "PolicyMethod": "Names one method of the Policy interface for the type checker; Python reads the method by getattr."
    }
   },
   "policy/builtin/output_cap": {
    "typescript_only": {
-    "WIRE_FIELDS": "A command_limits entry spells each Limit field in snake_case; pydantic validates and dumps those names itself, a TypeScript Limit takes camelCase, so the config reader and writer map them here."
+    "WIRE_FIELDS": "A command_limits entry spells each Limit field in snake_case; pydantic validates and dumps those names itself, a TypeScript Limit takes camelCase, so the config reader and writer map them here.",
+    "ownLimit": "Pydantic reads a config's limits and a dict answers only its own keys; TypeScript checks each entry and looks past Object.prototype by hand.",
+    "parseCommandLimits": "Pydantic reads a config's limits and a dict answers only its own keys; TypeScript checks each entry and looks past Object.prototype by hand."
    }
   },
   "runtime/wasm/constants": {
@@ -1174,7 +1261,16 @@
     "createVfsRegistry": "TypeScript shares registry behavior across core, Node, browser and Cloudflare, each with its own set of builtins. Python has one host and one registry.",
     "DIRECT_REGISTRY": "The token-holding backends (vfs/direct) node and cloudflare add to core's table and the browser does not, since it reaches the same services through a proxy; Python has one host and one REGISTRY.",
     "CONFIG_SCHEMAS": "A TypeScript registry entry is a factory that imports its config schema inside, so the schemas sit beside it to be read without building a VFS; a Python entry names its config class, which resolve_entry reads.",
-    "ConfigSchemaLoader": "A TypeScript registry entry is a factory that imports its config schema inside, so the schemas sit beside it to be read without building a VFS; a Python entry names its config class, which resolve_entry reads."
+    "ConfigSchemaLoader": "A TypeScript registry entry is a factory that imports its config schema inside, so the schemas sit beside it to be read without building a VFS; a Python entry names its config class, which resolve_entry reads.",
+    "VFSFactory": "Python finds a VFS and its config by import string or an installed entry point; a TypeScript registry holds factories that import their module.",
+    "buildFromRef": "Python finds a VFS and its config by import string or an installed entry point; a TypeScript registry holds factories that import their module."
+   },
+   "python_only": {
+    "VFSEntry": "Python finds a VFS and its config by import string or an installed entry point; a TypeScript registry holds factories that import their module.",
+    "_load_entry_point_vfs": "Python finds a VFS and its config by import string or an installed entry point; a TypeScript registry holds factories that import their module.",
+    "resolve_class": "Python finds a VFS and its config by import string or an installed entry point; a TypeScript registry holds factories that import their module.",
+    "resolve_entry": "Python finds a VFS and its config by import string or an installed entry point; a TypeScript registry holds factories that import their module.",
+    "unknown_kwargs": "Python finds a VFS and its config by import string or an installed entry point; a TypeScript registry holds factories that import their module."
    }
   },
   "io/gateway": {
@@ -1194,7 +1290,8 @@
    "typescript_only": {
     "versionSortConfig": "The version-sort configuration is read once: Python's _version_sort carries functools.cache, and TypeScript keeps the value in this binding.",
     "oneOf": "A scanned word is checked against its union here; Python's enums refuse an unknown word when the scan's value is built from them.",
-    "isLsError": "TypeScript recognizes EIO by its code alongside walk errors. Python catches its native OSError at the same sites."
+    "isLsError": "TypeScript recognizes EIO by its code alongside walk errors. Python catches its native OSError at the same sites.",
+    "WalkOpts": "The keywords Python passes, which TypeScript takes in one object."
    }
   },
   "server/workers/http": {
@@ -1232,7 +1329,15 @@
    "typescript_only": {
     "provideMontyModule": "A host with no worker threads (an edge runtime) hands TypeScript an in-process monty pool; Python imports pydantic_monty natively and starts its own workers.",
     "provided": "The host's monty loader that provideMontyModule sets; Python has no such hook.",
-    "sharesThread": "Python runs monty on worker processes it kills at a deadline; a TypeScript host that runs it on its own thread (an edge isolate) fires no timer while a run holds that thread, so the run is handed the deadline it runs under, or a cap if sooner, as monty's own limit."
+    "sharesThread": "Python runs monty on worker processes it kills at a deadline; a TypeScript host that runs it on its own thread (an edge isolate) fires no timer while a run holds that thread, so the run is handed the deadline it runs under, or a cap if sooner, as monty's own limit.",
+    "MontyFsBits": "The engine's own shapes, an optional peer in JavaScript, so core names no type of the package; Python imports it.",
+    "MontyModuleLike": "The engine's own shapes, an optional peer in JavaScript, so core names no type of the package; Python imports it.",
+    "MontyPoolLike": "The engine's own shapes, an optional peer in JavaScript, so core names no type of the package; Python imports it.",
+    "MontySessionLike": "The engine's own shapes, an optional peer in JavaScript, so core names no type of the package; Python imports it."
+   },
+   "python_only": {
+    "AbstractOS": "The engine's own shapes, an optional peer in JavaScript, so core names no type of the package; Python imports it.",
+    "_pydantic_monty": "The engine's own shapes, an optional peer in JavaScript, so core names no type of the package; Python imports it."
    }
   },
   "runtime/python/monty/constants": {
@@ -1244,7 +1349,8 @@
    "typescript_only": {
     "ProcessesBlock": "A block as written, a bare scope or the fields it states; Python's ProcessPermissions keeps both shapes in one pydantic model, its model_fields_set recording what was stated.",
     "layerProcesses": "Python's ProcessPermissions.layered, a classmethod on the model; TypeScript's ProcessPermissions is a plain interface with no methods.",
-    "statedProcesses": "The fields a block states, which Python reads off model_fields_set; a TypeScript object keeps only the keys it was given, so parsing one is its own function."
+    "statedProcesses": "The fields a block states, which Python reads off model_fields_set; a TypeScript object keeps only the keys it was given, so parsing one is its own function.",
+    "restrictProcesses": "Python's model carries it as the method restricted; a TypeScript config is a plain object."
    }
   },
   "server/daemon_config": {
@@ -1254,33 +1360,6 @@
    "typescript_only": {
     "BASIC_ESCAPES": "TypeScript reads config.toml with its own line reader, which decodes a basic string's escapes (a PEM's \\n) itself; Python's tomllib decodes them.",
     "unescapeBasicString": "TypeScript reads config.toml with its own line reader, which decodes a basic string's escapes (a PEM's \\n) itself; Python's tomllib decodes them."
-   }
-  },
-  "rs/namespace": {
-   "typescript_only": {
-    "CHUNK": "TypeScript encodes the engine wire itself (text as UTF-8 keeping lone surrogates, floats as eight bytes, a node as its row); Python's twin is the PyO3 binding in rust/python/src/namespace.rs.",
-    "Namespace": "Python re-exports the PyO3 class from mirage._rs (mirage/_rs.pyi); TypeScript wraps the shell module's engine handle in a class of its own.",
-    "call": "TypeScript encodes the engine wire itself (text as UTF-8 keeping lone surrogates, floats as eight bytes, a node as its row); Python's twin is the PyO3 binding in rust/python/src/namespace.rs.",
-    "decode": "TypeScript encodes the engine wire itself (text as UTF-8 keeping lone surrogates, floats as eight bytes, a node as its row); Python's twin is the PyO3 binding in rust/python/src/namespace.rs.",
-    "encode": "TypeScript encodes the engine wire itself (text as UTF-8 keeping lone surrogates, floats as eight bytes, a node as its row); Python's twin is the PyO3 binding in rust/python/src/namespace.rs.",
-    "encodeInto": "TypeScript encodes the engine wire itself (text as UTF-8 keeping lone surrogates, floats as eight bytes, a node as its row); Python's twin is the PyO3 binding in rust/python/src/namespace.rs.",
-    "float": "TypeScript encodes the engine wire itself (text as UTF-8 keeping lone surrogates, floats as eight bytes, a node as its row); Python's twin is the PyO3 binding in rust/python/src/namespace.rs.",
-    "maybeText": "TypeScript encodes the engine wire itself (text as UTF-8 keeping lone surrogates, floats as eight bytes, a node as its row); Python's twin is the PyO3 binding in rust/python/src/namespace.rs.",
-    "owner": "TypeScript encodes the engine wire itself (text as UTF-8 keeping lone surrogates, floats as eight bytes, a node as its row); Python's twin is the PyO3 binding in rust/python/src/namespace.rs.",
-    "readFloat": "TypeScript encodes the engine wire itself (text as UTF-8 keeping lone surrogates, floats as eight bytes, a node as its row); Python's twin is the PyO3 binding in rust/python/src/namespace.rs.",
-    "readOwner": "TypeScript encodes the engine wire itself (text as UTF-8 keeping lone surrogates, floats as eight bytes, a node as its row); Python's twin is the PyO3 binding in rust/python/src/namespace.rs.",
-    "row": "TypeScript encodes the engine wire itself (text as UTF-8 keeping lone surrogates, floats as eight bytes, a node as its row); Python's twin is the PyO3 binding in rust/python/src/namespace.rs.",
-    "rowItem": "TypeScript encodes the engine wire itself (text as UTF-8 keeping lone surrogates, floats as eight bytes, a node as its row); Python's twin is the PyO3 binding in rust/python/src/namespace.rs.",
-    "tables": "TypeScript encodes the engine wire itself (text as UTF-8 keeping lone surrogates, floats as eight bytes, a node as its row); Python's twin is the PyO3 binding in rust/python/src/namespace.rs.",
-    "text": "TypeScript encodes the engine wire itself (text as UTF-8 keeping lone surrogates, floats as eight bytes, a node as its row); Python's twin is the PyO3 binding in rust/python/src/namespace.rs.",
-    "texts": "TypeScript encodes the engine wire itself (text as UTF-8 keeping lone surrogates, floats as eight bytes, a node as its row); Python's twin is the PyO3 binding in rust/python/src/namespace.rs.",
-    "roomOf": "TypeScript writes the walk's arguments into the instance and reads its events back (where it stands, each field's encoding and room), skipping the engine's request and reply; Python's PyO3 walk takes and returns Python objects."
-   }
-  },
-  "rs/session": {
-   "python_only": {
-    "_LETTERS": "Python caches the attribute set each letter cluster spells (_attrs); TypeScript builds it with attrsFromLetters.",
-    "_attrs": "Python caches the attribute set each letter cluster spells with functools.lru_cache; TypeScript builds it with attrsFromLetters."
    }
   },
   "workspace/session/state": {
@@ -1308,7 +1387,8 @@
     "_WORKSPACE_GROUPS": "Typer loads workspace, shell and policy groups on demand, preserving their position before the connection groups in help.",
     "_command_path": "Python selects imports before Typer parses the original arguments. Commander builds the whole program.",
     "_build_group": "Python assembles the requested Typer subtree without mutating the module's group. Commander registers children on a fresh program.",
-    "__getattr__": "Python callers import the complete Typer app lazily. TypeScript callers construct it through buildProgram."
+    "__getattr__": "Python callers import the complete Typer app lazily. TypeScript callers construct it through buildProgram.",
+    "app": "Typer collects the commands on one app; commander's program is built where it runs."
    }
   },
   "cli/credentials": {
@@ -1385,7 +1465,9 @@
   "runtime/config": {
    "typescript_only": {
     "ConfigField": "A TypeScript interface is erased at runtime, so the keys a runtime's config takes and their types are a table of these; Python reads them off the config dataclass.",
-    "ConfigFields": "A TypeScript interface is erased at runtime, so the keys a runtime's config takes and their types are a table of these; Python reads them off the config dataclass."
+    "ConfigFields": "A TypeScript interface is erased at runtime, so the keys a runtime's config takes and their types are a table of these; Python reads them off the config dataclass.",
+    "RuntimeOptions": "Python's runtimes take keywords and a pydantic model, whose coerce refuses an unknown key.",
+    "coerceRuntimeConfig": "Python's runtimes take keywords and a pydantic model, whose coerce refuses an unknown key."
    }
   },
   "cli/output": {
@@ -1398,7 +1480,10 @@
   },
   "workspace/abort": {
    "typescript_only": {
-    "runAsInner": "Notes a line on the one that runs it, for treeGrace; Python cancels the inner task and joins it."
+    "runAsInner": "Notes a line on the one that runs it, for treeGrace; Python cancels the inner task and joins it.",
+    "abortedLine": "A promise cannot be cancelled, so a line's signal is looked up and asked at each step; asyncio cancels the task.",
+    "guardDispatch": "A promise cannot be cancelled, so a line's signal is looked up and asked at each step; asyncio cancels the task.",
+    "runWithLineAbort": "A promise cannot be cancelled, so a line's signal is looked up and asked at each step; asyncio cancels the task."
    }
   },
   "workspace/workspace/execute": {
@@ -1409,7 +1494,9 @@
     "LineDeadline": "The controller a line's deadline aborts, with its seconds and start, which TypeScript hands from one function to the next; Python's asyncio.timeout holds the controller and takes the two numbers.",
     "resultOf": "TypeScript's shell answers an ExecuteResult, which this makes of a line's IOResult; Python's answers the IOResult itself.",
     "innerEnded": "Waits for the lines stopped with a judged line, which a pipeline that fails leaves behind in JavaScript, where nothing cancels them; Python's pipeline cancels its stages and joins them.",
-    "treeGrace": "How long a stopped line waits for its tree, and for the lines inside it, before it leaves them behind; Python cancels the tree's task and joins it, however long that takes."
+    "treeGrace": "How long a stopped line waits for its tree, and for the lines inside it, before it leaves them behind; Python cancels the tree's task and joins it, however long that takes.",
+    "answerLine": "Python finishes every line in one finally clause; TypeScript splits a line that never runs from one that does.",
+    "runParsedLine": "Python finishes every line in one finally clause; TypeScript splits a line that never runs from one that does."
    }
   },
   "server/routers/lines": {
@@ -1483,9 +1570,8 @@
   "commands/cli/builtin/gh/host": {
    "typescript_only": {
     "Request": "The stream's request as TypeScript types it; Python reads the same JSON as a Mapping.",
-    "ghModule": "gh's Wasm module, which the TypeScript host loads on first use; Python's native module has gh built in.",
-    "openGhStream": "gh's Wasm module, which the TypeScript host loads on first use; Python's native module has gh built in.",
-    "pairs": "Octokit takes params and headers as plain objects; Python's dict() builds them inline."
+    "pairs": "The stream lists params and headers as pairs and the transport takes plain objects; Python's dict() builds them inline.",
+    "MODULE": "gh's Wasm module, loaded the first time gh runs; Python's native module has gh built in."
    }
   },
   "execution/process/types": {
@@ -1493,12 +1579,6 @@
     "isProgram": "Python's Process is a dataclass with this as a property; TypeScript's is an interface over plain records, so it is a function.",
     "shownMachine": "Python's Process is a dataclass with this as a property; TypeScript's is an interface over plain records, so it is a function.",
     "shownPid": "Python's Process is a dataclass with this as a property; TypeScript's is an interface over plain records, so it is a function."
-   }
-  },
-  "execution/process/handle": {
-   "typescript_only": {
-    "PauseGate": "Python holds a paused process on an asyncio.Future; a Promise has no resolve of its own, so TypeScript pairs them.",
-    "newPauseGate": "Python holds a paused process on an asyncio.Future; a Promise has no resolve of its own, so TypeScript pairs them."
    }
   },
   "execution/process/constants": {
@@ -1540,37 +1620,7 @@
     "ProcessInput": "A Python process's stdin is an object with async write and close; TypeScript's is a WritableStream."
    },
    "typescript_only": {
-    "ExecOptions": "workerd's exec takes env and its pipes as options; Python's container takes env alone and always pipes all three.",
     "RelaySocket": "TypeScript's client and the relay share one socket shape across a browser, Node and workerd; Python's client speaks aiohttp's WebSocket only."
-   }
-  },
-  "auth/github_app": {
-   "python_only": {
-    "JWT_BACKDATE": "Python signs the App JWT itself with PyJWT; TypeScript's is signed by @octokit/auth-app, inside appMinter.",
-    "JWT_LIFETIME": "Python signs the App JWT itself with PyJWT; TypeScript's is signed by @octokit/auth-app, inside appMinter.",
-    "app_jwt": "Python signs the App JWT itself with PyJWT; TypeScript's is signed by @octokit/auth-app, inside appMinter."
-   },
-   "typescript_only": {
-    "PKCS1_FOOTER": "WebCrypto imports only PKCS#8 keys and GitHub downloads App keys as PKCS#1, so TypeScript wraps the key itself for the browser and Workers; Python's cryptography reads PKCS#1 as it is.",
-    "PKCS1_HEADER": "WebCrypto imports only PKCS#8 keys and GitHub downloads App keys as PKCS#1, so TypeScript wraps the key itself for the browser and Workers; Python's cryptography reads PKCS#1 as it is.",
-    "RSA_ALGORITHM": "WebCrypto imports only PKCS#8 keys and GitHub downloads App keys as PKCS#1, so TypeScript wraps the key itself for the browser and Workers; Python's cryptography reads PKCS#1 as it is.",
-    "appMinter": "Mints through @octokit/auth-app on an Octokit client the transport holds; Python mints with its aiohttp pool in client's _mint, beside the error mapping it shares.",
-    "derElement": "WebCrypto imports only PKCS#8 keys and GitHub downloads App keys as PKCS#1, so TypeScript wraps the key itself for the browser and Workers; Python's cryptography reads PKCS#1 as it is.",
-    "derLength": "WebCrypto imports only PKCS#8 keys and GitHub downloads App keys as PKCS#1, so TypeScript wraps the key itself for the browser and Workers; Python's cryptography reads PKCS#1 as it is.",
-    "pkcs8Key": "WebCrypto imports only PKCS#8 keys and GitHub downloads App keys as PKCS#1, so TypeScript wraps the key itself for the browser and Workers; Python's cryptography reads PKCS#1 as it is."
-   }
-  },
-  "commands/cli/builtin/pdf/run": {
-   "typescript_only": {
-    "openPdfStream": "The PDF Wasm module, which the TypeScript host loads on first use; Python's native module has pdftotext and pdfinfo built in.",
-    "pdfModule": "The PDF Wasm module, which the TypeScript host loads on first use; Python's native module has pdftotext and pdfinfo built in."
-   }
-  },
-  "commands/cli/builtin/office/run": {
-   "typescript_only": {
-    "catalog": "officecli's help catalog, which the TypeScript host loads from its own Wasm module on first use; Python's native module has it built in.",
-    "catalogBytes": "Read the embedded Office catalog from the Wasm instance. Python uses the native catalog.",
-    "officeCatalog": "officecli's help catalog, which the TypeScript host loads from its own Wasm module on first use; Python's native module has it built in."
    }
   },
   "commands/cli/walk": {
@@ -1580,7 +1630,13 @@
   },
   "policy/profile": {
    "typescript_only": {
-    "stringList": "Validates vars.hide entries through the document stream; Python's pydantic model types the field as a tuple of strings."
+    "stringList": "Validates vars.hide entries through the document stream; Python's pydantic model types the field as a tuple of strings.",
+    "asObject": "A profile document is checked by hand, where Python's pydantic models refuse a wrong shape and an unknown key.",
+    "rejectUnknownKeys": "A profile document is checked by hand, where Python's pydantic models refuse a wrong shape and an unknown key."
+   },
+   "python_only": {
+    "_DOC": "Pydantic reads a profile document through one model config and one validator.",
+    "_paths": "Pydantic reads a profile document through one model config and one validator."
    }
   },
   "policy/match/rule": {
@@ -1709,11 +1765,6 @@
     "FLOAT_OVERFLOW": "JavaScript's Number() reads a radix literal past the double range as Infinity; Python's float() raises on it, so the bound is spelled out."
    }
   },
-  "core/tavily/transport": {
-   "typescript_only": {
-    "MAX_TIMER_MS": "Node's timers hold at most 2^31-1 ms and fire a longer delay at once; Python's asyncio.timeout takes any number of seconds."
-   }
-  },
   "core/outlook/client": {
    "typescript_only": {
     "resolveOutlookConfig": "A config built in code never passes the zod schema, so the client resolves the fields itself; pydantic validates an OutlookConfig as it is built."
@@ -1755,7 +1806,8 @@
   },
   "runtime/table": {
    "typescript_only": {
-    "ENGINE_RUNTIMES": "The in-process engines the node and browser hosts register through runtime/engines (see the layout exception for runtime/engines); Python's table builds QuickJS in and has no Pyodide."
+    "ENGINE_RUNTIMES": "The in-process engines the node and browser hosts register through runtime/engines (see the layout exception for runtime/engines); Python's table builds QuickJS in and has no Pyodide.",
+    "NODE_RUNTIMES": "Core knows which runtimes only the Node package brings, to name it when one is missing; Python has one package."
    }
   },
   "utils/timezone": {
@@ -1780,15 +1832,6 @@
     "getLogger": "Hands out one logger per name. Python's standard logging module provides this: logging.getLogger."
    }
   },
-  "rs/ram_index": {
-   "typescript_only": {
-    "ListedRow": "Python declares a listing's row beside the PyO3 class in mirage/_rs.pyi; TypeScript declares it beside its own wrapper.",
-    "RAMIndex": "Python re-exports the PyO3 class from mirage._rs (mirage/_rs.pyi), which keeps its rows as Python objects; TypeScript wraps the shell module's engine handle in a class of its own that keeps each row by the slot the store names it by.",
-    "call": "TypeScript encodes the engine wire itself (text as UTF-8 keeping lone surrogates, floats as eight bytes, a row as the slot it is kept under); Python's twin is the PyO3 binding in rust/python/src/index.rs.",
-    "stores": "TypeScript encodes the engine wire itself (text as UTF-8 keeping lone surrogates, floats as eight bytes, a row as the slot it is kept under); Python's twin is the PyO3 binding in rust/python/src/index.rs.",
-    "termsRoom": "TypeScript writes a stat's, a listing's and a batch read's arguments in place in the instance and reads the answer where the engine laid it out (keys as one block cut at their ends); Python's PyO3 binding in rust/python/src/index.rs takes and hands back Python objects."
-   }
-  },
   "cache/index/ram": {
    "typescript_only": {
     "rowsOf": "TypeScript tells the Rust store which rows are directories; Python's PyO3 binding reads each row's type itself."
@@ -1807,31 +1850,6 @@
   "runtime/stored": {
    "typescript_only": {
     "sameJson": "JSON.stringify writes NaN, infinity and undefined as null instead of failing, so a value is checked before it is kept. Python's json.dumps(allow_nan=False) refuses such a value itself."
-   }
-  },
-  "workspace/tools/functions": {
-   "python_only": {
-    "_no_constant": "JSON.parse refuses NaN and Infinity itself; Python's json.loads takes them unless parse_constant refuses, so a CLI's text holding one stays text on both hosts."
-   }
-  },
-  "commands/cli/functions/docstring": {
-   "typescript_only": {
-    "SPACE": "Python reads a docstring with its own str.strip, str.lstrip, str.split and str.expandtabs. JavaScript's trim strips another set of characters and it has no expandtabs, so TypeScript spells out Python's set and tab stops to clean a docstring as inspect.cleandoc does.",
-    "LEADING": "Python reads a docstring with its own str.strip, str.lstrip, str.split and str.expandtabs. JavaScript's trim strips another set of characters and it has no expandtabs, so TypeScript spells out Python's set and tab stops to clean a docstring as inspect.cleandoc does.",
-    "TRAILING": "Python reads a docstring with its own str.strip, str.lstrip, str.split and str.expandtabs. JavaScript's trim strips another set of characters and it has no expandtabs, so TypeScript spells out Python's set and tab stops to clean a docstring as inspect.cleandoc does.",
-    "RUNS": "Python reads a docstring with its own str.strip, str.lstrip, str.split and str.expandtabs. JavaScript's trim strips another set of characters and it has no expandtabs, so TypeScript spells out Python's set and tab stops to clean a docstring as inspect.cleandoc does.",
-    "lstrip": "Python reads a docstring with its own str.strip, str.lstrip, str.split and str.expandtabs. JavaScript's trim strips another set of characters and it has no expandtabs, so TypeScript spells out Python's set and tab stops to clean a docstring as inspect.cleandoc does.",
-    "strip": "Python reads a docstring with its own str.strip, str.lstrip, str.split and str.expandtabs. JavaScript's trim strips another set of characters and it has no expandtabs, so TypeScript spells out Python's set and tab stops to clean a docstring as inspect.cleandoc does.",
-    "expandTabs": "Python reads a docstring with its own str.strip, str.lstrip, str.split and str.expandtabs. JavaScript's trim strips another set of characters and it has no expandtabs, so TypeScript spells out Python's set and tab stops to clean a docstring as inspect.cleandoc does."
-   }
-  },
-  "commands/cli/functions/tokens": {
-   "typescript_only": {
-    "NAME_START": "Python tells a name's first character with str.isidentifier; TypeScript tests the same Unicode XID_Start property.",
-    "NAME_GOES_ON": "Python tells a name's later characters with str.isidentifier; TypeScript tests the same Unicode XID_Continue property.",
-    "UNPRINTABLE": "Python tells a character it names in an error with str.isprintable; TypeScript tests the same Unicode categories.",
-    "ascii": "Python asks str.isascii whether a name needs NFKC normalizing; JavaScript strings have no such method.",
-    "top": "Python reads the innermost indentation as indents[-1]; TypeScript reads the last element of an array through this helper."
    }
   },
   "commands/cli/functions/syntax": {
@@ -1853,7 +1871,8 @@
   },
   "view/types": {
    "typescript_only": {
-    "StreamAt": "The type of SessionAccess.streamAt, which only a host without task isolation sets (accessBy)."
+    "StreamAt": "The type of SessionAccess.streamAt, which only a host without task isolation sets (accessBy).",
+    "OpKwargs": "The keywords an op carries through the dispatcher; Python passes them as **kwargs."
    }
   },
   "commands/cli/builtin/git/commit": {
@@ -1865,24 +1884,18 @@
   },
   "shell/bytes": {
    "typescript_only": {
-    "LOSSY": "JavaScript decodes through a TextDecoder object; Python's bytes.decode takes the error handler's name."
+    "LOSSY": "JavaScript decodes through a TextDecoder object; Python's bytes.decode takes the error handler's name.",
+    "BYTE_SENTINEL": "A JavaScript string is UTF-16, so bytes that are not UTF-8 are found and copied by hand; Python has surrogateescape.",
+    "VIEW_CHUNK": "A JavaScript string is UTF-16, so bytes that are not UTF-8 are found and copied by hand; Python has surrogateescape."
    }
   },
   "commands/cli/builtin/git/io": {
    "typescript_only": {
     "REWRITES": "The last step rewriting queued on each path.",
     "rewriting": "Queues one read and rewrite of a file behind the last, for .git/index and .git/shallow; Python's _shallow_held sits in objects.py beside add_shallow, a module TypeScript folds into repo.ts."
-   }
-  },
-  "commands/cli/builtin/git/patch": {
-   "typescript_only": {
-    "BASE85": "The digits git's base85 counts with; Python's base64.b85encode holds them.",
-    "base85": "Python has base64.b85encode; the runtime-neutral core has no base85."
-   }
-  },
-  "commands/cli/builtin/git/reflog": {
-   "typescript_only": {
-    "merged": "Merges several logs newest first; Python has heapq.merge."
+   },
+   "python_only": {
+    "write_once": "dulwich's object store writes through Mirage's files one path at a time; isomorphic-git writes its own objects."
    }
   },
   "server/restored": {
@@ -1978,12 +1991,735 @@
   "workspace/mount/parameters": {
    "python_only": {
     "wanted_stats": "Python reads the stats a backend function takes off its parameter names; a TypeScript VFS declares them by method in `handed`, which the mount's `wants` reads.",
-    "takes_index": "Python reads whether a backend function takes the index off its signature; a TypeScript VFS declares `index` for it in `handed`."
+    "takes_index": "Python reads whether a backend function takes the index off its signature; a TypeScript VFS declares `index` for it in `handed`.",
+    "parameters": "Python reads which keywords a method declares from its signature; a TypeScript VFS lists them in handed."
    }
   },
   "workspace/mount/reads": {
    "typescript_only": {
     "untilAborted": "Python cancels the task that reads a streamed listing; a JavaScript promise cannot be cancelled, so the listing refuses its next rows once its caller's signal aborts."
+   }
+  },
+  "commands/cli/builtin/pdf/run": {
+   "typescript_only": {
+    "MODULE": "The PDF Wasm module, loaded the first time a PDF command runs; Python's native module has pdftotext and pdfinfo built in."
+   }
+  },
+  "commands/cli/builtin/office/run": {
+   "typescript_only": {
+    "CATALOG": "officecli's help catalog, from a Wasm module only this CLI loads; Python's native module has it built in."
+   }
+  },
+  "core/api/base": {
+   "python_only": {
+    "SessionClient": "A client that owns a SessionPool: aiohttp binds a session to its event loop and needs one kept to reuse connections, where fetch pools its own."
+   }
+  },
+  "core/disk/errors": {
+   "python_only": {
+    "disk_errors": "Python wraps its file calls in a context manager; TypeScript's catch blocks call diskError, which both have."
+   }
+  },
+  "core/github/transport": {
+   "python_only": {
+    "_NoBody": "Tells an omitted body from a JSON null; TypeScript has undefined."
+   },
+   "typescript_only": {
+    "connect": "fetch reports a call that got no answer as a TypeError or a timeout, which a body that fails later raises too, so the call itself is wrapped; aiohttp has a class for it.",
+    "unanswered": "fetch reports a call that got no answer as a TypeError or a timeout, which a body that fails later raises too, so the call itself is wrapped; aiohttp has a class for it."
+   }
+  },
+  "core/gridfs/fs/read": {
+   "typescript_only": {
+    "downloadBytes": "Node's driver refuses a window past the end of the file, so the window is held to the file's length first; Python's reads through a file object that seeks and stops at EOF."
+   }
+  },
+  "core/hf_buckets/driver": {
+   "typescript_only": {
+    "sizeOf": "opendal's Node binding types a length as a nullable bigint."
+   }
+  },
+  "core/hf_hub/lookup": {
+   "typescript_only": {
+    "asRefusal": "What a generator throws for a refusal: refusalsDenied wraps a callback, which cannot yield, where Python's context manager wraps the generator's body."
+   }
+  },
+  "core/hierarchy/fs/read": {
+   "typescript_only": {
+    "ReadWindow": "Python's windowed readers take limit and offset as keywords."
+   }
+  },
+  "core/msgraph/config": {
+   "typescript_only": {
+    "resolveMsGraphConfig": "A TypeScript config keeps an omitted field omitted, so its client fills in the defaults that pydantic applies."
+   }
+  },
+  "core/onedrive/client": {
+   "typescript_only": {
+    "resolveOneDriveConfig": "A TypeScript config keeps an omitted field omitted, so its client fills in the defaults that pydantic applies."
+   }
+  },
+  "core/sharepoint/client": {
+   "typescript_only": {
+    "resolveSharePointConfig": "A TypeScript config keeps an omitted field omitted, so its client fills in the defaults that pydantic applies."
+   }
+  },
+  "core/nextcloud/util": {
+   "typescript_only": {
+    "isNotFound": "opendal's Node binding reports an absence as an error whose message starts with NotFound; Python's raises opendal.exceptions.NotFound."
+   }
+  },
+  "core/notion/transport": {
+   "typescript_only": {
+    "NotionTransport": "A page reaches Notion through its MCP server, which names tools, so both transports answer a tool call and the HTTP one maps it onto its REST route; Python has the HTTP one alone.",
+    "RestCall": "A page reaches Notion through its MCP server, which names tools, so both transports answer a tool call and the HTTP one maps it onto its REST route; Python has the HTTP one alone.",
+    "restCallFor": "A page reaches Notion through its MCP server, which names tools, so both transports answer a tool call and the HTTP one maps it onto its REST route; Python has the HTTP one alone."
+   }
+  },
+  "core/object_store/types": {
+   "typescript_only": {
+    "ObjectStoreConnection": "An open connection and its close, used with try/finally; Python's driver opens an async context manager."
+   }
+  },
+  "core/s3/fs/stream": {
+   "typescript_only": {
+    "readRange": "A browser's presigned GET carries no Range, so its window is cut from the stream; Python has no browser runtime and reads every window with one ranged GET."
+   }
+  },
+  "core/s3/types": {
+   "typescript_only": {
+    "S3Module": "The part of the AWS SDK Mirage calls, so core names no SDK type and the browser's presigned fetches can stand in for it.",
+    "S3SendClient": "The part of the AWS SDK Mirage calls, so core names no SDK type and the browser's presigned fetches can stand in for it."
+   }
+  },
+  "core/sharepoint/resolve": {
+   "typescript_only": {
+    "driveKey": "A Map compares object keys by identity, so a site and a name join into one string; Python keys its dict by the tuple."
+   }
+  },
+  "core/email/parse": {
+   "typescript_only": {
+    "parse": "mailparser is an optional peer, loaded on first use; Python has the email package."
+   }
+  },
+  "auth/oauth/refresh": {
+   "typescript_only": {
+    "MemoryOAuthClientProvider": "The MCP SDK signs a page in through a provider object it calls back; Python's MCP client runs its own OAuth flow."
+   }
+  },
+  "cache/file/mixin": {
+   "typescript_only": {
+    "drainBudget": "Python's mixin carries it as a method; a TypeScript cache extends its VFS and can only implement the mixin's interface."
+   }
+  },
+  "errors/constants": {
+   "python_only": {
+    "CLASS_ARMS": "Python sorts failures by exception class; TypeScript stamps each with its condition's code and tests that.",
+    "CONDITION_CLASS": "Python sorts failures by exception class; TypeScript stamps each with its condition's code and tests that.",
+    "FS_ERRORS": "Python sorts failures by exception class; TypeScript stamps each with its condition's code and tests that.",
+    "WALK_ERRORS": "Python sorts failures by exception class; TypeScript stamps each with its condition's code and tests that."
+   }
+  },
+  "errors/posix": {
+   "python_only": {
+    "LINUX_ERRNO": "Python's errno table is the host's own; the numbers a Linux program prints are listed apart. TypeScript has the Linux numbers alone."
+   }
+  },
+  "policy/builtin/mount_root": {
+   "typescript_only": {
+    "deny": "A Deny is a plain object in TypeScript, built here; Python calls the class."
+   }
+  },
+  "policy/decisions": {
+   "typescript_only": {
+    "sameList": "Python's frozen dataclasses compare by value.",
+    "sameOccurrence": "Python's frozen dataclasses compare by value.",
+    "sameRule": "Python's frozen dataclasses compare by value."
+   }
+  },
+  "policy/script": {
+   "typescript_only": {
+    "ScriptWiring": "The two arguments attach takes, which its callers build apart; Python passes them as keywords."
+   }
+  },
+  "secrets/config": {
+   "python_only": {
+    "AWSAuth": "The AWS fields two pydantic models inherit; in TypeScript each schema renames the YAML spellings it takes, so the source spells its own fields."
+   },
+   "typescript_only": {
+    "EnvEntries": "What a caller writes before zod applies its defaults; pydantic takes the model or a mapping.",
+    "SecretEntries": "What a caller writes before zod applies its defaults; pydantic takes the model or a mapping."
+   }
+  },
+  "secrets/constants": {
+   "python_only": {
+    "BUILTINS": "Python names each source's module as a string its registry imports; TypeScript registers the sources a runtime can use."
+   }
+  },
+  "secrets/schema": {
+   "python_only": {
+    "reveal_secret": "Pydantic wraps a secret in SecretStr; a TypeScript secret is a string whose schema carries the mark."
+   },
+   "typescript_only": {
+    "ConfigOf": "Pydantic wraps a secret in SecretStr; a TypeScript secret is a string whose schema carries the mark.",
+    "SECRET_SCHEMA": "Pydantic wraps a secret in SecretStr; a TypeScript secret is a string whose schema carries the mark.",
+    "secretSchema": "Pydantic wraps a secret in SecretStr; a TypeScript secret is a string whose schema carries the mark.",
+    "secretStr": "Pydantic wraps a secret in SecretStr; a TypeScript secret is a string whose schema carries the mark."
+   }
+  },
+  "utils/ascii": {
+   "python_only": {
+    "LOWER": "The table str.translate takes; TypeScript replaces by pattern."
+   }
+  },
+  "utils/constants": {
+   "python_only": {
+    "ABORT_JOIN_SECONDS": "One grace in each language's timer unit: seconds in Python, milliseconds in TypeScript."
+   },
+   "typescript_only": {
+    "ABORT_JOIN_MS": "One grace in each language's timer unit: seconds in Python, milliseconds in TypeScript."
+   }
+  },
+  "utils/errors": {
+   "python_only": {
+    "MirageAbortError": "TypeScript throws the platform's own AbortError."
+   }
+  },
+  "utils/key_prefix": {
+   "typescript_only": {
+    "respelled": "Python's dataclasses.replace."
+   }
+  },
+  "version": {
+   "typescript_only": {
+    "VERSION": "Python's module names its version __version__, which this check skips as a dunder."
+   }
+  },
+  "commands/builtin/find_printf": {
+   "typescript_only": {
+    "PrintfStatFacts": "The keywords Python passes, which TypeScript takes in one object."
+   }
+  },
+  "commands/builtin/generic/cp/types": {
+   "typescript_only": {
+    "isPrimitiveCopy": "Tells a member of a union of plain shapes; Python asks isinstance."
+   }
+  },
+  "commands/builtin/generic/mv": {
+   "typescript_only": {
+    "isPrimitiveMove": "Tells a member of a union of plain shapes; Python asks isinstance."
+   }
+  },
+  "commands/builtin/generic/crossmount/utils": {
+   "typescript_only": {
+    "crossOpts": "Builds the plain Context a delegated generic reads; Python calls the class."
+   }
+  },
+  "commands/builtin/generic/rg": {
+   "typescript_only": {
+    "usage": "A refusal's result as the pair a command answers; Python returns IOResult itself."
+   }
+  },
+  "commands/builtin/generic/tar/tar": {
+   "typescript_only": {
+    "makePathSpec": "Copies an operand with its mount path taken anew; Python writes dataclasses.replace."
+   }
+  },
+  "commands/builtin/rg_scan": {
+   "typescript_only": {
+    "byName": "A comparator; Python sorts by key."
+   }
+  },
+  "commands/builtin/utils/limit": {
+   "typescript_only": {
+    "TIMED_OUT": "What a raced timer answers; asyncio.timeout raises."
+   }
+  },
+  "commands/cli/builtin/git/changes": {
+   "typescript_only": {
+    "kindOf": "stat.S_IFMT over a mode in the spelling a tree entry carries, which isomorphic-git hands on as text."
+   }
+  },
+  "commands/cli/builtin/git/constants": {
+   "python_only": {
+    "HEAD_REF": "dulwich types a ref's name as Ref."
+   },
+   "typescript_only": {
+    "EXECUTABLE_MODE": "Modes in the spelling a tree entry carries, which isomorphic-git hands on as text; dulwich reads them as numbers.",
+    "REGULAR_MODE": "Modes in the spelling a tree entry carries, which isomorphic-git hands on as text; dulwich reads them as numbers.",
+    "SYMLINK_MODE": "Modes in the spelling a tree entry carries, which isomorphic-git hands on as text; dulwich reads them as numbers."
+   }
+  },
+  "commands/cli/builtin/git/diff_output": {
+   "typescript_only": {
+    "changeAt": "A dict raises KeyError for a missing row; a Map answers undefined."
+   }
+  },
+  "commands/cli/builtin/git/fetch": {
+   "typescript_only": {
+    "holds": "dulwich has it, with the object model, the index and the packs; TypeScript builds on isomorphic-git's plain functions and reads the rest itself."
+   }
+  },
+  "commands/cli/builtin/git/fsck": {
+   "typescript_only": {
+    "objectIds": "dulwich has it, with the object model, the index and the packs; TypeScript builds on isomorphic-git's plain functions and reads the rest itself."
+   }
+  },
+  "commands/cli/builtin/git/history": {
+   "typescript_only": {
+    "isWrongType": "dulwich has it, with the object model, the index and the packs; TypeScript builds on isomorphic-git's plain functions and reads the rest itself."
+   }
+  },
+  "commands/cli/builtin/git/transport": {
+   "typescript_only": {
+    "Transport": "dulwich has it, with the object model, the index and the packs; TypeScript builds on isomorphic-git's plain functions and reads the rest itself.",
+    "deflate": "dulwich has it, with the object model, the index and the packs; TypeScript builds on isomorphic-git's plain functions and reads the rest itself."
+   }
+  },
+  "commands/cli/builtin/git/types": {
+   "typescript_only": {
+    "CommitFacts": "dulwich has it, with the object model, the index and the packs; TypeScript builds on isomorphic-git's plain functions and reads the rest itself.",
+    "ConflictedEntry": "dulwich has it, with the object model, the index and the packs; TypeScript builds on isomorphic-git's plain functions and reads the rest itself.",
+    "GitObject": "dulwich has it, with the object model, the index and the packs; TypeScript builds on isomorphic-git's plain functions and reads the rest itself.",
+    "IndexEntry": "dulwich has it, with the object model, the index and the packs; TypeScript builds on isomorphic-git's plain functions and reads the rest itself.",
+    "StagedEntry": "dulwich has it, with the object model, the index and the packs; TypeScript builds on isomorphic-git's plain functions and reads the rest itself.",
+    "TreeItem": "dulwich has it, with the object model, the index and the packs; TypeScript builds on isomorphic-git's plain functions and reads the rest itself."
+   }
+  },
+  "commands/cli/builtin/git/patch": {
+   "typescript_only": {
+    "text": "Joins rows into lines; Python writes the join in place."
+   }
+  },
+  "commands/cli/builtin/git/pathspec": {
+   "python_only": {
+    "decoded": "dulwich answers paths as bytes; isomorphic-git answers text."
+   }
+  },
+  "commands/cli/builtin/git/ref_list": {
+   "python_only": {
+    "ref_table": "dulwich reads one ref at a time; TypeScript's loadRefs reads them all at once."
+   }
+  },
+  "commands/cli/builtin/himalaya/smtp": {
+   "typescript_only": {
+    "LF": "nodemailer sends a raw message as it is given, so the Bcc header comes off here; aiosmtplib drops it itself.",
+    "blindCopies": "nodemailer sends a raw message as it is given, so the Bcc header comes off here; aiosmtplib drops it itself."
+   }
+  },
+  "commands/cli/builtin/ntn/failure": {
+   "typescript_only": {
+    "GUARDED": "Marks a wrapped handler for the test that every verb is wrapped; Python reads partial.func."
+   }
+  },
+  "commands/cli/builtin/ntn/util": {
+   "typescript_only": {
+    "NtnClient": "TypeScript's Notion client may ride MCP, so the CLI names the kind it needs; its verbs answer a refusal as a value where Python raises UsageError.",
+    "usageError": "TypeScript's Notion client may ride MCP, so the CLI names the kind it needs; its verbs answer a refusal as a value where Python raises UsageError."
+   }
+  },
+  "commands/cli/functions/tokens": {
+   "python_only": {
+    "_starts_name": "str.isidentifier, held to the shell's ASCII letters; TypeScript asks startsIdentifier."
+   }
+  },
+  "commands/cli/specs": {
+   "python_only": {
+    "BUILTIN_CLI_SPECS": "Python finds a CLI by an import string or an installed entry point; a TypeScript bundle holds only the CLIs its host imports.",
+    "_load_entry_point_clis": "Python finds a CLI by an import string or an installed entry point; a TypeScript bundle holds only the CLIs its host imports.",
+    "_load_ref": "Python finds a CLI by an import string or an installed entry point; a TypeScript bundle holds only the CLIs its host imports."
+   }
+  },
+  "commands/registry": {
+   "python_only": {
+    "registered_commands": "Reads the registrations a decorator left on a function; TypeScript's command() answers the registration."
+   }
+  },
+  "commands/spec/builtins": {
+   "typescript_only": {
+    "BUILTIN_SPECS": "A lookup that cannot find toString on Object.prototype, and throws for a name no spec has, as a dict does.",
+    "specOf": "A lookup that cannot find toString on Object.prototype, and throws for a name no spec has, as a dict does."
+   }
+  },
+  "commands/spec/compile": {
+   "typescript_only": {
+    "CACHE": "Keyed weakly by the spec; Python keeps the compiled table on the spec itself."
+   }
+  },
+  "commands/spec/flag_view": {
+   "typescript_only": {
+    "occurrenceTapes": "Keyed weakly by the parsed flags; Python keeps the tape on them."
+   }
+  },
+  "cli/mcp": {
+   "typescript_only": {
+    "registerMcpCommand": "commander adds a verb to the program it is handed; Typer decorates the verb."
+   }
+  },
+  "fuse/fs": {
+   "typescript_only": {
+    "Cb": "mfusepy runs a FUSE loop on a thread and unmounts with its process; fuse-native mounts from the event loop through callbacks and leaves the unmount to the caller."
+   }
+  },
+  "runtime/constants": {
+   "python_only": {
+    "sdk_install_hint": "Names the pip extra a runtime needs; a TypeScript runtime's SDK is an npm peer, which utils/optional_peer names."
+   }
+  },
+  "runtime/python/monty/errors": {
+   "typescript_only": {
+    "displayError": "The engine's own shapes, an optional peer in JavaScript, so core names no type of the package; Python imports it."
+   }
+  },
+  "runtime/python/monty/execution": {
+   "typescript_only": {
+    "INTERRUPTED": "A run that outlives its line is raced against the line's signal; asyncio cancels the task.",
+    "RunInterruption": "A run that outlives its line is raced against the line's signal; asyncio cancels the task."
+   }
+  },
+  "shell/console/ram": {
+   "python_only": {
+    "_resolve": "An asyncio future refuses a second result; a promise ignores it."
+   }
+  },
+  "shell/console/redis/constants": {
+   "python_only": {
+    "BLOCK_MS": "Python waits on XREAD with a block; node-redis would hold the shared connection, so TypeScript polls."
+   },
+   "typescript_only": {
+    "POLL_MS": "Python waits on XREAD with a block; node-redis would hold the shared connection, so TypeScript polls."
+   }
+  },
+  "shell/console/redis/store": {
+   "typescript_only": {
+    "StreamEntry": "The part of node-redis's reply the store reads; redis-py answers tuples."
+   }
+  },
+  "shell/escapes": {
+   "python_only": {
+    "_ESCAPED": "TypeScript writes the pattern where it replaces."
+   }
+  },
+  "shell/literal": {
+   "python_only": {
+    "LiteralNode": "A class for the tree node built by hand; TypeScript writes the object."
+   }
+  },
+  "shell/parse/names": {
+   "typescript_only": {
+    "sameNode": "The parser answers a new wrapper for each lookup, which Python's nodes compare by value."
+   }
+  },
+  "shell/variable": {
+   "typescript_only": {
+    "makeVar": "Builds the plain record; Python calls the class."
+   }
+  },
+  "vfs/base": {
+   "typescript_only": {
+    "NO_CLIENT": "A script file may load its own copy of the package, so a VFS is told by a mark; Python checks the class and keeps the default client on it.",
+    "VFS_BRAND": "A script file may load its own copy of the package, so a VFS is told by a mark; Python checks the class and keeps the default client on it."
+   }
+  },
+  "vfs/call": {
+   "typescript_only": {
+    "DISPATCH_NAMES": "The dispatcher's names are Python's, which TypeScript's methods spell in camelCase.",
+    "methodName": "The dispatcher's names are Python's, which TypeScript's methods spell in camelCase."
+   }
+  },
+  "vfs/dev/dev": {
+   "typescript_only": {
+    "DevIndex": "Python reuses the null index of its cache package, which core does not carry."
+   }
+  },
+  "vfs/dev/store": {
+   "python_only": {
+    "_PopMissing": "Tells an omitted default from None; TypeScript counts the arguments."
+   }
+  },
+  "vfs/disk/disk": {
+   "typescript_only": {
+    "DiskVFSState": "The shape of a VFS's saved state; Python's get_state answers a dict."
+   }
+  },
+  "vfs/ram/ram": {
+   "typescript_only": {
+    "RAMVFSState": "The shape of a VFS's saved state; Python's get_state answers a dict."
+   }
+  },
+  "vfs/redis/redis": {
+   "typescript_only": {
+    "RedisModule": "The shape of the saved state, and of the optional redis peer; Python's get_state answers a dict.",
+    "RedisVFSState": "The shape of the saved state, and of the optional redis peer; Python's get_state answers a dict."
+   }
+  },
+  "vfs/redis/store": {
+   "typescript_only": {
+    "RedisRestore": "What a mount asks of its keyspace, which node-redis, Upstash's REST API and workerd's sockets each answer; Python has one client.",
+    "RedisStoreLike": "What a mount asks of its keyspace, which node-redis, Upstash's REST API and workerd's sockets each answer; Python has one client."
+   }
+  },
+  "vfs/gridfs/config": {
+   "typescript_only": {
+    "normalizeGridFSConfig": "Pydantic applies a field's default and checks its value in the model; a TypeScript config is finished here after zod reads it."
+   }
+  },
+  "vfs/hf_buckets/config": {
+   "typescript_only": {
+    "normalizeHfBucketsConfig": "Pydantic applies a field's default and checks its value in the model; a TypeScript config is finished here after zod reads it.",
+    "normalizeHfRepoConfig": "Pydantic applies a field's default and checks its value in the model; a TypeScript config is finished here after zod reads it.",
+    "redactHfBucketsConfig": "Pydantic applies a field's default and checks its value in the model; a TypeScript config is finished here after zod reads it.",
+    "redactHfRepoConfig": "Pydantic applies a field's default and checks its value in the model; a TypeScript config is finished here after zod reads it."
+   }
+  },
+  "vfs/s3/config": {
+   "typescript_only": {
+    "S3BrowserOperation": "A page signs each S3 call through its host, so its config takes a function; Python has no browser runtime.",
+    "S3BrowserPresignedUrlProvider": "A page signs each S3 call through its host, so its config takes a function; Python has no browser runtime.",
+    "S3BrowserSignOptions": "A page signs each S3 call through its host, so its config takes a function; Python has no browser runtime.",
+    "S3_BROWSER_RENAME": "A page signs each S3 call through its host, so its config takes a function; Python has no browser runtime.",
+    "S3HttpAgents": "The AWS SDK and @smithy spell these fields their own way; Python's names are boto3's.",
+    "S3_FAMILY_RENAME": "The AWS SDK and @smithy spell these fields their own way; Python's names are boto3's."
+   }
+  },
+  "vfs/s3_alias": {
+   "typescript_only": {
+    "ALIAS_SHAPE": "A provider's schema and helpers are built from its endpoint rule; Python's providers subclass one config.",
+    "Alias": "A provider's schema and helpers are built from its endpoint rule; Python's providers subclass one config.",
+    "aliasSchema": "A provider's schema and helpers are built from its endpoint rule; Python's providers subclass one config.",
+    "derivedEndpoint": "A provider's schema and helpers are built from its endpoint rule; Python's providers subclass one config.",
+    "makeS3Alias": "A provider's schema and helpers are built from its endpoint rule; Python's providers subclass one config."
+   }
+  },
+  "vfs/testing": {
+   "typescript_only": {
+    "check": "Python has assert, and bytes compare by value.",
+    "sameBytes": "Python has assert, and bytes compare by value."
+   }
+  },
+  "server/host_validation": {
+   "python_only": {
+    "HostHeaderMiddleware": "ASGI wraps the app in a class; Fastify registers hooks."
+   }
+  },
+  "server/clone": {
+   "typescript_only": {
+    "OverrideShape": "A restore's overrides are pydantic models in Python; here the parsed body has a shape."
+   }
+  },
+  "server/errors": {
+   "typescript_only": {
+    "schemaError": "Words a Fastify schema failure; FastAPI raises one kind of validation error."
+   }
+  },
+  "server/routers/sessions": {
+   "typescript_only": {
+    "WsSessionParams": "Fastify types a route's parameters as an interface and wires a plugin from its dependencies; FastAPI reads both from the handler's signature."
+   }
+  },
+  "server/ssh/codex": {
+   "typescript_only": {
+    "Kinds": "A JSON value's kind, for the type checker and at run time; Python asks isinstance.",
+    "isKind": "A JSON value's kind, for the type checker and at run time; Python asks isinstance."
+   }
+  },
+  "server/ssh/keys": {
+   "typescript_only": {
+    "mintKeyPair": "ssh2's generator drops leading zero bytes, so a pair is drawn until it reads back; asyncssh's is sound."
+   }
+  },
+  "workspace/agent/io_text": {
+   "python_only": {
+    "with_decision_bytes": "The OpenAI SDK's Python sandbox hands the agent raw stderr; its TypeScript one takes text."
+   }
+  },
+  "workspace/agent/operations": {
+   "typescript_only": {
+    "textResult": "Builds the plain result; Python calls the class."
+   }
+  },
+  "workspace/executor/builtins/condition/flat": {
+   "typescript_only": {
+    "at": "A list raises IndexError past its end; an array answers undefined."
+   }
+  },
+  "workspace/executor/builtins/script/bash": {
+   "typescript_only": {
+    "bashArgs": "Fills in a plain object's defaults; Python's dataclass has them."
+   }
+  },
+  "workspace/executor/builtins/timeout/timeout": {
+   "python_only": {
+    "_cancel": "asyncio waits on the run and cancels it at the deadline; TypeScript races it against a timer.",
+    "_deadline": "asyncio waits on the run and cancels it at the deadline; TypeScript races it against a timer.",
+    "_signal": "asyncio waits on the run and cancels it at the deadline; TypeScript races it against a timer."
+   },
+   "typescript_only": {
+    "TIMED_OUT": "asyncio waits on the run and cancels it at the deadline; TypeScript races it against a timer."
+   }
+  },
+  "workspace/executor/command/run": {
+   "typescript_only": {
+    "RunOnMountCtx": "The keywords Python passes, which TypeScript takes in one object."
+   }
+  },
+  "workspace/executor/control": {
+   "typescript_only": {
+    "isUnwinding": "A catch clause names no class; Python writes except with the three."
+   }
+  },
+  "workspace/executor/redirect": {
+   "python_only": {
+    "_Unreadable": "Tells a descriptor that cannot be read from one with no input, in one return value; TypeScript answers null for the first."
+   }
+  },
+  "workspace/fuse": {
+   "typescript_only": {
+    "CLEANUP": "Node unmounts from its exit handlers and removes a folder it made; Python's FUSE thread does both as it ends.",
+    "CleanupEntry": "Node unmounts from its exit handlers and removes a folder it made; Python's FUSE thread does both as it ends.",
+    "FuseCleanupRegistry": "Node unmounts from its exit handlers and removes a folder it made; Python's FUSE thread does both as it ends.",
+    "removeMountpointIfOwned": "Node unmounts from its exit handlers and removes a folder it made; Python's FUSE thread does both as it ends."
+   }
+  },
+  "workspace/mount/mount": {
+   "typescript_only": {
+    "dstArg": "The dispatcher passes an op's arguments in one array, so each is checked as it is taken; Python binds them to parameters.",
+    "writeSource": "The dispatcher passes an op's arguments in one array, so each is checked as it is taken; Python binds them to parameters."
+   }
+  },
+  "workspace/mount/namespace/namespace": {
+   "python_only": {
+    "NodeMetaKey": "Names a record's fields for a TypedDict; TypeScript's interface has them."
+   },
+   "typescript_only": {
+    "ResolveFn": "A node's record is read field by field, since a parsed object has no checked type; Python's dataclass takes them.",
+    "metaFromFields": "A node's record is read field by field, since a parsed object has no checked type; Python's dataclass takes them.",
+    "metaToFields": "A node's record is read field by field, since a parsed object has no checked type; Python's dataclass takes them."
+   }
+  },
+  "workspace/mount/spec": {
+   "typescript_only": {
+    "MountSpecOptions": "The keywords Python passes, which TypeScript takes in one object."
+   }
+  },
+  "workspace/mount/storage": {
+   "typescript_only": {
+    "OWN_LOCATION": "Numbers each VFS that has no location; Python has id().",
+    "ownLocations": "Numbers each VFS that has no location; Python has id()."
+   }
+  },
+  "workspace/node/inner_lines": {
+   "typescript_only": {
+    "innerReadable": "Python's classes carry these as properties.",
+    "wordValue": "Python's classes carry these as properties."
+   }
+  },
+  "workspace/record/disk": {
+   "python_only": {
+    "_acquire_owned": "A blocking lock call runs on a thread, whose result must be kept when the task is cancelled; Node's calls are asynchronous.",
+    "_release_owned": "A blocking lock call runs on a thread, whose result must be kept when the task is cancelled; Node's calls are asynchronous."
+   },
+   "typescript_only": {
+    "isMissing": "A catch clause names no class; Python writes except FileNotFoundError."
+   }
+  },
+  "workspace/session/constants": {
+   "python_only": {
+    "INHERITED_FIELDS": "Python copies a fork field by field from this list; TypeScript spreads the object."
+   }
+  },
+  "workspace/session/manager": {
+   "typescript_only": {
+    "StoredSession": "Names what fromDict takes; Python's record is a dict."
+   }
+  },
+  "workspace/session/session": {
+   "python_only": {
+    "copy_state": "Copies a field's containers as deep as a fork needs; TypeScript has structuredClone."
+   },
+   "typescript_only": {
+    "ownRecord": "Shell names are the script's own, so a record of them must not read or set what Object.prototype holds; a dict has no such names.",
+    "sessionEntry": "Shell names are the script's own, so a record of them must not read or set what Object.prototype holds; a dict has no such names.",
+    "setSessionEntry": "Shell names are the script's own, so a record of them must not read or set what Object.prototype holds; a dict has no such names."
+   }
+  },
+  "workspace/snapshot/state": {
+   "typescript_only": {
+    "restoresAsFreshRAM": "Core cannot open every VFS, so a host builds the mounts it knows before core restores the rest; Python's registry holds them all.",
+    "withRebuiltMounts": "Core cannot open every VFS, so a host builds the mounts it knows before core restores the rest; Python's registry holds them all."
+   }
+  },
+  "workspace/store/base": {
+   "typescript_only": {
+    "WorkspaceStateStoreOverrides": "The keywords Python passes, which TypeScript takes in one object."
+   }
+  },
+  "workspace/workspace/cache": {
+   "typescript_only": {
+    "FACTORIES": "The Redis cache needs Node, so its package registers it with core; Python imports it.",
+    "FileCacheFactory": "The Redis cache needs Node, so its package registers it with core; Python imports it.",
+    "FileCacheStore": "The Redis cache needs Node, so its package registers it with core; Python imports it.",
+    "registerFileCacheStore": "The Redis cache needs Node, so its package registers it with core; Python imports it."
+   }
+  },
+  "workspace/workspace/failure": {
+   "typescript_only": {
+    "isControlFlowError": "A catch clause names no class; Python writes except with the three."
+   }
+  },
+  "workspace/workspace/lifecycle": {
+   "python_only": {
+    "Patched": "Python patches open and os for a with block; node's twin is patchNodeFs, in its own package.",
+    "patch_process": "Python patches open and os for a with block; node's twin is patchNodeFs, in its own package.",
+    "unpatch_process": "Python patches open and os for a with block; node's twin is patchNodeFs, in its own package."
+   }
+  },
+  "workspace/workspace/types": {
+   "python_only": {
+    "VFSMount": "The kinds of value a mount table takes; TypeScript takes a VFS or a Mount."
+   },
+   "typescript_only": {
+    "ExecuteOptions": "The keywords Python passes, which TypeScript takes in one object.",
+    "SessionExecuteOptions": "The keywords Python passes, which TypeScript takes in one object.",
+    "WorkspaceOptions": "The keywords Python passes, which TypeScript takes in one object.",
+    "ExecuteResult": "What shell answers, its output read whole; Python answers the executor's IOResult."
+   }
+  },
+  "utils/json": {
+   "python_only": {
+    "_refused": "Python's parser reads NaN and Infinity unless told otherwise; JSON.parse refuses them itself."
+   }
+  },
+  "runtime/python/monty/stat": {
+   "typescript_only": {
+    "statFields": "What a guest's stat result holds, before the engine's instance class wraps it; Python builds the engine's own StatResult in one call."
+   }
+  },
+  "utils/records": {
+   "typescript_only": {
+    "isPlainObject": "Tells a mapping from a class instance or an array; Python asks isinstance(value, dict)."
+   }
+  },
+  "utils/glob_walk": {
+   "python_only": {
+    "_PATTERN_MARKS": "Python respells one character at a time with str.replace, far quicker there than a callback for each match; TypeScript's regex names the characters where it replaces.",
+    "_respell": "Python respells one character at a time with str.replace, far quicker there than a callback for each match; TypeScript's regex names the characters where it replaces."
+   }
+  },
+  "workspace/dispatcher/call": {
+   "typescript_only": {
+    "DispatcherView": "Python hands the caller to each call; a TypeScript view of the dispatcher is bound to one, and this is what its parts ask of it.",
+    "rendersRead": "Python's is a method of its Call dataclass; TypeScript's Call is an interface."
+   },
+   "python_only": {
+    "walk_stat": "TypeScript's walks stat through the dispatchStat the commands share, whose dispatch is bound to the caller already."
+   }
+  },
+  "workspace/dispatcher/serial_writes": {
+   "typescript_only": {
+    "OnCall": "a store's call outlives an aborted TypeScript caller, so the write hands it over once it starts; Python cancels and joins it.",
+    "STORES": "Python names a store by its id(); TypeScript numbers each store object.",
+    "stores": "Python names a store by its id(); TypeScript numbers each store object."
    }
   }
  }

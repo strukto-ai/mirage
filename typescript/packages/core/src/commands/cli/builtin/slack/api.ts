@@ -66,7 +66,7 @@ export async function api(
   ctx: Context,
 ): Promise<CommandFnResult> {
   const transport = client.transport
-  const render = (text: string): Uint8Array => encodeText(transport.mask?.(text) ?? text)
+  const render = (text: string): Uint8Array => encodeText(transport.mask(text))
   try {
     const fl = new FlagView(ctx.flags, ctx.spec)
     const [fields, json] = parameters(texts, fl)

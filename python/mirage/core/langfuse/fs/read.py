@@ -61,7 +61,7 @@ async def fetch_trace_file(
         path (PathSpec): The trace file's path.
     """
     data = await fetch_or_enoent(
-        fetch_trace(client.api, match.slots["trace_id"]), path.virtual
+        fetch_trace(client.transport, match.slots["trace_id"]), path.virtual
     )
     session_id = match.slots.get("session_id")
     if session_id is not None and not _in_session(data, session_id):
@@ -90,7 +90,7 @@ async def _read_prompt_version(
     # here cannot raise.
     data = await fetch_or_enoent(
         fetch_prompt(
-            client.api,
+            client.transport,
             match.slots["prompt_name"],
             int(match.slots["version"]),
         ),
@@ -109,7 +109,7 @@ async def _read_dataset_run(
     run_name = match.slots["run_name"]
     runs = await fetch_or_enoent(
         fetch_dataset_runs(
-            client.api,
+            client.transport,
             match.slots["dataset_name"],
             run_name,
             limit=1,
@@ -143,7 +143,9 @@ async def read_stream(
     if match.kind != "dataset_items":
         yield await _read_file(client, path)
         return
-    pages = dataset_item_pages(client.api, match.slots["dataset_name"], limit)
+    pages = dataset_item_pages(
+        client.transport, match.slots["dataset_name"], limit
+    )
     try:
         async with aclosing(pages):
             async for page in pages:

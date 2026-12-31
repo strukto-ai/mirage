@@ -12,8 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { concat, findBytes } from '../utils/bytes.ts'
-import { abortable } from '../utils/abort.ts'
+import { concat, findBytes } from '../stdlib/bytes.ts'
 import { YieldBudget } from './yield_budget.ts'
 import { chunks } from './cooperative.ts'
 import { MemoryExhausted, PipeClosed } from './errors.ts'
@@ -30,6 +29,7 @@ import {
   UnreadableInput,
 } from './types.ts'
 import type { PathSpec } from '../types.ts'
+import { abortable } from '../stdlib/asyncio.ts'
 
 // Read bytes past which a mostly read buffer keeps only what is left.
 const RELEASE = 1 << 16

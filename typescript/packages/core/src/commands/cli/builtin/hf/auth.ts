@@ -19,7 +19,7 @@ import { whoami } from '../../../../core/hf_hub/account.ts'
 import { API_BASE } from '../../../../core/hf_hub/constants.ts'
 import { FlagView } from '../../../spec/index.ts'
 import { outputFormat, requireToken, resultText, textOut } from './client.ts'
-import { rstripSlash } from '../../../../utils/slash.ts'
+import { rstripSlash } from '../../../../stdlib/str.ts'
 
 /** Print the account the configured token belongs to. */
 export async function whoamiCmd(

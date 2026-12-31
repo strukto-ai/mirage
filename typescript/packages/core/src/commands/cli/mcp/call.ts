@@ -21,11 +21,11 @@ import type { Context } from '../../types.ts'
 import { FlagView } from '../../spec/flag_view.ts'
 import { flagObject, jsonObject } from '../operand.ts'
 import type { FlagInput } from '../types.ts'
-import { decodeBase64 } from '../../../utils/base64.ts'
+import { decodeBase64 } from '../../../stdlib/base64.ts'
 import { commandWord } from '../../../utils/naming.ts'
 import { getLogger } from '../../../utils/log.ts'
-import { compareCodePoints } from '../../../utils/sort.ts'
 import { encodeText } from '../../../shell/bytes.ts'
+import { compareCodePoints } from '../../../stdlib/str.ts'
 
 const logger = getLogger('mirage.commands.cli.mcp.call')
 

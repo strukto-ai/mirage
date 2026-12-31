@@ -14,8 +14,7 @@
 
 import type { PathSpec } from '../../../types.ts'
 import { enoent, enotempty } from '../../../errors/fs.ts'
-import { rstripSlash } from '../../../utils/slash.ts'
-import { compareCodePoints } from '../../../utils/sort.ts'
+import { rstripSlash, compareCodePoints } from '../../../stdlib/str.ts'
 import type { RedisClient } from '../client.ts'
 import { nowIso } from '../../../utils/dates.ts'
 import { norm } from '../../../utils/path.ts'

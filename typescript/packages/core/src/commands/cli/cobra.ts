@@ -20,7 +20,7 @@
 import type { ParsedArgs } from '../spec/parser.ts'
 import type { Argument, CommandSpec } from '../spec/types.ts'
 import type { ParsedCommand } from '../../workspace/executor/command/types.ts'
-import { compareCodePoints } from '../../utils/sort.ts'
+import { compareCodePoints } from '../../stdlib/str.ts'
 
 const SUGGESTION_DISTANCE = 2
 const UNKNOWN_OPTION = 'unknown option: '

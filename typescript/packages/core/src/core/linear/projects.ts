@@ -15,11 +15,11 @@
 import type { JsonObject } from '../../types.ts'
 import { asObject, requireId, stringOf } from '../../utils/records.ts'
 import { projectIssuePages, teamProjectPages } from './transport.ts'
-import type { LinearTransport } from './graphql.ts'
+import type { HttpLinearTransport } from './graphql.ts'
 import { normalizeProjectIssue } from './normalize.ts'
 
 async function groupIssues(
-  transport: LinearTransport,
+  transport: HttpLinearTransport,
   teamId: string,
   projects: readonly JsonObject[],
 ) {
@@ -36,7 +36,7 @@ async function groupIssues(
 
 /** Attach issues to projects one page at a time, optionally selecting by ID or name. */
 export async function* projectSummaries(
-  transport: LinearTransport,
+  transport: HttpLinearTransport,
   team: JsonObject,
   projectId?: string,
 ): AsyncGenerator<JsonObject> {

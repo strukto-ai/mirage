@@ -16,12 +16,11 @@ import { FileType, LINK_TARGET_KEY, type FileStat, PathSpec } from '../../../../
 
 import { eexist, fsStrerror, isEisdir, isEnotdir, isMissingPath } from '../../../../errors/fs.ts'
 import type { InvalidNameError } from '../../../../errors/types.ts'
-import { compareCodePoints } from '../../../../utils/sort.ts'
 import type { Files } from '../../../../workspace/files.ts'
 import { PERMISSION_BITS, SYMLINK_MODE, UNSET_PERMISSIONS } from './constants.ts'
 import { MountInWayError, UncreatableDirectoryError } from './errors.ts'
 import { entryName } from '../../../../utils/remnants.ts'
-import { rstripSlash } from '../../../../utils/slash.ts'
+import { rstripSlash, compareCodePoints } from '../../../../stdlib/str.ts'
 import { decodeText, encodeText } from '../../../../shell/bytes.ts'
 
 // The last step queued on each path `rewriting` holds, dropped as it settles.

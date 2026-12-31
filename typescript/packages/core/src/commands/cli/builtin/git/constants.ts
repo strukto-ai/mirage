@@ -159,9 +159,11 @@ export const UNTRACKED_ALL = 'all'
 export const GITIGNORE = '.gitignore'
 export const INFO_EXCLUDE = 'info/exclude'
 
-// The hex digits of a whole object id, the fewest an abbreviated one keeps,
-// whatever width is asked, and the id that stands for no object.
+// The hex digits of a whole object id and one spelled out, the fewest an
+// abbreviated one keeps, whatever width is asked, and the id that stands for
+// no object.
 export const FULL_SHA = 40
+export const HEX_ID = /^[0-9a-f]{40}$/
 export const MINIMUM_ABBREV = 4
 export const ZERO = '0'.repeat(FULL_SHA)
 
@@ -169,6 +171,9 @@ export const ZERO = '0'.repeat(FULL_SHA)
 // committer there, only a ref moving, so the stated identity commit uses is
 // reused.
 export const IDENTITY = 'mirage <mirage@localhost>'
+
+// How the reflog spells a move from one branch or commit to another.
+export const CHECKOUT_MOVE = 'checkout: moving from '
 
 // Where refs live under the git directory, the prefix of each kind, and what a
 // symbolic ref's file starts with. git follows five of those in a row before

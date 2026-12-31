@@ -14,7 +14,7 @@
 
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 
-import { LinearClient } from '../../../../core/linear/client.ts'
+import type { LinearClient } from '../../../../core/linear/client.ts'
 import { getIssue, resolveIssueId } from '../../../../core/linear/transport.ts'
 import { LinearConfig } from '../../../../core/linear/config.ts'
 import { materialize, type ByteSource, type IOResult } from '../../../../io/types.ts'
@@ -30,6 +30,7 @@ import { cliSpecFor } from '../../specs.ts'
 import { LINEAR } from './index.ts'
 import '../../../../clis/linear.ts'
 import { leafVerb } from '../../../../../tests/fixtures/cli_leaf.ts'
+import { answering } from '../../../../../tests/core/linear/fake.ts'
 
 const commentAdd = leafVerb(LINEAR, 'issue comment add')
 const commentUpdate = leafVerb(LINEAR, 'issue comment update')
@@ -113,9 +114,9 @@ describe('linear tree', () => {
         teamIds: ['T1'],
       }),
     ) as LinearClient
-    expect(scoped.teamIds).toEqual(['T1'])
+    expect(scoped.config.teamIds).toEqual(['T1'])
     const plain = build(LinearConfig.parse({ apiKey: 'k' })) as LinearClient
-    expect(plain.teamIds).toBeNull()
+    expect(plain.config.teamIds).toBeUndefined()
   })
 })
 
@@ -381,9 +382,9 @@ describe('linear verbs', () => {
   })
 
   it('comment update without a link prints only the confirmation', async () => {
-    const bare = new LinearClient({
-      graphql: () => Promise.resolve({ commentUpdate: { success: true, comment: { id: 'C9' } } }),
-    })
+    const bare = answering(() =>
+      Promise.resolve({ commentUpdate: { success: true, comment: { id: 'C9' } } }),
+    )
     const [out] = unwrap(await commentUpdate(bare, [], ['C9'], context({ flags: { body: 'x' } })))
     expect(DEC.decode(out as Uint8Array)).toBe('✓ Updated comment C9\n')
   })

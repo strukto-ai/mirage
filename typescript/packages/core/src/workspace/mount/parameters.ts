@@ -15,7 +15,7 @@
 import type { PathSpec } from '../../types.ts'
 import type { OpKwargs } from '../../view/types.ts'
 import type { Handed } from '../../vfs/types.ts'
-import { compareCodePoints } from '../../utils/sort.ts'
+import { compareCodePoints } from '../../stdlib/str.ts'
 
 /**
  * One way to answer an op on a mount: the scope keyed below the mount, the

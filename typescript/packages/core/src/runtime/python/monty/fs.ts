@@ -28,48 +28,9 @@ import { isDirRow, isRegularRow, statResult } from './stat.ts'
 import { boundSystemClock, type Clock } from '../../../utils/clock.ts'
 import { zoneFromEnv } from '../../../utils/timezone.ts'
 import { getLogger } from '../../../utils/log.ts'
+import { urandom } from '../../../stdlib/os.ts'
 
 const logger = getLogger('mirage.runtime.python.monty.fs')
-
-function payloadBytes(data: unknown): Uint8Array {
-  if (data instanceof Uint8Array) return data
-  return new TextEncoder().encode(typeof data === 'string' ? data : '')
-}
-
-/** Match Python MontyFs's per-call entropy cap before allocating host memory. */
-function urandom(value: unknown): Uint8Array {
-  const size = Number(value)
-  if (size > MAX_URANDOM_BYTES) {
-    throw Object.assign(
-      new Error(`os.urandom() size exceeds max_urandom_bytes (${String(MAX_URANDOM_BYTES)})`),
-      { name: 'MemoryError' },
-    )
-  }
-  if (!Number.isSafeInteger(size) || size < 0) throw new TypeError('invalid os.urandom size')
-  const bytes = new Uint8Array(size)
-  // Web Crypto accepts at most 64 KiB per call, including in Node.
-  for (let offset = 0; offset < size; offset += 65_536) {
-    globalThis.crypto.getRandomValues(bytes.subarray(offset, Math.min(offset + 65_536, size)))
-  }
-  return bytes
-}
-
-// The calls that read or change content: only a path in the runtime's
-// view may reach the adapter with one. Structural questions ask of any
-// path; a mkdir checks the view itself, after its existence probe.
-const CONTENT = new Set([
-  'open',
-  'Path.read_text',
-  'Path.read_bytes',
-  'Path.write_text',
-  'Path.write_bytes',
-  'Path.append_text',
-  'Path.append_bytes',
-  'Path.write_bytes_at',
-  'Path.rmdir',
-  'Path.unlink',
-  'Path.rename',
-])
 
 /**
  * A file the guest opened to write: its handle on the run's core, which
@@ -148,11 +109,29 @@ export class MontyFs {
   /** The run's end's landing of what the guest still holds open, which an interruption joins. */
   private finishing: Promise<string[]> | null = null
   /**
+   * The calls that read or change content: only a path in the runtime's view
+   * may reach the adapter with one. Structural questions ask of any path; a
+   * mkdir checks the view itself, after its existence probe.
+   */
+  private static readonly CONTENT = new Set([
+    'open',
+    'Path.read_text',
+    'Path.read_bytes',
+    'Path.write_text',
+    'Path.write_bytes',
+    'Path.append_text',
+    'Path.append_bytes',
+    'Path.write_bytes_at',
+    'Path.rmdir',
+    'Path.unlink',
+    'Path.rename',
+  ])
+  /**
    * The calls that may land what the guest's open files hold first: every
    * file call this adapter answers.
    */
   private static readonly SETTLES = new Set([
-    ...CONTENT,
+    ...MontyFs.CONTENT,
     'Path.mkdir',
     'Path.iterdir',
     'Path.scan',
@@ -175,6 +154,25 @@ export class MontyFs {
     this.fileHandle = bits.MontyFileHandle
     this.env = env
     this.files = files
+  }
+
+  /** What a write sends, text as UTF-8. */
+  private static payload(data: unknown): Uint8Array {
+    if (data instanceof Uint8Array) return data
+    return new TextEncoder().encode(typeof data === 'string' ? data : '')
+  }
+
+  /** `os.urandom`, held to the size pydantic_monty's own files allow, before any memory is taken. */
+  private entropy(value: unknown): Uint8Array {
+    const size = Number(value)
+    if (size > MAX_URANDOM_BYTES) {
+      throw Object.assign(
+        new Error(`os.urandom() size exceeds max_urandom_bytes (${String(MAX_URANDOM_BYTES)})`),
+        { name: 'MemoryError' },
+      )
+    }
+    if (!Number.isSafeInteger(size) || size < 0) throw new TypeError('invalid os.urandom size')
+    return urandom(size)
   }
 
   private wall(): number {
@@ -266,7 +264,7 @@ export class MontyFs {
         ? performance.now() / 1000
         : this.wall()
     }
-    if (name === 'os.urandom') return urandom(args[0])
+    if (name === 'os.urandom') return this.entropy(args[0])
     // Everything below serves a path; the callbacks above need none.
     const path = pathFromArg(args[0])
     if (path === null) return this.notHandled
@@ -279,7 +277,7 @@ export class MontyFs {
     const files = this.files
     if (files === null) return this.unbound(name, path)
     const out =
-      CONTENT.has(name) && !files.serves(path)
+      MontyFs.CONTENT.has(name) && !files.serves(path)
         ? Promise.reject(guestError('ENOENT', path))
         : this.settled(name, path, args, kwargs, files)
     if (!(out instanceof Promise)) return out
@@ -297,7 +295,7 @@ export class MontyFs {
    */
   private unbound(name: string, path: string): unknown {
     if (/^Path\.(exists|is_file|is_dir|is_symlink)$/.test(name)) return false
-    if (CONTENT.has(name) || /^Path\.(mkdir|iterdir|scan|stat)$/.test(name)) {
+    if (MontyFs.CONTENT.has(name) || /^Path\.(mkdir|iterdir|scan|stat)$/.test(name)) {
       throw guestError('ENOENT', path)
     }
     return this.notHandled
@@ -636,7 +634,7 @@ export class MontyFs {
    * its `len` counts them (code points, not UTF-16 units), bytes for bytes.
    */
   private async write(path: string, data: unknown, files: RuntimeFiles): Promise<number> {
-    const bytes = payloadBytes(data)
+    const bytes = MontyFs.payload(data)
     this.opened.clear()
     await files.write(path, bytes)
     return typeof data === 'string' ? Array.from(data).length : bytes.length
@@ -652,7 +650,7 @@ export class MontyFs {
    * loop quadratic. The return is python's, as `write`'s.
    */
   private async append(path: string, data: unknown, files: RuntimeFiles): Promise<number> {
-    const tail = payloadBytes(data)
+    const tail = MontyFs.payload(data)
     this.opened.clear()
     const writer = this.writers.get(path)
     if (writer !== undefined) await this.writeHeld(files, writer, writer.end, tail)
@@ -678,7 +676,7 @@ export class MontyFs {
     data: unknown,
     files: RuntimeFiles,
   ): Promise<number> {
-    const bytes = payloadBytes(data)
+    const bytes = MontyFs.payload(data)
     this.opened.clear()
     const writer = this.writers.get(path)
     if (writer !== undefined) {

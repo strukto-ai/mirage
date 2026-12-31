@@ -26,7 +26,7 @@ import {
 import path from 'node:path'
 import type { PathSpec } from '@struktoai/mirage-core/types'
 import { enoent } from '@struktoai/mirage-core/errors/fs'
-import { lstripSlash } from '@struktoai/mirage-core/utils/slash'
+import { lstripSlash } from '@struktoai/mirage-core/stdlib/str'
 import { diskError } from './errors.ts'
 import { getLogger } from '@struktoai/mirage-core/utils/log'
 

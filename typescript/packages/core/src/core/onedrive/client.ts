@@ -14,7 +14,7 @@
 
 import * as z from 'zod'
 import { MsGraphConfig, optionalText, resolveMsGraphConfig } from '../msgraph/config.ts'
-import { stripSlash } from '../../utils/slash.ts'
+import { stripSlash } from '../../stdlib/str.ts'
 import { BackendClient } from '../api/base.ts'
 
 export interface OneDriveConfig extends MsGraphConfig {
@@ -29,16 +29,6 @@ export interface OneDriveConfig extends MsGraphConfig {
 }
 
 const DRIVE_TARGETS = ['driveId', 'siteId', 'groupId', 'userId'] as const
-
-// Names the count and the fields actually set, the way python's
-// `OneDriveConfig` validator does; a fixed message listing all four
-// targets pointed at two the caller never wrote.
-function driveTargetError(named: readonly string[]): string {
-  return (
-    `OneDriveConfig names ${String(named.length)} drives (${named.join(', ')}); ` +
-    "set exactly one, or none for the signed-in user's drive"
-  )
-}
 
 export const OneDriveConfig = z
   .object({
@@ -71,24 +61,27 @@ export const OneDriveConfig = z
   // misconfiguration that only shows up as a confusing 404.
   .superRefine((c, ctx) => {
     const named = DRIVE_TARGETS.filter((f) => optionalText(c[f]) !== null)
-    if (named.length > 1) ctx.addIssue({ code: 'custom', message: driveTargetError(named) })
+    if (named.length > 1) {
+      ctx.addIssue({
+        code: 'custom',
+        message:
+          `OneDriveConfig names ${String(named.length)} drives (${named.join(', ')}); ` +
+          "set exactly one, or none for the signed-in user's drive",
+      })
+    }
   })
 
-export function resolveOneDriveConfig(config: OneDriveConfig) {
-  const graph = resolveMsGraphConfig(config)
-  const resolved = {
-    ...graph,
+export function resolveOneDriveConfig(input: OneDriveConfig) {
+  // A config built in code reaches the client without passing the schema.
+  const config = OneDriveConfig.parse(input)
+  return {
+    ...resolveMsGraphConfig(config),
     driveId: optionalText(config.driveId),
     siteId: optionalText(config.siteId),
     groupId: optionalText(config.groupId),
     userId: optionalText(config.userId),
     keyPrefix: stripSlash(config.keyPrefix ?? ''),
   }
-  // Checked here and not only in the schema: a config built in code never
-  // goes through the schema, and that is the path the client takes.
-  const named = DRIVE_TARGETS.filter((f) => resolved[f] !== null)
-  if (named.length > 1) throw new Error(driveTargetError(named))
-  return resolved
 }
 
 export class OneDriveClient extends BackendClient {

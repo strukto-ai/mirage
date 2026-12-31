@@ -13,8 +13,8 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { singleQuote } from '../utils/quote.ts'
-import { rstripSlash } from '../utils/slash.ts'
-import { decodeBase64 } from '../utils/base64.ts'
+import { rstripSlash } from '../stdlib/str.ts'
+import { decodeBase64 } from '../stdlib/base64.ts'
 import { boundSystemClock, systemNow } from '../utils/clock.ts'
 import { HANGUP_SIGNAL } from '../execution/job/constants.ts'
 import type { ProcessHandle } from '../execution/process/handle.ts'

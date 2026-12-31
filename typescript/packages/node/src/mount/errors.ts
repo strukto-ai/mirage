@@ -63,7 +63,7 @@ const CONDITION_ERRNO: Record<FsCondition, number> = {
  * a refusal goes to the operator log here, and so does an error nothing
  * names.
  */
-export function classifyErrno(err: unknown): number {
+export function classifyError(err: unknown): number {
   if (err instanceof PolicyDenied && err.decision !== null) {
     logger.info?.(
       `policy ${err.decision.policy} refused ${err.virtualPath}: ${err.decision.reason}`,
@@ -82,9 +82,4 @@ export function classifyErrno(err: unknown): number {
   // A bug in the core would otherwise read only as "I/O error".
   if (code === undefined) logger.warn?.(`unclassified mount error: ${String(err)}`)
   return osConstants.errno.EIO
-}
-
-/** Same classification, negated for `@zkochan/fuse-native` callbacks. */
-export function classifyError(err: unknown): number {
-  return -classifyErrno(err)
 }

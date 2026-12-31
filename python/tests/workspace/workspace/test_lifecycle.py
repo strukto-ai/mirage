@@ -32,7 +32,7 @@ from mirage.cache.index.config import (
 from mirage.commands.cli.types import CLI, CLIHandler
 from mirage.commands.spec import Argument, CommandSpec
 from mirage.commands.types import Command
-from mirage.core.api.client import SessionPool
+from mirage.core.api.session import SessionPool
 from mirage.execution.job import JobState
 from mirage.execution.ram import RAMExecutionStore
 from mirage.io import IOResult

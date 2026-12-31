@@ -14,6 +14,8 @@
 
 import type { fetchMessage } from '../../../../core/email/transport.ts'
 import { cell, formatSize, renderTable, row, type Cell } from './table.ts'
+import { parsedate } from '../../../../stdlib/email.ts'
+import { compareCodePoints } from '../../../../stdlib/str.ts'
 
 const UNSEEN_CHAR = '*'
 const REPLIED_CHAR = 'R'
@@ -94,7 +96,8 @@ function flagDocuments(flags: readonly string[]): Envelope['flags'] {
     if (!found.has(key)) found.set(key, { raw, iana })
   }
   return [...found.values()].sort(
-    (a, b) => flagRank(a) - flagRank(b) || a.raw.toLowerCase().localeCompare(b.raw.toLowerCase()),
+    (a, b) =>
+      flagRank(a) - flagRank(b) || compareCodePoints(a.raw.toLowerCase(), b.raw.toLowerCase()),
   )
 }
 
@@ -105,34 +108,16 @@ function addresses(entries: readonly { name: string; email: string }[]): Envelop
 }
 
 /** A `Date:` header as RFC 3339, null when it cannot be read. */
-function rfc3339(date: string): string | null {
-  const stamp = Date.parse(date)
-  const shape = /^(?:[A-Za-z]{3},\s*)?\d{1,2}\s+[A-Za-z]{3}\s+\d{2,4}\s+\d{1,2}:\d{2}/
-  if (Number.isNaN(stamp) || !shape.test(date.trim())) return null
-  const named: Record<string, number> = {
-    EST: -300,
-    EDT: -240,
-    CST: -360,
-    CDT: -300,
-    MST: -420,
-    MDT: -360,
-    PST: -480,
-    PDT: -420,
-  }
-  const tokens = date
-    .trim()
-    .split(/\s+/)
-    .filter((token) => !token.startsWith('('))
-  const label = tokens[tokens.length - 1] ?? ''
-  const numeric = /^([+-])(\d{2})(\d{2})$/.exec(label)
-  const span = numeric === null ? 0 : Number(numeric[2]) * 60 + Number(numeric[3])
-  const zone =
-    numeric === null ? (named[label.toUpperCase()] ?? 0) : numeric[1] === '-' ? -span : span
-  const local = new Date(stamp + zone * 60_000).toISOString().slice(0, 19)
+function rfc3339(value: string): string | null {
+  const date = parsedate(value)
+  if (date === null) return null
+  const two = (field: number): string => String(field).padStart(2, '0')
+  const day = [String(date.year).padStart(4, '0'), two(date.month), two(date.day)].join('-')
+  const local = `${day}T${[date.hour, date.minute, date.second].map(two).join(':')}`
+  const zone = date.offset ?? 0
   if (zone === 0) return `${local}Z`
-  const hours = String(Math.floor(Math.abs(zone) / 60)).padStart(2, '0')
-  const minutes = String(Math.abs(zone) % 60).padStart(2, '0')
-  return `${local}${zone < 0 ? '-' : '+'}${hours}:${minutes}`
+  const span = Math.abs(zone)
+  return `${local}${zone < 0 ? '-' : '+'}${two(Math.floor(span / 60))}:${two(span % 60)}`
 }
 
 /** Projects a fetched message onto upstream himalaya's envelope. */

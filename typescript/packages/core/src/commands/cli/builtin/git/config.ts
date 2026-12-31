@@ -49,6 +49,7 @@ import {
   startPoint,
 } from './util.ts'
 import { WIDE_INT_BITS } from './constants.ts'
+import { lowerAscii } from '../../../../utils/ascii.ts'
 
 const SYSTEM_CONFIG = '/etc/gitconfig'
 const SCOPE_LOCAL = 'local'
@@ -449,10 +450,7 @@ export function configLinesOf(raw: readonly string[], shown: string): ConfigLine
  */
 function inBlock(block: ConfigBlock, stem: string, placing = false): boolean {
   const [name, caseless] = block
-  return (
-    name === stem ||
-    (placing && caseless && name === stem.replace(/[A-Z]/g, (ch) => ch.toLowerCase()))
-  )
+  return name === stem || (placing && caseless && name === lowerAscii(stem))
 }
 
 /**

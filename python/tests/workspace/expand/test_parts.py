@@ -20,7 +20,7 @@ import pytest
 from mirage.io import IOResult
 from mirage.shell.helpers import get_parts
 from mirage.shell.parse import parse
-from mirage.utils.glob_walk import glob_pattern, unmark_globs
+from mirage.utils.glob_walk import escape_glob, unmark_globs
 from mirage.workspace.evaluation import EvaluationContext
 from mirage.workspace.expand.parts import expand_words
 from mirage.workspace.session import SessionState
@@ -41,21 +41,45 @@ def _words(cmd: str, env=None, stdout: bytes = b""):
 def _read(cmd: str, **kw) -> tuple[str, str]:
     """One word's literal spelling and the pattern a matcher would see."""
     word = _words(cmd, **kw)[1]
-    return unmark_globs(word), glob_pattern(word)
+    return unmark_globs(word), word
 
 
-# `pattern` is what fnmatch is handed: a live metacharacter stays bare,
-# one that quoting made literal arrives as its own character class.
+# A live metacharacter stays bare, one that quoting made literal arrives
+# under its mark.
 @pytest.mark.parametrize(
     "cmd,literal,pattern",
     [
         ("c /data/*.txt", "/data/*.txt", "/data/*.txt"),
-        ("c '/data/*.txt'", "/data/*.txt", "/data/[*].txt"),
-        ('c "/data/*.txt"', "/data/*.txt", "/data/[*].txt"),
-        ("c /data/\\*.txt", "/data/*.txt", "/data/[*].txt"),
-        ("c '/data/?.txt'", "/data/?.txt", "/data/[?].txt"),
-        ("c '/data/[a].txt'", "/data/[a].txt", "/data/[[]a].txt"),
-        ("c $'/data/*.txt'", "/data/*.txt", "/data/[*].txt"),
+        (
+            "c '/data/*.txt'",
+            "/data/*.txt",
+            "/data/" + escape_glob("*") + ".txt",
+        ),
+        (
+            'c "/data/*.txt"',
+            "/data/*.txt",
+            "/data/" + escape_glob("*") + ".txt",
+        ),
+        (
+            "c /data/\\*.txt",
+            "/data/*.txt",
+            "/data/" + escape_glob("*") + ".txt",
+        ),
+        (
+            "c '/data/?.txt'",
+            "/data/?.txt",
+            "/data/" + escape_glob("?") + ".txt",
+        ),
+        (
+            "c '/data/[a].txt'",
+            "/data/[a].txt",
+            "/data/" + escape_glob("[") + "a].txt",
+        ),
+        (
+            "c $'/data/*.txt'",
+            "/data/*.txt",
+            "/data/" + escape_glob("*") + ".txt",
+        ),
         ("c /data/a.txt", "/data/a.txt", "/data/a.txt"),
     ],
 )
@@ -69,12 +93,36 @@ def test_quoting_decides_each_metacharacter(cmd, literal, pattern):
     "cmd,literal,pattern",
     [
         ('c "/data/"*.txt', "/data/*.txt", "/data/*.txt"),
-        ("c '/data/*'.txt", "/data/*.txt", "/data/[*].txt"),
-        ("c '/data/'x\\*.txt", "/data/x*.txt", "/data/x[*].txt"),
-        ('c "/data/*"?.txt', "/data/*?.txt", "/data/[*]?.txt"),
-        ("c '/data/*'?.txt", "/data/*?.txt", "/data/[*]?.txt"),
-        ("c '/data/*'*.txt", "/data/**.txt", "/data/[*]*.txt"),
-        ("c /data/*'?'.txt", "/data/*?.txt", "/data/*[?].txt"),
+        (
+            "c '/data/*'.txt",
+            "/data/*.txt",
+            "/data/" + escape_glob("*") + ".txt",
+        ),
+        (
+            "c '/data/'x\\*.txt",
+            "/data/x*.txt",
+            "/data/x" + escape_glob("*") + ".txt",
+        ),
+        (
+            'c "/data/*"?.txt',
+            "/data/*?.txt",
+            "/data/" + escape_glob("*") + "?.txt",
+        ),
+        (
+            "c '/data/*'?.txt",
+            "/data/*?.txt",
+            "/data/" + escape_glob("*") + "?.txt",
+        ),
+        (
+            "c '/data/*'*.txt",
+            "/data/**.txt",
+            "/data/" + escape_glob("*") + "*.txt",
+        ),
+        (
+            "c /data/*'?'.txt",
+            "/data/*?.txt",
+            "/data/*" + escape_glob("?") + ".txt",
+        ),
     ],
 )
 def test_a_word_mixes_live_and_quoted_metacharacters(cmd, literal, pattern):
@@ -91,44 +139,47 @@ def test_unquoted_expansion_value_is_live():
 def test_quoted_expansion_value_is_literal():
     assert _read('c "$p"', env={"p": "/data/*.txt"}) == (
         "/data/*.txt",
-        "/data/[*].txt",
+        "/data/" + escape_glob("*") + ".txt",
     )
 
 
 def test_quoted_expansion_beside_a_live_metacharacter():
     # bash: `"$p"?.txt` with p='*' globs on the `?` alone.
-    assert _read('c "$p"?.txt', env={"p": "*"}) == ("*?.txt", "[*]?.txt")
+    assert _read('c "$p"?.txt', env={"p": "*"}) == (
+        "*?.txt",
+        escape_glob("*") + "?.txt",
+    )
 
 
 def test_command_substitution_words_are_live():
     words = _words("c $(inner)", stdout=b"*.txt plain")
-    assert [glob_pattern(w) for w in words[1:]] == ["*.txt", "plain"]
+    assert words[1:] == ["*.txt", "plain"]
 
 
 def test_brace_quoted_alternative_stays_literal():
     words = _words("c {'*',x}")
-    assert [(unmark_globs(w), glob_pattern(w)) for w in words[1:]] == [
-        ("*", "[*]"),
+    assert [(unmark_globs(w), w) for w in words[1:]] == [
+        ("*", escape_glob("*")),
         ("x", "x"),
     ]
 
 
 def test_brace_literal_template_glob_is_live():
     words = _words("c {a,b}*")
-    assert [glob_pattern(w) for w in words[1:]] == ["a*", "b*"]
+    assert words[1:] == ["a*", "b*"]
 
 
 def test_brace_escaped_template_glob_is_literal():
     words = _words("c {a,b}.\\*")
-    assert [(unmark_globs(w), glob_pattern(w)) for w in words[1:]] == [
-        ("a.*", "a.[*]"),
-        ("b.*", "b.[*]"),
+    assert [(unmark_globs(w), w) for w in words[1:]] == [
+        ("a.*", "a." + escape_glob("*")),
+        ("b.*", "b." + escape_glob("*")),
     ]
 
 
 def test_brace_unquoted_expansion_atom_is_live():
     words = _words("c {$p,x}", env={"p": "*.txt"})
-    assert [glob_pattern(w) for w in words[1:]] == ["*.txt", "x"]
+    assert words[1:] == ["*.txt", "x"]
 
 
 def test_a_substitution_splits_into_300000_words():

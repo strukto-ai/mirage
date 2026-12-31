@@ -20,8 +20,6 @@ import {
   HIMALAYA,
   MountMode,
   Workspace,
-  buildEmailConfig,
-  type EmailConfig,
 } from '@struktoai/mirage-node'
 
 const __HERE = fileURLToPath(new URL('.', import.meta.url))
@@ -30,7 +28,7 @@ dotenv.config({
   override: true,
 })
 
-function buildConfig(): EmailConfig {
+function buildConfig() {
   const imapHost = process.env.IMAP_HOST ?? ''
   const smtpHost = process.env.SMTP_HOST ?? ''
   const username = process.env.EMAIL_USERNAME ?? ''
@@ -38,13 +36,13 @@ function buildConfig(): EmailConfig {
   if (imapHost === '' || smtpHost === '' || username === '' || password === '') {
     throw new Error('IMAP_HOST / SMTP_HOST / EMAIL_USERNAME / EMAIL_PASSWORD are required')
   }
-  return buildEmailConfig({
+  return {
     imapHost,
     smtpHost,
     username,
     password,
     maxMessages: 20,
-  })
+  }
 }
 
 function pickFolder(folders: string[]): string {

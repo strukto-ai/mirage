@@ -14,7 +14,7 @@
 
 import { describe, expect, it } from 'vitest'
 
-import { IgnoreStack } from './ignore.ts'
+import { IgnoreStack, parseRules } from './ignore.ts'
 
 const ENC = new TextEncoder()
 
@@ -95,6 +95,24 @@ describe('IgnoreStack', () => {
     const commented = new IgnoreStack().push('', ENC.encode('# *.log\n\n*.tmp\n'))
     expect(commented.isIgnored('a.log')).toBe(false)
     expect(commented.isIgnored('a.tmp')).toBe(true)
+  })
+
+  it('matches nothing by a pattern git cannot read', () => {
+    const stack = new IgnoreStack().push('', ENC.encode('\uFEFF*.log\na[\n*.tmp\n'))
+    expect(['a.log', 'a.tmp', 'a['].map((path) => stack.isIgnored(path))).toEqual([
+      true,
+      true,
+      false,
+    ])
+  })
+
+  it('keeps a space a backslash quotes at the end of a line', () => {
+    const rules = parseRules('k\\  \nm\\\\ \n*.log \r\n \n')
+    expect(rules.map((rule) => [rule.line, rule.text])).toEqual([
+      [1, 'k\\ '],
+      [2, 'm\\\\'],
+      [3, '*.log'],
+    ])
   })
 
   it('decides an entry by its own path, not by the directory it is in', () => {

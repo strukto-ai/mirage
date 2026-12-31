@@ -28,9 +28,7 @@ import {
   KEYLESS_CLIENT_SOURCE,
 } from './constants.ts'
 import { TavilyAPIError, TavilyKeylessLimit, TavilyUnanswered } from './errors.ts'
-
-/** The longest delay Node's timers hold; one past it fires at once. */
-const MAX_TIMER_MS = 2 ** 31 - 1
+import { MAX_TIMEOUT_MS } from '../../stdlib/asyncio.ts'
 
 /** `JSON.stringify(value)`: compact. */
 export function compactJson(value: unknown): string {
@@ -90,7 +88,7 @@ export async function tavilyRequest(
   const base = (client.config.baseUrl ?? DEFAULT_API_BASE_URL).replace(/\/+$/, '')
   const budget = options.timeout === undefined ? undefined : Math.trunc(options.timeout * 1000)
   const deadline =
-    budget === undefined || budget > MAX_TIMER_MS
+    budget === undefined || budget > MAX_TIMEOUT_MS
       ? undefined
       : AbortSignal.timeout(Math.max(0, budget))
   const stall = client.config.timeout ?? DEFAULT_TIMEOUT

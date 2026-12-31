@@ -31,7 +31,7 @@ const SRC = dirname(dirname(fileURLToPath(import.meta.url)))
 // The dispatcher is the one reader of the whole table: it decides what a
 // session sees, and refuses a write over a name it cannot see. This is the
 // mirror of `tests/workspace/test_session_link_reads.py`.
-const WHOLE_TABLE = 'workspace/dispatcher/dispatcher.ts'
+const WHOLE_TABLE = 'workspace/dispatcher/'
 
 const MEMBERS = [
   'follow',
@@ -192,7 +192,7 @@ function wholeTableReads(): string[] {
   const calls = new RegExp(String.raw`(?<![\w$.])(${[...takers.keys()].join('|')})\s*\(`, 'g')
   const found: string[] = []
   for (const { rel, text } of files) {
-    if (rel === WHOLE_TABLE) continue
+    if (rel.startsWith(WHOLE_TABLE)) continue
     for (const pattern of [READ, HANDED]) {
       for (const match of text.matchAll(pattern))
         found.push(`${rel}:${String(lineOf(text, match.index))}`)

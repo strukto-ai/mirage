@@ -25,6 +25,7 @@ from mirage.commands.cli.builtin.git.changes import (
     staged_entries,
     work_entries,
 )
+from mirage.commands.cli.builtin.git.constants import REMOTE_PREFIX
 from mirage.commands.cli.builtin.git.errors import (
     ConfigUsageError,
     GitError,
@@ -61,7 +62,6 @@ from mirage.utils.fnmatch import fnmatch
 
 TAG_NAMESPACE = "refs/tags/"
 BRANCH_NAMESPACE = "refs/heads/"
-REMOTE_NAMESPACE = "refs/remotes/"
 REFS_NAMESPACE = "refs/"
 DEFAULT_CANDIDATES = 10
 DIRTY_MARK = "-dirty"
@@ -140,8 +140,8 @@ def _names_of(
             short = ref[len(TAG_NAMESPACE) :]
         elif every_ref and ref.startswith(BRANCH_NAMESPACE):
             short = ref[len(BRANCH_NAMESPACE) :]
-        elif every_ref and ref.startswith(REMOTE_NAMESPACE):
-            short = ref[len(REMOTE_NAMESPACE) :]
+        elif every_ref and ref.startswith(REMOTE_PREFIX):
+            short = ref[len(REMOTE_PREFIX) :]
         elif every_ref and ref.startswith(REFS_NAMESPACE):
             short = ref[len(REFS_NAMESPACE) :]
         else:

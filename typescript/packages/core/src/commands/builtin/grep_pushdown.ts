@@ -23,7 +23,6 @@ import {
   SearchSyntax,
   type StatFn,
 } from '../../types.ts'
-import { compareCodePoints } from '../../utils/sort.ts'
 import type { IgnoreRules } from './rg_glob.ts'
 import {
   RegexSyntax,
@@ -33,6 +32,7 @@ import {
   type GrepFlags,
   type RgFlags,
 } from './types.ts'
+import { compareCodePoints } from '../../stdlib/str.ts'
 
 const SearchHints = z.object({
   texts: z.array(z.string()),

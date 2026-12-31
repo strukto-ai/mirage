@@ -13,9 +13,10 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { describe, expect, it } from 'vitest'
-import { Namespace } from './namespace.ts'
-import { RAMIndex, RAW, Stored, type Terms } from './ram_index.ts'
-import { instance } from './shell.ts'
+import { RAW, Stored, type Terms } from './ram_index.ts'
+import { instance } from './wasm/shell_module.ts'
+import { Namespace } from './wasm/namespace.ts'
+import { RAMIndex } from './wasm/ram_index.ts'
 
 interface Row {
   readonly name: string

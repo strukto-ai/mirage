@@ -25,16 +25,21 @@ from mirage.commands.cli.builtin.git.errors import (
     UnsupportedPathspecError,
 )
 from mirage.commands.cli.builtin.git.types import PathPattern, RepoLocation
+from mirage.commands.cli.builtin.git.wildmatch import (
+    SLASH,
+    Wildmatch,
+    literal_length,
+    steps_of,
+)
 from mirage.shell.bytes import byte_view, decode_text
 from mirage.types import PathSpec
+from mirage.utils.ascii import lower_ascii
 from mirage.utils.fnmatch import fnmatch
-from mirage.utils.glob_walk import mark_globs
 from mirage.utils.path import posix_normpath
 from mirage.workspace.files import reader_of
 
 T = TypeVar("T")
 
-SLASH = "/"
 # A pathspec's magic is letters after a colon, ended by another colon where
 # the path starts like one, or words between ``:(`` and ``)``.
 MAGIC = ":"
@@ -48,10 +53,8 @@ SPARE_LETTERS = "\"#%&',-;<=>@_`~"
 # In the order git lists what a verb does not take.
 WORDS = (TOP, LITERAL, GLOB, ICASE, EXCLUDE)
 UNREAD_WORDS = ("attr:", "prefix:")
-STARS = re.compile(r"\*\*+")
-ESCAPED = re.compile(r"\\(.)", re.DOTALL)
 # A step of a plain pattern with nothing in it a slash could answer to.
-ONE_STEP = re.compile(r"(?:[^*?\[]|\[[^\]!^-]+\])*", re.DOTALL)
+ONE_STEP = re.compile(r"(?:[^*?\[]|\[[^\]!/^-]+\])*", re.DOTALL)
 
 
 def absolute_operand(start: str, operand: str) -> str:
@@ -467,7 +470,7 @@ def _root_of(pattern: PathPattern) -> str:
     if pattern.icase:
         stem = stem_of(stem[: pattern.exact])
     fixed = (
-        len(stem) if pattern.literal else _literal_length(stem, pattern.exact)
+        len(stem) if pattern.literal else literal_length(stem, pattern.exact)
     )
     return stem if fixed == len(stem) else stem[:fixed].rpartition(SLASH)[0]
 
@@ -565,7 +568,9 @@ def _leads_to(directory: str, pattern: PathPattern) -> bool:
     if pattern.literal:
         return False
     name, spelled = _folded(directory, pattern)
-    wanted = _marked(spelled, pattern.exact).split(SLASH)
+    wanted = steps_of(spelled, pattern.exact)
+    if wanted is None:
+        return False
     steps = byte_view(name).split(SLASH)
     for step, want in zip(steps, wanted, strict=False):
         if "**" in want if pattern.glob else not ONE_STEP.fullmatch(want):
@@ -655,8 +660,9 @@ def matches(path: str, pattern: PathPattern, directory: bool = False) -> bool:
     if pattern.literal:
         return False
     if pattern.glob:
-        return _glob_matches(name, spelled, pattern.exact)
-    return fnmatch(byte_view(name), _marked(spelled, pattern.exact))
+        return Wildmatch(spelled, pattern.exact).matches(name)
+    steps = steps_of(spelled, pattern.exact)
+    return steps is not None and fnmatch(byte_view(name), SLASH.join(steps))
 
 
 def stem_of(path: str) -> str:
@@ -682,75 +688,9 @@ def _folded(path: str, pattern: PathPattern) -> tuple[str, str]:
     at = pattern.exact
 
     def lowered(text: str) -> str:
-        rest = re.sub(r"[A-Z]+", lambda found: found[0].lower(), text[at:])
-        return text[:at] + rest
+        return text[:at] + lower_ascii(text[at:])
 
     return lowered(path), lowered(pattern.path)
-
-
-def _literal_length(pattern: str, exact: int) -> int:
-    """How much of a pattern's start stands for itself.
-
-    Args:
-        pattern (str): the pattern.
-        exact (int): how much of it is the folder the line runs in.
-    """
-    return next(
-        (at for at, c in enumerate(pattern) if at >= exact and c in "*?[\\"),
-        len(pattern),
-    )
-
-
-def _marked(pattern: str, exact: int = 0) -> str:
-    """A pattern as the matcher reads one, byte for byte, with its own mark
-    for each character that stands for itself: one a backslash quotes, or
-    one in the name of the folder the line runs in.
-
-    Args:
-        pattern (str): the pattern.
-        exact (int): how much of it is that folder.
-    """
-    typed = byte_view(pattern[exact:])
-    return mark_globs(byte_view(pattern[:exact])) + ESCAPED.sub(
-        lambda found: mark_globs(found[1]), typed
-    )
-
-
-def _glob_matches(path: str, pattern: str, exact: int) -> bool:
-    """Whether a ``:(glob)`` pattern matches a whole path.
-
-    git drops the literal start of both first, so ``**`` right after it
-    stands at a start too. A ``**`` that is a whole step goes through any
-    number of folders, none among them unless it ends the pattern, and
-    any other wildcard stays inside one step (git 2.50.1, on 1,500
-    generated patterns).
-
-    Args:
-        path (str): repository-relative path, surrogate-escaped.
-        pattern (str): the pattern.
-        exact (int): how much of it is the folder the line runs in.
-    """
-    fixed = _literal_length(pattern, exact)
-    if path[:fixed] != pattern[:fixed]:
-        return False
-    wanted = _marked(pattern[fixed:]).split(SLASH)
-    steps = byte_view(path[fixed:]).split(SLASH)
-    # The steps of the path each part of the pattern may start at.
-    starts = {0}
-    for index, part in enumerate(wanted):
-        if STARS.fullmatch(part):
-            last = index == len(wanted) - 1
-            first = min(starts) + last
-            starts = set(range(first, len(steps) + 1))
-        else:
-            starts = {
-                at + 1
-                for at in starts
-                if at < len(steps) and fnmatch(steps[at], part)
-            }
-        if not starts:
-            return False
-    return len(steps) in starts
 
 
 def visible_path(location: RepoLocation, relative: str) -> bool:

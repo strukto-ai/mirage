@@ -20,7 +20,6 @@ from typing import Any
 
 from mirage.core.airtable.client import AirtableClient
 from mirage.core.airtable.errors import AirtableAPIError
-from mirage.core.airtable.normalize import as_row, as_rows
 from mirage.core.airtable.pathing import base_dirname, table_dirname
 from mirage.core.airtable.scope import detect_scope
 from mirage.core.airtable.transport import (
@@ -33,6 +32,7 @@ from mirage.events.base import DeltaHook
 from mirage.events.delta import events_under, lost_at
 from mirage.events.payload import event_at, text_field
 from mirage.types import Delta, FileChangeKind, PathSpec
+from mirage.utils.records import as_object, records
 
 logger = logging.getLogger(__name__)
 
@@ -78,15 +78,16 @@ def _decode(checkpoint: str | None) -> dict[str, _BaseFeed] | None:
     """
     if checkpoint is None:
         return None
-    state = as_row(json.loads(checkpoint).get("airtable"))
+    state = as_object(json.loads(checkpoint).get("airtable"))
     return {
         str(base_id): _BaseFeed(
-            dir=str(as_row(feed).get("dir")),
+            dir=str(as_object(feed).get("dir")),
             hooks={
-                str(k): int(v) for k, v in as_row(feed.get("hooks")).items()
+                str(k): int(v) for k, v in as_object(feed.get("hooks")).items()
             },
             tables={
-                str(k): str(v) for k, v in as_row(feed.get("tables")).items()
+                str(k): str(v)
+                for k, v in as_object(feed.get("tables")).items()
             },
         )
         for base_id, feed in state.items()
@@ -208,7 +209,7 @@ class AirtableDeltaHook:
                     raise
                 logger.debug("airtable webhook %s is gone: %s", hook_id, exc)
                 return found, None, True
-            rows = as_rows(page.get("payloads"))
+            rows = records(page.get("payloads"))
             found.extend(rows)
             after = page.get("cursor")
             if not isinstance(after, int):
@@ -239,8 +240,10 @@ class AirtableDeltaHook:
         if payload.get("error") is True:
             return True
         base = f"bases/{feed.dir}"
-        for table_id, made in as_row(payload.get("createdTablesById")).items():
-            name = text_field(as_row(made).get("metadata"), "name")
+        for table_id, made in as_object(
+            payload.get("createdTablesById")
+        ).items():
+            name = text_field(as_object(made).get("metadata"), "name")
             made_dir = f"{base}/" + table_dirname(
                 {"id": table_id, "name": name}
             )
@@ -257,16 +260,16 @@ class AirtableDeltaHook:
             else:
                 changes.add(FileChangeKind.UNKNOWN, base)
             changes.add(FileChangeKind.UPDATE, f"{base}/base.json")
-        for table_id, changed in as_row(
+        for table_id, changed in as_object(
             payload.get("changedTablesById")
         ).items():
-            body = as_row(changed)
+            body = as_object(changed)
             table = feed.tables.get(table_id)
             if table is None:
                 feed.tables.update(await self._tables(base_id))
                 table = feed.tables.get(table_id)
             renamed = text_field(
-                as_row(body.get("changedMetadata")).get("current"), "name"
+                as_object(body.get("changedMetadata")).get("current"), "name"
             )
             if renamed is not None:
                 now = table_dirname({"id": table_id, "name": renamed})

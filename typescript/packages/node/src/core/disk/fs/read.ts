@@ -28,8 +28,6 @@ import { getLogger } from '@struktoai/mirage-core/utils/log'
 
 const logger = getLogger('mirage.core.disk.fs.read')
 
-const CHUNK = 1 << 20
-
 // How a batch opens a file it checks: never through a link, and never waiting
 // on a FIFO that replaced it since. Where the open cannot refuse a link (no
 // `O_NOFOLLOW`, as on Windows), the batch looks at the name first and proves
@@ -79,8 +77,8 @@ export async function read(
     let total = 0
     let at = offset
     for (;;) {
-      const buf = Buffer.allocUnsafe(CHUNK)
-      const { bytesRead } = await handle.read(buf, 0, CHUNK, at)
+      const buf = Buffer.allocUnsafe(1 << 20)
+      const { bytesRead } = await handle.read(buf, 0, buf.length, at)
       if (bytesRead === 0) break
       parts.push(buf.subarray(0, bytesRead))
       total += bytesRead

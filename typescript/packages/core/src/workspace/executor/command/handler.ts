@@ -33,11 +33,12 @@ import { SyncModeNotImplementedError } from '../../../machine/sync/errors.ts'
 import { encodeText } from '../../../shell/bytes.ts'
 import { STOP_WAIT_SECONDS } from '../../../execution/job/constants.ts'
 import type { PathSpec, Producer } from '../../../types.ts'
-import { runCancellable, stopSignal } from '../../../utils/abort.ts'
+import { runCancellable } from '../../../utils/abort.ts'
 import { readerOf, type Files } from '../../files.ts'
 import { CANNOT_EXECUTE_STATUS } from '../../../shell/constants.ts'
 import { getLogger } from '../../../utils/log.ts'
 import { ABORT_JOIN_MS } from '../../../utils/constants.ts'
+import { stopSignal } from '../../../stdlib/asyncio.ts'
 
 const logger = getLogger('mirage.workspace.executor.command.handler')
 

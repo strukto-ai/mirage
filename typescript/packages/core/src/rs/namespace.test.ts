@@ -14,7 +14,8 @@
 
 import { describe, expect, it } from 'vitest'
 import { ident } from '../utils/stat_view.ts'
-import { Checked, Namespace, StatAnswer } from './namespace.ts'
+import { Checked, StatAnswer } from './namespace.ts'
+import { Namespace } from './wasm/namespace.ts'
 
 const EMPTY = {
   target: null,

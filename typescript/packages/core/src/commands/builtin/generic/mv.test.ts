@@ -28,7 +28,7 @@ import {
 import { RAMVFS } from '../../../vfs/ram/ram.ts'
 import { Workspace } from '../../../workspace/workspace/workspace.ts'
 import { eacces, enoent, enotdir, enotsup } from '../../../errors/fs.ts'
-import { rstripSlash } from '../../../utils/slash.ts'
+import { rstripSlash } from '../../../stdlib/str.ts'
 import { mvFlags, mvGeneric, parseFlags, type MvFlags } from './mv.ts'
 import { FlagView } from '../../spec/flag_view.ts'
 import { type FlagValue } from '../../spec/types.ts'

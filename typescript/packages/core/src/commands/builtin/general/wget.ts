@@ -15,7 +15,7 @@
 import type { BackendClient } from '../../../core/api/base.ts'
 import { IOResult, materialize, type ByteSource } from '../../../io/types.ts'
 import { OutputStream, closeQuietly, drain } from '../../../io/stream.ts'
-import { concat } from '../../../utils/bytes.ts'
+import { concat } from '../../../stdlib/bytes.ts'
 import { PathSpec } from '../../../types.ts'
 import { command } from '../../registry.ts'
 import { specOf } from '../../spec/builtins.ts'

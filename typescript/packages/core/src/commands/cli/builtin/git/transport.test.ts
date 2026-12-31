@@ -21,7 +21,6 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeAll, expect, it } from 'vitest'
 
-import { materialize } from '../../../../io/types.ts'
 import { MountMode } from '../../../../types.ts'
 import { RAMVFS } from '../../../../vfs/ram/ram.ts'
 import { Workspace } from '../../../../workspace/workspace/workspace.ts'
@@ -31,7 +30,6 @@ import { GIT } from './index.ts'
 import {
   displayUrl,
   extraHeaders,
-  HttpTransport,
   parseAdvertisement,
   pktLine,
   pktLines,
@@ -248,33 +246,6 @@ it('splits extra headers, later ones winning', () => {
   expect(
     extraHeaders(['Authorization: Bearer a', 'X-A:1', 'Authorization: Bearer b', 'broken']),
   ).toEqual({ Authorization: 'Bearer b', 'X-A': '1' })
-})
-
-it('requests blobless packs only after opting in on a capable HTTP remote', async () => {
-  const unsupported = new HttpTransport(url, {}, {})
-  await unsupported.advertise()
-  expect(() => {
-    unsupported.enableBlobFilter()
-  }).toThrow('does not advertise filter support')
-  served('filtered', 'git config uploadpack.allowFilter true')
-  const listener = backend(join(tmp, 'filtered'))
-  try {
-    const remote = new HttpTransport(`${await listen(listener)}/repo.git`, {}, {})
-    expect(() => {
-      remote.enableBlobFilter()
-    }).toThrow('does not advertise filter support')
-    const head = (await remote.advertise()).refs.get('HEAD')
-    if (!head) throw new Error('missing HEAD')
-    for (const count of [3, 2]) {
-      if (count === 2) remote.enableBlobFilter()
-      const fetched = await remote.fetchPack([head], [], undefined, 1)
-      const pack = await materialize(fetched.pack)
-      expect(fetched.shallow).toEqual([head])
-      expect(new DataView(pack.buffer, pack.byteOffset, pack.length).getUint32(8)).toBe(count)
-    }
-  } finally {
-    listener.close()
-  }
 })
 
 it('fetches exact commits over smart http without moving a ref on failure', async () => {

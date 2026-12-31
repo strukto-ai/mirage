@@ -15,12 +15,13 @@
 import { currentRequest } from '../../io/web/request.ts'
 import type { CodeControl } from '../../runtime/types.ts'
 import type { Terminal } from '../../shell/console/terminal.ts'
-import { hasAborted, makeAbortError, sleep } from '../../utils/abort.ts'
+import { sleep } from '../../utils/abort.ts'
 import type { IdSource } from '../../utils/ids.ts'
 import { getLogger } from '../../utils/log.ts'
 import { withDecision } from '../agent/io_text.ts'
 import type { ShellExecution } from '../shell_execution.ts'
 import { CellOutput } from './output.ts'
+import { hasAborted, makeAbortError } from '../../stdlib/asyncio.ts'
 
 const logger = getLogger('mirage.workspace.code_mode.execution')
 const MAX_CELLS = 32

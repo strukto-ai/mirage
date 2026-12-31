@@ -18,10 +18,10 @@ import { CLAP_EXIT } from '../../constants.ts'
 import { clapConflict } from '../../refusal.ts'
 import { IOResult } from '../../../../io/types.ts'
 import { NotionAPIError } from '../../../../core/notion/errors.ts'
-import type { CLIVerbFn } from '../../types.ts'
 import type { PathSpec } from '../../../../types.ts'
 import type { NtnClient } from './util.ts'
 import { encodeText } from '../../../../shell/bytes.ts'
+import { type CommandFn } from '../../../types.ts'
 
 const FAILED = 'error: Public API request failed'
 // 401 is the one status upstream does not itemize: it drops the parenthesis
@@ -103,7 +103,7 @@ export const GUARDED = Symbol.for('ntn.guarded')
 // which drops the status, the reason phrase and Notion's machine-readable code:
 // exactly the three fields a caller branches on. failure.test.ts fails if a
 // leaf is left unwrapped.
-export function guarded(fn: CLIVerbFn<NtnClient>): CLIVerbFn<NtnClient> {
+export function guarded(fn: CommandFn<NtnClient>): CommandFn<NtnClient> {
   const wrapped = async (
     client: NtnClient,
     paths: PathSpec[],

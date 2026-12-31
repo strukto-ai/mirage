@@ -24,10 +24,10 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { compareCodePoints } from '@struktoai/mirage-core/utils/sort'
 import { describe, expect, it } from 'vitest'
 import { buildVfs, CONFIG_SCHEMAS, knownVfsNames, registerVfs } from './registry.ts'
 import { S3Config } from '@struktoai/mirage-core/vfs/direct/s3'
+import { compareCodePoints } from '@struktoai/mirage-core/stdlib/str'
 
 // Custom registrations need no VFSName.
 const BUILTIN_VFS_NAMES = knownVfsNames()

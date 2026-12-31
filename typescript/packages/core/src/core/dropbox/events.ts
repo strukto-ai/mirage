@@ -15,8 +15,7 @@
 import type { DropboxClient } from './client.ts'
 import { Delta, FileChangeKind, type PathSpec } from '../../types.ts'
 import { underPath } from '../../utils/key_prefix.ts'
-import { stripSlash } from '../../utils/slash.ts'
-import { sortedJson } from '../../utils/sort.ts'
+import { stripSlash } from '../../stdlib/str.ts'
 import type { DeltaHook } from '../../events/base.ts'
 import { changesUnder } from '../../events/delta.ts'
 import { virtualOf } from '../../events/payload.ts'
@@ -24,6 +23,7 @@ import { continueFolder, latestCursor, type DropboxEntry } from './api.ts'
 import { DropboxApiError } from './errors.ts'
 import { dropboxPathOf } from './paths.ts'
 import { getLogger } from '../../utils/log.ts'
+import { sortedJson } from '../../stdlib/json.ts'
 
 const logger = getLogger('mirage.core.dropbox.events')
 

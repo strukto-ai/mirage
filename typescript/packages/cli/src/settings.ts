@@ -12,8 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { rstripSlash } from '@struktoai/mirage-core/utils/slash'
-import { compareCodePoints } from '@struktoai/mirage-core/utils/sort'
+import { rstripSlash, compareCodePoints } from '@struktoai/mirage-core/stdlib/str'
 import { CONFIG_ENV_KEYS, JWT_KEY_ENVS } from '@struktoai/mirage-server/auth/config'
 import { defaultTokenFile, readTokenFile } from '@struktoai/mirage-server/auth/storage'
 import {

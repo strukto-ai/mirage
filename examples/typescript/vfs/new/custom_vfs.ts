@@ -38,7 +38,7 @@ import {
 import { type ByteSource, materialize } from "@struktoai/mirage-core/io/types";
 import { DirListing } from "@struktoai/mirage-core/types";
 import { mountedPath } from "@struktoai/mirage-core/utils/key_prefix";
-import { rstripSlash } from "@struktoai/mirage-core/utils/slash";
+import { rstripSlash } from "@struktoai/mirage-core/stdlib/str";
 
 // A whole custom backend in one script: a VFS whose methods answer
 // over your data source. readdir, read and stat are enough for every

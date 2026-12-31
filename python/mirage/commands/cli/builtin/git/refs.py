@@ -32,6 +32,7 @@ from mirage.commands.cli.builtin.git.constants import (
     GITDIR_FILE,
     HEAD,
     HEAD_REF,
+    HEX_ID,
     MAX_SYMREF_DEPTH,
     REFS_DIR,
     REMOTE_PREFIX,
@@ -70,7 +71,6 @@ REF_NAMESPACES = {
     "--remotes": REMOTE_PREFIX,
 }
 SAFE_ONE_LEVEL = re.compile(r"[A-Z_]+")
-HEX_ID = re.compile(r"[0-9a-f]{40}")
 
 
 def listed_refs(

@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { enoent } from '../../errors/fs.ts'
-import { stripSlash } from '../../utils/slash.ts'
+import { stripSlash } from '../../stdlib/str.ts'
 import { graphGet } from './client.ts'
 import type { resolveMsGraphConfig } from './config.ts'
 import { GraphError } from './errors.ts'

@@ -21,10 +21,10 @@ import { MachineVFS } from '../../../vfs/machine/machine.ts'
 import type { NamespaceReader } from '../../dispatcher/reader.ts'
 import type { MountRegistry } from '../../mount/registry.ts'
 import type { SessionState } from '../../session/session.ts'
-import { compareCodePoints } from '../../../utils/sort.ts'
 import { Consumer, type ExternalTarget } from '../types.ts'
 import { machineMounts, onlyMachine, pathOnMount } from './mounts.ts'
 import { getLogger } from '../../../utils/log.ts'
+import { compareCodePoints } from '../../../stdlib/str.ts'
 
 const logger = getLogger('mirage.workspace.lookup.machine.links')
 

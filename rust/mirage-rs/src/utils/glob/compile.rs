@@ -4,7 +4,9 @@ use serde::Deserialize;
 
 pub(super) type Span = (usize, usize);
 
-const QUOTED: &[u8] = b"*?[@+!()|";
+/// The characters a quote takes the meaning from, the last three only inside a
+/// bracket expression, in the order of their marks.
+const QUOTED: &[u8] = b"*?[@+!()|]-^";
 
 #[derive(Clone, Copy, Default, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]

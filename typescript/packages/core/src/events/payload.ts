@@ -14,7 +14,7 @@
 
 import { FileEvent, type FileChangeKind, type JsonValue, type PathSpec } from '../types.ts'
 import { mountPrefixOf } from '../utils/key_prefix.ts'
-import { stripSlash } from '../utils/slash.ts'
+import { stripSlash } from '../stdlib/str.ts'
 import { specFor } from './delta.ts'
 
 /**

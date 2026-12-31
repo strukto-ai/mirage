@@ -354,32 +354,6 @@ async def run_with_network(rule: NetworkRule | None, call: Awaitable[T]) -> T:
         _rule.reset(token)
 
 
-def network_lets(host: str, address: str, port: int | None = None) -> bool:
-    """Whether the workspace a call runs for may open a connection to
-    ``address``, resolved for ``host``. Mirrors TS's ``networkLets``.
-
-    Args:
-        host (str): the name it was resolved for, empty when unknown.
-        address (str): the address it connects to, empty when unknown.
-        port (int | None): the port it connects to, None when unknown.
-    """
-    rule = _rule.get()
-    return rule is None or rule.lets(host, address, port)
-
-
-def network_route(host: str, port: int) -> tuple[str, int] | None:
-    """Where the workspace a call runs for sends a connection to ``host``
-    on ``port`` instead, None for nowhere else. Mirrors TS's
-    ``networkRoute``.
-
-    Args:
-        host (str): the name or the address it connects to.
-        port (int): the port it connects to.
-    """
-    rule = _rule.get()
-    return None if rule is None else rule.route(host, port)
-
-
 def network_bound() -> NetworkRule | None:
     """The rule bound to the running call, None for none, which a
     watcher reads to skip the rest. Mirrors TS's ``networkBound``."""

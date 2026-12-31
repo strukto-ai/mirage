@@ -28,18 +28,11 @@ import { Recorder } from '../../shell/descriptors.ts'
 import { ArithError, ExitSignal, ReturnSignal } from '../../shell/errors.ts'
 import { NodeType as NT, type TSNodeLike } from '../../shell/types.ts'
 import { traceLine } from '../../shell/xtrace.ts'
-import {
-  type Item,
-  quick,
-  type Shell,
-  type ShellSlot,
-  type ShellTask,
-  type ShellTreeNode,
-} from '../../rs/shell.ts'
+import type { ShellSlot } from '../../rs/shell.ts'
 import { type ParsedProgram, ProgramNode, shellNode } from '../../shell/parse/program.ts'
 import type { FilterStream, PathSpec } from '../../types.ts'
 import { wordText } from '../../types.ts'
-import { concat } from '../../utils/bytes.ts'
+import { concat } from '../../stdlib/bytes.ts'
 import type { EvaluationContext } from '../evaluation.ts'
 import { ExpandHost } from '../expand/node.ts'
 import { lineStream } from '../lookup/constants.ts'
@@ -66,6 +59,9 @@ import {
   writeErrorLine,
 } from './statement.ts'
 import { errTrapArmed, runErrTrap, runReturnTrap, runSignalTraps } from './traps.ts'
+import { Shell, type ShellTask } from '../../rs/wasm/shell.ts'
+import type { ShellNode } from '../../rs/wasm/tree.ts'
+import type { Item } from '../../rs/wasm/codec.ts'
 
 /** Runs a list of statements: `executeBody` bound to the walk. */
 export type BodyRun = (
@@ -442,7 +438,7 @@ class ConstructHost extends ExpandHost {
   override admit(
     name: string,
     words: readonly string[],
-    node: ShellTreeNode | null,
+    node: ShellNode | null,
   ): Promise<[boolean, boolean]> {
     const statement = node === null ? null : this.statement(node)
     return this.admitCommand(name, words, statement, Consumer.SESSION)
@@ -459,7 +455,7 @@ class ConstructHost extends ExpandHost {
   override async call(
     name: string,
     words: readonly string[],
-    node: ShellTreeNode | null,
+    node: ShellNode | null,
   ): Promise<[string | null, boolean, number]> {
     const session = this.session
     const stack = this.callStack
@@ -490,7 +486,7 @@ class ConstructHost extends ExpandHost {
   override async stream(
     name: string,
     words: readonly string[],
-    node: ShellTreeNode | null,
+    node: ShellNode | null,
   ): Promise<[FilterStream | null, boolean]> {
     const statement = node === null ? null : this.statement(node)
     const [admitted, watched] = await this.admitCommand(name, words, statement, Consumer.MOUNT)
@@ -517,7 +513,7 @@ class ConstructHost extends ExpandHost {
   }
 
   /** A statement the shell names, read as the construct's own statements are, each read once. */
-  private statement(node: ShellTreeNode): TSNodeLike {
+  private statement(node: ShellNode): TSNodeLike {
     let statement = this.commands.get(node.id)
     if (statement === undefined) {
       statement = this.held === null ? node : this.held.wrap(node)
@@ -543,7 +539,7 @@ class ConstructHost extends ExpandHost {
     pending: readonly [number, readonly number[] | null] | null,
     framed: boolean,
     said: readonly (string | Uint8Array)[],
-    nodes: readonly ShellTreeNode[],
+    nodes: readonly ShellNode[],
     unread: Uint8Array,
   ): Promise<[number, string, number, boolean]> {
     const session = this.session
@@ -700,7 +696,7 @@ export function quickLine(session: SessionState, body: readonly TSNodeLike[]): b
   for (const name of names) {
     if (text.includes(name)) functions[name] = session.functions[name] ?? ''
   }
-  return quick(
+  return Shell.quick(
     parsed,
     functions,
     session.shellOptions,
@@ -830,15 +826,15 @@ export async function handleWhile(
   return looped(host, until ? 'until' : 'while')
 }
 
-function nodes(parts: readonly TSNodeLike[]): ShellTreeNode[] {
-  return parts.map(shellNode).filter((node): node is ShellTreeNode => node !== null)
+function nodes(parts: readonly TSNodeLike[]): ShellNode[] {
+  return parts.map(shellNode).filter((node): node is ShellNode => node !== null)
 }
 
 /** Each list's statements as the shell reads them, each with its line. */
 function statements(
   session: SessionState,
   lists: readonly (readonly TSNodeLike[])[],
-): ((readonly [ShellTreeNode, number])[] | null)[] {
+): ((readonly [ShellNode, number])[] | null)[] {
   return lists.map((list) => {
     const parsed = nodes(list)
     if (parsed.length !== list.length) return null

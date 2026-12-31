@@ -18,7 +18,6 @@ from datetime import timezone, tzinfo
 from enum import StrEnum
 from typing import Literal, TypeAlias
 
-from dulwich.ignore import Pattern
 from dulwich.index import ConflictedIndexEntry, IndexEntry
 from dulwich.objects import Commit
 
@@ -28,6 +27,7 @@ from mirage.commands.cli.builtin.git.constants import (
     STAT_WIDTH,
 )
 from mirage.commands.cli.builtin.git.errors import GitError
+from mirage.commands.cli.builtin.git.wildmatch import Wildmatch
 from mirage.commands.types import Context
 from mirage.rs.regex import LineRegex, PosixRegex
 from mirage.types import FileStat, PathSpec
@@ -934,12 +934,20 @@ class IgnoreRule:
     Args:
         line (int): the line's number, from one.
         text (str): the pattern as the file spells it.
-        pattern (Pattern): the compiled pattern.
+        pattern (Wildmatch): what it matches by.
+        negated (bool): a ``!`` line, which un-ignores what the lines above
+            it caught.
+        dir_only (bool): a trailing ``/``, which matches a folder alone.
+        anchored (bool): a slash before that one, which matches from the
+            file's own folder down, where any other matches a name.
     """
 
     line: int
     text: str
-    pattern: Pattern
+    pattern: Wildmatch
+    negated: bool = False
+    dir_only: bool = False
+    anchored: bool = False
 
 
 @dataclass(frozen=True)
@@ -1071,15 +1079,12 @@ class Advertisement:
             detached or the remote does not say.
         symrefs (dict[str, str]): every symbolic ref and its target, for
             a remote that says.
-        supports_filter (bool): the remote accepts an object filter in
-            an upload-pack request.
     """
 
     refs: dict[str, str] = field(default_factory=dict)
     peeled: dict[str, str] = field(default_factory=dict)
     head: str | None = None
     symrefs: dict[str, str] = field(default_factory=dict)
-    supports_filter: bool = False
 
 
 @dataclass(frozen=True, slots=True)

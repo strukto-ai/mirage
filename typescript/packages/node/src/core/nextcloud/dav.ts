@@ -1,5 +1,5 @@
 import type { PathSpec } from '@struktoai/mirage-core/types'
-import { rstripSlash } from '@struktoai/mirage-core/utils/slash'
+import { rstripSlash } from '@struktoai/mirage-core/stdlib/str'
 import type { NextcloudClient } from './client.ts'
 import { auth } from './search/client.ts'
 import { successfulProperties } from './search/xml.ts'

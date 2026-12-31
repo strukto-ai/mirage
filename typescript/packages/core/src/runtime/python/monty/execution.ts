@@ -19,7 +19,6 @@ import { MemoryExhausted } from '../../../io/errors.ts'
 import { memoryBudget, memoryRoom } from '../../../io/memory.ts'
 import type { StreamName } from '../../../io/types.ts'
 import { materialize } from '../../../io/types.ts'
-import { boundDeadline } from '../../../utils/abort.ts'
 import { boundSystemClock } from '../../../utils/clock.ts'
 import { TZ_VAR } from '../../../utils/constants.ts'
 import type { RuntimeFiles } from '../../files.ts'
@@ -42,6 +41,7 @@ import {
   type MontySessionLike,
 } from './loader.ts'
 import { getLogger } from '../../../utils/log.ts'
+import { boundDeadline } from '../../../stdlib/asyncio.ts'
 
 const logger = getLogger('mirage.runtime.python.monty.execution')
 

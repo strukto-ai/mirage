@@ -15,6 +15,7 @@
 from pydantic import ConfigDict, SecretStr
 
 from mirage.core.api.config import TimeoutConfig
+from mirage.core.slack.constants import SLACK_API
 
 
 class SlackConfig(TimeoutConfig):
@@ -27,5 +28,5 @@ class SlackConfig(TimeoutConfig):
     """User token (`xoxp-`) with `search:read`, used only for Slack's
     `search.*` methods, which refuse a bot token. Unset searches with
     `token`."""
-    base_url: str = "https://slack.com/api"
+    base_url: str = SLACK_API
     """Slack Web API root; override to point at a fake or proxy."""

@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { PathSpec } from '../../types.ts'
-import { rstripSlash } from '../../utils/slash.ts'
+import { rstripSlash } from '../../stdlib/str.ts'
 import type { TiDBFilesystemConfig } from '../../vfs/tidb_filesystem/config.ts'
 
 export function backendPath(config: TiDBFilesystemConfig, path: PathSpec | string): string {

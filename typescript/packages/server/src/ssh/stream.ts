@@ -17,7 +17,7 @@ import { Channel } from '@struktoai/mirage-core/shell/console/types'
 import type { ShellExecution } from '@struktoai/mirage-core/workspace/shell_execution'
 import type { ExecuteResult } from '@struktoai/mirage-core/workspace/workspace/types'
 import type { ServerChannel } from 'ssh2'
-import { concat } from '@struktoai/mirage-core/utils/bytes'
+import { concat } from '@struktoai/mirage-core/stdlib/bytes'
 import { decisionLine } from '@struktoai/mirage-core/workspace/agent/io_text'
 import { MAX_TERMINAL_LINE } from './constants.ts'
 

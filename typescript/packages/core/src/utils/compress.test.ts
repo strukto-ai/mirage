@@ -18,8 +18,9 @@ import { materialize } from '../io/types.ts'
 import { YIELD_INTERVAL } from '../io/yield_budget.ts'
 import { yieldBytes } from '../io/stream.ts'
 import { crc32 } from 'node:zlib'
-import { gunzipStream, gzip, gzipCompressStream } from './compress.ts'
+import { gunzipStream, gzipCompressStream } from './compress.ts'
 import { GzipDataError } from './errors.ts'
+import { gzip } from '../../tests/fixtures/gzip.ts'
 
 const GZIP_CHUNK_SIZE = 65536
 const ENC = new TextEncoder()

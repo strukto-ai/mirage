@@ -32,6 +32,9 @@ from mirage.core.google.client import (
 from mirage.core.render.json import compact_json_bytes
 
 QUOTED = re.compile(r'"(?:\\.|[^"\\])*"')
+ESCAPED = re.compile(r"\\(.)", re.DOTALL)
+# One address of a header's list, whose quoted name may hold a comma.
+MAILBOX = re.compile(r'(?:"(?:\\.|[^"\\])*"|[^,])+')
 
 
 async def list_messages(
@@ -113,7 +116,7 @@ def _decode_body(payload: GmailPayload, mime_type: str = "text/plain") -> str:
     return ""
 
 
-def _decoded_subject(value: str) -> str:
+def _decoded_words(value: str) -> str:
     """Decode RFC 2047 words for display, preserving unrecognized text."""
     end = -1
 
@@ -155,7 +158,7 @@ def _extract_header(headers: list[dict[str, str]], name: str) -> str:
         if h.get("name", "").lower() == name.lower():
             value = h.get("value", "")
             return (
-                _decoded_subject(value)
+                _decoded_words(value)
                 if name.lower() == "subject" and "=?" in value
                 else value
             )
@@ -165,16 +168,29 @@ def _extract_header(headers: list[dict[str, str]], name: str) -> str:
 def _parse_address(raw: str) -> dict[str, str]:
     bare = QUOTED.sub(lambda quoted: " " * len(quoted[0]), raw)
     start, end = bare.find("<"), bare.find(">")
-    if -1 < start < end:
-        name = raw[:start].strip().strip('"')
-        return {"name": name, "email": raw[start + 1 : end].strip()}
-    return {"name": "", "email": raw.strip()}
+    if not -1 < start < end:
+        return {"name": "", "email": raw.strip()}
+    name = raw[:start].strip()
+    if QUOTED.fullmatch(name):
+        name = ESCAPED.sub(r"\1", name[1:-1])
+    return {
+        "name": _decoded_words(name),
+        "email": raw[start + 1 : end].strip(),
+    }
+
+
+def mailboxes(value: str) -> list[str]:
+    """An address header's mailboxes as written, one by one.
+
+    Args:
+        value (str): the header's value.
+    """
+    found = (mailbox.strip() for mailbox in MAILBOX.findall(value))
+    return [mailbox for mailbox in found if mailbox]
 
 
 def _parse_address_list(raw: str) -> list[dict[str, str]]:
-    if not raw:
-        return []
-    return [_parse_address(a.strip()) for a in raw.split(",")]
+    return [_parse_address(mailbox) for mailbox in mailboxes(raw)]
 
 
 async def get_attachment(

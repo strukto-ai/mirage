@@ -15,7 +15,7 @@
 import { ops } from '@struktoai/mirage-core/test-utils'
 import { RAMVFS } from '@struktoai/mirage-core/vfs/ram/ram'
 import { MountMode, PathSpec } from '@struktoai/mirage-core/types'
-import { stripSlash } from '@struktoai/mirage-core/utils/slash'
+import { stripSlash } from '@struktoai/mirage-core/stdlib/str'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { Workspace } from '../../workspace.ts'
 

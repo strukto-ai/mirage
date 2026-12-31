@@ -5,11 +5,12 @@ import type { ScopeMatch } from './hierarchy/scope.ts'
 import type { StatHook } from './hierarchy/fs/stat.ts'
 import type { Handed } from '../vfs/types.ts'
 import { enoent } from '../errors/fs.ts'
-import { abortable, sleep } from '../utils/abort.ts'
+import { sleep } from '../utils/abort.ts'
 import { jsonlBytes } from './render/json.ts'
-import { concat } from '../utils/bytes.ts'
-import { compareCodePoints } from '../utils/sort.ts'
+import { concat } from '../stdlib/bytes.ts'
 import { getLogger } from '../utils/log.ts'
+import { compareCodePoints } from '../stdlib/str.ts'
+import { abortable } from '../stdlib/asyncio.ts'
 
 const logger = getLogger('mirage.core.time_range')
 

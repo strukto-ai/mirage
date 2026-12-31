@@ -976,7 +976,8 @@ describe('MountCore chunks', () => {
     async (change) => {
       // POSIX keeps an open descriptor on its file: a rename moves it and an
       // unlink leaves its bytes readable, chunks it has not fetched
-      // included. Mirrors Python's test_an_open_chunked_handle_outlives.
+      // included. Mirrors Python's
+      // test_an_open_chunked_handle_outlives_a_rename_or_unlink.
       const ws = new Workspace({ '/data/': new RAMVFS() }, { mode: MountMode.WRITE })
       const body = Uint8Array.from({ length: 3 * READ_CHUNK }, (_, i) => i % 251)
       await ws.vfs.write('/data/big.bin', body)

@@ -27,7 +27,7 @@ import {
   type PrimitiveCopy,
 } from '../../../../types.ts'
 import type { Keeper } from './attributes.ts'
-import { rstripSlash } from '../../../../utils/slash.ts'
+import { rstripSlash, compareCodePoints } from '../../../../stdlib/str.ts'
 import { respelled } from '../../../../utils/key_prefix.ts'
 import { resolvePath, parent } from '../../../../utils/path.ts'
 import { entryKind, spelledFrom, descendantPath } from '../../utils/paths.ts'
@@ -44,7 +44,6 @@ import {
 import { posixPhrase } from '../../../../errors/posix.ts'
 import { typeMismatchError, transferLine, sameFileError, specialFileError } from './messages.ts'
 import { pathExists, typedName, isDirectory, backendKeyDefault } from '../../utils/copy.ts'
-import { compareCodePoints } from '../../../../utils/sort.ts'
 import { within, walk } from './walk.ts'
 import { CycleError } from '../../../../utils/errors.ts'
 import { classify } from '../../../../errors/classify.ts'

@@ -23,7 +23,6 @@ import { EmptyPathspecError, GitError, UsageError } from './errors.ts'
 import { lastMatch, loadIgnoreFiles, parseRules } from './ignore.ts'
 import { readIndex } from './index_file.ts'
 import { isDirectory, readOptional } from './io.ts'
-import { parentOf } from './ls_files.ts'
 import { plainPatterns, stemOf } from './pathspec.ts'
 import { quotePath } from './render.ts'
 import { configBool, type Repo } from './repo.ts'
@@ -31,6 +30,7 @@ import { opened } from './session.ts'
 import type { IndexState, RepoLocation, IgnoreFile, IgnoreRule } from './types.ts'
 import { fatal, loneHelp, optionOperand, requireVfs, startPoint, verbUsage } from './util.ts'
 import { GITIGNORE, TOP } from './constants.ts'
+import { dirname } from '../../../../stdlib/posixpath.ts'
 
 const QUOTE = 0x22
 const BACKSLASH = 0x5c
@@ -108,7 +108,7 @@ function tracked(state: IndexState): Set<string> {
     let name = path
     while (name !== '' && !seen.has(name)) {
       seen.add(name)
-      name = parentOf(name)
+      name = dirname(name)
     }
   }
   return seen
@@ -122,7 +122,7 @@ async function filesOf(
 ): Promise<IgnoreFile[]> {
   const held = known.get(directory)
   if (held !== undefined) return held
-  const above = await filesOf(repo, known, parentOf(directory))
+  const above = await filesOf(repo, known, dirname(directory))
   const data = await readOptional(repo.vfs, repo.location.worktree.join(directory).join(GITIGNORE))
   const files =
     data === null
@@ -153,10 +153,10 @@ async function verdict(
   const parts = path.split('/')
   for (let depth = 1; depth < parts.length; depth += 1) {
     const parent = parts.slice(0, depth).join('/')
-    const found = lastMatch(await filesOf(repo, known, parentOf(parent)), parent, true)
+    const found = lastMatch(await filesOf(repo, known, dirname(parent)), parent, true)
     if (found !== null && !found[1].negated) return found
   }
-  return lastMatch(await filesOf(repo, known, parentOf(path)), path, isDir)
+  return lastMatch(await filesOf(repo, known, dirname(path)), path, isDir)
 }
 
 function row(

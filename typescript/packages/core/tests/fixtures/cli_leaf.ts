@@ -12,14 +12,15 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { CLI, CLIVerbFn } from '../../src/commands/cli/types.ts'
+import type { CLI } from '../../src/commands/cli/types.ts'
 import type { CommandFnResult } from '../../src/commands/types.ts'
+import { type CommandFn } from '../../src/commands/types.ts'
 
 /** The verb a CLI registers for a leaf, whose module loads on the first call. */
 export function leafVerb(
   cli: CLI,
   path: string,
-): (...args: Parameters<CLIVerbFn>) => Promise<CommandFnResult> {
+): (...args: Parameters<CommandFn>) => Promise<CommandFnResult> {
   const fn = cli.handlers[path]?.fn
   if (fn === null || fn === undefined) throw new Error(`${cli.spec.name} ${path} has no handler`)
   return async (...args) => fn(...args)

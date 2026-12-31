@@ -17,7 +17,6 @@ import git from 'isomorphic-git'
 import type { ConfigClient } from '../../../../core/api/base.ts'
 import { IOResult } from '../../../../io/types.ts'
 import type { PathSpec } from '../../../../types.ts'
-import { compareCodePoints } from '../../../../utils/sort.ts'
 import { fnmatch } from '../../../../utils/fnmatch.ts'
 import type { CommandFnResult, Context } from '../../../types.ts'
 import { FlagView } from '../../../spec/flag_view.ts'
@@ -35,10 +34,11 @@ import { opened } from './session.ts'
 import type { TreeEntry } from './types.ts'
 import { loneHelp, optionOperand, requireVfs, verbUsage } from './util.ts'
 import { encodeText } from '../../../../shell/bytes.ts'
+import { compareCodePoints } from '../../../../stdlib/str.ts'
+import { REMOTE_PREFIX } from './constants.ts'
 
 const TAG_NAMESPACE = 'refs/tags/'
 const BRANCH_NAMESPACE = 'refs/heads/'
-const REMOTE_NAMESPACE = 'refs/remotes/'
 const REFS_NAMESPACE = 'refs/'
 const DEFAULT_CANDIDATES = 10
 const DIRTY_MARK = '-dirty'
@@ -88,8 +88,7 @@ async function namesOf(repo: Repo, fl: FlagView, takeLight: boolean): Promise<Ma
     if (ref.startsWith(TAG_NAMESPACE)) short = ref.slice(TAG_NAMESPACE.length)
     else if (everyRef && ref.startsWith(BRANCH_NAMESPACE))
       short = ref.slice(BRANCH_NAMESPACE.length)
-    else if (everyRef && ref.startsWith(REMOTE_NAMESPACE))
-      short = ref.slice(REMOTE_NAMESPACE.length)
+    else if (everyRef && ref.startsWith(REMOTE_PREFIX)) short = ref.slice(REMOTE_PREFIX.length)
     else if (everyRef && ref.startsWith(REFS_NAMESPACE)) short = ref.slice(REFS_NAMESPACE.length)
     else continue
     if (matches.length > 0 && !matches.some((pattern) => fnmatch(short, pattern))) continue

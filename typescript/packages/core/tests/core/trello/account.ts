@@ -13,7 +13,6 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { TrelloClient } from '../../../src/core/trello/client.ts'
-import { HttpTrelloTransport } from '../../../src/core/trello/transport.ts'
 import { Run, type JsonValue } from '../../fixtures/simworld_server.ts'
 
 export const KEY = 'unit-key'
@@ -58,12 +57,7 @@ export class TrelloAccount {
 
   /** A Mirage client on the account. */
   client(options: ScopeOptions = {}): TrelloClient {
-    const transport = new HttpTrelloTransport({
-      apiKey: KEY,
-      apiToken: TOKEN,
-      baseUrl: this.run.url,
-    })
-    return new TrelloClient(transport, options)
+    return new TrelloClient({ apiKey: KEY, apiToken: TOKEN, baseUrl: this.run.url, ...options })
   }
 
   /** A card, as Trello answers it. */

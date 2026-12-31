@@ -15,7 +15,6 @@
 import type { GmailServiceClient } from './client.ts'
 import { Delta, FileChangeKind, type PathSpec } from '../../types.ts'
 import { mountPrefixOf } from '../../utils/key_prefix.ts'
-import { sortedJson } from '../../utils/sort.ts'
 import type { DeltaHook } from '../../events/base.ts'
 import { changesBetween, changesUnder, lostAt } from '../../events/delta.ts'
 import type { GmailApi } from './api.ts'
@@ -23,6 +22,7 @@ import type { GmailLabel, GmailMessageRaw } from './types.ts'
 import { extractAttachments, extractHeader } from './messages.ts'
 import { attachDirName, dateFromInternal, MSG_SUFFIX, msgFilename } from './fs/readdir.ts'
 import { getLogger } from '../../utils/log.ts'
+import { sortedJson } from '../../stdlib/json.ts'
 
 const logger = getLogger('mirage.core.gmail.events')
 

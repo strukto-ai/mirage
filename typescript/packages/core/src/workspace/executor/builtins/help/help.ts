@@ -22,7 +22,6 @@ import type { RedirectResult } from '../../../../context/types.ts'
 import { runs } from '../../../../policy/match/allow.ts'
 import { decodeText, encodeText } from '../../../../shell/bytes.ts'
 import { fnmatch } from '../../../../utils/fnmatch.ts'
-import { compareCodePoints } from '../../../../utils/sort.ts'
 import { BASH_BUILTINS } from '../../../lookup/constants.ts'
 import type { SessionState } from '../../../session/session.ts'
 import { visibleEnv } from '../../../session/state.ts'
@@ -38,6 +37,7 @@ import {
   OPERAND_HELP,
   TEXT_WIDTH,
 } from './constants.ts'
+import { compareCodePoints } from '../../../../stdlib/str.ts'
 
 const INDENT = '    '
 

@@ -59,9 +59,9 @@ import { shellJoin } from '../../../../shell/join.ts'
 import { signalReport } from '../../../../shell/signals.ts'
 import { NodeType as NT, type TSNodeLike } from '../../../../shell/types.ts'
 import { shellVoice } from '../../../../shell/voice.ts'
-import { abortable, atDeadline, runCancellable, SignalStop } from '../../../../utils/abort.ts'
+import { runCancellable } from '../../../../utils/abort.ts'
 import { PathSpec } from '../../../../types.ts'
-import { concat } from '../../../../utils/bytes.ts'
+import { concat } from '../../../../stdlib/bytes.ts'
 import { childContext, type EvaluationContext } from '../../../evaluation.ts'
 import { execs, shellProgram } from '../../../lookup/lookup.ts'
 import { execFailure, statBy } from '../../../lookup/search.ts'
@@ -79,6 +79,7 @@ import { FORK_FAILED, SELF_KILLING_SIGNALS, SIGNAL_ALIASES, TIMEOUT_NAMES } from
 import { getLogger } from '../../../../utils/log.ts'
 import { STRTOD, INT_MAX } from '../../../../commands/builtin/utils/constants.ts'
 import { ENOENT_REASON } from '../../../../context/constants.ts'
+import { abortable, atDeadline, SignalStop } from '../../../../stdlib/asyncio.ts'
 
 const logger = getLogger('mirage.workspace.executor.builtins.timeout.timeout')
 

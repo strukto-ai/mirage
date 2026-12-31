@@ -12,11 +12,11 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { asyncContextIsolatesTasks, createAsyncContext } from '../utils/async_context.ts'
-import { abortable, makeAbortError } from '../utils/abort.ts'
+import { asyncContextIsolatesTasks, createAsyncContext } from '../stdlib/contextvars.ts'
 import type { Clock } from '../utils/clock.ts'
 import { underPath } from '../utils/key_prefix.ts'
-import { rstripSlash } from '../utils/slash.ts'
+import { rstripSlash } from '../stdlib/str.ts'
+import { abortable, makeAbortError } from '../stdlib/asyncio.ts'
 
 /**
  * The machine whose served mount makes the file ops running now, unbound for

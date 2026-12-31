@@ -13,8 +13,8 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { Limit, OnExceed, type Producer } from '../../types.ts'
-import { compareCodePoints } from '../../utils/sort.ts'
 import { ALL_COMMANDS } from '../constants.ts'
+import { compareCodePoints } from '../../stdlib/str.ts'
 
 export const DEFAULT_MAX_LINES = 2000
 

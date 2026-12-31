@@ -17,7 +17,7 @@ import { posixPhrase } from '../../../../errors/posix.ts'
 import type { PathSpec, StatFn } from '../../../../types.ts'
 import { fnmatch } from '../../../../utils/fnmatch.ts'
 import { respellOne } from '../../../../utils/path.ts'
-import { lstripSlash, rstripSlash } from '../../../../utils/slash.ts'
+import { lstripSlash, rstripSlash } from '../../../../stdlib/str.ts'
 import type { LinkView, MountView } from '../../../../view/types.ts'
 import type { MemberKind } from '../archive/types.ts'
 import {

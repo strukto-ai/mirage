@@ -14,11 +14,11 @@
 
 import { describe, expect, it } from 'vitest'
 import { PathSpec } from '../../types.ts'
-import { stopSignal } from '../../utils/abort.ts'
-import { newPauseGate, ProcessHandle } from './handle.ts'
+import { ProcessHandle } from './handle.ts'
 import type { Process } from './types.ts'
 import { LOCAL_MACHINE } from '../constants.ts'
 import { MachineName, ProcessId } from '../types.ts'
+import { stopSignal, Future } from '../../stdlib/asyncio.ts'
 
 describe('a program that stops or takes signals itself', () => {
   const ignored = () => undefined
@@ -30,14 +30,14 @@ describe('a program that stops or takes signals itself', () => {
     const heard: boolean[] = []
     const forget = handle.onHold((held) => heard.push(held))
     expect(heard).toEqual([])
-    handle.pauses.set(7, newPauseGate())
+    handle.pauses.set(7, new Future())
     handle.tellHeld()
     handle.tellHeld()
     expect(heard).toEqual([true])
     handle.pauses.clear()
     handle.tellHeld()
     expect(heard).toEqual([true, false])
-    handle.pauses.set(7, newPauseGate())
+    handle.pauses.set(7, new Future())
     handle.tellHeld()
     forget()
     expect(heard).toEqual([true, false, true, false])
@@ -424,7 +424,7 @@ it('names TERM at a deadline and lets a stopped process go', async () => {
     () => undefined,
     () => undefined,
   )
-  const gate = newPauseGate()
+  const gate = new Future()
   handle.pauses.set(7, gate)
   expect(handle.paused).toBe(true)
   expect(handle.interrupted).toBeNull()

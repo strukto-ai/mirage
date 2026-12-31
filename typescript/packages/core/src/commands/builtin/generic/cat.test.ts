@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { stripSlash } from '../../../utils/slash.ts'
+import { stripSlash } from '../../../stdlib/str.ts'
 import { describe, expect, it, vi } from 'vitest'
 import { materialize } from '../../../io/types.ts'
 import { ContentType, FileStat, FileType, MountMode, PathSpec } from '../../../types.ts'

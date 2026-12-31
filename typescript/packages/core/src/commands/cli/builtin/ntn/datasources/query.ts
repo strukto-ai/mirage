@@ -34,8 +34,8 @@ import {
   type NtnClient,
 } from '../util.ts'
 import { asObject, stringOf } from '../../../../../utils/records.ts'
-import { compareCodePoints } from '../../../../../utils/sort.ts'
 import { NotionAPIError } from '../../../../../core/notion/errors.ts'
+import { compareCodePoints } from '../../../../../stdlib/str.ts'
 
 const ENC = new TextEncoder()
 const DEC = new TextDecoder()

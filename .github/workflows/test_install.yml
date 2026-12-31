@@ -209,7 +209,6 @@ jobs:
             "fuse:mirage.fuse.mount"
             "nextcloud:mirage.vfs.nextcloud"
             "hf-buckets:mirage.vfs.hf_buckets"
-            "langfuse:mirage.vfs.langfuse"
             "pydantic-ai:mirage.agents.pydantic_ai"
             "openai:mirage.agents.openai_agents"
             "agno:mirage.agents.agno"

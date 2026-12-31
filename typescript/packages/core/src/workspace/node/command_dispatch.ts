@@ -75,11 +75,10 @@ import { NodeType as NT, type Redirect, RedirectKind } from '../../shell/types.t
 import { makeVar, type ShellVar, VarAttr } from '../../shell/variable.ts'
 import { traceCommand } from '../../shell/xtrace.ts'
 import { PathSpec, wordText } from '../../types.ts'
-import { mergeSignals } from '../../utils/abort.ts'
-import { concat } from '../../utils/bytes.ts'
-import { globPattern, unmarkGlobs } from '../../utils/glob_walk.ts'
+import { concat } from '../../stdlib/bytes.ts'
+import { unmarkGlobs } from '../../utils/glob_walk.ts'
 import { globPrefixMatch, parent, resolvePath } from '../../utils/path.ts'
-import { stripSlash } from '../../utils/slash.ts'
+import { stripSlash } from '../../stdlib/str.ts'
 import { guardDispatch } from '../abort.ts'
 import type { CLIInstall } from '../tools/types.ts'
 import type { EvaluationContext } from '../evaluation.ts'
@@ -176,6 +175,7 @@ import type { ExpandedWords } from './types.ts'
 import { getLogger } from '../../utils/log.ts'
 import { CycleError } from '../../utils/errors.ts'
 import type { RedirectResult, RedirectRunner } from '../../context/types.ts'
+import { mergeSignals } from '../../stdlib/asyncio.ts'
 
 const logger = getLogger('mirage.workspace.node.command_dispatch')
 
@@ -491,11 +491,9 @@ async function purgeRemoved(
     // protects (GNU keeps it through `rm -rf dlink/`).
     if (item.rawPath.endsWith('/')) continue
     if (item.pattern !== null) {
-      // A quoted metacharacter is a literal here too, so the node
-      // table is matched with the same pattern the backend resolved
-      // with.
-      const pattern = globPattern(item.virtual)
-      await namespace.unlinkGlob(pattern, unseen.kept.get(pattern))
+      // The node table is matched with the pattern the backend resolved
+      // with, its quote marks in place.
+      await namespace.unlinkGlob(item.virtual, unseen.kept.get(item.virtual))
     } else if (!unseen.hidden.has(item.virtual)) {
       await namespace.unlink(item.virtual)
       await namespace.purgeUnder(item.virtual)
@@ -748,8 +746,7 @@ function rmUnseen(
   for (const item of operands) {
     if (!(item instanceof PathSpec)) continue
     if (item.pattern !== null) {
-      const pattern = globPattern(item.virtual)
-      kept.set(pattern, unmet(namespace, session, pattern))
+      kept.set(item.virtual, unmet(namespace, session, item.virtual))
     } else if (!links.visible(item.virtual)) {
       hidden.add(item.virtual)
     }

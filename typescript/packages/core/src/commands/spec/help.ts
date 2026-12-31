@@ -20,8 +20,7 @@ import {
 } from './compile.ts'
 import { ARG_PLACEHOLDER } from './constants.ts'
 import { type Argument, type CommandSpec, UsageStyle } from './types.ts'
-import { compareCodePoints } from '../../utils/sort.ts'
-import { rstripNewlines } from '../../utils/text.ts'
+import { rstripNewlines, compareCodePoints } from '../../stdlib/str.ts'
 
 /**
  * The bare name of an option's value, declared or derived.

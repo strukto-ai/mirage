@@ -28,7 +28,6 @@ from mirage.utils.fnmatch import fnmatch
 from mirage.utils.glob_walk import (
     escape_glob,
     expand_pattern,
-    glob_pattern,
     glob_prefix,
     glob_span,
     has_glob,
@@ -108,9 +107,10 @@ def test_mark_globs_roundtrips_and_hides_from_has_glob():
 @pytest.mark.parametrize("ch", QUOTED_CHARS.values())
 def test_each_quoted_character_is_marked_and_comes_back(ch):
     text = f"é{ch}a{ch * 2}"
-    marked = mark_globs(text)
+    marked = escape_glob(text)
     assert ch not in marked
     assert unmark_globs(marked) == text
+    assert mark_globs(text) == (text if ch in "]-^" else marked)
 
 
 def test_mark_globs_is_per_character():
@@ -118,16 +118,26 @@ def test_mark_globs_is_per_character():
     word = mark_globs("*") + "?.txt"
     assert has_glob(word)
     assert unmark_globs(word) == "*?.txt"
-    assert glob_pattern(word) == "[*]?.txt"
+    assert fnmatch("*a.txt", word) and not fnmatch("ba.txt", word)
 
 
-def test_glob_pattern_makes_a_marked_char_literal():
-    assert glob_pattern(mark_globs("*")) == "[*]"
-    assert glob_pattern(mark_globs("?")) == "[?]"
-    assert glob_pattern(mark_globs("[")) == "[[]"
-    # A live glob character is left alone, so the two mix in one segment.
-    assert glob_pattern("*" + mark_globs("?")) == "*[?]"
-    assert glob_pattern("plain.txt") == "plain.txt"
+@pytest.mark.parametrize(
+    ("live", "quoted", "rest", "matches", "misses"),
+    [
+        ("[a", "]", "b]", "]ab", "-c["),
+        ("[a", "-", "c]", "-ac", "b]"),
+        ("[", "^", "a]", "^a", "bc"),
+        ("[", "!", "a]", "!a", "bc"),
+        ("[", "[", "a]", "[a", "b]"),
+        ("[!", "]", "a]", "b-", "]a"),
+    ],
+)
+def test_a_quoted_character_is_a_member_of_its_bracket_expression(
+    live, quoted, rest, matches, misses
+):
+    pattern = live + escape_glob(quoted) + rest
+    assert [c for c in matches if not fnmatch(c, pattern)] == []
+    assert [c for c in misses if fnmatch(c, pattern)] == []
 
 
 def test_mark_escaped_globs_reads_backslashes_like_bash():
@@ -608,11 +618,12 @@ async def test_trailing_slash_drops_a_link_it_cannot_follow():
     assert [m.raw_path for m in out] == ["alpha/"]
 
 
-@pytest.mark.parametrize("text", ["!", "a!b", "!(a|b)", "*?[@+!()|"])
+@pytest.mark.parametrize(
+    "text", ["!", "a!b", "!(a|b)", "[^a-c]", "*?[@+!()|]-^"]
+)
 @pytest.mark.parametrize("extglob", [False, True])
 def test_quoted_operators_match_only_their_literal_spelling(text, extglob):
     pattern = escape_glob(text)
-    assert pattern == glob_pattern(mark_globs(text))
     assert fnmatch(text, pattern, extglob=extglob)
     assert not fnmatch("different", pattern, extglob=extglob)
 

@@ -16,7 +16,6 @@ import type { OutlookClient } from '../client.ts'
 import { ContentType, DirListing, FileStat, FileType } from '../../../types.ts'
 import { globSpan, hasGlobSpan } from '../../../utils/glob_walk.ts'
 import { byteLength, pathSafeName, sanitizeLabel, truncateBytes } from '../../../utils/sanitize.ts'
-import { compareCodePoints } from '../../../utils/sort.ts'
 import { makeReaddir, type Listed } from '../../hierarchy/fs/readdir.ts'
 import type { ScopeMatch } from '../../hierarchy/scope.ts'
 import { entryStat } from '../../hierarchy/fs/stat.ts'
@@ -32,6 +31,7 @@ import {
 } from '../messages.ts'
 import { detectScope } from '../scope.ts'
 import { NAME_MAX_BYTES } from '../../../utils/constants.ts'
+import { compareCodePoints } from '../../../stdlib/str.ts'
 
 const TITLE_MAX = 80
 export const MSG_SUFFIX = '.outlook.json'

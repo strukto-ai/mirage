@@ -16,7 +16,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { context } from '../../../../../tests/workspace/fixtures/context.ts'
 import { GitHubClient } from '../../../../core/github/client.ts'
 import type { ApiResponse } from '../../../../core/api/types.ts'
-import type { GitHubTransport } from '../../../../core/github/transport.ts'
+import { HttpGitHubTransport } from '../../../../core/github/transport.ts'
 import type { GhConfig } from '../../../../core/github/config.ts'
 import { MemoryExhausted } from '../../../../io/errors.ts'
 import { MemoryBudget, runWithMemory } from '../../../../io/memory.ts'
@@ -38,20 +38,14 @@ const UPLOAD = {
   repository_id: '42',
 }
 
-class FakeTransport implements GitHubTransport {
+class FakeTransport extends HttpGitHubTransport {
   readonly calls: [string, string][] = []
 
-  constructor(private readonly reply: unknown) {}
-
-  get(): Promise<never> {
-    return Promise.reject(new Error('expected a raw call'))
+  constructor(private readonly reply: unknown) {
+    super({ token: 't' })
   }
 
-  token(): Promise<never> {
-    return Promise.reject(new Error('expected a raw call'))
-  }
-
-  requestRaw(method: string, path: string): Promise<ApiResponse> {
+  override requestRaw(method: string, path: string): Promise<ApiResponse> {
     this.calls.push([method, path])
     if (this.reply instanceof Error) return Promise.reject(this.reply)
     return Promise.resolve({
@@ -62,23 +56,17 @@ class FakeTransport implements GitHubTransport {
   }
 }
 
-class PagingTransport implements GitHubTransport {
+class PagingTransport extends HttpGitHubTransport {
   calls = 0
 
   constructor(
     private readonly next: (n: number) => string,
     private readonly pad = 0,
-  ) {}
-
-  get(): Promise<never> {
-    return Promise.reject(new Error('expected a raw call'))
+  ) {
+    super({ token: 't' })
   }
 
-  token(): Promise<never> {
-    return Promise.reject(new Error('expected a raw call'))
-  }
-
-  requestRaw(): Promise<ApiResponse> {
+  override requestRaw(): Promise<ApiResponse> {
     this.calls += 1
     return Promise.resolve({
       data: ENC.encode(JSON.stringify([{ n: this.calls, pad: 'x'.repeat(this.pad) }])),
@@ -91,8 +79,10 @@ class PagingTransport implements GitHubTransport {
   }
 }
 
-function account(transport: GitHubTransport): GitHubClient {
-  return new GitHubClient({ token: 't', repo: 'o/r' } as GhConfig, transport)
+function account(transport: HttpGitHubTransport, config: Partial<GhConfig> = {}): GitHubClient {
+  const client = new GitHubClient({ token: 't', repo: 'o/r', ...config })
+  client.transport = transport
+  return client
 }
 
 function ctx(flags: Context['flags'] = {}): Context {
@@ -100,7 +90,7 @@ function ctx(flags: Context['flags'] = {}): Context {
 }
 
 async function run(
-  transport: GitHubTransport,
+  transport: HttpGitHubTransport,
   leaf: string,
   texts: string[],
   flags: Context['flags'] = {},
@@ -113,10 +103,7 @@ async function run(
 
 describe('the install origin', () => {
   function withBase(baseUrl: string | undefined): GitHubClient {
-    return new GitHubClient(
-      { token: 't', ...(baseUrl !== undefined ? { baseUrl } : {}) } as GhConfig,
-      new FakeTransport({}),
-    )
+    return new GitHubClient({ token: 't', ...(baseUrl !== undefined ? { baseUrl } : {}) })
   }
 
   it.each([
@@ -351,18 +338,12 @@ describe('runLeaf', () => {
 
   it('runs a leaf whose context carries no argv or env, for an install without a repo', async () => {
     const transport = new FakeTransport({ a: 1 })
-    const result = await runLeaf(
-      'api',
-      new GitHubClient({ token: 't' } as GhConfig, transport),
-      [],
-      ['/x'],
-      {
-        cwd: PathSpec.fromStrPath('/'),
-        stdin: null,
-        flags: { jq: '.a' },
-        spec: new CommandSpec({ name: 'leaf' }),
-      },
-    )
+    const result = await runLeaf('api', account(transport), [], ['/x'], {
+      cwd: PathSpec.fromStrPath('/'),
+      stdin: null,
+      flags: { jq: '.a' },
+      spec: new CommandSpec({ name: 'leaf' }),
+    })
     expect(DEC.decode(await materialize(result?.[0] ?? null))).toBe('1\n')
     expect(transport.calls).toEqual([['GET', '/x']])
   })

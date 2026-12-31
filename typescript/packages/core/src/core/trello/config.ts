@@ -16,6 +16,7 @@ import type { ConfigOf } from '../../vfs/secrets.ts'
 import * as z from 'zod'
 import { secretStr } from '../../vfs/secrets.ts'
 import { TimeoutConfig } from '../api/config.ts'
+import { TRELLO_API } from './constants.ts'
 
 export const TrelloConfig = z.object({
   ...TimeoutConfig.shape,
@@ -36,7 +37,7 @@ export const TrelloConfig = z.object({
     ),
   baseUrl: z.string().optional().meta({
     description: 'Trello API root; override to point at a fake or proxy.',
-    default: 'https://api.trello.com/1',
+    default: TRELLO_API,
   }),
 })
 

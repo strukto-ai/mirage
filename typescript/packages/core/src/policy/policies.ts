@@ -19,7 +19,6 @@ import {
   callerSignal,
   currentCaller,
   explaining,
-  lineRunning,
   noteDecision,
   setExplaining,
   runLanding,
@@ -32,10 +31,9 @@ import { CommandTimeoutError } from '../errors/types.ts'
 import { commandRecords } from '../observe/context.ts'
 import { CANNOT_EXECUTE_STATUS } from '../shell/constants.ts'
 import { FileType, Limit, type PathSpec, type PolicyDecision, type VfsCall } from '../types.ts'
-import { abortable, hasAborted, makeAbortError } from '../utils/abort.ts'
-import { asyncContextIsolatesTasks } from '../utils/async_context.ts'
-import { concat } from '../utils/bytes.ts'
-import { rstripSlash } from '../utils/slash.ts'
+import { asyncContextIsolatesTasks } from '../stdlib/contextvars.ts'
+import { concat } from '../stdlib/bytes.ts'
+import { rstripSlash } from '../stdlib/str.ts'
 import type { SessionState } from '../workspace/session/session.ts'
 import type { Policy } from './base.ts'
 import { MountModePolicy } from './builtin/mount_mode.ts'
@@ -73,6 +71,7 @@ import {
 } from './types.ts'
 import { getLogger } from '../utils/log.ts'
 import { encodeText } from '../shell/bytes.ts'
+import { abortable, hasAborted, makeAbortError } from '../stdlib/asyncio.ts'
 
 type MethodContext =
   | CommandContext
@@ -421,9 +420,9 @@ export async function preVfsGate(
     caller?: Caller
   } = {},
 ): Promise<void> {
-  const { decisions = null, final = true, caller, ...context } = access
-  const trace = caller === undefined ? explaining() : caller.explaining
-  const line = caller === undefined ? lineRunning() : caller.refusals !== null
+  const { decisions = null, final = true, caller = currentCaller(), ...context } = access
+  const trace = caller.explaining
+  const line = caller.refusals !== null
   if (Array.isArray(trace)) {
     const ctx: VfsContext = {
       call,
@@ -434,7 +433,7 @@ export async function preVfsGate(
       ...(issuer !== undefined ? { issuer } : {}),
       ...context,
       machine: context.machine ?? null,
-      caller: policyCaller((caller ?? currentCaller()).session, policies.account),
+      caller: policyCaller(caller.session, policies.account),
     }
     const decide = (): Promise<VfsExplanation> =>
       apart(() => explainedOp(policies, ctx, decisions, line))
@@ -462,7 +461,7 @@ export async function preVfsGate(
     ...(issuer !== undefined ? { issuer } : {}),
     ...context,
     machine: context.machine ?? null,
-    caller: policyCaller((caller ?? currentCaller()).session, policies.account),
+    caller: policyCaller(caller.session, policies.account),
   }
   const answer: Deny | Ask | null = await apart(() => policies.preVfs(ctx, !wants))
   await refuseOp(ctx, answer, line ? null : decisions, caller)
@@ -512,10 +511,9 @@ export async function postVfsGate(
     caller?: Caller
   } = {},
 ): Promise<void> {
-  const { decisions = null, caller, ...context } = access
-  const line = caller === undefined ? lineRunning() : caller.refusals !== null
-  const trace = caller === undefined ? explaining() : caller.explaining
-  if (trace === DryRun.DECIDING || !(await policies.wantsFor('postVfs', sessionId))) {
+  const { decisions = null, caller = currentCaller(), ...context } = access
+  const line = caller.refusals !== null
+  if (caller.explaining === DryRun.DECIDING || !(await policies.wantsFor('postVfs', sessionId))) {
     return
   }
   const ctx: VfsResultContext = {
@@ -527,7 +525,7 @@ export async function postVfsGate(
     ...(issuer !== undefined ? { issuer } : {}),
     ...context,
     machine: context.machine ?? null,
-    caller: policyCaller((caller ?? currentCaller()).session, policies.account),
+    caller: policyCaller(caller.session, policies.account),
     result,
   }
   await refuseOp(ctx, await apart(() => policies.postVfs(ctx)), line ? null : decisions, caller)

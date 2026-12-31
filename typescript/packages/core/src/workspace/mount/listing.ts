@@ -17,10 +17,9 @@ import { IndexView } from '../../cache/index/view.ts'
 import { entryOrWarm } from '../../cache/index/warm.ts'
 import { walkKey } from '../../core/object_store/fs/readdir.ts'
 import { closeQuietly } from '../../io/stream.ts'
-import { compareCodePoints } from '../../utils/sort.ts'
 import { DirListing, FileStat, FileType, type PathSpec } from '../../types.ts'
 import { parent } from '../../utils/path.ts'
-import { rstripSlash, stripSlash } from '../../utils/slash.ts'
+import { rstripSlash, stripSlash, compareCodePoints } from '../../stdlib/str.ts'
 import { WALK_ROWS } from '../planner/constants.ts'
 
 /**

@@ -13,8 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { z } from 'zod'
-
-import { compareCodePoints } from '../utils/sort.ts'
+import { compareCodePoints } from '../stdlib/str.ts'
 
 // Past this many, what came back is not a secret's shape, and reciting
 // a host's names back to the agent is neither a useful hint nor ours to

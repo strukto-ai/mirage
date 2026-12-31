@@ -36,17 +36,17 @@ import { endsLine } from '../shell/helpers.ts'
 import type { Redirect, TSNodeLike } from '../shell/types.ts'
 import type { Limit, PolicyDecision, Visibility, WalkProbe } from '../types.ts'
 import { MountMode, PathSpec, weakerMode } from '../types.ts'
-import { mergeSignals } from '../utils/abort.ts'
-import { asyncContextIsolatesTasks, createAsyncContext } from '../utils/async_context.ts'
+import { asyncContextIsolatesTasks, createAsyncContext } from '../stdlib/contextvars.ts'
 import { leadsHidden, pathVisible } from '../utils/hidden.ts'
 import { norm, parent } from '../utils/path.ts'
-import { rstripSlash } from '../utils/slash.ts'
+import { rstripSlash } from '../stdlib/str.ts'
 import type { SessionAccess } from '../view/types.ts'
 import type { EvaluationContext } from '../workspace/evaluation.ts'
 import type { SessionState } from '../workspace/session/session.ts'
 import { getLogger } from '../utils/log.ts'
 import type { ListingRead, RedirectRunner } from './types.ts'
 import { ENOENT_REASON, DEFAULT_UMASK } from './constants.ts'
+import { mergeSignals } from '../stdlib/asyncio.ts'
 
 const logger = getLogger('mirage.context.session_context')
 
@@ -954,15 +954,6 @@ export function setMountGate<T>(prefix: string, mode: MountMode, fn: () => Promi
  */
 export function setDecisionSink<T>(sink: DecisionSink, fn: () => Promise<T>): Promise<T> {
   return bindChanges({ refusals: sink }, fn)
-}
-
-/**
- * Whether a typed line is running in this context: the entry point it reaches is
- * inside a command, not a file tool's or the host's own call. Mirrors
- * Python's `line_running`.
- */
-export function lineRunning(): boolean {
-  return currentCaller().refusals !== null
 }
 
 /**

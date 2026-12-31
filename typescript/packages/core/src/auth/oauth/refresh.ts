@@ -19,8 +19,8 @@ import type {
   OAuthTokens,
 } from '@modelcontextprotocol/client'
 import { operationSpan } from '../../observe/trace.ts'
-import { abortable } from '../../utils/abort.ts'
 import { isSystemClock, SystemClock, type Clock } from '../../utils/clock.ts'
+import { abortable } from '../../stdlib/asyncio.ts'
 
 /**
  * Caches a short-lived access token, refreshing before expiry.

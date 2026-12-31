@@ -3,7 +3,7 @@ import { encodeText } from '../../../../shell/bytes.ts'
 import { YieldBudget } from '../../../../io/yield_budget.ts'
 import { openStream } from '../../../../rs/stream.ts'
 import { IOResult } from '../../../../io/types.ts'
-import { concat } from '../../../../utils/bytes.ts'
+import { concat } from '../../../../stdlib/bytes.ts'
 import { printfOutput, runPrintf } from './format.ts'
 
 const OCTAL_PINS: [string, string, string][] = [

@@ -7,7 +7,7 @@ const Name = z
   .string()
   .min(1)
   .regex(/^[^/\\\0]+$/)
-  .refine((value) => !['.', '..'].includes(value))
+  .refine((value) => !['.', '..'].includes(value), 'entity must be a filesystem name')
 
 export const WandbConfig = z
   .object({

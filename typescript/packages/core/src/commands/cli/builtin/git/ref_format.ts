@@ -13,7 +13,6 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { byteChar } from '../../../../shell/bytes.ts'
-import { compareCodePoints } from '../../../../utils/sort.ts'
 import { strverscmp } from '../../../../utils/strverscmp.ts'
 import { FormatUsageError, GitError, UnparsableFormatError } from './errors.ts'
 import { fieldValue, parseField } from './ref_fields.ts'
@@ -28,6 +27,8 @@ import {
   type RefSortKey,
 } from './types.ts'
 import { columns } from './util.ts'
+import { compareCodePoints } from '../../../../stdlib/str.ts'
+import { lowerAscii } from '../../../../utils/ascii.ts'
 
 const HEX_DIGITS = '0123456789abcdefABCDEF'
 const BLOCK_FIELDS = new Set(['align', 'if', 'then', 'else', 'end'])
@@ -267,10 +268,6 @@ export class ValueTable {
   }
 }
 
-function asciiFolded(text: string): string {
-  return text.replace(/[A-Z]/g, (c) => c.toLowerCase())
-}
-
 function compare(
   key: RefSortKey,
   a: FieldValue,
@@ -280,7 +277,7 @@ function compare(
 ): number {
   if (key.version) return versioncmp(a.text, b.text, ctx.suffixes)
   if (a.number !== null && b.number !== null) return Math.sign(a.number - b.number)
-  if (icase) return compareCodePoints(asciiFolded(a.text), asciiFolded(b.text))
+  if (icase) return compareCodePoints(lowerAscii(a.text), lowerAscii(b.text))
   return compareCodePoints(a.text, b.text)
 }
 
@@ -354,7 +351,7 @@ export function sortRefs(
     }
     if (icase) {
       return (
-        compareCodePoints(asciiFolded(a.name), asciiFolded(b.name)) ||
+        compareCodePoints(lowerAscii(a.name), lowerAscii(b.name)) ||
         compareCodePoints(a.name, b.name)
       )
     }

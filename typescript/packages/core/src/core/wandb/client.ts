@@ -1,6 +1,6 @@
 import { basicAuthorization } from '../../auth/http.ts'
 import { BackendClient } from '../api/base.ts'
-import { apiRequest, stallTimeout } from '../api/client.ts'
+import { apiRequest } from '../api/client.ts'
 import { eacces, enoent } from '../../errors/fs.ts'
 import { WandbAPIError } from './errors.ts'
 import type { WandbConfig } from './config.ts'
@@ -15,6 +15,7 @@ import {
   HISTORY_KEYS,
   HISTORY_START,
 } from './queries.ts'
+import { stallTimeout } from '../api/timeout.ts'
 
 function responseError(response: Response): Error {
   if ([401, 403].includes(response.status))

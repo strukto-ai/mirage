@@ -12,14 +12,14 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 import { expect, it, vi } from 'vitest'
-import type * as asyncContextModule from '../../utils/async_context.ts'
+import type * as asyncContextModule from '../../stdlib/contextvars.ts'
 import { MountMode } from '../../types.ts'
 import { RAMVFS } from '../../vfs/ram/ram.ts'
 import { Workspace } from '../workspace/workspace.ts'
 
 // A browser's branch under node's test runner: no task isolation, so nobody
 // can tell which command reads a pipe that several do.
-vi.mock('../../utils/async_context.ts', async (importOriginal) => {
+vi.mock('../../stdlib/contextvars.ts', async (importOriginal) => {
   const real = await importOriginal<typeof asyncContextModule>()
   return {
     ...real,

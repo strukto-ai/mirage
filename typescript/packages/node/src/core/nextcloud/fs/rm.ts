@@ -1,7 +1,7 @@
 import type { PathSpec } from '@struktoai/mirage-core/types'
 import { eacces, ebusy, enoent, enotempty, fsError } from '@struktoai/mirage-core/errors/fs'
 import { sleep } from '@struktoai/mirage-core/utils/abort'
-import { rstripSlash } from '@struktoai/mirage-core/utils/slash'
+import { rstripSlash } from '@struktoai/mirage-core/stdlib/str'
 import type { NextcloudClient } from '../client.ts'
 import { ATTEMPTS, FENCE, MTIME_PROPFIND } from '../constants.ts'
 import { answered, davRequest, davUrl } from '../dav.ts'

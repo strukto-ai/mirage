@@ -12,7 +12,6 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import logging
 from pathlib import Path
 
 import pytest
@@ -77,14 +76,20 @@ def test_an_entry_is_decided_by_its_own_path():
     assert stack.is_ignored("src/a.o")
 
 
-def test_a_line_git_reads_no_pattern_in_is_passed_over(caplog):
-    with caplog.at_level(logging.DEBUG):
-        rules = parse_rules(b"\xef\xbb\xbf*.log\na[\n*.tmp\n")
+def test_a_pattern_git_cannot_read_matches_nothing():
+    stack = IgnoreStack([]).push("", b"\xef\xbb\xbf*.log\na[\n*.tmp\n")
+    assert stack.is_ignored("a.log")
+    assert stack.is_ignored("a.tmp")
+    assert not stack.is_ignored("a[")
+
+
+def test_a_backslash_keeps_the_space_that_ends_a_line():
+    rules = parse_rules(b"k\\  \nm\\\\ \n*.log \r\n \n")
     assert [(rule.line, rule.text) for rule in rules] == [
-        (1, "*.log"),
-        (3, "*.tmp"),
+        (1, "k\\ "),
+        (2, "m\\\\"),
+        (3, "*.log"),
     ]
-    assert {record.levelno for record in caplog.records} == {logging.DEBUG}
 
 
 def test_pushing_leaves_the_original_alone():

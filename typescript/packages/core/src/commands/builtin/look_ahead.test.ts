@@ -25,9 +25,7 @@ import {
   MountMode,
   PathSpec,
 } from '../../types.ts'
-import { abortable } from '../../utils/abort.ts'
 import { mountedPath, underPath } from '../../utils/key_prefix.ts'
-import { compareComponents } from '../../utils/sort.ts'
 import { RAMVFS } from '../../vfs/ram/ram.ts'
 import type { Handed } from '../../vfs/types.ts'
 import { Mount } from '../../workspace/mount/spec.ts'
@@ -36,6 +34,8 @@ import { Workspace } from '../../workspace/workspace/workspace.ts'
 import type * as LookAhead from './look_ahead.ts'
 import { lookAhead } from './look_ahead.ts'
 import type { NextReads } from './types.ts'
+import { compareComponents } from '../../stdlib/str.ts'
+import { abortable } from '../../stdlib/asyncio.ts'
 
 const known = vi.hoisted(() => ({
   readsAhead: true,

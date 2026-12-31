@@ -33,7 +33,7 @@ import { PythonRuntime } from '../../../runtime/python/base.ts'
 import type { OutputFn, Program, RunResult } from '../../../runtime/types.ts'
 import { shellJoin } from '../../../shell/join.ts'
 import { Limit, MountMode, type PathSpec } from '../../../types.ts'
-import { abortable, sleep } from '../../../utils/abort.ts'
+import { sleep } from '../../../utils/abort.ts'
 import { RAMVFS } from '../../../vfs/ram/ram.ts'
 import { runExternal } from './external.ts'
 import { Argv } from '../../expand/argv.ts'
@@ -44,6 +44,7 @@ import { SessionState } from '../../session/session.ts'
 import { Workspace } from '../../workspace/workspace.ts'
 import { ScriptedMachine } from '../../../../tests/fixtures/machine.ts'
 import type { Context } from '../../../commands/types.ts'
+import { abortable } from '../../../stdlib/asyncio.ts'
 
 const ENC = new TextEncoder()
 const DEC = new TextDecoder()

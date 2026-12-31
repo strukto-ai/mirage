@@ -26,7 +26,6 @@ import { type MountMode, parseMountMode, weakerMode } from '../types.ts'
 import { normalizeFields, snakeToCamel } from '../utils/normalize.ts'
 import { norm } from '../utils/path.ts'
 import { isPlainObject } from '../utils/records.ts'
-import { compareCodePoints } from '../utils/sort.ts'
 import {
   checkCommandLimits,
   commandLimitsToJSON,
@@ -44,6 +43,7 @@ import {
   type ScriptMethod,
   type ValueRule,
 } from './types.ts'
+import { compareCodePoints } from '../stdlib/str.ts'
 
 /**
  * `paths:` of a profile, or of one of its mount sections. `hide` entries

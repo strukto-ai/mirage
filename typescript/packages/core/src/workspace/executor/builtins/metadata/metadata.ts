@@ -49,7 +49,7 @@ import { systemDate } from '../../../../utils/clock.ts'
 import { parseIso } from '../../../../utils/dates.ts'
 import { ancestors } from '../../../../utils/path.ts'
 import { shellQuoteAlways } from '../../../../utils/quote.ts'
-import { rstripSlash } from '../../../../utils/slash.ts'
+import { rstripSlash } from '../../../../stdlib/str.ts'
 import { idNumber } from '../../../../utils/stat_view.ts'
 import type { MountView, NamespaceLinks } from '../../../../view/types.ts'
 import type { NamespaceReader } from '../../../dispatcher/reader.ts'
@@ -59,6 +59,7 @@ import { expandOperands, result } from '../shared.ts'
 import { getLogger } from '../../../../utils/log.ts'
 import { ID_MAX } from '../../../../utils/constants.ts'
 import { CycleError } from '../../../../utils/errors.ts'
+import { isoformat } from '../../../../stdlib/datetime.ts'
 
 const logger = getLogger('mirage.workspace.executor.builtins.metadata.metadata')
 
@@ -155,14 +156,6 @@ export function parseTouchStamp(t: string | null, d: string | null): string | nu
     return isoformat(dt, /\.(\d{1,6})/.exec(d)?.[1])
   }
   return null
-}
-
-// A Date loses digits after milliseconds. Keep the input fraction to
-// microsecond precision, matching datetime.isoformat().
-function isoformat(dt: Date, digits = String(dt.getUTCMilliseconds()).padStart(3, '0')): string {
-  const micros = digits.padEnd(6, '0')
-  const fraction = micros === '000000' ? '' : `.${micros}`
-  return `${dt.toISOString().slice(0, 19)}${fraction}+00:00`
 }
 
 export function nowIso(): string {

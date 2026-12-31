@@ -39,9 +39,9 @@ import {
   sliceStream,
 } from '../../io/stream.ts'
 import type { SessionState } from '../session/session.ts'
-import { hasAborted, makeAbortError, settledWithin } from '../../utils/abort.ts'
 import { getLogger } from '../../utils/log.ts'
 import { DEFAULT_UMASK } from '../../context/constants.ts'
+import { hasAborted, makeAbortError, settledWithin } from '../../stdlib/asyncio.ts'
 
 const logger = getLogger('mirage.workspace.executor.create')
 

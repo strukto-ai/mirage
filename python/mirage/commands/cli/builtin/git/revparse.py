@@ -27,6 +27,7 @@ from dulwich.repo import BaseRepo
 from mirage.bridge.sync import run_async_from_sync
 from mirage.commands.cli.builtin.git.constants import (
     BRANCH_PREFIX,
+    CHECKOUT_MOVE,
     DWIM_RULES,
     HEAD,
     LOGS_DIR,
@@ -101,7 +102,6 @@ CURRENT = "@"
 SELECTOR_CLOSE = "}"
 UPSTREAM_WORDS = ("u", "upstream")
 PUSH_WORD = "push"
-MOVED_FROM = "checkout: moving from "
 MOVED_TO = " to "
 
 
@@ -985,11 +985,11 @@ def _previous_branch(repo: Repo, count: int, revision: str) -> str:
     seen = 0
     for row in reversed(_log_rows(repo, HEAD) or []):
         message = decode_text(row.partition(b"\t")[2])
-        if not message.startswith(MOVED_FROM):
+        if not message.startswith(CHECKOUT_MOVE):
             continue
         seen += 1
         if seen == count:
-            return message[len(MOVED_FROM) :].partition(MOVED_TO)[0]
+            return message[len(CHECKOUT_MOVE) :].partition(MOVED_TO)[0]
     raise AmbiguousArgumentError(revision)
 
 

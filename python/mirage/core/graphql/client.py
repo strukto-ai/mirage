@@ -13,7 +13,6 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import json
-import math
 import re
 
 from yarl import URL
@@ -26,18 +25,12 @@ from mirage.core.render.json import compact_json_bytes
 from mirage.io.errors import MemoryExhausted
 from mirage.observe.trace import operation_span
 from mirage.types import JsonValue
+from mirage.utils.json import strict_json
 
 # Pydantic, which writes the server's answers, stops at 255 levels, a few of
 # them the answer's own.
 MAX_DEPTH = 200
 SURROGATE_ESCAPE = re.compile(r"\\u[dD][89a-fA-F]")
-
-
-def _finite(number: str) -> float:
-    value = float(number)
-    if not math.isfinite(value):
-        raise ValueError(f"{number} is not a JSON number")
-    return value
 
 
 def _parsed(body: bytes) -> JsonValue:
@@ -53,9 +46,7 @@ def _parsed(body: bytes) -> JsonValue:
         RecursionError: it nests past what the parser can follow.
     """
     text = body.decode("utf-8-sig")
-    value: JsonValue = json.loads(
-        text, parse_constant=_finite, parse_float=_finite
-    )
+    value: JsonValue = strict_json(text, finite=True)
     # Only an escape can spell a surrogate, and only a lone one fails here.
     if SURROGATE_ESCAPE.search(text):
         json.dumps(value, ensure_ascii=False).encode()

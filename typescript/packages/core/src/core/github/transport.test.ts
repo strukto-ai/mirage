@@ -59,13 +59,12 @@ beforeEach(() => {
       authorization: req.headers.get('authorization'),
       apiVersion: req.headers.get('x-github-api-version'),
     })
-    return Promise.resolve(
-      new Response(REPLY.body === '' ? null : REPLY.body, {
-        status: REPLY.status,
-        statusText: REPLY.reason ?? '',
-        headers: { 'content-type': 'application/json', 'x-page': 'next' },
-      }),
-    )
+    const response = new Response(REPLY.body === '' ? null : REPLY.body, {
+      status: REPLY.status,
+      statusText: REPLY.reason ?? '',
+      headers: { 'content-type': 'application/json', 'x-page': 'next' },
+    })
+    return Promise.resolve(Object.defineProperty(response, 'url', { value: req.url }))
   }) as typeof globalThis.fetch
 })
 
@@ -124,29 +123,6 @@ describe('graphqlUrl', () => {
 })
 
 describe('GitHub authentication', () => {
-  it('requires a token or an app', () => {
-    expect(() => new HttpGitHubTransport({})).toThrow(
-      'GitHub auth takes exactly one of token or app; got neither',
-    )
-  })
-
-  it('refuses both a token and an app', () => {
-    const app = { appId: 7, privateKey: 'k', installationId: 42 }
-    expect(() => new HttpGitHubTransport({ token: 't', app })).toThrow(
-      'GitHub auth takes exactly one of token or app; got both',
-    )
-  })
-
-  it('rejects a malformed PKCS#1 private key synchronously on construction', () => {
-    const app = {
-      appId: 7,
-      privateKey:
-        '-----BEGIN RSA PRIVATE KEY-----\n!!!not-base64!!!\n-----END RSA PRIVATE KEY-----',
-      installationId: 42,
-    }
-    expect(() => new HttpGitHubTransport({ app })).toThrow()
-  })
-
   it('authenticates concurrent cold requests', async () => {
     const client = transport()
     await Promise.all([client.get('/repos/o/r1'), client.get('/repos/o/r2')])
@@ -174,7 +150,7 @@ describe('GitHub authentication', () => {
 describe('HttpGitHubTransport', () => {
   it('preserves the endpoint query when appending request parameters', async () => {
     await transport().get('/search/issues?q=repo:o/r', { page: '2' })
-    expect(SEEN[0]?.url).toBe('https://api.example.test/search/issues?q=repo%3Ao/r&page=2')
+    expect(SEEN[0]?.url).toBe('https://api.example.test/search/issues?q=repo%3Ao%2Fr&page=2')
   })
 
   it('puts params on the query string and leaves the body off a GET', async () => {
@@ -219,22 +195,28 @@ describe('HttpGitHubTransport', () => {
     expect(SEEN[0]?.contentType).toBeNull()
   })
 
-  // Octokit reads `{...}` in a url as a route-template placeholder and drops
-  // the segment when nothing fills it -- silently, with no error. `gh api`
-  // takes its endpoint straight from the agent, so a brace must survive as
-  // one rather than deleting the path segment it sits in.
-  it('keeps a braced path segment instead of letting it vanish', async () => {
+  // `gh api` takes its endpoint straight from the agent, so what looks like a
+  // placeholder reaches GitHub as it was written.
+  it('leaves out a body given to a GET, which fetch refuses', async () => {
+    await transport().requestRaw('get', '/repos/o/r', { title: 'x' })
+    await transport().requestRaw('HEAD', '/repos/o/r', new Uint8Array([1]))
+    expect(
+      SEEN.map(({ method, body, bytes, contentType }) => [method, body, bytes, contentType]),
+    ).toEqual([
+      ['GET', null, undefined, null],
+      ['HEAD', null, undefined, null],
+    ])
+  })
+
+  it('keeps a braced path segment', async () => {
     await transport().requestRaw('GET', '/repos/o/r/contents/{tmpl}')
     expect(SEEN[0]?.url).toBe('https://api.example.test/repos/o/r/contents/%7Btmpl%7D')
   })
 
-  // The same for a path's `:name`, Octokit's legacy placeholder: the head of
-  // `main...owner:branch` lost `:branch` and asked for another comparison.
-  it('keeps a colon in a path instead of reading it as a placeholder', async () => {
-    await transport().requestRaw('GET', '/repos/o/r/compare/main...fork-owner:feature')
-    expect(SEEN[0]?.url).toBe(
-      'https://api.example.test/repos/o/r/compare/main...fork-owner%3Afeature',
-    )
+  it('keeps a colon in a path', async () => {
+    const path = '/repos/o/r/compare/main...fork-owner:feature'
+    await transport().requestRaw('GET', path)
+    expect(SEEN[0]?.url).toBe(`https://api.example.test${path}`)
   })
 
   it('percent-encodes a space in a path', async () => {
@@ -252,23 +234,6 @@ describe('HttpGitHubTransport', () => {
     expect(response.headers['x-page']).toBe('next')
   })
 
-  // github.com asks for a second between writes and enforces it as a
-  // secondary rate limit; a self-hosted host or a fake imposes no such thing,
-  // and paying it there costs a second per written file for nothing.
-  it('does not hold writes a second apart against a non-github.com host', async () => {
-    const started = Date.now()
-    const t = transport()
-    await t.requestRaw('PUT', '/repos/o/r/contents/a')
-    await t.requestRaw('PUT', '/repos/o/r/contents/b')
-    await t.requestRaw('PUT', '/repos/o/r/contents/c')
-    expect(Date.now() - started).toBeLessThan(500)
-    expect(SEEN).toHaveLength(3)
-  })
-
-  // Octokit merges loose parameters into the same object that carries
-  // `url`, `method` and `headers`, so a field the agent typed could steer
-  // the request instead of riding in it: `gh api X -f url=...` retargeted
-  // the call. Body and query travel in their own containers.
   it('does not let a field named url steer the request', async () => {
     await transport().requestRaw('POST', '/repos/o/r/issues', {
       url: 'https://elsewhere.test/x',
@@ -303,13 +268,15 @@ describe('HttpGitHubTransport', () => {
     })
   })
 
-  // A status no retry is for is asked once: a retry count on every request
-  // made plugin-retry's limiter send a 404 or a 422 four times over.
-  it.each([404, 422])('sends a request that answers %i once', async (status) => {
-    REPLY = { status, body: '{"message":"no"}' }
-    await expect(transport().requestRaw('GET', '/repos/o/r')).rejects.toMatchObject({ status })
-    expect(SEEN).toHaveLength(1)
-  })
+  // gh retries nothing: a rate limit is reported, not waited out.
+  it.each([404, 422, 429, 500, 502, 503])(
+    'sends a request that answers %i once',
+    async (status) => {
+      REPLY = { status, body: '{"message":"no"}' }
+      await expect(transport().requestRaw('GET', '/repos/o/r')).rejects.toMatchObject({ status })
+      expect(SEEN).toHaveLength(1)
+    },
+  )
 
   // `gh api -i` prints a failing response's headers as it prints any other's.
   it("carries a failing response's headers", async () => {
@@ -317,14 +284,6 @@ describe('HttpGitHubTransport', () => {
     await expect(transport().requestRaw('GET', '/repos/o/r')).rejects.toMatchObject({
       headers: { 'content-type': 'application/json', 'x-page': 'next' },
     })
-  })
-
-  // gh retries no server error, and a retried 500 is what a refused
-  // connection used to cost: three waits, 14 s, before failing anyway.
-  it('does not retry a 500', async () => {
-    REPLY = { status: 500, body: '{"message":"Server Error"}' }
-    await expect(transport().requestRaw('GET', '/repos/o/r')).rejects.toMatchObject({ status: 500 })
-    expect(SEEN).toHaveLength(1)
   })
 
   it.each([
@@ -368,6 +327,25 @@ describe('a call that gets no response', () => {
       'Get "https://api.example.test/repos/o/r?per_page=1": dial tcp 127.0.0.1:19773: connect: connection refused',
     )
     expect(SEEN).toHaveLength(1)
+  })
+
+  it('names the first address refused when a name has several', async () => {
+    const refused = (address: string) =>
+      Object.assign(new Error('refused'), { code: 'ECONNREFUSED', address, port: 80 })
+    const cause = new AggregateError([refused('::1'), refused('127.0.0.1')])
+    vi.stubGlobal('fetch', () => Promise.reject(new TypeError('fetch failed', { cause })))
+    await expect(transport().requestRaw('GET', '/user')).rejects.toThrow(
+      'Get "https://api.example.test/user": dial tcp [::1]:80: connect: connection refused',
+    )
+  })
+
+  it('reports a stalled request as a failed connection', async () => {
+    vi.stubGlobal('fetch', () =>
+      Promise.reject(new DOMException('no progress for 30s', 'TimeoutError')),
+    )
+    await expect(transport().requestRaw('GET', '/user')).rejects.toThrow(
+      new GitHubConnectionError('no progress for 30s'),
+    )
   })
 
   it('names a host that does not resolve as gh does', async () => {

@@ -35,8 +35,8 @@ import { registerMachine } from '../registry.ts'
 import type { MachinePipe } from '../types.ts'
 import { answerOf } from '../../runtime/binding.ts'
 import type { OutputFn, RunResult } from '../../runtime/types.ts'
-import { abortable, makeAbortError, settledWithin, sleep } from '../../utils/abort.ts'
-import { concat } from '../../utils/bytes.ts'
+import { sleep } from '../../utils/abort.ts'
+import { concat } from '../../stdlib/bytes.ts'
 import type { ConfigFields } from '../../runtime/config.ts'
 import { requireId } from '../config.ts'
 import { ContainerConfig } from './config.ts'
@@ -52,6 +52,7 @@ import {
 import { RelayContainer } from './relay.ts'
 import type { Container, ExecProcess } from './types.ts'
 import { getLogger } from '../../utils/log.ts'
+import { abortable, makeAbortError, settledWithin } from '../../stdlib/asyncio.ts'
 
 const logger = getLogger('mirage.machine.cloudflare_container.handle')
 

@@ -25,7 +25,7 @@ import { isFsError } from '../../../errors/fs.ts'
 import { fsErrorLine } from '../../../errors/render.ts'
 import { closeStream, mergeOutput, openStream } from '../../../rs/stream.ts'
 import { byteView, encodeText } from '../../../shell/bytes.ts'
-import { concat } from '../../../utils/bytes.ts'
+import { concat } from '../../../stdlib/bytes.ts'
 
 // comm's options; `checkOrder` is the later of --check-order and
 // --nocheck-order, null when neither was given.

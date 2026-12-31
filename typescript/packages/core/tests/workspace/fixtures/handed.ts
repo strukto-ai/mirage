@@ -15,7 +15,7 @@
 import { DirListing, type FileStat, PathSpec } from '../../../src/types.ts'
 import { mountPrefixOf } from '../../../src/utils/key_prefix.ts'
 import type { Handed } from '../../../src/vfs/types.ts'
-import { rstripSlash, stripSlash } from '../../../src/utils/slash.ts'
+import { rstripSlash, stripSlash } from '../../../src/stdlib/str.ts'
 
 export type ListFn<A> = (
   client: A,

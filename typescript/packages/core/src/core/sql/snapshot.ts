@@ -14,7 +14,6 @@
 
 import type { SqlClient } from './client.ts'
 import { gnuBasename, parent } from '../../utils/path.ts'
-import { compareCodePoints } from '../../utils/sort.ts'
 import type { SqlStatement } from '../../vfs/sql/types.ts'
 import {
   CLEAR,
@@ -28,6 +27,7 @@ import {
 } from './constants.ts'
 import { placeBytes, readBytes } from './data.ts'
 import { inodeOf, isDir, isFile, isoOf, nowStamp, stampOf, type InoRef } from './inode.ts'
+import { compareCodePoints } from '../../stdlib/str.ts'
 
 /**
  * What a snapshot keeps of a sql mount: each file's bytes and each

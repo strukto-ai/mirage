@@ -14,8 +14,8 @@
 import { CLIHandler } from '../../commands/cli/types.ts'
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { CLI, type CLIVerbFn } from '../../commands/cli/types.ts'
-import { Command } from '../../commands/types.ts'
+import { CLI } from '../../commands/cli/types.ts'
+import { Command, type CommandFn } from '../../commands/types.ts'
 import { CommandSpec } from '../../commands/spec/types.ts'
 import { IOResult } from '../../io/types.ts'
 import * as scheduling from '../../io/yield_budget.ts'
@@ -40,7 +40,7 @@ import {
 } from '../../../tests/workspace/fixtures/workspace_fixture.ts'
 import { SessionProfile } from '../../policy/profile.ts'
 import { sleep } from '../../utils/abort.ts'
-import { concat } from '../../utils/bytes.ts'
+import { concat } from '../../stdlib/bytes.ts'
 import { Workspace } from './workspace.ts'
 import { captureLogs, onLog } from '../../test-utils.ts'
 import { ABORT_JOIN_MS } from '../../utils/constants.ts'
@@ -452,7 +452,7 @@ describe('same-session lines run one at a time', () => {
       release = resolve
     })
     const later: Promise<{ stdout: Uint8Array }>[] = []
-    const handlers: Record<string, CLIVerbFn> = {
+    const handlers: Record<string, CommandFn> = {
       spawn: () => {
         const line = 'echo "v=$V"; J=joined; echo "j=$J"; echo late & wait'
         later.push(gate.then(() => ws.shell(line, { record: false })))
@@ -486,7 +486,7 @@ describe('same-session lines run one at a time', () => {
       resume = resolve
     })
     const later: Promise<{ stdout: Uint8Array }>[] = []
-    const handlers: Record<string, CLIVerbFn> = {
+    const handlers: Record<string, CommandFn> = {
       spawn: () => {
         later.push(gate.then(() => ws.shell('release; sleep 0.2; echo cb', { record: false })))
         return null

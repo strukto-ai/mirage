@@ -67,7 +67,7 @@ export interface AuthConfig {
   readonly jwt?: JWTConfig
 }
 
-export interface ResolveOptions {
+export interface ResolveAuthConfigOptions {
   readonly env?: Record<string, string | undefined>
   readonly tokenFile?: string
   readonly table?: Record<string, string>
@@ -108,7 +108,7 @@ function mergeConfigTable(
   return merged
 }
 
-export function resolveLocalToken(opts?: ResolveOptions): string | undefined {
+export function resolveLocalToken(opts?: ResolveAuthConfigOptions): string | undefined {
   const env = opts?.env ?? process.env
   const fromEnv = (env[ENV_AUTH_TOKEN] ?? '').trim()
   if (fromEnv.length > 0) return fromEnv
@@ -130,7 +130,7 @@ function parseCsv(value: string): string[] {
     .filter((s) => s.length > 0)
 }
 
-export function resolveAuthConfig(opts?: ResolveOptions): AuthConfig {
+export function resolveAuthConfig(opts?: ResolveAuthConfigOptions): AuthConfig {
   const env = mergeConfigTable(
     opts?.env ?? process.env,
     opts?.table ?? (opts?.env !== undefined ? {} : readDaemonTable(mirageHome())),

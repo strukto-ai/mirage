@@ -38,7 +38,6 @@ import type { Connection } from '@struktoai/mirage-core/auth/types'
 import type { SessionProfile } from '@struktoai/mirage-core/policy/profile'
 import { snakeToCamel } from '@struktoai/mirage-core/utils/normalize'
 import { isPlainObject } from '@struktoai/mirage-core/utils/records'
-import { compareCodePoints } from '@struktoai/mirage-core/utils/sort'
 import { parseConfigWithSchema } from '@struktoai/mirage-core/vfs/secrets'
 import type { WorkspaceStateStore } from '@struktoai/mirage-core/workspace/store/base'
 import { RAMWorkspaceStateStore } from '@struktoai/mirage-core/workspace/store/ram'
@@ -57,6 +56,7 @@ import { buildVfs } from './vfs/registry.ts'
 import { S3Config } from '@struktoai/mirage-core/vfs/direct/s3'
 import { DiskWorkspaceStateStore } from './workspace/store/disk.ts'
 import { RedisWorkspaceStateStore } from './workspace/store/redis.ts'
+import { compareCodePoints } from '@struktoai/mirage-core/stdlib/str'
 
 export {
   checkWorkspaceConfig,

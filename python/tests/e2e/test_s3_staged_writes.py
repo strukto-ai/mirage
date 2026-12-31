@@ -27,7 +27,8 @@ from mirage.machine.types import MachineOwner
 from mirage.types import ReadPolicy, ReadSpec
 from mirage.vfs.ram.ram import RAMVFS
 from mirage.vfs.s3 import S3VFS, S3Config
-from mirage.workspace.dispatcher.dispatcher import Dispatcher
+from mirage.workspace.dispatcher.held_writes import HeldWrites
+from mirage.workspace.dispatcher.serial_writes import SerialWrites
 from mirage.workspace.store.disk import DiskWorkspaceStateStore
 from mirage.workspace.workspace.meta import WorkspaceMeta
 from tests.e2e.s3_mock import (
@@ -201,7 +202,7 @@ async def test_a_change_after_the_check_is_refused_by_the_store(
     # The landing's check passes, then another client writes before the
     # landing does: the write carries the version it was based on, so the
     # store refuses it rather than overwrite theirs.
-    unchanged = Dispatcher._unchanged
+    unchanged = HeldWrites._unchanged
 
     async def raced(self, files, mounts):
         await unchanged(self, files, mounts)
@@ -209,7 +210,7 @@ async def test_a_change_after_the_check_is_refused_by_the_store(
 
     ws = workspaces()
     assert await _run(ws, "cat /s3/f") == (0, "one\n", "")
-    monkeypatch.setattr(Dispatcher, "_unchanged", raced)
+    monkeypatch.setattr(HeldWrites, "_unchanged", raced)
     assert await _run(ws, "echo mine > /s3/f") == (
         1,
         "",
@@ -222,7 +223,7 @@ async def test_a_change_after_the_check_is_refused_by_the_store(
 async def test_a_file_made_after_the_check_is_refused_by_the_store(
     fake, workspaces, monkeypatch
 ):
-    unchanged = Dispatcher._unchanged
+    unchanged = HeldWrites._unchanged
 
     async def raced(self, files, mounts):
         await unchanged(self, files, mounts)
@@ -230,7 +231,7 @@ async def test_a_file_made_after_the_check_is_refused_by_the_store(
 
     ws = workspaces()
     assert (await _run(ws, "cat /s3/n"))[0] == 1
-    monkeypatch.setattr(Dispatcher, "_unchanged", raced)
+    monkeypatch.setattr(HeldWrites, "_unchanged", raced)
     assert await _run(ws, "echo mine > /s3/n") == (
         1,
         "",
@@ -246,7 +247,7 @@ async def test_a_failed_write_waits_for_the_others_of_its_landing(
     # The landing holds its names until every write it started is done, so
     # no later write to them lands under one still running. /s3/b was
     # written, so only /s3/a reports the failure.
-    serial = Dispatcher._serial_write
+    serial = SerialWrites.run
     finished: list[str] = []
 
     async def one_fails(self, call, mount):
@@ -256,7 +257,7 @@ async def test_a_failed_write_waits_for_the_others_of_its_landing(
         await serial(self, call, mount)
         finished.append(call.path.virtual)
 
-    monkeypatch.setattr(Dispatcher, "_serial_write", one_fails)
+    monkeypatch.setattr(SerialWrites, "run", one_fails)
     ws = workspaces()
     outcomes = await ws.vfs.batch_write([("/s3/a", b"a"), ("/s3/b", b"b")])
     assert [type(o).__name__ for o in outcomes] == [
@@ -340,14 +341,14 @@ async def test_a_batch_write_lands_inside_its_admission(
     fake, workspaces, monkeypatch
 ):
     # A capture waits for the whole landing, not just the held writes.
-    write_out = Dispatcher.write_out
+    write_out = HeldWrites.write_out
     held: list[bool] = []
 
     async def watched(self, stage, caller, files=None):
         held.append(current_caller().write_held)
         await write_out(self, stage, caller, files)
 
-    monkeypatch.setattr(Dispatcher, "write_out", watched)
+    monkeypatch.setattr(HeldWrites, "write_out", watched)
     ws = workspaces()
     assert await ws.vfs.batch_write([("/s3/a", b"a")]) == [None]
     assert held == [True]
@@ -359,7 +360,7 @@ async def test_a_change_during_the_writes_fails_only_its_own_file(
 ):
     # Both files pass the check; /s3/g changes while the writes run, so the
     # store refuses it alone. /s3/f was written, and its answer says so.
-    serial = Dispatcher._serial_write
+    serial = SerialWrites.run
 
     async def racing(self, call, mount):
         if call.path.virtual == "/s3/g":
@@ -370,7 +371,7 @@ async def test_a_change_during_the_writes_fails_only_its_own_file(
     ws = workspaces()
     assert await ws.vfs.read("/s3/f") == b"one\n"
     assert await ws.vfs.read("/s3/g") == b"gee\n"
-    monkeypatch.setattr(Dispatcher, "_serial_write", racing)
+    monkeypatch.setattr(SerialWrites, "run", racing)
     outcomes = await ws.vfs.batch_write(
         [("/s3/f", b"mine\n"), ("/s3/g", b"mine\n")]
     )
@@ -497,7 +498,7 @@ async def _crash_after_one_file(
     """Land /s3/f of a two-file landing, then stop as a crash would:
     nothing after it runs, so its record stays, and the workspace's close
     leaves the cache as a crash leaves it."""
-    land = Dispatcher._land
+    land = HeldWrites._land
 
     async def first_only(self, mount, files, caller, stage=None):
         await land(
@@ -514,8 +515,8 @@ async def _crash_after_one_file(
 
     ws = _restarted(root)
     with monkeypatch.context() as m:
-        m.setattr(Dispatcher, "_land", first_only)
-        m.setattr(Dispatcher, "_uncommit", kept)
+        m.setattr(HeldWrites, "_land", first_only)
+        m.setattr(HeldWrites, "_uncommit", kept)
         with pytest.raises(_Crash):
             await ws.vfs.batch_write(
                 [("/s3/f", b"mine\n"), ("/s3/n", b"new\n")]
@@ -615,7 +616,7 @@ async def test_a_close_waits_for_a_pass_finishing_a_cut_off_landing(
     order: list[str] = []
     entered = asyncio.Event()
     release = asyncio.Event()
-    finish = Dispatcher.finish_landing
+    finish = HeldWrites.finish_landing
     close_cache = cache.close
 
     async def held(self, landing, caller):
@@ -629,7 +630,7 @@ async def test_a_close_waits_for_a_pass_finishing_a_cut_off_landing(
         order.append("cache closed")
         await close_cache()
 
-    monkeypatch.setattr(Dispatcher, "finish_landing", held)
+    monkeypatch.setattr(HeldWrites, "finish_landing", held)
     monkeypatch.setattr(cache, "close", closed)
     ws = _restarted(str(tmp_path))
     loading = asyncio.create_task(ws.ensure_sessions_loaded())
@@ -667,7 +668,7 @@ async def test_no_pass_finishes_a_cut_off_landing_once_closing_began(
         replayed.append(landing.unit)
         return []
 
-    monkeypatch.setattr(Dispatcher, "finish_landing", counted)
+    monkeypatch.setattr(HeldWrites, "finish_landing", counted)
     ws = _restarted(str(tmp_path))
     closing = asyncio.create_task(ws.close())
     await asyncio.sleep(0)
@@ -708,7 +709,7 @@ async def test_a_landing_a_restart_cannot_finish_stays_recorded(
         if fault == "read":
             m.setattr(WorkspaceMeta, "lapsed_landings", unreadable)
         elif fault == "replay":
-            m.setattr(Dispatcher, "finish_landing", failing)
+            m.setattr(HeldWrites, "finish_landing", failing)
         else:
             m.setattr(WorkspaceMeta, "claim_landing", taken)
         ws = _restarted(str(tmp_path))
@@ -789,7 +790,7 @@ async def test_a_restart_names_a_file_whose_version_it_cannot_read(
         return None
 
     monkeypatch.setattr(WorkspaceMeta, "owner_runs", _stopped)
-    monkeypatch.setattr(Dispatcher, "_version_now", unknown)
+    monkeypatch.setattr(HeldWrites, "_version_now", unknown)
     ws = _restarted(str(tmp_path))
     with caplog.at_level(logging.WARNING):
         await ws.ensure_sessions_loaded()
@@ -823,7 +824,7 @@ async def test_a_cancelled_waiter_leaves_a_claimed_replay_to_finish(
 
     monkeypatch.setattr(WorkspaceMeta, "owner", mine)
     monkeypatch.setattr(WorkspaceMeta, "owner_runs", runs)
-    finish = Dispatcher.finish_landing
+    finish = HeldWrites.finish_landing
     entered = asyncio.Event()
     release = asyncio.Event()
 
@@ -832,7 +833,7 @@ async def test_a_cancelled_waiter_leaves_a_claimed_replay_to_finish(
         await release.wait()
         return await finish(self, landing, caller)
 
-    monkeypatch.setattr(Dispatcher, "finish_landing", held)
+    monkeypatch.setattr(HeldWrites, "finish_landing", held)
     ws = _restarted(str(tmp_path))
     first = asyncio.ensure_future(ws.ensure_sessions_loaded())
     await entered.wait()
@@ -857,7 +858,7 @@ async def test_a_landing_whose_record_probe_fails_still_lands(
     async def down(self, mount, path):
         raise OSError("stat failed")
 
-    monkeypatch.setattr(Dispatcher, "_version_now", down)
+    monkeypatch.setattr(HeldWrites, "_version_now", down)
     ws = _restarted(str(tmp_path))
     with caplog.at_level(logging.WARNING):
         assert await _run(ws, "echo x | tee -a /s3/f >> /s3/g") == (

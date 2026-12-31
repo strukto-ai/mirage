@@ -1,16 +1,16 @@
 import { DEFAULT_PROCESS_PERMISSIONS, type ProcessPermissions } from './config.ts'
 import { FIRST_PID, KEPT_SIGNALS } from './constants.ts'
 import { underCeiling, type PathSpec, type ProcessScope } from '../../types.ts'
-import { newPauseGate, ProcessHandle, type ExecutionBind, type PauseGate } from './handle.ts'
+import { ProcessHandle, type ExecutionBind } from './handle.ts'
 import { PLAIN_TRAITS, type Process, type ProcessRunner, type ProcessTraits } from './types.ts'
 import type { SessionProcesses } from './session.ts'
 import { HISTORY_MAX_RECORDS, HISTORY_SECONDS, LOCAL_MACHINE } from '../constants.ts'
 import { type LineId, type MachineName, type MachineResources, ProcessId } from '../types.ts'
 import { SIGCHLD, SIGCONT, SIGHUP, SIGINT, SIGKILL, SIGSTOP } from '../../shell/constants.ts'
-import { asyncContextIsolatesTasks } from '../../utils/async_context.ts'
+import { asyncContextIsolatesTasks } from '../../stdlib/contextvars.ts'
 import { systemNow } from '../../utils/clock.ts'
-import { SignalStop } from '../../utils/abort.ts'
 import { getLogger } from '../../utils/log.ts'
+import { SignalStop, Future } from '../../stdlib/asyncio.ts'
 
 const logger = getLogger('mirage.execution.process.table')
 
@@ -39,7 +39,7 @@ export class ProcessTable {
   private readonly generations = new Map<string, number>()
   private stopped = false
   // What `kill -STOP` holds, by pid, and the signal each was sent meanwhile.
-  private readonly pauses = new Map<number, PauseGate>()
+  private readonly pauses = new Map<number, Future>()
   // What waits for a shell that runs its EXIT action for a signal to end, by
   // pid: a group's signal to the shell above it (`deliverPastExits`).
   private readonly pastExits = new Map<number, (() => void)[]>()
@@ -329,7 +329,7 @@ export class ProcessTable {
    */
   pause(handle: ProcessHandle): void {
     const pid = handle.record.id.pid
-    if (!this.pauses.has(pid)) this.pauses.set(pid, newPauseGate())
+    if (!this.pauses.has(pid)) this.pauses.set(pid, new Future())
     for (const member of [handle, ...this.under(pid)]) {
       member.showState('T')
       member.tellHeld()

@@ -15,7 +15,7 @@
 import { readFileSync } from 'node:fs'
 import { DatabaseSync, type StatementSync } from 'node:sqlite'
 import { describe, expect, it, vi } from 'vitest'
-import { StreamModule } from '../../../rs/stream.ts'
+import { StreamModule } from '../../../rs/wasm/stream_module.ts'
 import { enoent } from '../../../errors/fs.ts'
 import {
   type FileEntry,
@@ -30,10 +30,10 @@ import {
 } from '../../../types.ts'
 import { ManualClock } from '../../../utils/clock.ts'
 import { mountedPath, normalize } from '../../../utils/key_prefix.ts'
-import { compareCodePoints } from '../../../utils/sort.ts'
 import { VFS } from '../../../vfs/base.ts'
 import type { FileSearchControls, Handed } from '../../../vfs/types.ts'
 import { Workspace } from '../../../workspace/workspace/workspace.ts'
+import { compareCodePoints } from '../../../stdlib/str.ts'
 
 interface Fixture {
   documents: Record<'a' | 'child/b' | 'other', string>
@@ -313,7 +313,7 @@ describe('grouped search through Workspace.shell', () => {
     ['grep', true],
     ['rg', true],
   ] as const)('shares one %s engine for lookup and matching (failure=%s)', async (name, fail) => {
-    const open = vi.spyOn(StreamModule.prototype, 'openSync')
+    const open = vi.spyOn(StreamModule.prototype, 'open')
     try {
       const db = new IndexedSQLiteVFS({ fail })
       const [, , code] = await shell(db, CASES[name])
@@ -321,7 +321,9 @@ describe('grouped search through Workspace.shell', () => {
       expect(db.searches).toHaveLength(1)
       const opened = open.mock.results.filter((_, i) => open.mock.calls[i]?.[0] === name)
       expect(opened).toHaveLength(1)
-      expect(opened[0]).toMatchObject({ type: 'return', value: { live: false } })
+      const [exports, handle] = opened[0]?.value as ReturnType<StreamModule['open']>
+      // A call on a handle that was closed is refused.
+      expect(exports.mirage_rs_drain(handle)).toBe(1)
     } finally {
       open.mockRestore()
     }

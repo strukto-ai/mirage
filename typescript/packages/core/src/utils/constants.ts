@@ -12,6 +12,8 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import { S_IFDIR, S_IFCHR, S_IFREG, S_IFLNK } from '../stdlib/stat.ts'
+
 // The longest session id, profile name or workspace id a caller may give:
 // each is a store key and a URL segment, and room for a UUID with a prefix.
 export const MAX_NAME_LENGTH = 128
@@ -44,13 +46,11 @@ export const REMOTE_RACY_WINDOW_NS = 60_000_000_000n
 /** How long a cancelled tree gets to unwind before the caller is released anyway. */
 export const ABORT_JOIN_MS = 250
 
-// What a quoted glob character is carried as until the pattern is matched,
-// and what opens an extended glob.
+// What a quoted glob character is carried as until the pattern is matched, the
+// last three special only inside a bracket expression, and what opens an
+// extended glob.
 export const QUOTED_CHARS: Readonly<Record<string, string>> = Object.fromEntries(
-  ['*', '?', '[', '@', '+', '!', '(', ')', '|'].map((ch, i) => [
-    String.fromCharCode(0xfdd0 + i),
-    ch,
-  ]),
+  Array.from('*?[@+!()|]-^', (ch, i) => [String.fromCharCode(0xfdd0 + i), ch]),
 )
 export const EXTGLOB_RE = /[@?*+!]\(/
 
@@ -72,10 +72,6 @@ export const NAME_MAX_BYTES = 255
 // like -rw-r--r--" for every stat translator (FUSE attrs, guest
 // st_mode).
 export const S_IFMT = 0o170000
-export const S_IFDIR = 0o040000
-export const S_IFCHR = 0o020000
-export const S_IFREG = 0o100000
-export const S_IFLNK = 0o120000
 export const CHAR_MODE = S_IFCHR | 0o666
 export const DIR_MODE = S_IFDIR | 0o755
 export const FILE_MODE = S_IFREG | 0o644

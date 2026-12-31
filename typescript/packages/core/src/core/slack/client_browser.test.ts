@@ -12,12 +12,16 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { BrowserSlackTransport } from './client_browser.ts'
 
 function jsonResponse(body: unknown): Response {
   return new Response(JSON.stringify(body), { headers: { 'content-type': 'application/json' } })
 }
+
+afterEach(() => {
+  vi.unstubAllGlobals()
+})
 
 describe('BrowserSlackTransport', () => {
   it('routes to {proxyUrl}/{endpoint} with no auth header by default', async () => {
@@ -29,7 +33,7 @@ describe('BrowserSlackTransport', () => {
       return Promise.resolve(jsonResponse({ ok: true }))
     }
     const t = new BrowserSlackTransport({ proxyUrl: '/api/slack' })
-    ;(t as unknown as { fetch: typeof fetch }).fetch = fakeFetch
+    vi.stubGlobal('fetch', fakeFetch)
     await t.call('users.list')
     expect(observedUrl).toMatch(/\/api\/slack\/users\.list$/)
     const h = new Headers(observedHeaders)
@@ -46,7 +50,7 @@ describe('BrowserSlackTransport', () => {
       proxyUrl: '/api/slack',
       getHeaders: () => ({ Authorization: 'Bearer user-jwt', 'X-Workspace': 'w1' }),
     })
-    ;(t as unknown as { fetch: typeof fetch }).fetch = fakeFetch
+    vi.stubGlobal('fetch', fakeFetch)
     await t.call('auth.test')
     const h = new Headers(observedHeaders)
     expect(h.get('Authorization')).toBe('Bearer user-jwt')
@@ -60,7 +64,7 @@ describe('BrowserSlackTransport', () => {
       return Promise.resolve(jsonResponse({ ok: true }))
     }
     const t = new BrowserSlackTransport({ proxyUrl: '/api/slack/' })
-    ;(t as unknown as { fetch: typeof fetch }).fetch = fakeFetch
+    vi.stubGlobal('fetch', fakeFetch)
     await t.call('users.list')
     expect(observedUrl).toMatch(/\/api\/slack\/users\.list$/)
   })
@@ -75,7 +79,7 @@ describe('BrowserSlackTransport', () => {
       proxyUrl: '/api/slack',
       getHeaders: () => Promise.resolve({ Authorization: 'Bearer async-jwt' }),
     })
-    ;(t as unknown as { fetch: typeof fetch }).fetch = fakeFetch
+    vi.stubGlobal('fetch', fakeFetch)
     await t.call('auth.test')
     const h = new Headers(observedHeaders)
     expect(h.get('Authorization')).toBe('Bearer async-jwt')

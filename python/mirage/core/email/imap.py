@@ -18,6 +18,9 @@ import logging
 import re
 import ssl
 from dataclasses import dataclass
+from typing import Any
+
+from mirage.core.email._parse import parse_rfc822
 
 logger = logging.getLogger(__name__)
 
@@ -457,3 +460,159 @@ class IMAPClient:
         if not raw:
             raise ConnectionError("the IMAP server closed the connection")
         return raw
+
+
+# Metadata is asked for ahead of the body: a server may answer the items
+# in the order they were requested, and anything after BODY[] lands on
+# the line *behind* the literal, where the parsers below never look.
+FETCH_ITEMS = "(UID FLAGS INTERNALDATE BODY.PEEK[])"
+
+
+def read_quoted(text: str) -> tuple[str, str]:
+    """Read one RFC 3501 quoted string off the front of ``text``.
+
+    Args:
+        text (str): a fragment whose first character is the opening
+            quote.
+
+    Returns:
+        tuple[str, str]: the unescaped contents, and whatever follows
+            the closing quote with leading spaces dropped.
+    """
+    chars: list[str] = []
+    index = 1
+    while index < len(text):
+        char = text[index]
+        if char == "\\" and index + 1 < len(text):
+            chars.append(text[index + 1])
+            index += 2
+            continue
+        if char == '"':
+            return "".join(chars), text[index + 1 :].lstrip()
+        chars.append(char)
+        index += 1
+    return "".join(chars), ""
+
+
+def parse_folder_line(
+    line: bytes | bytearray,
+) -> tuple[str, tuple[str, ...]] | None:
+    """Read one LIST response line as a name and its attributes.
+
+    The grammar is ``(attrs) delimiter mailbox``, and the mailbox is an
+    astring: a quoted string on most servers but a bare atom whenever
+    the name needs no quoting, which is legal and which some servers
+    emit. Splitting on quotes reads the delimiter as the name for the
+    atom form, so the three tokens are walked in order instead.
+
+    Args:
+        line (bytes | bytearray): one line of the LIST response.
+
+    Returns:
+        tuple[str, tuple[str, ...]] | None: the mailbox name and its
+            attributes, or None for a line that is not a mailbox (the
+            trailing "LIST completed" among them).
+    """
+    text = bytes(line).decode(errors="replace").strip()
+    # An untagged LIST line always opens with its attribute list, which
+    # is what tells it apart from the completion line.
+    if not text.startswith("("):
+        return None
+    end = text.find(")")
+    if end == -1:
+        return None
+    attributes = tuple(text[1:end].split())
+    rest = text[end + 1 :].lstrip()
+    if rest.startswith('"'):
+        _, rest = read_quoted(rest)
+    elif rest[:3].upper() == "NIL":
+        rest = rest[3:].lstrip()
+    if not rest:
+        return None
+    name = read_quoted(rest)[0] if rest.startswith('"') else rest.split()[0]
+    return (name, attributes) if name else None
+
+
+def text_lines(response: IMAPResponse) -> list[str]:
+    """An answer's text lines, decoded, its literals left out: a message
+    whose own text names FLAGS or INTERNALDATE must not be read as the
+    mailbox's.
+
+    Args:
+        response (IMAPResponse): the answer.
+    """
+    return [
+        item.decode(errors="replace")
+        for item in response.lines
+        if not isinstance(item, bytearray)
+    ]
+
+
+def extract_body(response: IMAPResponse) -> bytes:
+    """The message a FETCH answer carries: its literal.
+
+    Args:
+        response (IMAPResponse): the answer to a BODY.PEEK[] fetch.
+    """
+    for item in response.lines:
+        if isinstance(item, bytearray):
+            return bytes(item)
+    return b""
+
+
+def parse_multi_fetch(
+    response: IMAPResponse, uids: list[str]
+) -> list[dict[str, Any]]:
+    results: list[dict[str, Any]] = []
+    current_uid = None
+    current_flags: list[str] = []
+    current_internal = ""
+
+    for item in response.lines:
+        if isinstance(item, bytearray):
+            # Full parse (not headers_only): listings need the MIME
+            # structure to surface attachment dirs.
+            msg_dict = parse_rfc822(bytes(item))
+            msg_dict["uid"] = current_uid or (
+                uids[len(results)] if len(results) < len(uids) else ""
+            )
+            msg_dict["flags"] = current_flags
+            msg_dict["internal_date"] = current_internal
+            msg_dict["raw_size"] = len(item)
+            results.append(msg_dict)
+            current_uid = None
+            current_flags = []
+            current_internal = ""
+            continue
+        line = item.decode(errors="replace")
+        if "FETCH" in line and "UID" in line:
+            try:
+                uid_idx = line.index("UID") + 4
+                uid_end = (
+                    line.index(" ", uid_idx)
+                    if " " in line[uid_idx:]
+                    else len(line)
+                )
+                current_uid = line[uid_idx:uid_end].strip(")")
+            except (ValueError, IndexError) as exc:
+                # tolerant IMAP parse: skip lines that do not match the shape
+                logger.debug("no UID value in FETCH line %r: %s", line, exc)
+            if "FLAGS" in line:
+                current_flags = flags_of_line(line)
+            current_internal = internal_date_of_line(line)
+
+    return results
+
+
+def internal_date_of_line(line: str) -> str:
+    match = re.search(r'INTERNALDATE "([^"]*)"', line)
+    return match.group(1) if match else ""
+
+
+def flags_of_line(line: str) -> list[str]:
+    try:
+        start = line.index("(", line.index("FLAGS")) + 1
+        end = line.index(")", start)
+        return line[start:end].split()
+    except ValueError:
+        return []

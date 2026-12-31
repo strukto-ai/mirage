@@ -22,7 +22,7 @@ import {
 } from '../../vfs/hf_buckets/config.ts'
 import type { HfConfig } from './config.ts'
 import { DEFAULT_REVISION } from './constants.ts'
-import { rstripSlash, stripSlash } from '../../utils/slash.ts'
+import { rstripSlash, stripSlash } from '../../stdlib/str.ts'
 
 /**
  * One Hub account: credential, origin and the timeout its requests run

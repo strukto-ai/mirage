@@ -14,8 +14,9 @@
 
 from typing import Any
 
-from mirage.core.api.client import SessionPool, api_request
+from mirage.core.api.client import api_request
 from mirage.core.api.errors import error_body, mask_error
+from mirage.core.api.session import SessionPool
 from mirage.core.linear.config import LinearConfig
 from mirage.core.linear.errors import LinearAPIError
 from mirage.vfs.secrets import reveal_secret

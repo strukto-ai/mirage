@@ -44,8 +44,9 @@ import { packDirent } from './list.ts'
 import { filetypeOf, packFdstat, packFilestat, packPrestat } from './stat.ts'
 import { decodeText, encodeText } from '../../shell/bytes.ts'
 import { INTERRUPTED_STATUS } from '../../shell/constants.ts'
-import { concat } from '../../utils/bytes.ts'
-import { rstripSlash } from '../../utils/slash.ts'
+import { concat } from '../../stdlib/bytes.ts'
+import { rstripSlash } from '../../stdlib/str.ts'
+import { urandom } from '../../stdlib/os.ts'
 
 type FdKind = 'stdin' | 'stdout' | 'stderr' | 'dir' | 'file' | 'host'
 
@@ -390,9 +391,7 @@ export class WasiFs {
   }
 
   random_get(ptr: number, length: number): number {
-    const out = new Uint8Array(length)
-    for (let at = 0; at < length; at += 65536) crypto.getRandomValues(out.subarray(at, at + 65536))
-    this.store(ptr, out)
+    this.store(ptr, urandom(length))
     return OK
   }
 

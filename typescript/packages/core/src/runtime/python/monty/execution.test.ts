@@ -22,12 +22,12 @@ import type { BridgeDispatchFn, Program, RunAnswer } from '../../types.ts'
 import { answerOf } from '../../binding.ts'
 import type { RuntimeFiles } from '../../files.ts'
 import type { Context } from '../../../commands/types.ts'
-import { runWithDeadline } from '../../../utils/abort.ts'
 import { POOL_WORKERS, SHARED_THREAD_SECONDS } from './constants.ts'
 import { MontyExecution, compileError } from './execution.ts'
 import { MontyRuntime } from './runtime.ts'
 import type * as loader from './loader.ts'
 import { onLog } from '../../../test-utils.ts'
+import { runWithDeadline } from '../../../stdlib/asyncio.ts'
 
 const fake = vi.hoisted(() => ({ module: null as unknown, shared: false }))
 

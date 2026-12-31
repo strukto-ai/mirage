@@ -13,7 +13,6 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import base64
-import re
 from dataclasses import replace
 from email.mime.base import MIMEBase
 from email.mime.multipart import MIMEMultipart
@@ -27,6 +26,7 @@ from mirage.core.gmail.messages import (
     _parse_address,
     get_attachment,
     get_message_raw,
+    mailboxes,
     process_message,
 )
 from mirage.core.gmail.types import GmailAttachment, GmailExtras, GmailPayload
@@ -41,9 +41,6 @@ from mirage.utils.filetype import mime_type_for
 
 NO_EXTRAS = GmailExtras()
 
-# One address of a header's list, whose quoted name may hold a comma.
-MAILBOX = re.compile(r'(?:"(?:\\.|[^"\\])*"|[^,"])+')
-
 
 def _attachment_part(attachment: GmailAttachment) -> MIMEBase:
     name = lossy_text(attachment.filename)
@@ -55,7 +52,10 @@ def _attachment_part(attachment: GmailAttachment) -> MIMEBase:
     part.add_header(
         "Content-Disposition",
         "attachment",
-        filename=name if name.isascii() else ("utf-8", "", name),
+        # A line break in a plain value would start a header of its own.
+        filename=name
+        if name.isascii() and name.isprintable()
+        else ("utf-8", "", name),
     )
     return part
 
@@ -115,11 +115,6 @@ async def send_message(
     return await google_post(token_manager, url, {"raw": raw})
 
 
-def _mailboxes(value: str) -> list[str]:
-    found = (mailbox.strip() for mailbox in MAILBOX.findall(value))
-    return [mailbox for mailbox in found if mailbox]
-
-
 def _email(mailbox: str) -> str:
     return _parse_address(mailbox)["email"].lower()
 
@@ -145,12 +140,12 @@ def _reply_recipients(
         to = received if answers_itself else to
         cc = copied if answers_itself else _joined(received, copied)
     fields = {
-        "To": [m for m in _mailboxes(to) if _email(m) != own]
-        + _mailboxes(extras.to),
+        "To": [m for m in mailboxes(to) if _email(m) != own]
+        + mailboxes(extras.to),
         "Cc": [
-            m for m in _mailboxes(_joined(cc, extras.cc)) if _email(m) != own
+            m for m in mailboxes(_joined(cc, extras.cc)) if _email(m) != own
         ],
-        "Bcc": _mailboxes(extras.bcc),
+        "Bcc": mailboxes(extras.bcc),
     }
     seen: set[str] = set()
     kept: dict[str, str] = {}

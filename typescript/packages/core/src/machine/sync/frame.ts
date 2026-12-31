@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { OutputFn } from '../../runtime/types.ts'
-import { concat, findBytes, startsWith } from '../../utils/bytes.ts'
+import { concat, findBytes, startsWith } from '../../stdlib/bytes.ts'
 import { CONTROL_VERSION, FRAME_DIGITS, RUN_SYNC_MARK, SYNC_FRAME_LIMIT } from './constants.ts'
 import { GuestProtocolError } from './errors.ts'
 import { failureOf, nullableCountOf, objectOf, sealedOf } from './guest_helper.ts'

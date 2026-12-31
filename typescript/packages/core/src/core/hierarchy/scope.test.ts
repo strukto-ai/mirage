@@ -14,7 +14,7 @@
 
 import { describe, expect, it } from 'vitest'
 import { ContentType, PathSpec } from '../../types.ts'
-import { stripSlash } from '../../utils/slash.ts'
+import { stripSlash } from '../../stdlib/str.ts'
 import { Codec, INT_JSON, JSON_NAME, RAW } from './codec.ts'
 import { Slot, Scope, makeDetectScope, matchScope } from './scope.ts'
 

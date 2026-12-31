@@ -17,7 +17,7 @@ import { commandKey } from '../../cache/index/scope.ts'
 import { enoent } from '../../errors/fs.ts'
 import type { FileStat, PathSpec } from '../../types.ts'
 import { rawPathOf } from '../../utils/key_prefix.ts'
-import { stripSlash } from '../../utils/slash.ts'
+import { stripSlash } from '../../stdlib/str.ts'
 import type { DropboxClient } from './client.ts'
 
 /** Map a mount path to the Dropbox API path under the configured root. */

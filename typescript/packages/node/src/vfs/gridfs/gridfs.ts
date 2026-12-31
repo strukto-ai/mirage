@@ -16,7 +16,7 @@ import { appendByStreamedRewrite } from '@struktoai/mirage-core/core/generic/rew
 import type { ByteSource } from '@struktoai/mirage-core/io/types'
 import type { DirListing, FileStat, PathSpec } from '@struktoai/mirage-core/types'
 import { VFSName } from '@struktoai/mirage-core/types'
-import { stripSlash } from '@struktoai/mirage-core/utils/slash'
+import { stripSlash } from '@struktoai/mirage-core/stdlib/str'
 import { VFS } from '@struktoai/mirage-core/vfs/base'
 import type { RedactedSchema } from '@struktoai/mirage-core/vfs/secrets'
 import type { ConfigState, Handed } from '@struktoai/mirage-core/vfs/types'

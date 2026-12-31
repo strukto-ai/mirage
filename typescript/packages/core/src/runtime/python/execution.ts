@@ -14,7 +14,7 @@
 
 import type { PathSpec } from '../../types.ts'
 import type { Program } from '../types.ts'
-import { rstripSlash } from '../../utils/slash.ts'
+import { rstripSlash } from '../../stdlib/str.ts'
 import { PAYLOAD_ARGV0, STDIN_ARGV0 } from '../constants.ts'
 
 const STDIN_FILENAME = '<stdin>'

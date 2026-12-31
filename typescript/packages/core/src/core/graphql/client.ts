@@ -21,6 +21,7 @@ import { operationSpan } from '../../observe/trace.ts'
 import type { JsonObject, JsonValue } from '../../types.ts'
 import { isRecord } from '../../utils/records.ts'
 import { HTTPClient } from '../api/http.ts'
+import { strictJson } from '../../utils/json.ts'
 
 /** Send a named operation to the account's fixed GraphQL endpoint. */
 export class GraphQLClient extends HTTPClient<GraphQLConfig> {
@@ -61,9 +62,8 @@ export class GraphQLClient extends HTTPClient<GraphQLConfig> {
       span.setAttribute('http.response.status_code', answer.status)
       let reply: JsonValue
       try {
-        reply = JSON.parse(
-          new TextDecoder('utf-8', { fatal: true }).decode(answer.data as Uint8Array),
-        ) as JsonValue
+        const text = new TextDecoder('utf-8', { fatal: true }).decode(answer.data as Uint8Array)
+        reply = strictJson(text, true) as JsonValue
       } catch {
         throw new GraphQLRequestError('invalid GraphQL response')
       }

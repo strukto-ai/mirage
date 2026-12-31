@@ -14,7 +14,6 @@
 
 import { CLAP_VERSION_OPTION } from '../../constants.ts'
 import { LinearClient } from '../../../../core/linear/client.ts'
-import { HttpLinearTransport } from '../../../../core/linear/graphql.ts'
 import { LinearConfig } from '../../../../core/linear/config.ts'
 import {
   Argument,
@@ -479,16 +478,5 @@ export const LINEAR = new CLI({
     }),
   },
   configModel: LinearConfig,
-  // The install's client: one transport and team filter for all the commands.
-  client: (config) => {
-    const cfg = config as LinearConfig
-    const transport = new HttpLinearTransport({
-      apiKey: cfg.apiKey,
-      ...(cfg.baseUrl !== undefined && cfg.baseUrl !== '' ? { baseUrl: cfg.baseUrl } : {}),
-      ...(cfg.timeout !== undefined ? { timeout: cfg.timeout } : {}),
-    })
-    return new LinearClient(transport, {
-      ...(cfg.teamIds !== undefined ? { teamIds: cfg.teamIds } : {}),
-    })
-  },
+  client: (config) => new LinearClient(config as LinearConfig),
 })

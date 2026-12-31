@@ -21,7 +21,6 @@ import { setCurrentSession } from '../../context/session_context.ts'
 import { Unshared } from '../../cache/errors.ts'
 import type { ReadBatch } from './read_batch.ts'
 import { BatchedRAM, HeldRAM } from '../../test-utils.ts'
-import { compareCodePoints } from '../../utils/sort.ts'
 import type { Policy } from '../../policy/base.ts'
 import type { VfsContext, VfsResultContext } from '../../policy/types.ts'
 import { FileStat, FileType, MountMode, PathSpec } from '../../types.ts'
@@ -29,6 +28,7 @@ import { SessionState } from '../session/session.ts'
 import { Workspace } from '../workspace/workspace.ts'
 import { READ_AHEAD_BYTES } from '../planner/constants.ts'
 import { answered } from './read_ahead.ts'
+import { compareCodePoints } from '../../stdlib/str.ts'
 
 const ENC = new TextEncoder()
 

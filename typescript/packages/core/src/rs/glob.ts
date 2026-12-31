@@ -12,16 +12,12 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import * as z from 'zod'
 import type { util } from 'zod'
 import { YieldBudget } from '../io/yield_budget.ts'
 import type { OpenStream } from './stream.ts'
-import { MovableStream, openStreamSync } from './stream.ts'
+import { openStreamSync } from './stream.ts'
+import { MovableStream, abandoned } from './wasm/movable.ts'
 
-const units = z.array(z.number().int().min(0).max(0x10ffff))
-const finalizer = new FinalizationRegistry<OpenStream>((stream) => {
-  stream.close()
-})
 const decoder = new TextDecoder()
 const CHUNK = 4096
 const CACHE_SIZE = 256
@@ -82,8 +78,9 @@ function reply(stream: OpenStream): Reply {
   return JSON.parse(out) as Reply
 }
 
-function text(result: readonly number[]): string {
-  return result.map((unit) => String.fromCodePoint(unit)).join('')
+function text(result: Reply | number): string {
+  if (!Array.isArray(result)) throw new TypeError('expected character values')
+  return result.map((unit) => String.fromCodePoint(unit as number)).join('')
 }
 
 /** One compiled pattern over character values, including lone surrogates. */
@@ -102,11 +99,11 @@ export class Glob {
   ) {
     this.budget = new YieldBudget(signal)
     this.stream = openStreamSync('glob', config(pattern, extglob, period, dialect, nocase))
-    finalizer.register(this, this.stream, this)
+    abandoned.register(this, this.stream, this)
   }
 
   close(): void {
-    finalizer.unregister(this)
+    abandoned.unregister(this)
     this.stream.close()
     this.subject = undefined
   }
@@ -142,18 +139,15 @@ export class Glob {
   }
 
   async matchesAsync(name: string): Promise<boolean> {
-    return z.boolean().parse(await this.runAsync(name, { kind: 'matches' }))
+    return (await this.runAsync(name, { kind: 'matches' })) === true
   }
 
   shape(): string {
-    return text(units.parse(this.run('', { kind: 'shape' })))
+    return text(this.run('', { kind: 'shape' }))
   }
 
   parts(): string[] {
-    return z
-      .array(units)
-      .parse(this.run('', { kind: 'parts' }))
-      .map(text)
+    return (this.run('', { kind: 'parts' }) as number[][]).map(text)
   }
 }
 
@@ -177,7 +171,7 @@ export class GlobMatcher {
     this.stream = new MovableStream('glob', config(pattern, extglob, period, dialect, nocase))
     const stream = this.stream.live
     stream.begin({ kind: 'literal' })
-    const literal = units.nullable().parse(reply(stream))
+    const literal = reply(stream) as number[] | null
     this.literal = literal === null ? null : text(literal)
   }
 

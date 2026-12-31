@@ -39,11 +39,11 @@ import {
 import type { JsonObject } from '@struktoai/mirage-core/types'
 import { normalizedKey, snakeToCamel } from '@struktoai/mirage-core/utils/normalize'
 import { isPlainObject } from '@struktoai/mirage-core/utils/records'
-import { compareCodePoints } from '@struktoai/mirage-core/utils/sort'
 import * as z from '@struktoai/mirage-core/zod'
 import { FIELD_NORMALIZERS } from '@struktoai/mirage-core/vfs/secrets'
 import type { ServerHost } from '../routes.ts'
 import type { Field, FieldType, TypeTable } from './types.ts'
+import { compareCodePoints } from '@struktoai/mirage-core/stdlib/str'
 
 type Schema = z.ZodType
 

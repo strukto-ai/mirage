@@ -14,7 +14,7 @@
 
 import { openStreamSync } from '../../../../rs/stream.ts'
 import { encodeText } from '../../../../shell/bytes.ts'
-import { concat } from '../../../../utils/bytes.ts'
+import { concat } from '../../../../stdlib/bytes.ts'
 
 /** A step of a line diff: difflib's tag over a range of each side's lines. */
 export type Opcode = readonly [

@@ -16,12 +16,7 @@ import { describe, expect, it } from 'vitest'
 import { encodeText } from '../../../../shell/bytes.ts'
 import { interpretEscapes } from './escapes.ts'
 
-// Direct port of tests/workspace/executor/test_escapes.py, which covers
-// Python's interpret_escapes in mirage/workspace/executor/builtins/echo/escapes.py.
-// This file used to import tr's reader instead, which is how tr ended up
-// with echo's grammar: every echo-only rule below (\xHH, \c, \z passing
-// through) was asserted against the wrong command. tr's own rules are
-// pinned in commands/builtin/utils/escapes.test.ts.
+// Mirrors python/tests/workspace/executor/builtins/echo/test_escapes.py.
 describe('interpretEscapes (port of tests/workspace/executor/test_escapes.py)', () => {
   it.each<[string, string, string, boolean]>([
     ['newline', 'a\\nb', 'a\nb', false],

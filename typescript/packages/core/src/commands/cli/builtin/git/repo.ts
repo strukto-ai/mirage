@@ -20,8 +20,6 @@ import { gitFs, repositoryLines } from './fs.ts'
 import { readNames, readOptional, readRange, removeFile, rewriting, writeFile } from './io.ts'
 import { entryName } from '../../../../utils/remnants.ts'
 
-import { toHex } from '../../../../utils/hex.ts'
-import { compareCodePoints } from '../../../../utils/sort.ts'
 import { gitBool, multivar } from './util.ts'
 import {
   FANOUT_LEN,
@@ -46,6 +44,8 @@ import {
   type Packed,
   type Packs,
 } from './objects.ts'
+import { toHex } from '../../../../stdlib/bytes.ts'
+import { compareCodePoints } from '../../../../stdlib/str.ts'
 
 const logger = getLogger('mirage.commands.cli.builtin.git.repo')
 

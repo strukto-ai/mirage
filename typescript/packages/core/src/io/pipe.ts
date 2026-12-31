@@ -1,10 +1,10 @@
-import { abortable, makeAbortError } from '../utils/abort.ts'
-import { asyncContextIsolatesTasks, createAsyncContext } from '../utils/async_context.ts'
-import { concat } from '../utils/bytes.ts'
+import { asyncContextIsolatesTasks, createAsyncContext } from '../stdlib/contextvars.ts'
+import { concat } from '../stdlib/bytes.ts'
 import { SEALED } from './cooperative.ts'
 import { PipeClosed } from './errors.ts'
 import { runFirst } from './yield_budget.ts'
 import { PIPE_CAPACITY, CHUNK_SIZE } from './constants.ts'
+import { abortable, makeAbortError } from '../stdlib/asyncio.ts'
 
 const READER_TURNS = 16
 

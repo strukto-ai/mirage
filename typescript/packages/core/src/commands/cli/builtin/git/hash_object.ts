@@ -16,12 +16,12 @@ import git from 'isomorphic-git'
 import type { ConfigClient } from '../../../../core/api/base.ts'
 import { IOResult } from '../../../../io/types.ts'
 import { fsStrerror, isEacces, isEisdir, isEnotdir, isMissingPath } from '../../../../errors/fs.ts'
-import { sha1Hex } from '../../../../utils/hash.ts'
+import { sha1Hex } from '../../../../stdlib/hashlib.ts'
 import { PathSpec } from '../../../../types.ts'
 import { readStdinAsync } from '../../../builtin/utils/stream.ts'
 import type { CommandFnResult, Context } from '../../../types.ts'
 import { FlagView } from '../../../spec/flag_view.ts'
-import { OBJECT_TYPES } from './constants.ts'
+import { OBJECT_TYPES, HEX_ID } from './constants.ts'
 import { GitError, ObjectWriteReadOnlyError } from './errors.ts'
 import { readFile } from './io.ts'
 import { repoArgs } from './repo.ts'
@@ -32,7 +32,6 @@ import { checkSwitches, startPoint, requireVfs } from './util.ts'
 import { byteView, decodeText, encodeText } from '../../../../shell/bytes.ts'
 
 const ENC = new TextEncoder()
-const HEX_ID = /^[0-9a-f]{40}$/
 // fsck's ident: a name, an email in angle brackets, a time and a zone.
 const IDENT = /^[^<>\n]*<[^<>\n]*> [0-9]+ [+-][0-9]{4}$/
 

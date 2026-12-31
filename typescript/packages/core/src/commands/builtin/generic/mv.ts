@@ -44,7 +44,7 @@ import {
   virtualOf,
   withInner,
 } from '../../../errors/fs.ts'
-import { rstripSlash } from '../../../utils/slash.ts'
+import { rstripSlash } from '../../../stdlib/str.ts'
 import { descendantPath, followedTarget } from '../utils/paths.ts'
 import { Keeper } from './cp/attributes.ts'
 import type { FlagView } from '../../spec/flag_view.ts'

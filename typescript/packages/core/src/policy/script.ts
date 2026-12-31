@@ -26,7 +26,6 @@ import { SecretsError } from '../secrets/errors.ts'
 import { resolveConfigSecrets } from '../secrets/sources.ts'
 import type { ResolvedSource } from '../secrets/types.ts'
 import { FileStat, PathSpec, type JsonValue } from '../types.ts'
-import { compareCodePoints } from '../utils/sort.ts'
 import type { Policy } from './base.ts'
 import {
   CTX_ENV,
@@ -60,6 +59,7 @@ import {
   type WorkspaceContext,
 } from './types.ts'
 import { getLogger } from '../utils/log.ts'
+import { compareCodePoints } from '../stdlib/str.ts'
 
 const logger = getLogger('mirage.policy.script')
 

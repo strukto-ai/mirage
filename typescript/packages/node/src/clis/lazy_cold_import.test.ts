@@ -43,7 +43,6 @@ const ALLOWED_CLI_NON_INDEX = [
   'gws/format.js',
   'gws/methods.js',
   'ntn/failure.js',
-  'ntn/util.js',
   'tvly/failure.js',
   'tvly/options.js',
   'tvly/output.js',
@@ -109,7 +108,6 @@ it('keeps built-in CLI implementations and optional transports out of RAM echo o
       isomorphicGit: matches('isomorphic-git').length,
       pako: matches('/pako/').length,
       buffer: matches('/node_modules/buffer/').length + matches('/buffer@').length,
-      octokit: matches('@octokit').length,
       ntnPagesGet: matches('ntn/pages/get.js').length,
       cliNonIndex,
     }))
@@ -124,7 +122,6 @@ it('keeps built-in CLI implementations and optional transports out of RAM echo o
   expect(report.isomorphicGit).toBe(0)
   expect(report.pako).toBe(0)
   expect(report.buffer).toBe(0)
-  expect(report.octokit).toBe(0)
   expect(report.ntnPagesGet).toBe(0)
   // Under bundled core/dist-node, allowed eager helpers live in _chunks/eager*.js,
   // so check both separately parsed URLs and every bundled chunk source map against ALLOWED_CLI_NON_INDEX.

@@ -148,7 +148,7 @@ class SessionClient(BackendClient):
         retry_connection: bool = True,
         shared: "SessionClient | None" = None,
     ) -> None:
-        from mirage.core.api.client import (  # noqa: PLC0415 - cold start
+        from mirage.core.api.session import (  # noqa: PLC0415 - cold start
             SessionPool,
         )
 

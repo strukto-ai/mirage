@@ -16,19 +16,14 @@ import { isUtf8, lossyText } from '../../shell/bytes.ts'
 import { sleep } from '../../utils/abort.ts'
 import { type ByteWindow } from '../../utils/ranges.ts'
 import { asObject, stringOf } from '../../utils/records.ts'
-import {
-  apiRequest,
-  bodyChunks,
-  headerDelay,
-  stallTimeout,
-  type ApiRequestOptions,
-} from '../api/client.ts'
+import { apiRequest, bodyChunks, headerDelay, type ApiRequestOptions } from '../api/client.ts'
 import { errorBody } from '../api/errors.ts'
 import type { resolveMsGraphConfig } from './config.ts'
 import { graphApi } from './config.ts'
 import { MAX_BACKOFF, RETRY_STATUSES } from './constants.ts'
 import { GraphError } from './errors.ts'
 import type { RetryPolicy } from '../api/types.ts'
+import { stallTimeout } from '../api/timeout.ts'
 
 // A raw shell byte has no spelling in a Graph id. Match Python's replacement
 // before escaping the segment, while preserving the ! in a drive id.

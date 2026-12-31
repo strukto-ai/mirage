@@ -13,103 +13,33 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { callerSignal } from '../../context/session_context.ts'
-import { mergeSignals, sleep } from '../../utils/abort.ts'
+import { sleep } from '../../utils/abort.ts'
 import { type ByteWindow, rangeHeader } from '../../utils/ranges.ts'
-import { rstripSlash } from '../../utils/slash.ts'
 import { chunks } from '../../io/cooperative.ts'
 import { bodyLimit, checkMemory, memoryRoom } from '../../io/memory.ts'
 import { MemoryExhausted } from '../../io/errors.ts'
-import { DEFAULT_TIMEOUT, ERROR_BODY_BYTES } from './constants.ts'
-import { errorBody, ResponseTooLargeError } from './errors.ts'
+import { ERROR_BODY_BYTES } from './constants.ts'
+import { ApiError, errorBody, ResponseTooLargeError } from './errors.ts'
 import { byteView, lossyText } from '../../shell/bytes.ts'
 import { CHUNK_SIZE } from '../../io/constants.ts'
 import type { ApiResponse, RetryPolicy, ErrorOf, ReadMode } from './types.ts'
+import { mergeSignals } from '../../stdlib/asyncio.ts'
+import { stallTimeout } from './timeout.ts'
+import { getLogger } from '../../utils/log.ts'
+
+const logger = getLogger('mirage.core.api.client')
 
 /**
- * `fetchFn` (the global fetch, read per call, when absent) bounded by how
- * long a request may wait on the server: to connect and answer, then for
- * each chunk of the body the caller asks for. The clock restarts when the
- * headers arrive and on every chunk, and stops while the caller is not
- * reading, once the body ends and when the caller cancels it, so a download
- * that keeps flowing is never cut off. A request that waits longer fails
- * with a `TimeoutError` DOMException. The body is relayed, locking the
- * original only while a read is pending, so a body drained, failed or
- * cancelled is left unlocked; the relay keeps the original's `url` and
- * `redirected`. Python's twin is `stall_timeout`, which aiohttp spells as
- * sock_connect and sock_read.
+ * Log that a request is about to be sent again after `failed`, a status or an
+ * error. Its address, and an error that quotes it, can carry a token, so only
+ * the host is named. `fetch` reports every network failure as a TypeError, so
+ * the code behind one is named when there is one.
  */
-export function stallTimeout(
-  seconds: number = DEFAULT_TIMEOUT,
-  fetchFn?: typeof fetch,
-): typeof fetch {
-  const send: typeof fetch = fetchFn ?? ((input, init) => fetch(input, init))
-  return async (input, init) => {
-    const controller = new AbortController()
-    let timer: ReturnType<typeof setTimeout> | undefined
-    const stop = (): void => {
-      clearTimeout(timer)
-    }
-    const arm = (): void => {
-      stop()
-      timer = setTimeout(
-        () => {
-          controller.abort(new DOMException(`no progress for ${String(seconds)}s`, 'TimeoutError'))
-        },
-        Math.min(seconds * 1000, 2 ** 31 - 1),
-      )
-    }
-    const timedOut = (err: unknown): unknown =>
-      controller.signal.aborted ? controller.signal.reason : err
-    const signal =
-      init?.signal == null ? controller.signal : AbortSignal.any([init.signal, controller.signal])
-    arm()
-    let response: Response
-    try {
-      response = await send(input, { ...init, signal })
-    } catch (err) {
-      throw timedOut(err)
-    } finally {
-      stop()
-    }
-    const source = response.body
-    if (source == null || [204, 205, 304].includes(response.status)) return response
-    let reading: ReadableStreamDefaultReader<Uint8Array> | undefined
-    const body = new ReadableStream<Uint8Array>(
-      {
-        async pull(sink) {
-          const reader = source.getReader()
-          reading = reader
-          arm()
-          try {
-            const result = await reader.read()
-            if (result.done) sink.close()
-            else sink.enqueue(result.value)
-          } catch (err) {
-            throw timedOut(err)
-          } finally {
-            stop()
-            reading = undefined
-            reader.releaseLock()
-          }
-        },
-        async cancel(reason) {
-          stop()
-          await (reading ?? source).cancel(reason)
-        },
-      },
-      { highWaterMark: 0 },
-    )
-    const relayed = new Response(body, {
-      status: response.status,
-      statusText: response.statusText,
-      headers: response.headers,
-    })
-    Object.defineProperties(relayed, {
-      url: { value: response.url },
-      redirected: { value: response.redirected },
-    })
-    return relayed
-  }
+function logRetry(method: string, url: string, failed: unknown, delay: number): void {
+  const { name, cause } = (failed ?? {}) as { name?: string; cause?: { code?: string } }
+  const why = typeof failed === 'number' ? `HTTP ${String(failed)}` : String(cause?.code ?? name)
+  const host = new URL(url).hostname
+  logger.debug?.(`${method} to ${host} ended in ${why}, sent again in ${String(delay)}s`)
 }
 
 /**
@@ -140,6 +70,10 @@ export async function* apiStream(
   const signal = mergeSignals(options.signal, callerSignal())
   const retry = options.retry ?? NO_RETRY
   const wait = options.sleep ?? ((seconds: number) => sleep(seconds * 1000, signal))
+  const again = async (failed: unknown, delay: number): Promise<void> => {
+    logRetry(options.method ?? 'GET', url, failed, delay)
+    await wait(delay)
+  }
   const doFetch = stallTimeout(options.timeout, options.fetchFn)
   for (let attempt = 0; ; attempt += 1) {
     const last = attempt >= retry.maxRetries
@@ -154,7 +88,7 @@ export async function* apiStream(
     } catch (err) {
       // a caller's abort is not a transport failure worth another attempt
       if (last || retry.retryTransport !== true || signal?.aborted === true) throw err
-      await wait(Math.min(2 ** attempt, retry.maxBackoff))
+      await again(err, Math.min(2 ** attempt, retry.maxBackoff))
       continue
     }
     let text = ''
@@ -170,14 +104,14 @@ export async function* apiStream(
       }
     } catch (err) {
       if (last || retry.retryTransport !== true || signal?.aborted === true) throw err
-      await wait(Math.min(2 ** attempt, retry.maxBackoff))
+      await again(err, Math.min(2 ** attempt, retry.maxBackoff))
       continue
     }
     if (response.status >= 400) {
       if (last || !worthRetrying(response.status, text, retry)) {
         throw options.errorOf(response, text)
       }
-      await wait(retryDelay(response, text, attempt, retry))
+      await again(response.status, retryDelay(response, text, attempt, retry))
       continue
     }
     options.onResponse?.(loweredHeaders(response.headers))
@@ -233,27 +167,6 @@ export const NO_RETRY: RetryPolicy = {
   maxRetries: 0,
   maxBackoff: 30,
   delaySource: 'header',
-}
-
-/**
- * `base` and `path` joined by one slash, with each defined `query` entry
- * URI-encoded onto the end; an undefined value is left out.
- */
-export function buildUrl(
-  base: string,
-  path: string,
-  query: Record<string, string | number | undefined>,
-): string {
-  const trimmed = rstripSlash(base)
-  const cleanPath = path.startsWith('/') ? path : `/${path}`
-  const params: string[] = []
-  for (const [k, v] of Object.entries(query)) {
-    if (v === undefined) continue
-    // A service takes text: a byte that is not UTF-8 goes over as U+FFFD.
-    params.push(`${encodeURIComponent(k)}=${encodeURIComponent(lossyText(String(v)))}`)
-  }
-  const qs = params.length > 0 ? `?${params.join('&')}` : ''
-  return `${trimmed}${cleanPath}${qs}`
 }
 
 /** Apply per-request headers once per case-insensitive name. */
@@ -329,6 +242,17 @@ export interface ApiRequestOptions {
   signal?: AbortSignal | undefined
   /** Whether to follow a 3xx answer; `manual` hands it back as the answer. */
   redirect?: RequestRedirect | undefined
+}
+
+/**
+ * The plain service error for a failed response: its status and reason, for an
+ * API whose body says nothing the caller words. Shaped as an `ErrorOf`.
+ */
+export function statusError(response: Response): Error {
+  return new ApiError(
+    `HTTP ${String(response.status)} ${response.statusText}`.trimEnd(),
+    response.status,
+  )
 }
 
 /**
@@ -462,6 +386,40 @@ async function readText(response: Response, maxBodyBytes: number, method: string
   return new TextDecoder().decode(await readBuffer(response, undefined, limit))
 }
 
+/** A successful response as `read` asks for it (see `apiRequest`). */
+async function readAnswer(
+  response: Response,
+  read: ReadMode,
+  window: ByteWindow | undefined,
+  maxBodyBytes: number,
+  method: string,
+): Promise<unknown> {
+  if (read === 'none' || read === 'location') {
+    await response.body?.cancel()
+    return read === 'none' ? null : response.headers.get('Location')
+  }
+  const answered = (data: unknown): ApiResponse => ({
+    data,
+    status: response.status,
+    headers: loweredHeaders(response.headers),
+  })
+  if (read === 'bytes' || read === 'bytes_response') {
+    const data = await readBytes(response, window, maxBodyBytes)
+    return read === 'bytes' ? data : answered(data)
+  }
+  const text = await readText(response, maxBodyBytes, method)
+  if (read === 'text') return text
+  // 204 and an empty 2xx have nothing to decode; the caller gets null rather
+  // than a parse error on a call that worked.
+  if (read === 'json') return text === '' ? null : (JSON.parse(text) as unknown)
+  if (text === '') return answered(null)
+  try {
+    return answered(JSON.parse(text) as unknown)
+  } catch {
+    return answered(text)
+  }
+}
+
 /**
  * One round-trip against an HTTP API, with retry and error mapping.
  * Returns the reply per `options.read`, defaulting to the parsed JSON
@@ -479,9 +437,9 @@ export async function apiRequest(
   const doFetch = stallTimeout(options.timeout, options.fetchFn)
   const target = new URL(url)
   for (const [name, value] of Object.entries(options.params ?? {})) {
-    if (typeof value === 'object') {
-      for (const each of value) target.searchParams.append(name, each)
-    } else target.searchParams.set(name, String(value))
+    for (const each of typeof value === 'object' ? value : [value]) {
+      target.searchParams.append(name, String(each))
+    }
   }
   const headers = wireHeaders(options.headers ?? {})
   if (options.window !== undefined) {
@@ -494,88 +452,44 @@ export async function apiRequest(
   const retry = options.retry ?? NO_RETRY
   const wait = options.sleep ?? ((seconds: number) => sleep(seconds * 1000, signal))
   const read = options.read ?? 'json'
-  const asBytes = read === 'bytes' || read === 'bytes_response'
-  const discard = read === 'none' || read === 'location'
-  let attempt = 0
-  for (;;) {
+  for (let attempt = 0; ; attempt += 1) {
+    const last = attempt >= retry.maxRetries
     const init: RequestInit = { method, headers: { ...headers } }
     if (signal !== undefined) init.signal = signal
     if (options.redirect !== undefined) init.redirect = options.redirect
     if (options.json !== undefined) init.body = JSON.stringify(options.json)
     else if (options.body !== undefined) init.body = options.body
-    let response: Response
-    try {
-      response = await doFetch(target.toString(), init)
-    } catch (err) {
-      // a rejection is connection-level: HTTP errors resolve normally; a
-      // caller's abort is not one worth another attempt
-      if (signal?.aborted !== true && retry.retryTransport === true && attempt < retry.maxRetries) {
-        await wait(Math.min(2 ** attempt, retry.maxBackoff))
-        attempt += 1
-        continue
-      }
-      throw err
-    }
-    let text = ''
-    let data = new Uint8Array()
+    let failure: Error | undefined
+    let failed: unknown
+    let delay = Math.min(2 ** attempt, retry.maxBackoff)
     // A body that drops mid-read is a transport failure like one before the
     // answer: a policy with retryTransport resends on either, so a write that
-    // must never repeat rides a policy without it. Nothing past this block
-    // touches the network.
+    // must never repeat rides a policy without it.
     try {
-      if (response.status >= 400 || retry.statuses.has(response.status)) {
-        text = await readPrefix(response, ERROR_BODY_BYTES)
-      } else if (!asBytes && !discard) text = await readText(response, maxBodyBytes, method)
-      else if (discard) await response.body?.cancel()
-      else {
-        data = await readBytes(response, options.window, maxBodyBytes)
+      const response = await doFetch(target.toString(), init)
+      if (response.status < 400 && !retry.statuses.has(response.status)) {
+        return await readAnswer(response, read, options.window, maxBodyBytes, method)
+      }
+      const text = await readPrefix(response, ERROR_BODY_BYTES)
+      if (last || !worthRetrying(response.status, text, retry)) {
+        failure = options.errorOf(response, text)
+      } else {
+        failed = response.status
+        delay = retryDelay(response, text, attempt, retry)
       }
     } catch (err) {
-      if (err instanceof ResponseTooLargeError || err instanceof MemoryExhausted) throw err
-      if (signal?.aborted !== true && retry.retryTransport === true && attempt < retry.maxRetries) {
-        await wait(Math.min(2 ** attempt, retry.maxBackoff))
-        attempt += 1
-        continue
-      }
-      throw err
+      const settled =
+        err instanceof ResponseTooLargeError ||
+        err instanceof MemoryExhausted ||
+        // the answer arrived whole and is not JSON
+        err instanceof SyntaxError ||
+        // a caller's abort is not a failure worth another attempt
+        signal?.aborted === true
+      if (settled || last || retry.retryTransport !== true) throw err
+      failed = err
     }
-    if (retry.statuses.has(response.status)) {
-      if (worthRetrying(response.status, text, retry) && attempt < retry.maxRetries) {
-        await wait(retryDelay(response, text, attempt, retry))
-        attempt += 1
-        continue
-      }
-      // retries ran dry or were vetoed: the final retryable response maps
-      // through the same hook a plain error status does
-      throw options.errorOf(response, text)
-    }
-    if (response.status >= 400) throw options.errorOf(response, text)
-    if (read === 'none') return null
-    if (read === 'location') return response.headers.get('Location')
-    if (read === 'bytes') return data
-    if (read === 'bytes_response') {
-      return {
-        data,
-        status: response.status,
-        headers: loweredHeaders(response.headers),
-      } satisfies ApiResponse
-    }
-    if (read === 'text') return text
-    if (read === 'response') {
-      let decoded: unknown = null
-      if (text !== '') {
-        try {
-          decoded = JSON.parse(text) as unknown
-        } catch {
-          decoded = text
-        }
-      }
-      return {
-        data: decoded,
-        status: response.status,
-        headers: loweredHeaders(response.headers),
-      } satisfies ApiResponse
-    }
-    return text === '' ? null : (JSON.parse(text) as unknown)
+    if (failure !== undefined) throw failure
+    logRetry(method, url, failed, delay)
+    await wait(delay)
   }
 }

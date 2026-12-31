@@ -50,7 +50,7 @@ import { SpillSink, ensureDirPath, type SpillTarget } from './spill.ts'
 
 import type { PolicyDecision } from '@struktoai/mirage-core/types'
 import { decisionLine } from '@struktoai/mirage-core/workspace/agent/io_text'
-import { rstripSlash } from '@struktoai/mirage-core/utils/slash'
+import { rstripSlash } from '@struktoai/mirage-core/stdlib/str'
 
 const DEFAULT_TIMEOUT_MS = 120_000
 const MAX_TIMEOUT_MS = 600_000

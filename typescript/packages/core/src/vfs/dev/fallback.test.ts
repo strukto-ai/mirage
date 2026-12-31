@@ -1,4 +1,4 @@
-import type * as AsyncContext from '../../utils/async_context.ts'
+import type * as AsyncContext from '../../stdlib/contextvars.ts'
 import { expect, it, vi } from 'vitest'
 import { setCurrentSession } from '../../context/session_context.ts'
 import { SessionState } from '../../workspace/session/session.ts'
@@ -11,7 +11,7 @@ import { CLI, CLIHandler } from '../../commands/cli/types.ts'
 import { CommandSpec } from '../../commands/spec/types.ts'
 import { IOResult } from '../../io/types.ts'
 
-vi.mock('../../utils/async_context.ts', async (importOriginal) => {
+vi.mock('../../stdlib/contextvars.ts', async (importOriginal) => {
   const actual = await importOriginal<typeof AsyncContext>()
   return {
     ...actual,

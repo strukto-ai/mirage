@@ -19,12 +19,11 @@ import { missingPeer } from '../../../../utils/optional_peer.ts'
 import type * as Nodemailer from 'nodemailer'
 import { parseRfc822 } from '../../../../core/email/_parse.ts'
 import { accessTokenOf, type EmailConfig } from '../../../../core/email/config.ts'
+import { parseAddresses } from '../../../../core/email/mime.ts'
+import { concat } from '../../../../stdlib/bytes.ts'
 
 const IMPLICIT_TLS_PORT = 465
-
-// A password account's transporter, kept per config; an account with an access
-// token takes a transporter per send, signed in with the token asked for then.
-const transporterCache = new WeakMap<EmailConfig, Nodemailer.Transporter>()
+const LF = 0x0a
 
 /**
  * Pushes an RFC 5322 message through the account's SMTP path.
@@ -42,100 +41,74 @@ export async function sendRaw(
   // rule is asked here; elsewhere this is a no-op.
   judgeSocket(config.smtpHost, config.smtpPort)
   const accessToken = await accessTokenOf(config)
-  let transporter = accessToken === null ? transporterCache.get(config) : undefined
-  if (transporter === undefined) {
-    const mod = (await import('nodemailer').catch(
-      missingPeer({ feature: 'himalaya message send', packageName: 'nodemailer' }),
-    )) as unknown as typeof Nodemailer
-    // Port 465 speaks TLS from its first byte (RFC 8314's implicit TLS);
-    // with secure false nodemailer connects in plaintext and upgrades when
-    // the server advertises STARTTLS. Mirrors Python's send_raw. An access
-    // token signs in with AUTH XOAUTH2, and a bearer token goes out only after
-    // STARTTLS (requireTLS refuses a server that does not take it) unless the
-    // account turned TLS off.
-    const timeoutMs = (config.timeout ?? DEFAULT_TIMEOUT) * 1000
-    const secure = config.smtpPort === IMPLICIT_TLS_PORT
-    transporter = mod.createTransport({
-      host: config.smtpHost,
-      port: config.smtpPort,
-      secure,
-      requireTLS: accessToken !== null && config.useSsl && !secure,
-      auth:
-        accessToken === null
-          ? { user: config.username, pass: config.password ?? '' }
-          : { type: 'OAuth2', user: config.username, accessToken },
-      connectionTimeout: timeoutMs,
-      greetingTimeout: timeoutMs,
-      socketTimeout: timeoutMs,
-    })
-    if (accessToken === null) transporterCache.set(config, transporter)
-  }
+  const mod = (await import('nodemailer').catch(
+    missingPeer({ feature: 'himalaya message send', packageName: 'nodemailer' }),
+  )) as unknown as typeof Nodemailer
+  // Port 465 speaks TLS from its first byte (RFC 8314's implicit TLS); with
+  // secure false nodemailer connects in plaintext and upgrades when the server
+  // advertises STARTTLS. Mirrors Python's send_raw. An account with an access
+  // token signs in with AUTH XOAUTH2 with the token asked for at this send, and
+  // a bearer token goes out only after STARTTLS (requireTLS refuses a server
+  // that does not take it) unless the account turned TLS off.
+  const timeoutMs = (config.timeout ?? DEFAULT_TIMEOUT) * 1000
+  const secure = config.smtpPort === IMPLICIT_TLS_PORT
+  const transporter = mod.createTransport({
+    host: config.smtpHost,
+    port: config.smtpPort,
+    secure,
+    requireTLS: accessToken !== null && config.useSsl && !secure,
+    auth:
+      accessToken === null
+        ? { user: config.username, pass: config.password ?? '' }
+        : { type: 'OAuth2', user: config.username, accessToken },
+    connectionTimeout: timeoutMs,
+    greetingTimeout: timeoutMs,
+    socketTimeout: timeoutMs,
+  })
   const parsed = await parseRfc822(raw)
+  const { message, blind } = blindCopies(raw)
   const recipients = [
     ...parsed.to.map((entry) => entry.email),
     ...parsed.cc.map((entry) => entry.email),
-    ...bccAddresses(raw),
+    ...blind,
   ].filter((email) => email !== '')
   // nodemailer does not read the envelope out of a raw message, so the
-  // recipients have to be handed over explicitly. Bcc rides the envelope
-  // and is stripped from the bytes, the way an MTA would.
+  // recipients have to be handed over explicitly.
   await transporter.sendMail({
-    raw: Buffer.from(stripBcc(raw)),
+    raw: Buffer.from(message),
     envelope: { from: parsed.from.email || config.username, to: recipients },
   })
   return parsed
 }
 
 /**
- * The Bcc header's addresses, read here rather than from ParsedRfc822:
- * Bcc never survives delivery, so it has no place in the rendered
- * message the mount serves.
+ * A message as it goes out, without its Bcc header, and the addresses that
+ * header names: they ride the envelope, the way an MTA would have it. Every
+ * byte that stays is the one given, whatever charset the body is in. Python's
+ * aiosmtplib does both for a parsed message.
  */
-export function bccAddresses(raw: Uint8Array): string[] {
-  const text = new TextDecoder().decode(raw)
-  const split = text.search(/\r?\n\r?\n/)
-  const head = split === -1 ? text : text.slice(0, split)
-  const found: string[] = []
-  let collecting = false
-  for (const line of head.split(/\r?\n/)) {
-    if (/^[ \t]/.test(line)) {
-      if (collecting) {
-        const last = found.pop() ?? ''
-        found.push(`${last} ${line.trim()}`)
-      }
-      continue
-    }
-    collecting = /^bcc:/i.test(line)
-    if (collecting) found.push(line)
-  }
-  const addresses: string[] = []
-  for (const line of found) {
-    const value = line.replace(/^bcc:/i, '')
-    for (const part of value.split(',')) {
-      const angled = /<([^>]+)>/.exec(part)
-      const email = (angled === null ? part : (angled[1] ?? '')).trim()
-      if (email !== '') addresses.push(email)
-    }
-  }
-  return addresses
-}
-
-/** Drops the Bcc header (and its folded continuation lines) from a message. */
-export function stripBcc(raw: Uint8Array): Uint8Array {
-  const text = new TextDecoder().decode(raw)
-  const split = text.search(/\r?\n\r?\n/)
-  if (split === -1) return raw
-  const head = text.slice(0, split)
-  const rest = text.slice(split)
-  const kept: string[] = []
+export function blindCopies(raw: Uint8Array): { message: Uint8Array; blind: string[] } {
+  const kept: Uint8Array[] = []
+  const headers: string[] = []
   let dropping = false
-  for (const line of head.split(/\r?\n/)) {
-    if (/^[ \t]/.test(line)) {
-      if (!dropping) kept.push(line)
-      continue
+  let at = 0
+  while (at < raw.length) {
+    const newline = raw.indexOf(LF, at)
+    const end = newline === -1 ? raw.length : newline + 1
+    const line = raw.subarray(at, end)
+    const text = new TextDecoder().decode(line)
+    // Only an empty line ends the headers: one of blanks continues the last.
+    if (text === '\n' || text === '\r\n') break
+    if (!/^[ \t]/.test(text)) {
+      dropping = /^bcc[ \t]*:/i.test(text)
+      if (dropping) headers.push('')
     }
-    dropping = /^bcc:/i.test(line)
-    if (!dropping) kept.push(line)
+    if (dropping) headers.push((headers.pop() ?? '') + text)
+    else kept.push(line)
+    at = end
   }
-  return new TextEncoder().encode(kept.join('\r\n') + rest)
+  const blind = headers
+    .flatMap((header) => parseAddresses(header.slice(header.indexOf(':') + 1).trim()))
+    .flatMap((entry) => entry.address ?? [])
+  return { message: concat([...kept, raw.subarray(at)]), blind }
 }

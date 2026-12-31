@@ -15,7 +15,7 @@
 import { activeDevice, activePipe, refuseTty } from '../../dev/device.ts'
 import { chunks } from '../../../io/cooperative.ts'
 import { materialize, type ByteSource } from '../../../io/types.ts'
-import { concat } from '../../../utils/bytes.ts'
+import { concat } from '../../../stdlib/bytes.ts'
 import { STREAM_PUBLISH_SECONDS } from '../constants.ts'
 import { type OpTimer, record, startOp } from '../../../observe/context.ts'
 import type { RAMState } from '../client.ts'

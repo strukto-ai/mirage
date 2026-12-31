@@ -14,8 +14,6 @@
 
 import asyncio
 
-import pytest
-
 from mirage.shell.helpers import get_case_items
 from mirage.shell.parse import parse
 from mirage.utils.fnmatch import fnmatch
@@ -40,19 +38,6 @@ def _expand(snippet: str, env: dict[str, str] | None = None) -> str:
     )
 
 
-@pytest.mark.parametrize(
-    "text,expected",
-    [
-        ("plain", "plain"),
-        ("a*b", "a[*]b"),
-        ("?x[", "[?]x[[]"),
-        ("]", "]"),
-    ],
-)
-def test_escape_glob_wraps_specials_in_classes(text, expected):
-    assert escape_glob(text) == expected
-
-
 def test_escaped_text_matches_itself_and_nothing_else():
     assert fnmatch("a*b", escape_glob("a*b"))
     assert not fnmatch("aXb", escape_glob("a*b"))
@@ -61,16 +46,16 @@ def test_escaped_text_matches_itself_and_nothing_else():
 
 
 def test_unquoted_pattern_backslash_escapes():
-    assert _expand(r"a\*b") == "a[*]b"
-    assert _expand(r"\?") == "[?]"
+    assert _expand(r"a\*b") == escape_glob("a*b")
+    assert _expand(r"\?") == escape_glob("?")
 
 
 def test_single_quoted_pattern_is_literal():
-    assert _expand("'*'") == "[*]"
+    assert _expand("'*'") == escape_glob("*")
 
 
 def test_double_quoted_pattern_is_literal():
-    assert _expand('"*"') == "[*]"
+    assert _expand('"*"') == escape_glob("*")
 
 
 def test_unquoted_word_keeps_globs_live():
@@ -78,7 +63,7 @@ def test_unquoted_word_keeps_globs_live():
 
 
 def test_quoted_expansion_is_literal():
-    assert _expand('"$x"', env={"x": "*"}) == "[*]"
+    assert _expand('"$x"', env={"x": "*"}) == escape_glob("*")
 
 
 def test_unquoted_expansion_stays_a_live_pattern():
@@ -86,16 +71,16 @@ def test_unquoted_expansion_stays_a_live_pattern():
 
 
 def test_ansi_c_pattern_decodes_then_escapes():
-    assert _expand(r"$'a\t*'") == "a\t[*]"
+    assert _expand(r"$'a\t*'") == "a\t" + escape_glob("*")
 
 
 def test_translated_string_pattern_is_literal():
-    assert _expand('$"a?"') == "a[?]"
+    assert _expand('$"a?"') == escape_glob("a?")
 
 
 def test_concatenation_mixes_literal_and_live_segments():
     assert _expand("'a'*") == "a*"
-    assert _expand("'*'\"?\"") == "[*][?]"
+    assert _expand("'*'\"?\"") == escape_glob("*?")
 
 
 def test_tilde_expands_in_an_unquoted_pattern():
@@ -108,3 +93,10 @@ def test_a_pattern_of_many_pieces_expands_whole():
 
 def test_escaped_tilde_stays_literal():
     assert _expand(r"\~", env={"HOME": "/home/u"}) == "~"
+
+
+def test_a_backslash_in_the_value_of_an_expansion_quotes():
+    assert _expand("$x", env={"x": r"\*x*"}) == escape_glob("*") + "x*"
+    assert _expand("$x", env={"x": r"[a\-c]"}) == f"[a{escape_glob('-')}c]"
+    assert _expand("$x", env={"x": "a\\"}) == "a\\"
+    assert _expand('"$x"', env={"x": r"\*"}) == escape_glob(r"\*")

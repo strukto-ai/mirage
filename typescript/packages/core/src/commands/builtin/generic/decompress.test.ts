@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest'
 import { yieldBytes } from '../../../io/stream.ts'
 import { materialize, type ByteSource } from '../../../io/types.ts'
 import { FileStat, FileType, MountMode, PathSpec } from '../../../types.ts'
-import { gzip } from '../../../utils/compress.ts'
 import { RAMVFS } from '../../../vfs/ram/ram.ts'
 import { Workspace } from '../../../workspace/workspace/workspace.ts'
 import { eisdir, enoent } from '../../../errors/fs.ts'
@@ -15,6 +14,7 @@ import {
   walked,
 } from './decompress.ts'
 import { FaultRAM } from '../../../test-utils.ts'
+import { gzip } from '../../../../tests/fixtures/gzip.ts'
 
 const enc = new TextEncoder()
 const dec = new TextDecoder()

@@ -22,7 +22,7 @@ import type {
   ReadOperations,
   WriteOperations,
 } from '@earendil-works/pi-coding-agent'
-import { rstripSlash } from '@struktoai/mirage-core/utils/slash'
+import { rstripSlash } from '@struktoai/mirage-core/stdlib/str'
 import type { Files } from '@struktoai/mirage-core/workspace/files'
 import { FileVersionTracker } from '@struktoai/mirage-core/workspace/agent/file_version'
 import { decode, decisionLine } from '@struktoai/mirage-core/workspace/agent/io_text'

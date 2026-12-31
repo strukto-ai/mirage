@@ -5917,6 +5917,20 @@
         "stdout": "8192\nf:1:bb\nf:1:bb\nf:2:bb\nf:3:aa\nf:3:bb\n",
         "stderr": ""
       }
+    },
+    {
+      "id": "git_ignore_reads_brackets_and_blanks",
+      "seq": 13472011,
+      "targets": [
+        "git-disk",
+        "git-ram"
+      ],
+      "command": "(git init -q -b main /repo/patterns && cd /repo/patterns && printf '%s\\n' '[\\]]x' '[[:digit:]]y' '[!a-b]z' 'c[/]d' '[e' 'f\\' 'g**/h' '[z-a]w' 'k\\ ' '*.log ' > .gitignore; for n in ']x' ax 5y ay az cz c/d '[e' 'f\\' g/x/h zw aw 'k ' k n.log; do if git check-ignore -q -- \"$n\"; then echo -n \"$n:1 \"; else echo -n \"$n:0 \"; fi; done; echo); rm -rf /repo/patterns",
+      "expect": {
+        "exit": 0,
+        "stdout": "]x:1 ax:0 5y:1 ay:0 az:0 cz:1 c/d:0 [e:0 f\\:0 g/x/h:1 zw:1 aw:0 k :1 k:0 n.log:1 \n",
+        "stderr": ""
+      }
     }
   ]
 }

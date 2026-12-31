@@ -16,12 +16,12 @@ import type { MachineClient } from '../client.ts'
 import { enotdir } from '../../../errors/fs.ts'
 import type { FsError } from '../../../errors/types.ts'
 import type { FileStat, PathSpec } from '../../../types.ts'
-import { compareCodePoints } from '../../../utils/sort.ts'
 import type { PosixEntry } from '../../posix/types.ts'
 import { chosen, kernelViewMachine } from '../place.ts'
 import { entries, holderStat } from './stat.ts'
 import { Holder } from '../types.ts'
 import { getLogger } from '../../../utils/log.ts'
+import { compareCodePoints } from '../../../stdlib/str.ts'
 
 const logger = getLogger('mirage.core.machine.fs.readdir')
 

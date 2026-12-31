@@ -3,12 +3,13 @@ import { classify } from '@struktoai/mirage-core/errors/classify'
 import { type FileStat, FileType, PathSpec } from '@struktoai/mirage-core/types'
 import { rfc3339Of } from '@struktoai/mirage-core/utils/dates'
 import { entryName } from '@struktoai/mirage-core/utils/remnants'
-import { fileMode, posixMode } from '@struktoai/mirage-core/utils/stat_view'
+import { posixMode } from '@struktoai/mirage-core/utils/stat_view'
 import { type Files, readerOf } from '@struktoai/mirage-core/workspace/files'
 
 import * as constants from './constants.ts'
 import { FileError } from './errors.ts'
 import { getLogger } from '@struktoai/mirage-core/utils/log'
+import { filemode } from '@struktoai/mirage-core/stdlib/stat'
 
 const logger = getLogger('mirage.server.e2b.files')
 
@@ -118,7 +119,7 @@ export class SandboxFiles {
       path: spec.virtual,
       size: String(info.size ?? 0),
       mode,
-      permissions: fileMode(mode).slice(1),
+      permissions: filemode(mode).slice(1),
     }
     const modified = rfc3339Of(info.modified)
     if (modified !== null) result.modifiedTime = modified

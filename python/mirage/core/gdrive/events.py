@@ -17,7 +17,7 @@ import logging
 from collections.abc import Mapping
 from datetime import datetime, timezone
 from http import HTTPStatus
-from typing import Any, cast
+from typing import Any, NotRequired, TypedDict, cast
 
 from mirage.core.gdrive.api import DriveApi
 from mirage.core.gdrive.client import GDriveClient
@@ -46,7 +46,16 @@ from mirage.types import Delta, FileChangeKind, PathSpec
 logger = logging.getLogger(__name__)
 
 
-def _decode(checkpoint: str | None) -> dict[str, Any] | None:
+class FeedState(TypedDict):
+    """What a Drive change-feed checkpoint holds."""
+
+    token: str
+    seen: NotRequired[dict[str, str]]
+    root: NotRequired[str]
+    folders: NotRequired[dict[str, list[str]]]
+
+
+def _decode(checkpoint: str | None) -> FeedState | None:
     """What a change-feed checkpoint holds, None for a baseline.
 
     Args:
@@ -58,7 +67,7 @@ def _decode(checkpoint: str | None) -> dict[str, Any] | None:
     state = data.get("drive") if isinstance(data, dict) else None
     if not isinstance(state, dict) or not isinstance(state.get("token"), str):
         return None
-    return state
+    return cast(FeedState, state)
 
 
 def _is_folder(item: Mapping[str, Any]) -> bool:

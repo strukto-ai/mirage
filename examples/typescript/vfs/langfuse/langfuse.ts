@@ -15,13 +15,8 @@
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import dotenv from 'dotenv'
-import {
-  LangfuseVFS,
-  MountMode,
-  Workspace,
-  type LangfuseConfig,
-} from '@struktoai/mirage-node'
-import { rstripSlash } from '@struktoai/mirage-core/utils/slash'
+import { LangfuseVFS, MountMode, Workspace, type LangfuseConfig } from '@struktoai/mirage-node'
+import { rstripSlash } from '@struktoai/mirage-core/stdlib/str'
 
 const __HERE = fileURLToPath(new URL('.', import.meta.url))
 dotenv.config({ path: resolve(__HERE, '../../../../.env.development') })

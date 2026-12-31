@@ -28,8 +28,7 @@ import { joined } from '../../shell/console/terminal.ts'
 import { inputSubstitutionRedirect } from '../../shell/helpers.ts'
 import type { TSNodeLike } from '../../shell/types.ts'
 import { Limit, OnExceed, PathSpec } from '../../types.ts'
-import { mergeSignals } from '../../utils/abort.ts'
-import { concat } from '../../utils/bytes.ts'
+import { concat } from '../../stdlib/bytes.ts'
 import type { EvaluationContext } from '../evaluation.ts'
 import { handleRedirect } from '../executor/redirect.ts'
 import { expandRedirect } from '../expand/redirects.ts'
@@ -41,6 +40,7 @@ import { admit, Admitted } from './admission.ts'
 import type { ExecuteNodeDeps } from '../executor/deps.ts'
 import { executeNode } from './execute_node.ts'
 import { claimantFor } from './occurrence.ts'
+import { mergeSignals } from '../../stdlib/asyncio.ts'
 
 export async function runCommandTree(
   deps: ExecuteNodeDeps,

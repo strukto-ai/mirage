@@ -12,8 +12,8 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { shlexSplit } from '../utils/shlex.ts'
 import { byteChar, decodeText, encodeText } from './bytes.ts'
+import { charAt } from '../stdlib/str.ts'
 
 // The ANSI-C escape table bash decodes $'...' with. \e/\E
 // are here although printf lacks them; \c takes an argument here while
@@ -187,7 +187,7 @@ export function decodeAnsiC(content: string): string {
         i += 2
         continue
       }
-      const operand = String.fromCodePoint(content.codePointAt(i + 2) ?? 0)
+      const operand = charAt(content, i + 2)
       i += 2 + operand.length
       if (operand === '\\' && content[i] === '\\') {
         // \c\\ spells an escaped backslash operand; both characters
@@ -206,11 +206,10 @@ export function decodeAnsiC(content: string): string {
   return asText(out)
 }
 
-// The text an unquoted word's backslash escapes name.
+// The text an unquoted word's backslash escapes name: a backslash takes the
+// next character as it is, and one that ends the word stays.
 export function unescapeUnquoted(text: string): string {
-  if (!text.includes('\\')) return text
-  const parts = shlexSplit(text)
-  return parts[0] ?? text
+  return text.replace(/\\([\s\S])/g, '$1')
 }
 
 // The text a double-quoted segment's escapes name. Bash recognizes

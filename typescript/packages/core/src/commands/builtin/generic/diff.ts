@@ -26,7 +26,7 @@ import { compileSpec } from '../../spec/compile.ts'
 import { specOf } from '../../spec/builtins.ts'
 import { FlagView } from '../../spec/flag_view.ts'
 import { mountKey, mountPrefixOf } from '../../../utils/key_prefix.ts'
-import { concat } from '../../../utils/bytes.ts'
+import { concat } from '../../../stdlib/bytes.ts'
 import { DirectoryInput, IOResult, materialize, type ByteSource } from '../../../io/types.ts'
 import {
   FileType,
@@ -39,7 +39,7 @@ import {
   type StatFn,
 } from '../../../types.ts'
 import { gnuBasename } from '../../../utils/path.ts'
-import { rstripSlash } from '../../../utils/slash.ts'
+import { rstripSlash, compareCodePoints } from '../../../stdlib/str.ts'
 import type { Context } from '../../types.ts'
 import type { LinkView, StatPath } from '../../../view/types.ts'
 import { formatFsError } from '../../../errors/render.ts'
@@ -53,17 +53,18 @@ import { isStdin, stdinStat, stdinStream } from '../utils/stream.ts'
 import { UsageError } from '../../errors.ts'
 import { beforeFullWalk, depthFirst } from '../utils/tree.ts'
 import { CommandName, type FlagValue, type ParsedFlagValue } from '../../spec/types.ts'
-import { compareCodePoints } from '../../../utils/sort.ts'
 import { fnmatch } from '../../../utils/fnmatch.ts'
 import { globLevel } from '../../../utils/glob_walk.ts'
 import { shellQuote } from '../../../utils/quote.ts'
 import { contextTime, fullIsoTime } from '../utils/formatting.ts'
-import { zoneFromEnv, type Zone } from '../../../utils/timezone.ts'
+import { zoneFromEnv } from '../../../utils/timezone.ts'
 import { linksOf, dispatchOf } from '../utils/links.ts'
 import { vfsStatPath } from '../utils/paths.ts'
 import { systemDate } from '../../../utils/clock.ts'
 import { getLogger } from '../../../utils/log.ts'
 import type { Nested } from '../utils/types.ts'
+import type { Zone } from '../../../stdlib/zoneinfo.ts'
+import { lowerAscii } from '../../../utils/ascii.ts'
 
 const logger = getLogger('mirage.commands.builtin.generic.diff')
 
@@ -777,13 +778,6 @@ async function diffPair(
   return result
 }
 
-// A name as --ignore-file-name-case compares it: its ASCII letters in
-// lower case, the only ones the pinned diff folds in any locale. Mirrors
-// Python's `_fold`.
-function fold(name: string): string {
-  return name.replace(/[A-Z]/g, (letter) => letter.toLowerCase())
-}
-
 // A directory's names that no pattern excludes, from `start` on: the -S
 // name, which every name before it in diff's order is left out for.
 // Mirrors Python's `_entries`.
@@ -801,8 +795,9 @@ async function entries(
       (name) =>
         !walk.excluded.some(([pattern, nocase]) => fnmatch(name, pattern, false, false, nocase)) &&
         (start === null ||
-          (folded ? compareCodePoints(fold(name), fold(start)) : compareCodePoints(name, start)) >=
-            0),
+          (folded
+            ? compareCodePoints(lowerAscii(name), lowerAscii(start))
+            : compareCodePoints(name, start)) >= 0),
     ),
   )
 }
@@ -824,7 +819,7 @@ function* paired(
   folded: boolean,
 ): Generator<[string | null, string | null]> {
   const first = (one: string, two: string): number =>
-    folded ? compareCodePoints(fold(one), fold(two)) : compareCodePoints(one, two)
+    folded ? compareCodePoints(lowerAscii(one), lowerAscii(two)) : compareCodePoints(one, two)
   const order = (one: string, two: string): number => first(one, two) || compareCodePoints(one, two)
   // A name brought forward stays behind in its list too, and is passed over
   // there once it has been paired, so no move shifts the rest.
@@ -872,7 +867,10 @@ function* paired(
 async function entryName(walk: Walk, folder: PathSpec, wanted: string): Promise<string> {
   const names = await entries(walk, folder, false)
   if (names.has(wanted)) return wanted
-  return [...names].sort(compareCodePoints).find((name) => fold(name) === fold(wanted)) ?? wanted
+  return (
+    [...names].sort(compareCodePoints).find((name) => lowerAscii(name) === lowerAscii(wanted)) ??
+    wanted
+  )
 }
 
 /**

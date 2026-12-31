@@ -15,7 +15,6 @@
 import { MachineHandle } from '../machine/handle.ts'
 import { buildMachine } from '../machine/registry.ts'
 import { isPlainObject } from '../utils/records.ts'
-import { compareCodePoints } from '../utils/sort.ts'
 import { Runtime } from './base.ts'
 import type { RuntimeOptions } from './config.ts'
 import type { RouteDecision } from './types.ts'
@@ -35,6 +34,7 @@ import { RemoteRuntime } from './machine/runtime.ts'
 import { remoteUrl, type MontyConfig } from './python/monty/config.ts'
 import { MontyRuntime } from './python/monty/index.ts'
 import { WorkspaceRuntime } from './workspace.ts'
+import { compareCodePoints } from '../stdlib/str.ts'
 
 // Null prototype: runtime names come from config, and a name like
 // `constructor` must miss instead of resolving an `Object.prototype`

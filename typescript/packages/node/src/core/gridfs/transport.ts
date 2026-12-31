@@ -14,10 +14,10 @@
 
 import type { Collection, Document, GridFSBucket, ObjectId } from 'mongodb'
 import * as kp from '@struktoai/mirage-core/utils/key_prefix'
-import { loadOptionalPeer } from '@struktoai/mirage-core/utils/optional_peer'
 import type { GridFSClient } from './client.ts'
 import type { GridFSConfig } from '../../vfs/gridfs/config.ts'
 import { TRASH_PREFIX } from './constants.ts'
+import { escape } from '@struktoai/mirage-core/stdlib/re'
 
 export interface GridFSFileDoc {
   _id: ObjectId
@@ -36,36 +36,25 @@ const PRUNE_SORT: Record<string, -1> = { filename: -1, uploadDate: -1, _id: -1 }
 
 const BATCH = 1000
 
-export function loadGridFSModule() {
-  return loadOptionalPeer(() => import('mongodb'), {
-    feature: 'GridFSVFS',
-    packageName: 'mongodb',
-  })
-}
-
 export function gridfsKey(path: string, config: GridFSConfig): string {
   return kp.apply(config.keyPrefix ?? '', path)
 }
 
-function bucketName(config: GridFSConfig): string {
-  return config.bucket ?? 'fs'
-}
-
 export async function filesColl(client: GridFSClient): Promise<Collection> {
   const db = await client.db()
-  return db.collection(`${bucketName(client.config)}.files`)
+  return db.collection(`${client.bucketName}.files`)
 }
 
 async function chunksColl(client: GridFSClient): Promise<Collection> {
   const db = await client.db()
-  return db.collection(`${bucketName(client.config)}.chunks`)
+  return db.collection(`${client.bucketName}.chunks`)
 }
 
 export async function bucket(client: GridFSClient): Promise<GridFSBucket> {
-  const mod = await loadGridFSModule()
+  const mod = await client.mongodb()
   const db = await client.db()
   const options: { bucketName: string; chunkSizeBytes?: number } = {
-    bucketName: bucketName(client.config),
+    bucketName: client.bucketName,
   }
   if (client.config.chunkSizeBytes !== undefined) {
     options.chunkSizeBytes = client.config.chunkSizeBytes
@@ -73,21 +62,13 @@ export async function bucket(client: GridFSClient): Promise<GridFSBucket> {
   return new mod.GridFSBucket(db, options)
 }
 
-export function escapeRegex(raw: string): string {
-  let out = ''
-  for (const ch of raw) {
-    out += '\\^$.|?*+()[]{}'.includes(ch) ? `\\${ch}` : ch
-  }
-  return out
-}
-
 /**
  * Match the live revisions under a key prefix; `''` is the whole store,
  * less the trash, which no mount key can reach.
  */
 export function prefixQuery(pfx: string): Record<string, unknown> {
-  if (pfx === '') return { filename: { $regex: `^(?!${escapeRegex(TRASH_PREFIX)})` } }
-  return { filename: { $regex: `^${escapeRegex(pfx)}` } }
+  if (pfx === '') return { filename: { $regex: `^(?!${escape(TRASH_PREFIX)})` } }
+  return { filename: { $regex: `^${escape(pfx)}` } }
 }
 
 /** The filename `rm` moves a key's revisions to. */

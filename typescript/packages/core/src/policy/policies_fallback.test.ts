@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { describe, expect, it, vi } from 'vitest'
-import type * as asyncContextModule from '../utils/async_context.ts'
+import type * as asyncContextModule from '../stdlib/contextvars.ts'
 import { RAMVFS } from '../vfs/ram/ram.ts'
 import { type JsonValue, MountMode } from '../types.ts'
 import { Session, Workspace } from '../workspace/workspace/workspace.ts'
@@ -25,7 +25,7 @@ import { scriptContext } from './script.ts'
 
 // The browser-runtime branch under node's test runner: no task isolation,
 // so a method's deciding mark rides its own files and program alone.
-vi.mock('../utils/async_context.ts', async (importOriginal) => {
+vi.mock('../stdlib/contextvars.ts', async (importOriginal) => {
   const real = await importOriginal<typeof asyncContextModule>()
   return {
     ...real,

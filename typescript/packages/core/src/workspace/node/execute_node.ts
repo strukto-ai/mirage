@@ -71,8 +71,7 @@ import {
 } from '../../shell/node_kind.ts'
 import type { Redirect, TSNodeLike } from '../../shell/types.ts'
 import { NodeType as NT, type PipelineStages, RedirectKind } from '../../shell/types.ts'
-import { makeAbortError, mergeSignals } from '../../utils/abort.ts'
-import { concat } from '../../utils/bytes.ts'
+import { concat } from '../../stdlib/bytes.ts'
 import { childContext, type EvaluationContext } from '../evaluation.ts'
 import { LineHandle } from '../../execution/line/handle.ts'
 import { aliasMark, aliasView } from '../executor/builtins/alias/index.ts'
@@ -147,6 +146,7 @@ import type { ExpandedWords } from './types.ts'
 import { checkEnv, entryBytes } from '../session/budget.ts'
 import { siteLines } from '../session/functions.ts'
 import { getLogger } from '../../utils/log.ts'
+import { makeAbortError, mergeSignals } from '../../stdlib/asyncio.ts'
 
 const logger = getLogger('mirage.workspace.node.execute_node')
 

@@ -44,7 +44,7 @@ from mirage.core.openapi.types import (
 )
 from mirage.types import JsonValue
 from mirage.utils.naming import slug
-from mirage.utils.records import pick_string
+from mirage.utils.records import as_object, pick_string
 
 logger = logging.getLogger(__name__)
 
@@ -207,23 +207,23 @@ def _response_schema(
     """Read one unambiguous JSON success schema without requiring it for CLI use."""
     replies = [
         value
-        for key, value in _doc_of(op.get("responses")).items()
+        for key, value in as_object(op.get("responses")).items()
         if re.fullmatch(r"2(?:[0-9]{2}|XX)", str(key))
     ]
     if len(replies) != 1:
         return None
     try:
-        reply = _doc_of(_expand(document, replies[0], (), budget))
+        reply = as_object(_expand(document, replies[0], (), budget))
     except (OpenAPISpecError, _TooLarge):
         logger.debug("skipping unsupported OpenAPI response schema")
         return None
-    content = _doc_of(reply.get("content"))
+    content = as_object(reply.get("content"))
     if len(content) != 1:
         return None
     media, value = next(iter(content.items()))
     if not isinstance(media, str) or body_kind(media) != "json":
         return None
-    schema = _doc_of(value).get("schema")
+    schema = as_object(value).get("schema")
     if not isinstance(schema, dict):
         return None
     if document["openapi"].startswith("3.0."):
@@ -511,7 +511,7 @@ def _part_type(encoding: Any) -> str | None:
     """The first concrete media type a multipart field's ``encoding``
     names (``contentType`` may list several, or a range such as
     ``image/*``), if any."""
-    listed = _doc_of(encoding).get("contentType")
+    listed = as_object(encoding).get("contentType")
     for media in str(listed or "").split(","):
         media = media.strip()
         if media and "*" not in media:
@@ -585,7 +585,7 @@ def _unsendable(
             return f"parameter {name!r} in {param['in']} uses style {style!r}"
     media = _media_of(content)
     if media is not None and method.upper() in ("GET", "HEAD"):
-        schema = _doc_of((media[1] or {}).get("schema"))
+        schema = as_object((media[1] or {}).get("schema"))
         if not (
             is_form(media[0])
             and _flattens(schema)
@@ -594,10 +594,10 @@ def _unsendable(
         ):
             return f"body on {method.upper()}"
     if media is not None and body_kind(media[0]) == "multipart":
-        if not _flattens(_doc_of((media[1] or {}).get("schema"))):
+        if not _flattens(as_object((media[1] or {}).get("schema"))):
             return "multipart body that is not an object of named fields"
     if media is not None and is_form(media[0]):
-        schema = _doc_of((media[1] or {}).get("schema"))
+        schema = as_object((media[1] or {}).get("schema"))
         if schema.get("type", "object") != "object":
             return "form body that is not an object"
         for prop, encoding in ((media[1] or {}).get("encoding") or {}).items():
@@ -607,12 +607,6 @@ def _unsendable(
             if (style, explode) != ("form", True) and not _flattens(schema):
                 return f"form field {prop!r} sets an encoding on a body taken whole"
     return None
-
-
-def _doc_of(value: Any) -> dict[str, Any]:
-    """A copy of a mapping, or ``{}``: a boolean schema (3.1) reads as any
-    value."""
-    return dict(value) if isinstance(value, Mapping) else {}
 
 
 def _closed(extra: Any) -> bool:
@@ -665,7 +659,7 @@ def _operation(
     entries: list[_Entry] = []
     for param in params:
         written = _param_content(param)
-        schema = _doc_of(
+        schema = as_object(
             param.get("schema")
             if written is None
             else (written[1] or {}).get("schema")
@@ -690,8 +684,8 @@ def _operation(
             styles[("body", prop)] = _style_of({"in": "query", **encoding})
     part_types: dict[str, str] = {}
     if media is not None and body_kind(media[0]) == "multipart":
-        schema = _doc_of((media[1] or {}).get("schema"))
-        encodings = _doc_of((media[1] or {}).get("encoding"))
+        schema = as_object((media[1] or {}).get("schema"))
+        encodings = as_object((media[1] or {}).get("encoding"))
         for prop, value in schema["properties"].items():
             if _is_file(value):
                 styles[("body", prop)] = ("file", False)
@@ -699,7 +693,7 @@ def _operation(
             if part_type is not None:
                 part_types[prop] = part_type
     if media is not None and body_kind(media[0]) != "raw":
-        schema = _doc_of((media[1] or {}).get("schema"))
+        schema = as_object((media[1] or {}).get("schema"))
         needed = bool(body.get("required"))
         if _flattens(schema):
             wanted = set(schema.get("required") or ()) if needed else set()

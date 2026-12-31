@@ -2,12 +2,13 @@ import type { PathSpec } from '@struktoai/mirage-core/types'
 import { Effect, MountMode } from '@struktoai/mirage-core/types'
 import { RAMVFS } from '@struktoai/mirage-core/vfs/ram/ram'
 import { vfsCall } from '@struktoai/mirage-core/vfs/call'
-import { stderr, stdout } from 'node:process'
+import { stdout } from 'node:process'
 import { describe, expect, it, vi } from 'vitest'
 import { buildApp } from '../app.ts'
 import * as ioSerde from '../io_serde.ts'
 import { HttpError } from '../errors.ts'
 import { queryFlag } from './vfs.ts'
+import { captureLogs } from '@struktoai/mirage-core/test-utils'
 
 describe('query flags', () => {
   it('reads every flag and refuses the first bad one', () => {
@@ -153,7 +154,7 @@ describe('vfs/read failure responses', () => {
       })
       const wid = created.json<{ id: string }>().id
       vi.spyOn(ioSerde, 'answered').mockRejectedValue(err)
-      const diagnostics = vi.spyOn(stderr, 'write').mockReturnValue(true)
+      const logs = captureLogs()
       const protocolOutput = vi.spyOn(stdout, 'write').mockReturnValue(true)
       const response = await app.inject({
         method: 'POST',
@@ -162,7 +163,9 @@ describe('vfs/read failure responses', () => {
       })
       expect(response.statusCode).toBe(status)
       expect(response.json()).toEqual(body)
-      expect(diagnostics.mock.calls.map(([chunk]) => String(chunk)).join('')).toContain(err.stack)
+      expect(logs.records).toContainEqual(
+        expect.objectContaining({ name: 'mirage.server.routers.vfs', level: 'debug', error: err }),
+      )
       expect(protocolOutput).not.toHaveBeenCalled()
     } finally {
       vi.restoreAllMocks()

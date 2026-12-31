@@ -57,9 +57,8 @@ import {
   SIGPIPE_STATUS,
 } from '../../../../shell/constants.ts'
 import { shellJoin } from '../../../../shell/join.ts'
-import { mergeSignals } from '../../../../utils/abort.ts'
-import { asyncContextIsolatesTasks } from '../../../../utils/async_context.ts'
-import { concat } from '../../../../utils/bytes.ts'
+import { asyncContextIsolatesTasks } from '../../../../stdlib/contextvars.ts'
+import { concat } from '../../../../stdlib/bytes.ts'
 import { shellQuote } from '../../../../utils/quote.ts'
 import { FileStat, PathSpec } from '../../../../types.ts'
 import type { EvaluationContext } from '../../../evaluation.ts'
@@ -84,6 +83,7 @@ import { getLogger } from '../../../../utils/log.ts'
 import { PIPE_CAPACITY } from '../../../../io/constants.ts'
 import { ENOENT_REASON } from '../../../../context/constants.ts'
 import type { RedirectResult } from '../../../../context/types.ts'
+import { mergeSignals } from '../../../../stdlib/asyncio.ts'
 
 const logger = getLogger('mirage.workspace.executor.builtins.xargs.xargs')
 

@@ -15,26 +15,7 @@
 from typing import Any
 
 from mirage.core.render.json import jsonl_bytes
-
-
-def as_row(value: Any) -> dict[str, Any]:
-    """A decoded JSON object, or an empty one for anything else.
-
-    Args:
-        value (Any): a decoded JSON value.
-    """
-    return value if isinstance(value, dict) else {}
-
-
-def as_rows(value: Any) -> list[dict[str, Any]]:
-    """The objects of a decoded JSON array; anything else holds none.
-
-    Args:
-        value (Any): a decoded JSON value.
-    """
-    if not isinstance(value, list):
-        return []
-    return [row for row in value if isinstance(row, dict)]
+from mirage.utils.records import as_object, records
 
 
 def normalize_base_summary(base: dict[str, Any]) -> dict[str, Any]:
@@ -113,8 +94,8 @@ def normalize_table(table: dict[str, Any], base_id: str) -> dict[str, Any]:
         "base_id": base_id,
         "description": table.get("description"),
         "primary_field_id": table.get("primaryFieldId"),
-        "fields": [normalize_field(f) for f in as_rows(table.get("fields"))],
-        "views": [normalize_view(v) for v in as_rows(table.get("views"))],
+        "fields": [normalize_field(f) for f in records(table.get("fields"))],
+        "views": [normalize_view(v) for v in records(table.get("views"))],
     }
 
 
@@ -132,7 +113,7 @@ def normalize_record(record: dict[str, Any]) -> dict[str, Any]:
     return {
         "record_id": record.get("id"),
         "created_time": record.get("createdTime"),
-        "fields": as_row(record.get("fields")),
+        "fields": as_object(record.get("fields")),
     }
 
 
@@ -142,7 +123,7 @@ def normalize_comment(comment: dict[str, Any]) -> dict[str, Any]:
     Args:
         comment (dict[str, Any]): a listed or created comment.
     """
-    who = as_row(comment.get("author"))
+    who = as_object(comment.get("author"))
     return {
         "comment_id": comment.get("id"),
         "author_id": who.get("id"),

@@ -14,7 +14,7 @@
 
 import { chunks } from '../../io/cooperative.ts'
 import type { ByteSource } from '../../io/types.ts'
-import { concat } from '../../utils/bytes.ts'
+import { concat } from '../../stdlib/bytes.ts'
 import type { ApiRequestOptions } from '../api/client.ts'
 import type { GoogleConfig } from './config.ts'
 import {

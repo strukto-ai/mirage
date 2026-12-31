@@ -13,14 +13,14 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { describe, expect, it, vi } from 'vitest'
-import type * as asyncContextModule from '../utils/async_context.ts'
+import type * as asyncContextModule from '../stdlib/contextvars.ts'
 import { Policies } from '../policy/policies.ts'
 import { liveEgress, runWithEgress, withEgress } from './gateway.ts'
 import type { NetworkRule } from './network.ts'
 
 // The browser-runtime branch under node's test runner: the real
 // FallbackStorage, no task isolation.
-vi.mock('../utils/async_context.ts', async (importOriginal) => {
+vi.mock('../stdlib/contextvars.ts', async (importOriginal) => {
   const real = await importOriginal<typeof asyncContextModule>()
   return {
     ...real,

@@ -21,7 +21,7 @@ import type {
 } from '@struktoai/mirage-core/core/object_store/types'
 import { chunks } from '@struktoai/mirage-core/io/cooperative'
 import type { ByteSource } from '@struktoai/mirage-core/io/types'
-import { rstripSlash } from '@struktoai/mirage-core/utils/slash'
+import { rstripSlash } from '@struktoai/mirage-core/stdlib/str'
 import type { Metadata, Operator } from 'opendal'
 import type { HfBucketsClient } from './client.ts'
 import { SCOPE_ERROR } from './constants.ts'

@@ -14,9 +14,9 @@
 
 import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
-import { debuglog } from 'node:util'
+import { getLogger } from '@struktoai/mirage-core/utils/log'
 
-const logger = { debug: debuglog('mirage') }
+const logger = getLogger('mirage.cli.output')
 
 export function emit<T = unknown>(obj: T, human?: (obj: T) => string): void {
   if (human !== undefined && process.stdout.isTTY) {
@@ -93,7 +93,7 @@ export function errorOf(text: string): {
   try {
     body = JSON.parse(text)
   } catch (err) {
-    logger.debug('error body is not JSON: %s', err)
+    logger.debug?.('error body is not JSON', err)
     return null
   }
   const error =

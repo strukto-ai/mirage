@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { DEFAULT_PORT, LOOPBACK } from '../../vfs/redis/constants.ts'
-import { stripSlash } from '../../utils/slash.ts'
+import { stripSlash } from '../../stdlib/str.ts'
 
 // Name the Redis server and database a URL reaches, one way. Two mounts of
 // one keyspace must compare equal however their URLs are spelled, or a move

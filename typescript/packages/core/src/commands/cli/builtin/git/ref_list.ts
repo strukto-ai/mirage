@@ -17,7 +17,6 @@ import git from 'isomorphic-git'
 import { IOResult } from '../../../../io/types.ts'
 import { decodeText, encodeText } from '../../../../shell/bytes.ts'
 import { fnmatch } from '../../../../utils/fnmatch.ts'
-import { compareCodePoints } from '../../../../utils/sort.ts'
 import type { CommandFnResult } from '../../../types.ts'
 import { FlagView } from '../../../spec/flag_view.ts'
 import {
@@ -32,6 +31,7 @@ import {
   DETACHED_AT,
   DETACHED_FROM,
   NO_BRANCH,
+  CHECKOUT_MOVE,
 } from './constants.ts'
 import type { GitError } from './errors.ts'
 import { parseFlags, select } from './history.ts'
@@ -69,6 +69,8 @@ import {
   type RefFilter,
 } from './types.ts'
 import { gitBool } from './util.ts'
+import { compareCodePoints } from '../../../../stdlib/str.ts'
+import { lowerAscii } from '../../../../utils/ascii.ts'
 
 const ROOT_REF_SYNTAX = /^[A-Z_]+$/
 const PSEUDO_REFS = ['FETCH_HEAD', 'MERGE_HEAD']
@@ -88,7 +90,6 @@ const KIND_PREFIXES: readonly (readonly [string, RefKind])[] = [
 // matchShort strips the first of these before a tag or branch pattern is
 // matched, so `v1.*` and `origin/*` name refs by their short names.
 const SHORT_PREFIXES = [TAG_PREFIX, BRANCH_PREFIX, REMOTE_PREFIX, 'refs/']
-const CHECKOUT_MOVE = 'checkout: moving from '
 
 /** A ref beside HEAD rather than under `refs/`, pseudorefs excluded. */
 export function isRootRef(name: string): boolean {
@@ -152,7 +153,7 @@ function pathMatch(parts: readonly string[], name: readonly string[]): boolean {
 }
 
 function folded(text: string, icase: boolean): string {
-  return icase ? text.replace(/[A-Z]/g, (c) => c.toLowerCase()) : text
+  return icase ? lowerAscii(text) : text
 }
 
 /**

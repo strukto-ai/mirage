@@ -267,7 +267,7 @@ describe('heredoc source reader: operator-line regressions', () => {
     const root = parse('cat <<EOF; echo x\nhi\n')
     expect(root.error).toBeNull()
     expect(root.sourceText).toBe('cat <<EOF; echo x\nhi\n')
-    expect(root.warnings?.('bash: ', 1)).toBe(
+    expect(root.warnings('bash: ', 1)).toBe(
       "bash: line 2: warning: here-document at line 1 delimited by end-of-file (wanted `EOF')\n",
     )
   })

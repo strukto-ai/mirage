@@ -13,8 +13,9 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { describe, expect, it } from 'vitest'
-import { UTC_ZONE, resolveTz } from '../../../utils/timezone.ts'
+import { resolveTz } from '../../../utils/timezone.ts'
 import { zonedDate } from './clock.ts'
+import { UTC_ZONE } from '../../../stdlib/zoneinfo.ts'
 
 describe('zonedDate', () => {
   const Tokyo = zonedDate(resolveTz('Asia/Tokyo'))

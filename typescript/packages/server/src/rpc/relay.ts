@@ -12,13 +12,13 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { debuglog } from 'node:util'
 import { createInterface } from 'node:readline'
 import { traceHeaders } from '../env.ts'
 import { RPC_PARSE_ERROR, CANCEL_REQUEST } from './constants.ts'
 import { errorResponse } from './server.ts'
+import { getLogger } from '@struktoai/mirage-core/utils/log'
 
-const logger = { debug: debuglog('mirage') }
+const logger = getLogger('mirage.server.rpc.relay')
 
 /**
  * Relay this process's line-delimited JSON-RPC to a daemon's `/rpc`.
@@ -50,7 +50,7 @@ export async function relayStdio(url: string, token: () => Promise<string>): Pro
         const message = (JSON.parse(text) as { error?: { message?: unknown } }).error?.message
         if (typeof message === 'string') detail = message
       } catch (err) {
-        logger.debug('rpc error body is not an error: %s', err)
+        logger.debug?.('rpc error body is not an error', err)
         detail = text
       }
       throw new Error(`error ${String(response.status)}: ${detail}`)
@@ -64,7 +64,7 @@ export async function relayStdio(url: string, token: () => Promise<string>): Pro
     try {
       message = JSON.parse(line)
     } catch (err) {
-      logger.debug('rpc line is not JSON: %s', err)
+      logger.debug?.('rpc line is not JSON', err)
       write(JSON.stringify(errorResponse(null, RPC_PARSE_ERROR, 'parse error')))
       continue
     }

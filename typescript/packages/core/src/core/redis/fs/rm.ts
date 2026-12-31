@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { PathSpec } from '../../../types.ts'
-import { rstripSlash } from '../../../utils/slash.ts'
+import { rstripSlash } from '../../../stdlib/str.ts'
 import type { RedisClient } from '../client.ts'
 import { norm } from '../../../utils/path.ts'
 import { enotempty } from '../../../errors/fs.ts'

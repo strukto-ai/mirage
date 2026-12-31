@@ -23,14 +23,14 @@ import { SqlWorkspaceStateStore } from '@struktoai/mirage-core/workspace/store/s
 import { Workspace } from '@struktoai/mirage-core/workspace/workspace/workspace'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ObjectStorage, sqliteWasm } from '../../tests/object_storage.ts'
-import type { DurableObjectSyncStorageLike } from '../sql.ts'
+import type { DurableObjectStorageLike } from '../sql.ts'
 import { DurableObjectPagedSqlDriver, type PagedSqlOptions } from './driver.ts'
 
 const wasm = sqliteWasm()
 const decoder = new TextDecoder()
 
 function open(
-  storage: DurableObjectSyncStorageLike,
+  storage: DurableObjectStorageLike,
   options?: PagedSqlOptions,
 ): Promise<DurableObjectPagedSqlDriver & { sync(): Promise<void> }>
 function open(
@@ -38,7 +38,7 @@ function open(
   options?: PagedSqlOptions,
 ): Promise<DurableObjectPagedSqlDriver>
 function open(
-  storage: ObjectStorage | DurableObjectSyncStorageLike,
+  storage: ObjectStorage | DurableObjectStorageLike,
   options: PagedSqlOptions = {},
 ): Promise<DurableObjectPagedSqlDriver> {
   return DurableObjectPagedSqlDriver.open(storage, { wasm, ...options })
@@ -428,45 +428,17 @@ describe('the paged sql driver of a Durable Object', () => {
     expect(await driver.query('SELECT count(*) AS n FROM t')).toEqual([{ n: 0 }])
   })
 
-  it('keeps older DurableObjectStorageLike callers compiling and omits sync() without a callable storage.sync', async () => {
-    const legacy = new ObjectStorage()
-    const driver = await open(legacy)
-    try {
-      await driver.query('CREATE TABLE t (a INTEGER PRIMARY KEY)')
-      await driver.batch([{ sql: 'INSERT INTO t VALUES (1)' }])
-      // Legacy storage without sync() fails activation immediately and does not flush.
-      expect(driver.sync).toBeUndefined()
-      await expect(activateSyncDriver('/work', driver)).rejects.toThrow('sync() confirmation')
-      expect(legacy.rowsWritten).toBe(0)
-      // Legacy flush() continues to work synchronously.
-      expect(driver.flush()).toBeGreaterThan(0)
-    } finally {
-      await driver.close()
-    }
-
-    const nullSync = Object.assign(new ObjectStorage(), { sync: null })
-    const nullDriver = await open(nullSync as unknown as ObjectStorage)
-    try {
-      await nullDriver.query('CREATE TABLE t (a INTEGER PRIMARY KEY)')
-      await nullDriver.batch([{ sql: 'INSERT INTO t VALUES (1)' }])
-      expect(nullDriver.sync).toBeUndefined()
-      await expect(activateSyncDriver('/work', nullDriver)).rejects.toThrow('sync() confirmation')
-      expect(nullSync.rowsWritten).toBe(0)
-    } finally {
-      await nullDriver.close()
-    }
-
-    // A callable storage.sync() that returns non-Promise (e.g. undefined) must fail activation.
-    const badSync = Object.assign(new ObjectStorage(), {
+  it('takes no answer but a promise as the confirmation of a storage', async () => {
+    const storage = Object.assign(new ObjectStorage(), {
       sync: () => undefined as unknown as Promise<void>,
     })
-    const badDriver = await open(badSync)
+    const driver = await open(storage)
     try {
-      await expect(activateSyncDriver('/work', badDriver)).rejects.toThrow(
+      await expect(activateSyncDriver('/work', driver)).rejects.toThrow(
         'storage.sync() must return a Promise',
       )
     } finally {
-      await badDriver.close()
+      await driver.close()
     }
   })
 
@@ -476,7 +448,7 @@ describe('the paged sql driver of a Durable Object', () => {
     let failSync = false
     let holdNext = false
     let releasePending: (() => void) | null = null
-    const confirmable: ObjectStorage & DurableObjectSyncStorageLike = Object.assign(base, {
+    const confirmable: ObjectStorage = Object.assign(base, {
       sync(this: ObjectStorage): Promise<void> {
         if (this !== confirmable) {
           return Promise.reject(new Error('storage.sync called without storage receiver'))
@@ -561,16 +533,13 @@ describe('the paged sql driver of a Durable Object', () => {
 
     // Closing while storage.sync() is pending causes activateSyncDriver() to reject.
     let releaseCloseGate: (() => void) | null = null
-    const closeRaceStorage: ObjectStorage & DurableObjectSyncStorageLike = Object.assign(
-      new ObjectStorage(),
-      {
-        sync(): Promise<void> {
-          return new Promise<void>((resolve) => {
-            releaseCloseGate = resolve
-          })
-        },
+    const closeRaceStorage: ObjectStorage = Object.assign(new ObjectStorage(), {
+      sync(): Promise<void> {
+        return new Promise<void>((resolve) => {
+          releaseCloseGate = resolve
+        })
       },
-    )
+    })
     const closingDriver = await open(closeRaceStorage, { namespace: '/close-race' })
     const activating = activateSyncDriver('/close-race', closingDriver)
     await Promise.resolve()
@@ -634,7 +603,7 @@ describe('the paged sql driver of a Durable Object', () => {
   it('isolates multiple per-prefix namespaces on one Durable Object storage', async () => {
     const storage = new ObjectStorage()
     const syncCalls: number[] = []
-    const confirmable: ObjectStorage & DurableObjectSyncStorageLike = Object.assign(storage, {
+    const confirmable: ObjectStorage = Object.assign(storage, {
       sync(): Promise<void> {
         syncCalls.push(storage.rowsWritten)
         return Promise.resolve()
@@ -676,6 +645,7 @@ describe('the paged sql driver of a Durable Object', () => {
           {
             sql: confirmable.sql,
             transactionSync: <T>(fn: () => T) => confirmable.transactionSync(fn),
+            sync: () => confirmable.sync(),
           },
           { wasm, namespace: '/work' },
         ),
@@ -690,6 +660,7 @@ describe('the paged sql driver of a Durable Object', () => {
           }
         },
         transactionSync: <T>(fn: () => T) => backing.transactionSync(fn),
+        sync: () => backing.sync(),
       }
       const getterDriver = await DurableObjectPagedSqlDriver.open(getterStorage, {
         wasm,

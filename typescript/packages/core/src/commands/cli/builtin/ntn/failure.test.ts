@@ -18,11 +18,11 @@ import { IOResult } from '../../../../io/types.ts'
 import type { CLI, CLIHandler } from '../../types.ts'
 import { NTN } from './index.ts'
 import { GUARDED, HintedAPIError, apiFailure, guarded, sourceHint } from './failure.ts'
-import { ntnClient } from './util.ts'
 import { context } from '../../../../../tests/workspace/fixtures/context.ts'
+import { type NtnClient } from './util.ts'
 
 const DEC = new TextDecoder()
-const CLIENT = ntnClient({ apiKey: 'k' })
+const CLIENT = NTN.client({ apiKey: 'k' }) as NtnClient
 
 // Every line here was printed by ntn 0.21.9 against a server returning that
 // status with Notion's own error envelope. The two shapes upstream has for a

@@ -18,7 +18,7 @@ import type { ByteSource } from '../io/types.ts'
 import { type CapacityResult, CapacityState, type PathSpec } from '../types.ts'
 import { parseLimit } from '../utils/size.ts'
 import { VFSConfigError } from './errors.ts'
-import { rstripSlash } from '../utils/slash.ts'
+import { rstripSlash } from '../stdlib/str.ts'
 
 /** The bytes at a path, a directory's included; 0 for none. */
 export type SizeOf = (path: PathSpec) => Promise<number>

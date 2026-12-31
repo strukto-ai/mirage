@@ -13,11 +13,11 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { byteView, decodeText, encodeText } from '../../../../shell/bytes.ts'
-import { Digest } from '../../../../utils/hash.ts'
-import { fromHex, toHex } from '../../../../utils/hex.ts'
-import { compareCodePoints } from '../../../../utils/sort.ts'
+import { Digest } from '../../../../stdlib/hashlib.ts'
 import { CorruptIndexError, GitError } from './errors.ts'
 import type { IndexEntry, StagedEntry } from './types.ts'
+import { fromHex, toHex } from '../../../../stdlib/bytes.ts'
+import { compareCodePoints } from '../../../../stdlib/str.ts'
 
 // The file, as git's index-format page lays it out: a header, the rows, the
 // extensions, and the SHA-1 of them all, `DIRC` its signature. Sizes are in

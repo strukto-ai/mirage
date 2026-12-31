@@ -12,10 +12,10 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { asyncContextIsolatesTasks, createAsyncContext } from '../../utils/async_context.ts'
-import { compareCodePoints } from '../../utils/sort.ts'
+import { asyncContextIsolatesTasks, createAsyncContext } from '../../stdlib/contextvars.ts'
 import type { MountMode } from '../../types.ts'
 import { DirtyOnMachineError } from './errors.ts'
+import { compareCodePoints } from '../../stdlib/str.ts'
 
 // The machine whose own client is reading the store under its mount, while
 // it does: those reads are the lower layer it merges, so its own markers do

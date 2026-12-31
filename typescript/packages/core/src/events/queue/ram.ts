@@ -16,14 +16,7 @@ import { FileChangeKind, FileEvent, OverflowPolicy, PathSpec } from '../../types
 import { DEFAULT_MAX_PENDING } from '../constants.ts'
 import { QueueClosed, QueueOverflowError } from '../errors.ts'
 import type { EventQueue } from './base.ts'
-
-export function signal() {
-  let wake = (): void => undefined
-  const promise = new Promise<void>((resolve) => {
-    wake = resolve
-  })
-  return { promise, wake }
-}
+import { Future } from '../../stdlib/asyncio.ts'
 
 export class RAMEventQueue implements EventQueue {
   private readonly roots: readonly PathSpec[]
@@ -33,7 +26,7 @@ export class RAMEventQueue implements EventQueue {
   private readonly changes = new Map<string, FileEvent>()
   private overflowed = false
   private closed = false
-  private ready = signal()
+  private ready = new Future()
 
   constructor(
     roots: PathSpec | readonly PathSpec[],
@@ -134,7 +127,7 @@ export class RAMEventQueue implements EventQueue {
       if (merged !== null) this.changes.set(key, merged)
     }
     if (this.changes.size > this.maxPending) this.applyOverflow()
-    if (this.changes.size > 0 || this.overflowed) this.ready.wake()
+    if (this.changes.size > 0 || this.overflowed) this.ready.resolve()
     return Promise.resolve()
   }
 
@@ -163,7 +156,7 @@ export class RAMEventQueue implements EventQueue {
       if (this.closed) throw new QueueClosed(this.label)
       if (this.overflowed) {
         this.overflowed = false
-        if (this.changes.size === 0) this.ready = signal()
+        if (this.changes.size === 0) this.ready = new Future()
         throw new QueueOverflowError(
           `event queue for ${this.label} exceeded ${String(this.maxPending)} pending changes`,
         )
@@ -171,10 +164,10 @@ export class RAMEventQueue implements EventQueue {
       const first = this.changes.entries().next().value
       if (first !== undefined) {
         this.changes.delete(first[0])
-        if (this.changes.size === 0) this.ready = signal()
+        if (this.changes.size === 0) this.ready = new Future()
         return first[1]
       }
-      this.ready = signal()
+      this.ready = new Future()
       await this.ready.promise
     }
   }
@@ -193,7 +186,7 @@ export class RAMEventQueue implements EventQueue {
     this.closed = true
     this.changes.clear()
     this.overflowed = false
-    this.ready.wake()
+    this.ready.resolve()
     return Promise.resolve()
   }
 }

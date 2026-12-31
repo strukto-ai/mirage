@@ -13,26 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { JsonValue } from '../types.ts'
-import { StreamRefusal } from './errors.ts'
-import { compiledModule } from './stream.ts'
-
-interface Exports {
-  readonly memory: WebAssembly.Memory
-  mirage_rs_args(len: number): number
-  mirage_rs_error(handle: number): number
-  mirage_rs_error_len(handle: number): number
-  mirage_rs_nfs_open(configLen: number): number
-  mirage_rs_nfs_buffer(handle: number, len: number): number
-  mirage_rs_nfs_feed(handle: number, conn: number, len: number): number
-  mirage_rs_nfs_requests(handle: number): number
-  mirage_rs_nfs_complete(handle: number, id: number, replyLen: number, dataLen: number): number
-  mirage_rs_nfs_output(handle: number): number
-  mirage_rs_nfs_output_len(handle: number): number
-  mirage_rs_nfs_error(handle: number): number
-  mirage_rs_nfs_error_len(handle: number): number
-  mirage_rs_nfs_disconnect(handle: number, conn: number): void
-  mirage_rs_nfs_close(handle: number): void
-}
+import { NFSServer } from './wasm/nfs_server.ts'
 
 /** A file operation a call waits on, for the host to run on its mount core. */
 export interface NFSRequest {
@@ -51,15 +32,10 @@ const decoder = new TextDecoder()
 /**
  * The mirage-rs NFSv3 server, which does no I/O of its own: the host feeds
  * it each connection's bytes, runs the file operations `requests` names,
- * and hands each result back through `complete`. It runs on a wasm
- * instance of its own, so a long-lived server never holds the one streams
- * share. Mirrors Python's NFSEngine.
+ * and hands each result back through `complete`. Mirrors Python's NFSEngine.
  */
 export class NFSEngine {
-  private constructor(
-    private readonly exports: Exports,
-    private readonly handle: number,
-  ) {}
+  private constructor(private readonly server: NFSServer) {}
 
   /**
    * Open a server: `exportPath` is the path a client mounts, `generation` is
@@ -67,33 +43,18 @@ export class NFSEngine {
    * and `port` is the port the host listens on.
    */
   static async open(exportPath: string, generation: number, port: number): Promise<NFSEngine> {
-    const instance = await WebAssembly.instantiate(compiledModule(), {})
-    const exports = instance.exports as unknown as Exports
-    const config = encoder.encode(JSON.stringify({ export: exportPath, generation, port }))
-    const ptr = exports.mirage_rs_args(config.length)
-    new Uint8Array(exports.memory.buffer, ptr, config.length).set(config)
-    const handle = exports.mirage_rs_nfs_open(config.length)
-    if (handle === 0) {
-      const ptr = exports.mirage_rs_error(0)
-      const message = decoder.decode(
-        new Uint8Array(exports.memory.buffer, ptr, exports.mirage_rs_error_len(0)),
-      )
-      throw new StreamRefusal(message, new Uint8Array())
-    }
-    return new NFSEngine(exports, handle)
+    const config = { export: exportPath, generation, port }
+    return new NFSEngine(await NFSServer.open(encoder.encode(JSON.stringify(config))))
   }
 
   /** Take what connection `conn` sent; returns the replies it answers at once. */
   feed(conn: number, data: Uint8Array): Uint8Array {
-    this.put([data])
-    if (this.exports.mirage_rs_nfs_feed(this.handle, conn, data.length) !== 0) throw this.refusal()
-    return this.output()
+    return this.server.feed(conn, data)
   }
 
   /** The file operations calls wait on, each with its `id`. */
   requests(): NFSRequest[] {
-    this.exports.mirage_rs_nfs_requests(this.handle)
-    return JSON.parse(decoder.decode(this.output())) as NFSRequest[]
+    return JSON.parse(decoder.decode(this.server.requests())) as NFSRequest[]
   }
 
   /**
@@ -106,46 +67,16 @@ export class NFSEngine {
     reply: Record<string, JsonValue>,
     data: Uint8Array = new Uint8Array(),
   ): [number | null, Uint8Array] {
-    const json = encoder.encode(JSON.stringify(reply))
-    this.put([json, data])
-    const conn = this.exports.mirage_rs_nfs_complete(this.handle, id, json.length, data.length)
-    if (conn === -2) throw this.refusal()
-    return [conn === -1 ? null : conn, this.output()]
+    return this.server.complete(id, encoder.encode(JSON.stringify(reply)), data)
   }
 
   /** Forget connection `conn` and the calls it has out. */
   close(conn: number): void {
-    this.exports.mirage_rs_nfs_disconnect(this.handle, conn)
+    this.server.close(conn)
   }
 
   /** Free the server. */
   dispose(): void {
-    this.exports.mirage_rs_nfs_close(this.handle)
-  }
-
-  private put(parts: Uint8Array[]): void {
-    const len = parts.reduce((sum, part) => sum + part.length, 0)
-    const ptr = this.exports.mirage_rs_nfs_buffer(this.handle, len)
-    const view = new Uint8Array(this.exports.memory.buffer, ptr, len)
-    let at = 0
-    for (const part of parts) {
-      view.set(part, at)
-      at += part.length
-    }
-  }
-
-  private output(): Uint8Array {
-    const ptr = this.exports.mirage_rs_nfs_output(this.handle)
-    const len = this.exports.mirage_rs_nfs_output_len(this.handle)
-    return new Uint8Array(this.exports.memory.buffer, ptr, len).slice()
-  }
-
-  private refusal(): StreamRefusal {
-    const ptr = this.exports.mirage_rs_nfs_error(this.handle)
-    const len = this.exports.mirage_rs_nfs_error_len(this.handle)
-    return new StreamRefusal(
-      decoder.decode(new Uint8Array(this.exports.memory.buffer, ptr, len)),
-      new Uint8Array(),
-    )
+    this.server.dispose()
   }
 }

@@ -16,7 +16,7 @@ import { describe, expect, it } from 'vitest'
 import { PathSpec } from '../../types.ts'
 import { mountKey } from '../../utils/key_prefix.ts'
 import { detectScope } from './scope.ts'
-import { stripSlash } from '../../utils/slash.ts'
+import { stripSlash } from '../../stdlib/str.ts'
 
 // A mount-relative operand, the way a command hands one to a scope.
 // detectScope declares PathSpec and reads only mountPath; passing the bare

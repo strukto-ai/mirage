@@ -37,9 +37,9 @@ import { entryName } from '../../../../utils/remnants.ts'
 import type { PathPattern, RepoLocation, WorkTree } from './types.ts'
 import type { LinkView, MountView } from '../../../../view/types.ts'
 import type { Files } from '../../../../workspace/files.ts'
-import { compareCodePoints } from '../../../../utils/sort.ts'
 import { callerSignal } from '../../../../context/session_context.ts'
 import type { ReadTree, WalkCall } from '../../../../workspace/planner/types.ts'
+import { compareCodePoints } from '../../../../stdlib/str.ts'
 
 /**
  * Every directory that holds a tracked path, at any depth.

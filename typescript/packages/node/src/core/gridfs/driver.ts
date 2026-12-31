@@ -15,7 +15,7 @@
 import { requireSupported } from '@struktoai/mirage-core/cache/context'
 import type { WriteCondition } from '@struktoai/mirage-core/cache/types'
 import { PathSpec } from '@struktoai/mirage-core/types'
-import { concat } from '@struktoai/mirage-core/utils/bytes'
+import { concat } from '@struktoai/mirage-core/stdlib/bytes'
 import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import { chunks } from '@struktoai/mirage-core/io/cooperative'
@@ -38,7 +38,6 @@ import {
   type GridFSFileDoc,
   iterLatest,
   latestFile,
-  loadGridFSModule,
   prefixQuery,
   prune,
   retag,
@@ -105,7 +104,7 @@ async function headRevision(
   revision: string,
 ): Promise<ObjectMeta | null> {
   // A pinned stat: the revision by its _id, wherever rm or mv moved it.
-  const mod = await loadGridFSModule()
+  const mod = await conn.mongodb()
   return metaOf(await fileById(conn, new mod.ObjectId(revision)))
 }
 

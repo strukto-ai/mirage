@@ -41,7 +41,7 @@ import { resolvePath } from '../../../utils/path.ts'
 import { STDIN_HEADER_NAME, STDIN_OPERAND } from '../utils/constants.ts'
 import { eachOperand, inOrder } from '../utils/operands.ts'
 import { isStdin, stdinStream } from '../utils/stream.ts'
-import { concat } from '../../../utils/bytes.ts'
+import { concat } from '../../../stdlib/bytes.ts'
 import { mountRoot } from '../utils/links.ts'
 import { shellQuote } from '../../../utils/quote.ts'
 

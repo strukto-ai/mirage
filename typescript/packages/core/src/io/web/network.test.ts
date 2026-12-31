@@ -15,12 +15,12 @@
 import { runWithEgress } from '../gateway.ts'
 import { type NetworkRule, networkRule, runWithNetwork } from '../network.ts'
 import { Policies } from '../../policy/policies.ts'
-import type * as AsyncContext from '../../utils/async_context.ts'
+import type * as AsyncContext from '../../stdlib/contextvars.ts'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { refuseUnseenAddresses, routed, watchNetwork } from './network.ts'
 
 // A page's storage: every concurrently bound call is live at once.
-vi.mock('../../utils/async_context.ts', async (importOriginal) => {
+vi.mock('../../stdlib/contextvars.ts', async (importOriginal) => {
   const actual = await importOriginal<typeof AsyncContext>()
   return {
     ...actual,

@@ -49,8 +49,7 @@ import { checkDepth, isLocal, openTransport, transportDepth, type Transport } fr
 import type { ReadOnlyRefusal, RepoLocation, Advertisement } from './types.ts'
 import { systemNow } from '../../../../utils/clock.ts'
 import { SYSTEM_IDS } from '../../../../utils/ids.ts'
-import { compareCodePoints } from '../../../../utils/sort.ts'
-import { rstripSlash } from '../../../../utils/slash.ts'
+import { rstripSlash, compareCodePoints } from '../../../../stdlib/str.ts'
 import { encodeText } from '../../../../shell/bytes.ts'
 
 const LOCAL_DEPTH_WARNING = 'warning: --depth is ignored in local clones; use file:// instead.\n'

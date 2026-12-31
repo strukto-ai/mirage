@@ -14,8 +14,6 @@
 
 import { describe, expect, it } from 'vitest'
 import {
-  asRow,
-  asRows,
   deletionsJsonl,
   normalizeBase,
   normalizeBaseSummary,
@@ -24,6 +22,7 @@ import {
   normalizeTable,
   recordsJsonl,
 } from './normalize.ts'
+import { records, asObject } from '../../utils/records.ts'
 
 const DEC = new TextDecoder()
 
@@ -136,11 +135,11 @@ describe('airtable normalize', () => {
   })
 
   it('counts only json objects as rows', () => {
-    expect(asRow({ a: 1 })).toEqual({ a: 1 })
-    expect(asRow([{ a: 1 }])).toEqual({})
-    expect(asRow(null)).toEqual({})
-    expect(asRows([{ a: 1 }, 'x', null, [2], { b: 2 }])).toEqual([{ a: 1 }, { b: 2 }])
-    expect(asRows({ a: 1 })).toEqual([])
-    expect(asRows(undefined)).toEqual([])
+    expect(asObject({ a: 1 })).toEqual({ a: 1 })
+    expect(asObject([{ a: 1 }])).toEqual({})
+    expect(asObject(null)).toEqual({})
+    expect(records([{ a: 1 }, 'x', null, [2], { b: 2 }])).toEqual([{ a: 1 }, { b: 2 }])
+    expect(records({ a: 1 })).toEqual([])
+    expect(records(undefined)).toEqual([])
   })
 })

@@ -26,9 +26,8 @@ import type { VfsContext } from '../../../policy/types.ts'
 import type { DispatchFn } from '../../../runtime/types.ts'
 import { BatchedRAM, HeldRAM, readers } from '../../../test-utils.ts'
 import { FileStat, FileType, Limit, MountMode, PathSpec } from '../../../types.ts'
-import { gzip } from '../../../utils/compress.ts'
 import { ManualClock } from '../../../utils/clock.ts'
-import { stripSlash } from '../../../utils/slash.ts'
+import { stripSlash } from '../../../stdlib/str.ts'
 import { RAMVFS } from '../../../vfs/ram/ram.ts'
 import type { Handed } from '../../../vfs/types.ts'
 import { ReadBatch } from '../../../workspace/dispatcher/read_batch.ts'
@@ -48,6 +47,7 @@ import {
   withReading,
 } from './files.ts'
 import type { HeldFile } from '../../../workspace/dispatcher/types.ts'
+import { gzip } from '../../../../tests/fixtures/gzip.ts'
 
 const ENC = new TextEncoder()
 const DEC = new TextDecoder()

@@ -18,7 +18,6 @@ import { registerPipeServer } from '../machine/mounts.ts'
 import { PolicyDenied } from '../policy/errors.ts'
 import type { PipeWriter } from '../runtime/types.ts'
 import { loadOptionalPeer } from '../utils/optional_peer.ts'
-import { fileMode } from '../utils/stat_view.ts'
 import type { Files } from '../workspace/files.ts'
 import type { SessionState } from '../workspace/session/session.ts'
 import { OPEN, PIPE_PACKET_SIZE, POSIX_RENAME, STATUS } from './constants.ts'
@@ -26,7 +25,8 @@ import { MountCore } from './core.ts'
 import { messageCondition, SFTPStatusError } from './errors.ts'
 import type { MountAttrs } from './types.ts'
 import { getLogger } from '../utils/log.ts'
-import { S_IFDIR, S_IFMT } from '../utils/constants.ts'
+import { S_IFMT } from '../utils/constants.ts'
+import { S_IFDIR, filemode } from '../stdlib/stat.ts'
 
 const logger = getLogger('mirage.mount.sftp')
 
@@ -102,7 +102,7 @@ export function toAttrs(a: MountAttrs): Attributes {
 
 /** The `ls -l` line an SFTP v3 client prints for an entry. */
 export function longname(name: string, a: Attributes): string {
-  const permissions = fileMode(a.mode)
+  const permissions = filemode(a.mode)
   const when = new Date(a.mtime * 1000)
   const day = String(when.getDate()).padStart(2)
   const time = `${String(when.getHours()).padStart(2, '0')}:${String(when.getMinutes()).padStart(2, '0')}`

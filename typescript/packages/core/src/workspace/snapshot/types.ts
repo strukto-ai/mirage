@@ -215,5 +215,5 @@ export interface WorkspaceStateDict {
   system_time: string | null
   /** Whose code mode a program's functions answer as. */
   code_mode: CodeMode
-  code_mode_limits?: Record<string, number>
+  code_mode_limits: Record<string, number>
 }

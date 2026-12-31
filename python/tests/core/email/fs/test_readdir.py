@@ -186,6 +186,19 @@ def test_date_bucket_keeps_the_calendar_date_as_written():
     )
 
 
+@pytest.mark.parametrize(
+    "date",
+    [
+        "Mon, 5 Jan 2026 23:30:00 -0500 (EST)",
+        "Mon, 5 Jan 2026 23:30:00 -0500 (Eastern Standard Time)",
+        "Mon, 5 Jan 2026 23:30:00 XYZ",
+    ],
+)
+def test_date_bucket_reads_past_what_follows_the_offset(date):
+    # Most mailers name the zone again in a comment after its offset.
+    assert _date_bucket({"date": date}) == "2026-01-05"
+
+
 @pytest.mark.asyncio
 async def test_a_folder_and_its_seeded_days_are_windows(client):
     # The folder fetch stops at max_messages, so its days, and the days

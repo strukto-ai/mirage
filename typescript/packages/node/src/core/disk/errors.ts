@@ -16,7 +16,7 @@ import { sep } from 'node:path'
 import type { PathSpec } from '@struktoai/mirage-core/types'
 import type { FsError } from '@struktoai/mirage-core/errors/types'
 import { parent } from '@struktoai/mirage-core/utils/path'
-import { rstripSlash } from '@struktoai/mirage-core/utils/slash'
+import { rstripSlash } from '@struktoai/mirage-core/stdlib/str'
 
 // Restamp a raw node:fs error against the mount path. The disk backend
 // operates on a resolved host path, so a raw ErrnoException carries that host

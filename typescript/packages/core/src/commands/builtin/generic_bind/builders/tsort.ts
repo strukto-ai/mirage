@@ -21,7 +21,7 @@ import { StreamRefusal } from '../../../../rs/errors.ts'
 import { refused } from '../../../../rs/scan.ts'
 import { chainOutput, closeStream, openStream, openStreamSync } from '../../../../rs/stream.ts'
 import { byteView } from '../../../../shell/bytes.ts'
-import { concat } from '../../../../utils/bytes.ts'
+import { concat } from '../../../../stdlib/bytes.ts'
 import { stdinStream } from '../../utils/stream.ts'
 
 /** The names in order; a loop, an odd token or a graph past what the engine

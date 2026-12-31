@@ -16,7 +16,7 @@ import { describe, expect, it } from 'vitest'
 import { BackendClient } from '../../api/base.ts'
 import { ContentType, DirListing, FileStat, FileType, PathSpec } from '../../../types.ts'
 import { enoent } from '../../../errors/fs.ts'
-import { stripSlash } from '../../../utils/slash.ts'
+import { stripSlash } from '../../../stdlib/str.ts'
 import { Codec, DATE, JSON_NAME } from '../codec.ts'
 import {
   cutListing,

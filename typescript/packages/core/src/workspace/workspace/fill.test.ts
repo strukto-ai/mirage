@@ -15,7 +15,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import * as z from 'zod'
 import { stderrStr, stdoutStr } from '../../../tests/workspace/fixtures/workspace_fixture.ts'
-import { CLI, CLIHandler, type CLIVerbFn } from '../../commands/cli/types.ts'
+import { CLI, CLIHandler } from '../../commands/cli/types.ts'
 import type { Context } from '../../commands/types.ts'
 import { Argument, CommandSpec, type FlagValue } from '../../commands/spec/types.ts'
 import { LINE_STOP_SIGNAL } from '../../execution/constants.ts'
@@ -53,6 +53,7 @@ import {
   planningSession as sessionToPlan,
 } from './fill.ts'
 import { Workspace } from './workspace.ts'
+import { type CommandFn } from '../../commands/types.ts'
 
 vi.setConfig({ testTimeout: 30_000 })
 
@@ -129,7 +130,7 @@ function makeWs(
 }
 
 function envCliSpec(): CLI {
-  const leaf: CLIVerbFn = () => null
+  const leaf: CommandFn = () => null
   return new CLI({
     spec: new CommandSpec({
       name: 'mycli',
@@ -163,7 +164,7 @@ class NiceBox extends Runtime implements LineExecutorMixin {
   }
 }
 
-const printToken: CLIVerbFn = (_config, _paths, _texts, ctx) => {
+const printToken: CommandFn = (_config, _paths, _texts, ctx) => {
   const token = ctx.flags.token as string | undefined
   return [new TextEncoder().encode(`${String(token)}\n`), new IOResult()]
 }
@@ -182,7 +183,7 @@ function probeCli(configModel?: typeof FakeConfig): CLI {
   })
 }
 
-function sharedCliSpec(probe: CLIVerbFn): CLI {
+function sharedCliSpec(probe: CommandFn): CLI {
   return new CLI({
     spec: new CommandSpec({
       name: 'mycli',
@@ -1898,7 +1899,7 @@ describe('fillEnv through execute', () => {
 
   it('a group env option reaches the leaf', async () => {
     const seen: Record<string, FlagValue>[] = []
-    const probe: CLIVerbFn = (_config, _paths, _texts, ctx) => {
+    const probe: CommandFn = (_config, _paths, _texts, ctx) => {
       seen.push({ ...ctx.flags })
       return null
     }
@@ -1930,7 +1931,7 @@ describe('fillEnv through execute', () => {
 
   it('a shared env with an unsupplied reader still fetches', async () => {
     const seen: Record<string, FlagValue>[] = []
-    const probe: CLIVerbFn = (_config, _paths, _texts, ctx) => {
+    const probe: CommandFn = (_config, _paths, _texts, ctx) => {
       seen.push({ ...ctx.flags })
       return null
     }
@@ -1952,7 +1953,7 @@ describe('fillEnv through execute', () => {
 
   it('a shared env with every reader supplied skips the fetch', async () => {
     const seen: Record<string, FlagValue>[] = []
-    const probe: CLIVerbFn = (_config, _paths, _texts, ctx) => {
+    const probe: CommandFn = (_config, _paths, _texts, ctx) => {
       seen.push({ ...ctx.flags })
       return null
     }

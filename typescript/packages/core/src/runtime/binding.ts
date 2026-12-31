@@ -19,8 +19,7 @@ import { appendThroughSpool } from '../core/generic/rewrite.ts'
 import { isMissingOp } from '../errors/fs.ts'
 import { checkMemory } from '../io/memory.ts'
 import type { ByteSource } from '../io/types.ts'
-import { concat } from '../utils/bytes.ts'
-import { compareCodePoints } from '../utils/sort.ts'
+import { concat } from '../stdlib/bytes.ts'
 import {
   awaitsAs,
   callsAs,
@@ -37,7 +36,7 @@ import { Files } from '../workspace/files.ts'
 import type { RecentChanges } from '../mount/changes.ts'
 import type { SessionState } from '../workspace/session/session.ts'
 import { CANNOT_EXECUTE_STATUS } from '../shell/constants.ts'
-import { rstripSlash } from '../utils/slash.ts'
+import { rstripSlash, compareCodePoints } from '../stdlib/str.ts'
 
 /** Local workspace entry points captured for one execution, never guest
  * globals. They run as `caller`, the caller the execution was captured

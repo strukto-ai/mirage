@@ -20,17 +20,17 @@ import {
   type JsonValue,
   type PathSpec,
 } from '../../types.ts'
-import { sortedJson } from '../../utils/sort.ts'
-import { stripSlash } from '../../utils/slash.ts'
+import { stripSlash } from '../../stdlib/str.ts'
 import type { DeltaHook } from '../../events/base.ts'
 import { eventsUnder, lostAt } from '../../events/delta.ts'
 import { eventAt, textField } from '../../events/payload.ts'
 import { listBases, listTables, listWebhooks, webhookPayloads } from './transport.ts'
 import { AirtableApiError } from './errors.ts'
-import { asRow, asRows } from './normalize.ts'
 import { baseDirname, tableDirname } from './pathing.ts'
 import { detectScope } from './scope.ts'
 import { getLogger } from '../../utils/log.ts'
+import { sortedJson } from '../../stdlib/json.ts'
+import { records, asObject } from '../../utils/records.ts'
 
 const logger = getLogger('mirage.core.airtable.events')
 
@@ -76,15 +76,17 @@ function encode(feeds: Readonly<Record<string, BaseFeed>>): string {
  */
 function decode(checkpoint: string | null): Record<string, BaseFeed> | null {
   if (checkpoint === null) return null
-  const state = asRow(asRow(JSON.parse(checkpoint) as unknown).airtable)
+  const state = asObject(asObject(JSON.parse(checkpoint) as unknown).airtable)
   const feeds: Record<string, BaseFeed> = {}
   for (const [baseId, value] of Object.entries(state)) {
-    const feed = asRow(value)
+    const feed = asObject(value)
     feeds[baseId] = {
       dir: String(feed.dir),
-      hooks: Object.fromEntries(Object.entries(asRow(feed.hooks)).map(([k, v]) => [k, Number(v)])),
+      hooks: Object.fromEntries(
+        Object.entries(asObject(feed.hooks)).map(([k, v]) => [k, Number(v)]),
+      ),
       tables: Object.fromEntries(
-        Object.entries(asRow(feed.tables)).map(([k, v]) => [k, String(v)]),
+        Object.entries(asObject(feed.tables)).map(([k, v]) => [k, String(v)]),
       ),
     }
   }
@@ -188,7 +190,7 @@ export class AirtableDeltaHook implements DeltaHook {
         logger.debug?.(`airtable webhook ${hookId} is gone: ${err.message}`)
         return { found, cursor: null, lost: true }
       }
-      const rows = asRows(page.payloads)
+      const rows = records(page.payloads)
       for (const item of rows) found.push(item)
       const after = page.cursor
       if (typeof after !== 'number' || !Number.isInteger(after)) return { found, cursor, lost }
@@ -209,8 +211,8 @@ export class AirtableDeltaHook implements DeltaHook {
   ): Promise<boolean> {
     if (payload.error === true) return true
     const base = `bases/${feed.dir}`
-    for (const [tableId, made] of Object.entries(asRow(payload.createdTablesById))) {
-      const name = textField(asRow(asRow(made).metadata) as JsonValue, 'name')
+    for (const [tableId, made] of Object.entries(asObject(payload.createdTablesById))) {
+      const name = textField(asObject(asObject(made).metadata) as JsonValue, 'name')
       const madeDir = `${base}/` + tableDirname({ id: tableId, name })
       feed.tables[tableId] = madeDir.slice(madeDir.lastIndexOf('/') + 1)
       changes.add(FileChangeKind.CREATE, `${madeDir}/table.json`)
@@ -227,14 +229,17 @@ export class AirtableDeltaHook implements DeltaHook {
       else changes.add(FileChangeKind.UNKNOWN, base)
       changes.add(FileChangeKind.UPDATE, `${base}/base.json`)
     }
-    for (const [tableId, changed] of Object.entries(asRow(payload.changedTablesById))) {
-      const body = asRow(changed)
+    for (const [tableId, changed] of Object.entries(asObject(payload.changedTablesById))) {
+      const body = asObject(changed)
       let table = feed.tables[tableId]
       if (table === undefined) {
         Object.assign(feed.tables, await this.tables(baseId))
         table = feed.tables[tableId]
       }
-      const renamed = textField(asRow(asRow(body.changedMetadata).current) as JsonValue, 'name')
+      const renamed = textField(
+        asObject(asObject(body.changedMetadata).current) as JsonValue,
+        'name',
+      )
       if (renamed !== null) {
         const now = tableDirname({ id: tableId, name: renamed })
         if (table !== undefined && table !== now) {

@@ -17,13 +17,13 @@ import { SHELL_SPECS } from '../../../../commands/spec/shell.ts'
 import { SHELL_SYNOPSES } from '../../../../commands/spec/synopsis.ts'
 import { SessionProfile } from '../../../../policy/profile.ts'
 import { MountMode } from '../../../../types.ts'
-import { compareCodePoints } from '../../../../utils/sort.ts'
 import { VERSION } from '../../../../version.ts'
 import { RAMVFS } from '../../../../vfs/ram/ram.ts'
 import { BASH_BUILTINS } from '../../../lookup/constants.ts'
 import { Workspace } from '../../../workspace/workspace.ts'
 import { OPERAND_HELP } from './constants.ts'
 import { fill, topicHelp, TOPICS } from './help.ts'
+import { compareCodePoints } from '../../../../stdlib/str.ts'
 
 type Ran = [string, string, number]
 

@@ -3,7 +3,7 @@ import { SEALED } from './cooperative.ts'
 import { PipeClosed } from './errors.ts'
 import { BytePipe, writesTo } from './pipe.ts'
 import { runFirst, turn } from './yield_budget.ts'
-import { concat } from '../utils/bytes.ts'
+import { concat } from '../stdlib/bytes.ts'
 import { CHUNK_SIZE, PIPE_CAPACITY } from './constants.ts'
 
 describe('BytePipe', () => {

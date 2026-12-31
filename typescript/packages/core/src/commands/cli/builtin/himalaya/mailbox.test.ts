@@ -14,13 +14,14 @@
 
 import { beforeEach, expect, it, vi } from 'vitest'
 import { EmailClient } from '../../../../core/email/client.ts'
-import { buildEmailConfig } from '../../../../core/email/config.ts'
+import { EmailConfig } from '../../../../core/email/config.ts'
 import { materialize } from '../../../../io/types.ts'
 import { PathSpec } from '../../../../types.ts'
 import type { FlagValue } from '../../../spec/types.ts'
 import type { Context } from '../../../types.ts'
 import { HIMALAYA } from './index.ts'
 import { leafVerb } from '../../../../../tests/fixtures/cli_leaf.ts'
+import { parseConfigWithSchema } from '../../../../vfs/secrets.ts'
 
 const mailboxList = leafVerb(HIMALAYA, 'mailbox list')
 
@@ -35,7 +36,7 @@ vi.mock('../../../../core/email/transport.ts', async (importOriginal) => ({
 }))
 
 const CONFIG = { imapHost: 'h', smtpHost: 'h', username: 'u', password: 'p' }
-const EMAIL = new EmailClient(buildEmailConfig(CONFIG))
+const EMAIL = new EmailClient(parseConfigWithSchema(EmailConfig, CONFIG))
 
 function context(flags: Record<string, FlagValue>): Context {
   const group = HIMALAYA.spec.subcommands.find((one) => one.name === 'mailbox')
@@ -81,7 +82,7 @@ it("names the account's trash and sent folders by role", async () => {
     { name: 'Outbox', attributes: [] },
   ])
   const named = new EmailClient(
-    buildEmailConfig({ ...CONFIG, trashFolder: 'Bin', sentFolder: 'Outbox' }),
+    parseConfigWithSchema(EmailConfig, { ...CONFIG, trashFolder: 'Bin', sentFolder: 'Outbox' }),
   )
   const document = JSON.parse(await output(named, { json: true })) as {
     mailboxes: { role: string | null }[]

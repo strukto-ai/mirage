@@ -133,9 +133,7 @@ def restored_config(
         StateKey.MAX_ENV: under_ceiling(MAX_ENV, ceilings.max_env),
     }
     for key, default in defaults.items():
-        # One a snapshot from before it existed leaves out is restored as
-        # its default.
-        if saved.get(key, default) != default:
+        if saved[key] != default:
             view[key.value] = saved[key]
     cache = state[StateKey.CACHE]
     if cache[CacheKey.LIMIT]:

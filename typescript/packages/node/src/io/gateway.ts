@@ -25,7 +25,7 @@ import {
 import type { NetworkContext, NetworkEnd } from '@struktoai/mirage-core/policy/types'
 import type { Limit } from '@struktoai/mirage-core/types'
 import { runLanding } from '@struktoai/mirage-core/context/session_context'
-import { runDetached } from '@struktoai/mirage-core/utils/async_context'
+import { runDetached } from '@struktoai/mirage-core/stdlib/contextvars'
 import { AsyncResource } from 'node:async_hooks'
 import dns from 'node:dns/promises'
 import net from 'node:net'

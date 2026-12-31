@@ -17,9 +17,9 @@ import type { ProcessHandle } from '../../execution/process/handle.ts'
 import type { ProcessTable } from '../../execution/process/table.ts'
 import { SHELL_IGNORED_SIGNALS, SIGKILL } from '../../shell/constants.ts'
 import { PathSpec } from '../../types.ts'
-import { mergeSignals, SignalStop } from '../../utils/abort.ts'
 import type { EvaluationContext } from '../evaluation.ts'
 import { ignoredSignals } from './traps.ts'
+import { mergeSignals, SignalStop } from '../../stdlib/asyncio.ts'
 
 /**
  * Run one command as a process a program forks for it (xargs's command,

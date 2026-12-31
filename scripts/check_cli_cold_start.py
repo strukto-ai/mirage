@@ -524,7 +524,7 @@ SELFTEST_IMPORTS = (
     ("const { a } = await import('@struktoai/mirage-node')", False),
     ("const { a } = await import(\n  '@struktoai/mirage-node'\n)", False),
     ("import { a } from 'node:fs'", False),
-    ("import { a } from '@struktoai/mirage-core/utils/sort'", False),
+    ("import { a } from '@struktoai/mirage-core/stdlib/str'", False),
     (
         "program.option('--from <branch>', 'Branch to fork from', 'jose')",
         False,

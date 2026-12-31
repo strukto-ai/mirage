@@ -761,7 +761,7 @@ No per-verb allowlist is needed. The mirrored `commands/builtin/general/bc/`
 wrappers use these same whole-host filters, and `rust/` selects both hosts
 for their shared evaluator. The shared Rust diff engine, mirrored `rs/diff_*`
 adapters, workspace-owned pools and worker lifecycle use these same whole-host
-filters. The TypeScript `commands/builtin/diff_format.ts` helpers serve Git's
+filters. The TypeScript `commands/cli/builtin/git/opcodes.ts` helpers serve Git's
 opcode matching and grouping (Python uses `difflib`), under the TypeScript
 filter.
 `integ/unix/diff/shared_engine.json` pins byte preservation, explicit
@@ -900,6 +900,10 @@ invalid-list refusal before a missing input is inspected.
 The shared `utils/abort` cancellation primitives remain in both whole-host
 filters and the runtime filters, alongside the `workspace/abort` line
 orchestration that consumes them.
+
+TypeScript's `stdlib/` modules and its Rust hosts under `rs/wasm/`, and Git's
+mirrored `wildmatch`, select the whole-host and runtime jobs through the same
+globs. `context/serving` selects the `fuse` job on both hosts as well.
 
 The shared YAML config readers (`python/mirage/utils/yaml.py` and
 `typescript/packages/node/src/utils/yaml.ts`) use the broad language filters

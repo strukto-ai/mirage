@@ -584,8 +584,7 @@ print(json.loads(reply["content"][0]["text"])["query"])
 `,
         )
         expect(out.content[0]?.text).toBe('True True\nlimit=2\n')
-        await expect(ws.unregisterMcp('market')).rejects.toThrow('not registered')
-        await ws.unregisterMcp('fruit')
+        await ws.removeTool('fruit')
         expect(ws.tools.mcp.has('list_items')).toBe(false)
         expect(ws.clis().has('market')).toBe(false)
       } finally {
@@ -631,7 +630,7 @@ print(failed["isError"], failed["content"])
       )
       expect(mcp.started).toEqual(['fail_always', 'list_items', 'items-echo', 'fail_always'])
       expect(() => ws.registerCli('fruit', PAGER)).toThrow('already installed')
-      await ws.unregisterMcp('fruit')
+      await ws.removeTool('fruit')
       expect(ws.tools.mcp.has('list_items')).toBe(false)
       expect((await direct.get('list_items')?.execute({}))?.isError).toBe(true)
     } finally {

@@ -21,8 +21,7 @@ import { getMetadata, listFolder, type DropboxEntry } from '../api.ts'
 import { CONTENT_HASH } from '../constants.ts'
 import { tokenOf } from '../fingerprint.ts'
 import { contentTypeForPath } from '../../../utils/filetype.ts'
-import { rstripSlash, stripSlash } from '../../../utils/slash.ts'
-import { compareCodePoints } from '../../../utils/sort.ts'
+import { rstripSlash, stripSlash, compareCodePoints } from '../../../stdlib/str.ts'
 
 export function statFromEntry(entry: DropboxEntry): FileStat {
   const modified = entry.server_modified ?? entry.client_modified ?? ''

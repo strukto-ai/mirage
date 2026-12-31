@@ -14,13 +14,14 @@
 
 import { beforeEach, expect, it, vi } from 'vitest'
 import { EmailClient } from '../../../../core/email/client.ts'
-import { buildEmailConfig } from '../../../../core/email/config.ts'
+import { EmailConfig } from '../../../../core/email/config.ts'
 import { renderMime } from '../../../../core/email/mime.ts'
 import { materialize, type IOResult } from '../../../../io/types.ts'
 import { PathSpec } from '../../../../types.ts'
 import type { Context } from '../../../types.ts'
 import { leafVerb } from '../../../../../tests/fixtures/cli_leaf.ts'
 import { HIMALAYA } from './index.ts'
+import { parseConfigWithSchema } from '../../../../vfs/secrets.ts'
 
 const read = leafVerb(HIMALAYA, 'message read')
 
@@ -35,7 +36,12 @@ vi.mock('../../../../core/email/transport.ts', async (importOriginal) => ({
 }))
 
 const EMAIL = new EmailClient(
-  buildEmailConfig({ imapHost: 'h', smtpHost: 'h', username: 'u', password: 'p' }),
+  parseConfigWithSchema(EmailConfig, {
+    imapHost: 'h',
+    smtpHost: 'h',
+    username: 'u',
+    password: 'p',
+  }),
 )
 const ENC = new TextEncoder()
 const DEC = new TextDecoder()

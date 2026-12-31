@@ -26,6 +26,7 @@ from dulwich.walk import Walker
 
 from mirage.commands.cli.builtin.git.constants import (
     BRANCH_PREFIX,
+    CHECKOUT_MOVE,
     DETACHED_AT,
     DETACHED_FROM,
     GITDIR_FILE,
@@ -80,6 +81,7 @@ from mirage.commands.spec.flag_view import FlagView
 from mirage.io.types import IOResult
 from mirage.shell.bytes import decode_text, encode_text
 from mirage.types import PathSpec
+from mirage.utils.ascii import lower_ascii
 from mirage.utils.fnmatch import fnmatch
 
 ROOT_REF_SYNTAX = re.compile(r"[A-Z_]+")
@@ -196,9 +198,7 @@ def _path_match(parts: list[str], name: list[str]) -> bool:
 
 
 def _folded(text: str, icase: bool) -> str:
-    return "".join(
-        chr(ord(c) + 32) if icase and "A" <= c <= "Z" else c for c in text
-    )
+    return lower_ascii(text) if icase else text
 
 
 def match_as_path(
@@ -472,9 +472,6 @@ async def worktree_heads(repo: Repo) -> dict[str, str]:
             linked, path[: -len("/.git")] if path.endswith("/.git") else path
         )
     return heads
-
-
-CHECKOUT_MOVE = "checkout: moving from "
 
 
 def _detached_label(repo: BaseRepo, target: str, moved: bytes) -> str:

@@ -20,7 +20,7 @@ import { contentTypeForPath } from '../../../utils/filetype.ts'
 import * as kp from '../../../utils/key_prefix.ts'
 import { rawPathOf } from '../../../utils/key_prefix.ts'
 import { gnuBasename } from '../../../utils/path.ts'
-import { rstripSlash, stripSlash } from '../../../utils/slash.ts'
+import { rstripSlash, stripSlash } from '../../../stdlib/str.ts'
 import type { ObjectMeta, ObjectStoreDriver, StatFn } from '../types.ts'
 
 /**

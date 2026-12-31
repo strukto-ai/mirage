@@ -22,7 +22,7 @@ import { Workspace } from '../../../../workspace/workspace/workspace.ts'
 import { context } from '../../../../../tests/workspace/fixtures/context.ts'
 import { CommandSpec } from '../../../spec/types.ts'
 import { OFFICE } from './index.ts'
-import { officeCatalog, runCommand } from './run.ts'
+import { CATALOG, runCommand } from './run.ts'
 
 const ENC = new TextEncoder()
 const DEC = new TextDecoder()
@@ -657,7 +657,7 @@ describe('office under max_memory', () => {
 })
 
 it('skips the catalog for an already aborted command', async () => {
-  await expect(officeCatalog(AbortSignal.abort('before'))).rejects.toMatchObject({
+  await expect(CATALOG.bytes(AbortSignal.abort('before'))).rejects.toMatchObject({
     name: 'AbortError',
     cause: 'before',
   })
@@ -666,7 +666,7 @@ it('skips the catalog for an already aborted command', async () => {
 it('checks cancellation again between a successful load and catalog creation', async () => {
   vi.resetModules()
   const cold = await import('./run.ts')
-  const loader = await import('../../../../rs/module.ts')
+  const loader = await import('../../../../rs/wasm/module.ts')
   const load = loader.loadModule
   const controller = new AbortController()
   const spy = vi.spyOn(loader, 'loadModule').mockImplementationOnce(async (source, signal) => {
@@ -675,11 +675,11 @@ it('checks cancellation again between a successful load and catalog creation', a
     return compiled
   })
   try {
-    await expect(cold.officeCatalog(controller.signal)).rejects.toMatchObject({
+    await expect(cold.CATALOG.bytes(controller.signal)).rejects.toMatchObject({
       name: 'AbortError',
       cause: 'loaded',
     })
-    expect((await cold.officeCatalog()).byteLength).toBeGreaterThan(0)
+    expect((await cold.CATALOG.bytes()).byteLength).toBeGreaterThan(0)
     expect(spy).toHaveBeenCalledTimes(2)
   } finally {
     spy.mockRestore()
@@ -708,10 +708,10 @@ it('reads the catalog once for helps started together, one aborted, after a fail
   vi.resetModules()
   try {
     const cold = await import('./run.ts')
-    await expect(cold.officeCatalog()).rejects.toThrow('read refused')
+    await expect(cold.CATALOG.bytes()).rejects.toThrow('read refused')
     const controller = new AbortController()
-    const stopped = cold.officeCatalog(controller.signal)
-    const kept = Promise.all([cold.officeCatalog(), cold.officeCatalog()])
+    const stopped = cold.CATALOG.bytes(controller.signal)
+    const kept = Promise.all([cold.CATALOG.bytes(), cold.CATALOG.bytes()])
     await loading
     controller.abort('stop')
     await expect(stopped).rejects.toMatchObject({ name: 'AbortError', cause: 'stop' })
@@ -732,5 +732,5 @@ it('hands help the catalog the build wrapped, byte for byte', async () => {
       import.meta.url,
     ),
   )
-  expect(Buffer.compare(Buffer.from(await officeCatalog()), built)).toBe(0)
+  expect(Buffer.compare(Buffer.from(await CATALOG.bytes()), built)).toBe(0)
 })

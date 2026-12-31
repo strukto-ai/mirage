@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { rstripSlash } from '../../../../utils/slash.ts'
+import { rstripSlash } from '../../../../stdlib/str.ts'
 import { type PathSpec, type ReaddirFn, type StatFn, FileType } from '../../../../types.ts'
 import type { LinkView, MountRoot } from '../../../../view/types.ts'
 import { CycleError } from '../../../../utils/errors.ts'

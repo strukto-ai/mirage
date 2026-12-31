@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { RedisVFS as CoreRedisVFS } from '@struktoai/mirage-core/vfs/redis/redis'
-import { UpstashRedisStore, type UpstashRedisStoreOptions } from './store.ts'
+import { UpstashRedisStore, type UpstashRedisStoreOptions } from './upstash.ts'
 
 export type { RedisVFSState } from '@struktoai/mirage-core/vfs/redis/redis'
 

@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { execFile, execFileSync, execSync } from 'node:child_process'
+import { execFile, execFileSync } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import {
   accessSync,
@@ -273,7 +273,7 @@ export function unmountWithFusermount(mountpoint: string, cb: (err: Error | null
 export function forceUnmount(mountpoint: string): void {
   try {
     if (process.platform === 'darwin') {
-      execSync(`diskutil unmount force ${JSON.stringify(mountpoint)}`, { stdio: 'ignore' })
+      execFileSync('diskutil', ['unmount', 'force', mountpoint], { stdio: 'ignore' })
     } else {
       const binary = resolveFusermountBinary()
       if (binary !== null) {
@@ -289,7 +289,7 @@ export function forceUnmount(mountpoint: string): void {
 export async function mount(ws: Workspace, options: MountOptions = {}): Promise<FuseHandle> {
   const backend = prepareBackend(
     options.backend ?? MountBackend.FUSE,
-    ws,
+    ws.vfs,
     undefined,
     options.rootPrefix ?? '',
   )

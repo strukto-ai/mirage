@@ -45,9 +45,9 @@ import { resolveCommit } from './revparse.ts'
 import { treeEntries, resolveTree, validPath } from './tree.ts'
 import { splitMarked, checkSwitches, startPoint, requireVfs } from './util.ts'
 import { scan } from './worktree.ts'
-import { compareCodePoints } from '../../../../utils/sort.ts'
 import { encodeText } from '../../../../shell/bytes.ts'
 import type { StagedEntry, Tree, TreeEntry } from './types.ts'
+import { compareCodePoints } from '../../../../stdlib/str.ts'
 
 const UNSTAGED_HEADER = 'Unstaged changes after reset:'
 

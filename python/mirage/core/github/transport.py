@@ -23,12 +23,8 @@ from urllib.parse import urlencode
 import aiohttp
 
 from mirage.auth.github_app import AppTokens, MintedToken, app_jwt
-from mirage.core.api.client import (
-    SessionPool,
-    api_request,
-    lowered_headers,
-    merge_headers,
-)
+from mirage.core.api.client import api_request, lowered_headers, merge_headers
+from mirage.core.api.session import SessionPool
 from mirage.core.api.types import ApiResponse
 from mirage.core.github.config import GhConfig
 from mirage.core.github.constants import (
@@ -71,7 +67,6 @@ def graphql_url(base_url: str | None = None) -> str:
     GraphQL at https://api.github.com/graphql, while a GitHub Enterprise
     Server serves REST at https://HOST/api/v3/ and GraphQL at
     https://HOST/api/graphql, which is not under the REST base.
-    Octokit's own graphql client draws the same line.
 
     Args:
         base_url (str | None): the REST base, defaulting to github.com's.

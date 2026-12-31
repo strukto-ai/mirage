@@ -45,11 +45,10 @@ import { report } from './summary.ts'
 import type { IndexState, Delta } from './types.ts'
 import { TREE_MODE } from './constants.ts'
 import { checkSwitches, startPoint, requireVfs } from './util.ts'
-import { concat } from '../../../../utils/bytes.ts'
-import { fromHex } from '../../../../utils/hex.ts'
-import { compareCodePoints } from '../../../../utils/sort.ts'
+import { concat, fromHex } from '../../../../stdlib/bytes.ts'
 import { byteView, encodeText, isUtf8 } from '../../../../shell/bytes.ts'
 import { systemNow } from '../../../../utils/clock.ts'
+import { compareCodePoints } from '../../../../stdlib/str.ts'
 
 // git tags the first commit on a branch so the reflog reads
 // "commit (initial): ..." rather than plain "commit: ...".

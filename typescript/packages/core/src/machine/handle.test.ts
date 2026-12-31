@@ -22,7 +22,7 @@ import { materialize, type ByteSource } from '../io/types.ts'
 import { shellJoin } from '../shell/join.ts'
 import { ConnectionLostError } from './errors.ts'
 import { ExitLineFilter, MachineHandle, PidLineFilter } from './handle.ts'
-import { concat } from '../utils/bytes.ts'
+import { concat } from '../stdlib/bytes.ts'
 import type { Context } from '../commands/types.ts'
 import {
   CGROUP_LINE,

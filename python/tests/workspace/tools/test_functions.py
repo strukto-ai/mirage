@@ -691,9 +691,7 @@ print(json.loads(reply["content"][0]["text"])["query"])
 """,
             )
             assert result.text == "True True\nlimit=2\n"
-            with pytest.raises(KeyError, match="not registered"):
-                await ws.unregister_mcp("market")
-            await ws.unregister_mcp("fruit")
+            await ws.remove_tool("fruit")
             assert "list_items" not in ws.tools.mcp
             assert "market" not in ws.clis()
         finally:
@@ -746,7 +744,7 @@ print(failed["isError"], failed["content"])
             ]
             with pytest.raises(ValueError, match="already installed"):
                 ws.register_cli("fruit", PAGER)
-            await ws.unregister_mcp("fruit")
+            await ws.remove_tool("fruit")
             assert "list_items" not in ws.tools.mcp
             assert (await direct["list_items"].execute({})).is_error
         finally:

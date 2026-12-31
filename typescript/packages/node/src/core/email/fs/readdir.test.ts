@@ -43,7 +43,7 @@ function message(
 }
 
 const HEADERS = [message({})]
-const NO_DATE_HEADERS = [message({ date: '', internalDate: '2026-08-07T20:54:05.000Z' })]
+const NO_DATE_HEADERS = [message({ date: '', internalDate: 'Fri, 07 Aug 2026 20:54:05 GMT' })]
 let headersList = HEADERS
 
 vi.mock('@struktoai/mirage-core/core/email/transport', async () => {
@@ -137,14 +137,14 @@ describe('dateBucket', () => {
   })
 
   it('falls back to INTERNALDATE when the header is missing', () => {
-    expect(dateBucket(message({ date: '', internalDate: '2026-08-07T20:54:05.000Z' }))).toBe(
+    expect(dateBucket(message({ date: '', internalDate: 'Fri, 07 Aug 2026 20:54:05 GMT' }))).toBe(
       '2026-08-07',
     )
   })
 
   it('falls back to INTERNALDATE when the header does not parse', () => {
     expect(
-      dateBucket(message({ date: 'yesterday-ish', internalDate: '2026-08-07T20:54:05.000Z' })),
+      dateBucket(message({ date: 'yesterday-ish', internalDate: 'Fri, 07 Aug 2026 20:54:05 GMT' })),
     ).toBe('2026-08-07')
   })
 
@@ -164,6 +164,15 @@ describe('dateBucket', () => {
   it('reads the obsolete zone names RFC 5322 still allows', () => {
     expect(dateBucket(message({ date: 'Mon, 05 Jan 2026 23:30:00 EST' }))).toBe('2026-01-05')
     expect(dateBucket(message({ date: 'Mon, 05 Jan 2026 23:30:00 GMT' }))).toBe('2026-01-05')
+  })
+
+  // Most mailers name the zone again in a comment after its offset.
+  it.each([
+    'Mon, 5 Jan 2026 23:30:00 -0500 (EST)',
+    'Mon, 5 Jan 2026 23:30:00 -0500 (Eastern Standard Time)',
+    'Mon, 5 Jan 2026 23:30:00 XYZ',
+  ])('reads past what follows the offset in %s', (date) => {
+    expect(dateBucket(message({ date }))).toBe('2026-01-05')
   })
 
   // A header with no zone at all: the wall clock is the answer, and it

@@ -21,8 +21,7 @@ import type { FileEntry, FileSearchQuery, FileStat, PathSpec } from '@struktoai/
 import { wallNs } from '@struktoai/mirage-core/utils/dates'
 import { mountedPath } from '@struktoai/mirage-core/utils/key_prefix'
 import { getLogger } from '@struktoai/mirage-core/utils/log'
-import { rstripSlash } from '@struktoai/mirage-core/utils/slash'
-import { compareCodePoints } from '@struktoai/mirage-core/utils/sort'
+import { rstripSlash, compareCodePoints } from '@struktoai/mirage-core/stdlib/str'
 import { statOf } from './fs/stat.ts'
 import { insidePath, resolveInside, shownTarget } from './utils.ts'
 

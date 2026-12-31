@@ -12,7 +12,6 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import json
 from collections.abc import Awaitable, Callable
 from typing import Any
 
@@ -23,6 +22,7 @@ from mirage.core.airtable.client import AirtableClient
 from mirage.core.airtable.config import AirtableConfig
 from mirage.io.types import ByteSource, CommandOutput, materialize
 from mirage.types import PathSpec
+from mirage.utils.json import strict_json
 
 Verb = Callable[
     [AirtableClient, list[str], Context, FlagView], Awaitable[CommandOutput]
@@ -100,17 +100,18 @@ def find_table(
     )
 
 
-def _no_constant(name: str) -> Any:
-    raise ValueError(f"{name} is not JSON")
-
-
-def parse_json(text: str) -> Any:
-    """Decode strict JSON: NaN and Infinity are refused, as JSON.parse does.
+def parse_json(text: str, refusal: str) -> Any:
+    """Decode a flag or an input record, refused in the words its source
+    gives.
 
     Args:
         text (str): the JSON text.
+        refusal (str): the usage error for text that is not JSON.
     """
-    return json.loads(text, parse_constant=_no_constant)
+    try:
+        return strict_json(text)
+    except ValueError as exc:
+        raise UsageError(refusal) from exc
 
 
 def json_object(flag: str, text: str) -> dict[str, Any]:
@@ -120,10 +121,7 @@ def json_object(flag: str, text: str) -> dict[str, Any]:
         flag (str): the flag's spelling, for the refusal.
         text (str): the value as typed.
     """
-    try:
-        value = parse_json(text)
-    except ValueError as exc:
-        raise UsageError(f"{flag} must be valid JSON") from exc
+    value = parse_json(text, f"{flag} must be valid JSON")
     if not isinstance(value, dict):
         raise UsageError(f"{flag} must be a JSON object")
     return value

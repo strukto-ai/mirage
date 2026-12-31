@@ -1,7 +1,6 @@
 import { DEFAULT_MAX_REQUEST_BODY_SIZE } from '@modelcontextprotocol/server'
 import { closeQuietly } from '@struktoai/mirage-core/io/stream'
-import { concat } from '@struktoai/mirage-core/utils/bytes'
-import { toHex } from '@struktoai/mirage-core/utils/hex'
+import { concat, toHex } from '@struktoai/mirage-core/stdlib/bytes'
 import { SYSTEM_IDS } from '@struktoai/mirage-core/utils/ids'
 import * as z from '@struktoai/mirage-core/zod'
 import { withCaller } from '@struktoai/mirage-core/workspace/files'

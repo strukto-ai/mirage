@@ -16,7 +16,7 @@ import type { RAMState } from '../client.ts'
 import type { PathSpec } from '../../../types.ts'
 import { enotempty } from '../../../errors/fs.ts'
 import { lookupError, touchParent } from './dest.ts'
-import { rstripSlash } from '../../../utils/slash.ts'
+import { rstripSlash } from '../../../stdlib/str.ts'
 import { norm } from '../../../utils/path.ts'
 
 /**

@@ -26,7 +26,6 @@ import pytest
 from mirage import RAMVFS, MountMode, Workspace
 from mirage.context import bind_caller, current_caller, reset_caller
 from mirage.errors.fs import strerror_of
-from mirage.mount.constants import POSIX_RENAME
 from mirage.mount.core import MountCore
 from mirage.mount.sftp import (
     MirageSFTPServer,
@@ -61,6 +60,7 @@ FXP_STAT = 17
 FXP_RENAME = 18
 FXP_SYMLINK = 20
 FXP_EXTENDED = 200
+POSIX_RENAME = "posix-rename@openssh.com"
 FXP_VERSION = 2
 FXP_STATUS = 101
 FXP_HANDLE = 102

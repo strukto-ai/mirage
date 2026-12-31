@@ -16,12 +16,12 @@ import { isProgramInvocation } from '../../../../context/session_context.ts'
 import { IOResult } from '../../../../io/types.ts'
 import { encodeText } from '../../../../shell/bytes.ts'
 import { BIN_PREFIX } from '../../../../shell/constants.ts'
-import { compareCodePoints } from '../../../../utils/sort.ts'
 import type { SessionState } from '../../../session/session.ts'
 import { envSnapshot } from '../../../session/state.ts'
 import { ExecutionNode } from '../../../types.ts'
 import type { BuiltinCall } from '../types.ts'
 import type { RedirectResult } from '../../../../context/types.ts'
+import { compareCodePoints } from '../../../../stdlib/str.ts'
 
 /**
  * Print each named variable's exported value in order, or every exported

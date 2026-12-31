@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { sessionVisibility } from '../../context/session_context.ts'
-import { rstripSlash } from '../../utils/slash.ts'
+import { rstripSlash } from '../../stdlib/str.ts'
 import { pathVisible } from '../../utils/hidden.ts'
 import { type Visibility, PathSpec, FileStat, type FileEntry, FileType } from '../../types.ts'
 import type { StatFields } from '../../rs/namespace.ts'

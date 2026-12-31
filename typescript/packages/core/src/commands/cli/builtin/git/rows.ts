@@ -15,8 +15,8 @@
 import type { ByteSource } from '../../../../io/types.ts'
 import { encodeText } from '../../../../shell/bytes.ts'
 import type { PathSpec } from '../../../../types.ts'
-import { compareCodePoints } from '../../../../utils/sort.ts'
 import type { RepoLocation, Delta, DiffLine, Side } from './types.ts'
+import { compareCodePoints } from '../../../../stdlib/str.ts'
 
 /** Where a repository entry sits in the session's tree. */
 export function entryPath(location: RepoLocation, name: string): PathSpec {

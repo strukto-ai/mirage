@@ -78,6 +78,31 @@ def test_parse_address_list():
     assert result[1]["email"] == "bob@example.com"
 
 
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        (
+            '"Doe, Jane" <jane@example.com>, bob@example.com',
+            [("Doe, Jane", "jane@example.com"), ("", "bob@example.com")],
+        ),
+        (
+            '"Al \\"Big\\" T" <al@example.com>',
+            [('Al "Big" T', "al@example.com")],
+        ),
+        (
+            "=?UTF-8?B?5byg5LiJ?= <z@example.com>, b@example.com",
+            [("张三", "z@example.com"), ("", "b@example.com")],
+        ),
+        ('Bad "quote <b@example.com>', [('Bad "quote', "b@example.com")]),
+    ],
+)
+def test_parse_address_list_keeps_each_name_whole(value, expected):
+    # Outlook writes `"Last, First" <address>`, whose comma ends no mailbox.
+    assert [
+        (entry["name"], entry["email"]) for entry in _parse_address_list(value)
+    ] == expected
+
+
 def test_parse_address_list_empty():
     assert _parse_address_list("") == []
 

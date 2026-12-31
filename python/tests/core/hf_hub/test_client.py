@@ -14,7 +14,7 @@
 
 import pytest
 
-from mirage.core.api.client import stall_timeout
+from mirage.core.api.timeout import stall_timeout
 from mirage.core.hf_hub.client import (
     HfAccountClient,
     HfDatasetsClient,

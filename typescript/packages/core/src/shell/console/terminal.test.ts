@@ -17,7 +17,7 @@ import { CHUNK_SIZE } from '../../io/constants.ts'
 import { MemoryExhausted, PipeClosed } from '../../io/errors.ts'
 import { MemoryBudget, runWithMemory } from '../../io/memory.ts'
 import { TRACE_CONTENT_MAX_BYTES_ENV } from '../../observe/constants.ts'
-import { concat } from '../../utils/bytes.ts'
+import { concat } from '../../stdlib/bytes.ts'
 import { Recorder } from '../descriptors.ts'
 import { Capture, Channel, JobConsole, Tee, Terminal } from './index.ts'
 

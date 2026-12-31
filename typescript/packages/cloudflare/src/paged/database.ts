@@ -15,8 +15,7 @@
 import type { SqlRow, SqlValue } from '@struktoai/mirage-core/vfs/sql/types'
 import * as SQLite from 'wa-sqlite'
 import createModule from 'wa-sqlite/dist/wa-sqlite.mjs'
-import type { DurableObjectStorageLike } from '../sql.ts'
-import { PAGE_BYTES, PageLog, type PageLogOptions } from './log.ts'
+import { PAGE_BYTES, PageLog, type PageLogOptions, type PageStorage } from './log.ts'
 
 const VFS_NAME = 'mirage-paged'
 const MAIN = 'main.db'
@@ -344,7 +343,7 @@ export class PagedDatabase {
    * @param options the memory the database may hold.
    */
   static async open(
-    storage: DurableObjectStorageLike,
+    storage: PageStorage,
     wasm: WebAssembly.Module,
     options: PagedDatabaseOptions = {},
   ): Promise<PagedDatabase> {

@@ -30,8 +30,7 @@ import { contentTypeForPath } from '../../utils/filetype.ts'
 import { mountPrefixOf } from '../../utils/key_prefix.ts'
 import { asObject, pickString, stringOf } from '../../utils/records.ts'
 import { windowFor } from '../../utils/ranges.ts'
-import { rstripSlash, stripSlash } from '../../utils/slash.ts'
-import { compareCodePoints } from '../../utils/sort.ts'
+import { rstripSlash, stripSlash, compareCodePoints } from '../../stdlib/str.ts'
 import {
   cancelUpload,
   graphBatch,

@@ -32,13 +32,11 @@ import { CHUNK_SIZE } from '../io/constants.ts'
 import type { IOResult } from '../io/types.ts'
 import { YieldBudget } from '../io/yield_budget.ts'
 import type { JsonObject } from '../types.ts'
-import { settledWithin } from '../utils/abort.ts'
-import { concat } from '../utils/bytes.ts'
+import { concat } from '../stdlib/bytes.ts'
 import { SystemClock, type Clock } from '../utils/clock.ts'
 import { utcDateFolder } from '../utils/dates.ts'
 import { percentEncoded } from '../utils/encoding.ts'
-import { sha256Hex } from '../utils/hash.ts'
-import { compareCodePoints } from '../utils/sort.ts'
+import { sha256Hex } from '../stdlib/hashlib.ts'
 import { LogEntry, type LogEntryInit } from './log_entry.ts'
 import {
   NAME_LIMIT,
@@ -58,6 +56,8 @@ import { RAMObserverStore, type ObserverStore } from './store.ts'
 import { failOperation, privateOperation } from './trace.ts'
 import { getLogger } from '../utils/log.ts'
 import { ABORT_JOIN_MS } from '../utils/constants.ts'
+import { compareCodePoints } from '../stdlib/str.ts'
+import { settledWithin } from '../stdlib/asyncio.ts'
 
 const logger = getLogger('mirage.observe.observer')
 

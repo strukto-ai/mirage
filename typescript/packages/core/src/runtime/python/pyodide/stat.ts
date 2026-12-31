@@ -12,10 +12,11 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { DIR_MODE, FILE_MODE, LINK_MODE, S_IFCHR, S_IFMT } from '../../../utils/constants.ts'
+import { DIR_MODE, FILE_MODE, LINK_MODE, S_IFMT } from '../../../utils/constants.ts'
 import { posixStat } from '../../stat.ts'
 import type { VFSEntry, VFSStat } from '../../types.ts'
 import type { FSAttr, FSNode } from './types.ts'
+import { S_IFCHR } from '../../../stdlib/stat.ts'
 
 /** Whether a mode is a character device's, which the tree keeps and no mount does. */
 export function isCharDevice(mode: number): boolean {

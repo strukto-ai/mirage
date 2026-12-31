@@ -15,9 +15,9 @@
 import type { util } from 'zod'
 import { openStream, openStreamSync } from '../../../rs/stream.ts'
 import { decodeText, encodeText, encodeTextChunks } from '../../../shell/bytes.ts'
-import { concat } from '../../../utils/bytes.ts'
-import type { Zone } from '../../../utils/timezone.ts'
+import { concat } from '../../../stdlib/bytes.ts'
 import { streamOutput } from './stream.ts'
+import type { Zone } from '../../../stdlib/zoneinfo.ts'
 
 /** The last padding flag, also used by Git's libc-style formatter. */
 export function winningPad(flags: string): string | null {

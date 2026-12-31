@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { HfHubClient } from './client.ts'
-import { stripSlash } from '../../utils/slash.ts'
+import { stripSlash } from '../../stdlib/str.ts'
 import { apiUrl, hubPost, revSegment } from './transport.ts'
 import { pageParams, truncated, walkPages } from './paginate.ts'
 import { collect, type TreeEntry } from './tree_entry.ts'

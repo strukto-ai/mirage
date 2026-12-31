@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { sleep } from './abort.ts'
-import { createAsyncContext } from './async_context.ts'
+import { createAsyncContext } from '../stdlib/contextvars.ts'
 
 /** Wall time for timestamps and monotonic time for durations, in seconds. */
 export interface Clock {

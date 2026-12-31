@@ -34,10 +34,10 @@ import {
   resolveUrl,
   revSegment,
 } from '@struktoai/mirage-core/core/hf_hub/transport'
-import { stallTimeout } from '@struktoai/mirage-core/core/api/client'
 import { HfAccountClient } from '@struktoai/mirage-core/core/hf_hub/client'
 import { MAX_RETRIES } from '@struktoai/mirage-core/core/hf_hub/constants'
 import { HfHubError } from '@struktoai/mirage-core/core/hf_hub/errors'
+import { stallTimeout } from '@struktoai/mirage-core/core/api/timeout'
 
 /** An anonymous account whose requests give up after `timeout` seconds without progress. */
 function anonymous(timeout?: number): HfAccountClient {

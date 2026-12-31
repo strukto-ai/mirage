@@ -14,10 +14,11 @@
 
 import type { Files } from '../../../../workspace/files.ts'
 import { type PathSpec, type FileStat } from '../../../../types.ts'
-import { type Zone, UTC_ZONE } from '../../../../utils/timezone.ts'
 import type { Context } from '../../../types.ts'
 import type { GitError } from './errors.ts'
 import type { LineRegex, PosixRegex } from '../../../../rs/regex.ts'
+import { type Zone, UTC_ZONE } from '../../../../stdlib/zoneinfo.ts'
+import { type Wildmatch } from './wildmatch.ts'
 
 /**
  * A resolved repository: where the objects live, and over what.
@@ -800,16 +801,21 @@ export interface Walk {
 
 /** One parsed `.gitignore` line. */
 export interface IgnoreRule {
-  /** Matches the named path itself. */
-  readonly self: RegExp
-  /** True for a `!` line, which un-ignores what the lines above caught. */
-  readonly negated: boolean
-  /** True for a trailing `/`, which can only match a directory itself. */
-  readonly dirOnly: boolean
   /** The line's number, from one. */
   readonly line: number
   /** The pattern as the file spells it. */
   readonly text: string
+  /** What it matches by. */
+  readonly pattern: Wildmatch
+  /** True for a `!` line, which un-ignores what the lines above it caught. */
+  readonly negated: boolean
+  /** True for a trailing `/`, which matches a folder alone. */
+  readonly dirOnly: boolean
+  /**
+   * True for a slash before that one, which matches from the file's own folder
+   * down, where any other matches a name.
+   */
+  readonly anchored: boolean
 }
 
 /** One ignore file's rules and where they came from. */
@@ -922,8 +928,6 @@ export interface Advertisement {
   readonly head: string | null
   /** Every symbolic ref and its target, for a remote that says. */
   readonly symrefs?: ReadonlyMap<string, string>
-  /** The remote accepts an object filter in an upload-pack request. */
-  readonly supportsFilter?: boolean
 }
 
 /** One tree entry, flattened to a repository-relative path. */

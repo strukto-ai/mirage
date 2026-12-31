@@ -13,19 +13,19 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { describe, expect, it } from 'vitest'
-import { LangfuseClient } from '../client.ts'
+import type { LangfuseClient } from '../client.ts'
 import { ContentType, FileType, PathSpec, type FileStat } from '../../../types.ts'
-import { stripSlash } from '../../../utils/slash.ts'
-import type { LangfuseTransport } from '../transport.ts'
+import { stripSlash } from '../../../stdlib/str.ts'
 import { jsonBytes } from '../../render/json.ts'
 import { LangfuseVFS } from '../../../vfs/langfuse/langfuse.ts'
 import { Workspace } from '../../../workspace/workspace/workspace.ts'
 import { stat } from './stat.ts'
+import { answering, type FakeApi } from '../../../../tests/core/langfuse/fake.ts'
 
 // A trace's observations are keyed by its id, the way the service answers
 // one trace; anything the table does not hold lists nothing, which is how the
 // service answers a trace id it does not have.
-class StaticTransport implements LangfuseTransport {
+class StaticTransport implements FakeApi {
   readonly paths: string[] = []
 
   constructor(private readonly bodies: Record<string, unknown>) {}
@@ -37,10 +37,6 @@ class StaticTransport implements LangfuseTransport {
     if (body !== undefined) return Promise.resolve(body)
     return Promise.resolve({ data: [] })
   }
-}
-
-function client(transport: LangfuseTransport) {
-  return new LangfuseClient(transport)
 }
 
 function spec(virtual: string): PathSpec {
@@ -73,7 +69,7 @@ const PROMPTS = {
 
 describe('langfuse stat existence', () => {
   it('stats a trace that appears in its parent listing', async () => {
-    const s = await mountedStat(client(new StaticTransport(TRACES)), '/traces/present.json')
+    const s = await mountedStat(answering(new StaticTransport(TRACES)), '/traces/present.json')
     expect(s.content).toBe(ContentType.JSON)
     expect(s.name).toBe('present.json')
   })
@@ -83,28 +79,28 @@ describe('langfuse stat existence', () => {
     // absent from the parent listing is asked of the API (the listing is
     // bounded), and the API's 404 is ENOENT, not a confident stat.
     await expect(
-      mountedStat(client(new StaticTransport(TRACES)), '/traces/absent.json'),
+      mountedStat(answering(new StaticTransport(TRACES)), '/traces/absent.json'),
     ).rejects.toMatchObject({ code: 'ENOENT' })
   })
 
   it('raises ENOENT for a prompt version that was never published', async () => {
     await expect(
-      mountedStat(client(new StaticTransport(PROMPTS)), '/prompts/greeting/9.json'),
+      mountedStat(answering(new StaticTransport(PROMPTS)), '/prompts/greeting/9.json'),
     ).rejects.toMatchObject({ code: 'ENOENT' })
   })
 
   it('stats a published prompt version', async () => {
-    const s = await mountedStat(client(new StaticTransport(PROMPTS)), '/prompts/greeting/1.json')
+    const s = await mountedStat(answering(new StaticTransport(PROMPTS)), '/prompts/greeting/1.json')
     expect(s.content).toBe(ContentType.JSON)
   })
 
   it('stats the mount root without consulting the api', async () => {
-    const s = await stat(client(new StaticTransport({})), spec('/'))
+    const s = await stat(answering(new StaticTransport({})), spec('/'))
     expect(s.type).toBe(FileType.DIRECTORY)
   })
 
   it('stats a top-level directory without consulting the api', async () => {
-    const s = await stat(client(new StaticTransport({})), spec('/traces'))
+    const s = await stat(answering(new StaticTransport({})), spec('/traces'))
     expect(s.type).toBe(FileType.DIRECTORY)
     expect(s.name).toBe('traces')
   })
@@ -119,7 +115,7 @@ describe('langfuse stat of a trace the bounded listing left out', () => {
       '/api/public/v2/observations': { data: [{ traceId: 't_new', isRootObservation: true }] },
       '/api/public/v2/observations?traceId=t_old': { data: [root] },
     })
-    const bounded = new LangfuseClient(transport, { defaultTraceLimit: 1 })
+    const bounded = answering(transport, { defaultTraceLimit: 1 })
     const listed = await mountedStat(bounded, '/traces/t_new.json')
     expect(transport.paths).toEqual(['/api/public/v2/observations'])
     const older = await mountedStat(bounded, '/traces/t_old.json')
@@ -145,7 +141,7 @@ describe('langfuse stat of a trace the bounded listing left out', () => {
       },
       '/api/public/v2/observations?traceId=old': { data: [root, later, child] },
     })
-    const bounded = new LangfuseClient(transport, { defaultTraceLimit: 1 })
+    const bounded = answering(transport, { defaultTraceLimit: 1 })
     expect((await mountedStat(bounded, '/traces/new.json')).modified).toBe('2026-12-16T11:08:30Z')
     expect((await mountedStat(bounded, '/traces/old.json')).modified).toBe('2026-12-01T09:30:00Z')
   })
@@ -156,7 +152,7 @@ describe('langfuse stat of a trace the bounded listing left out', () => {
         data: [{ id: 'root', traceId: 't1', sessionId: 's2', isRootObservation: true }],
       },
     })
-    await expect(mountedStat(client(transport), '/sessions/s1/t1.json')).rejects.toMatchObject({
+    await expect(mountedStat(answering(transport), '/sessions/s1/t1.json')).rejects.toMatchObject({
       code: 'ENOENT',
     })
   })
@@ -184,7 +180,7 @@ describe('langfuse stat of a trace the bounded listing left out', () => {
         ],
       },
     })
-    const mounted = client(transport)
+    const mounted = answering(transport)
     expect((await mountedStat(mounted, '/sessions/s1/t1.json')).modified).toBe(
       '2026-12-01T09:00:00Z',
     )

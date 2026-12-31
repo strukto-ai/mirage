@@ -13,11 +13,11 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { MemoryExhausted } from '../../../../io/errors.ts'
-import { hasAborted, makeAbortError } from '../../../../utils/abort.ts'
-import { loadModule } from '../../../../rs/module.ts'
+import { loadModule } from '../../../../rs/wasm/module.ts'
 import type { JsonValue } from '../../../../types.ts'
 import { UsageError } from '../../../errors.ts'
 import { INITIAL, PAGE } from './config.ts'
+import { hasAborted, makeAbortError } from '../../../../stdlib/asyncio.ts'
 
 /** What a refused request answers with; a reply that succeeded has none. */
 interface Failure {

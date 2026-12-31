@@ -19,6 +19,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from mirage.context import Caller, reset_caller, set_current_session
+from mirage.runtime.types import DispatchFn
 from mirage.types import (
     Effect,
     FileStat,
@@ -30,6 +31,8 @@ from mirage.types import (
 from mirage.vfs.call import vfs_call
 from mirage.vfs.ram import RAMVFS
 from mirage.workspace import Workspace
+from mirage.workspace.dispatcher import path_walk
+from mirage.workspace.dispatcher.call import walk_stat
 from mirage.workspace.mount.mount import MountEntry
 from mirage.workspace.session import SessionState
 from tests.fixtures.dispatched_ops import by_command, path_of
@@ -158,7 +161,9 @@ class _PairRAM(RAMVFS):
 
 
 @pytest.mark.asyncio
-async def test_an_argument_is_judged_when_a_link_moves_under_a_probe():
+async def test_an_argument_is_judged_when_a_link_moves_under_a_probe(
+    monkeypatch,
+):
     # The second argument's dots are probed after the first argument is
     # judged; a link the first was walked through goes during that probe,
     # and the second argument is still judged once its walk is done.
@@ -169,16 +174,17 @@ async def test_an_argument_is_judged_when_a_link_moves_under_a_probe():
         "mkdir -p /data/real /data/d && echo s > /data/real/secret && "
         "echo f > /data/f && ln -s /data/real /data/alias"
     )
-    dispatcher = ws._dispatcher
-    probe = dispatcher._walk_stat
 
     async def moving(
-        caller: Caller, path: PathSpec, fresh: bool = False
+        dispatch: DispatchFn,
+        caller: Caller,
+        path: PathSpec,
+        fresh: bool = False,
     ) -> FileStat:
         await ws.namespace.unlink("/data/alias")
-        return await probe(caller, path, fresh)
+        return await walk_stat(dispatch, caller, path, fresh)
 
-    dispatcher._walk_stat = moving  # type: ignore[method-assign]
+    monkeypatch.setattr(path_walk, "walk_stat", moving)
     second = replace(
         path_of("/data/f"), raw_path="d/../f", dotted="/data/d/../f"
     )
@@ -198,7 +204,9 @@ async def test_an_argument_is_judged_when_a_link_moves_under_a_probe():
 
 
 @pytest.mark.asyncio
-async def test_a_dot_walk_asks_again_where_a_link_moves_under_a_probe():
+async def test_a_dot_walk_asks_again_where_a_link_moves_under_a_probe(
+    monkeypatch,
+):
     # The link in front of the first dot leads elsewhere once its probe is
     # answered. That answer proves only the directory it was asked of, so
     # the walk asks where the link now leads and finds it missing; taken
@@ -210,19 +218,20 @@ async def test_a_dot_walk_asks_again_where_a_link_moves_under_a_probe():
         "mkdir -p /data/a/good /data/b/x && echo f > /data/b/f && "
         "ln -s /data/a/good /data/l"
     )
-    dispatcher = ws._dispatcher
-    probe = dispatcher._walk_stat
     asked: list[str] = []
 
     async def moving(
-        caller: Caller, path: PathSpec, fresh: bool = False
+        dispatch: DispatchFn,
+        caller: Caller,
+        path: PathSpec,
+        fresh: bool = False,
     ) -> FileStat:
         asked.append(path.virtual)
         if len(asked) == 1:
             await ws.namespace.symlink("/data/l", "/data/b/missing", 0.0)
-        return await probe(caller, path, fresh)
+        return await walk_stat(dispatch, caller, path, fresh)
 
-    dispatcher._walk_stat = moving  # type: ignore[method-assign]
+    monkeypatch.setattr(path_walk, "walk_stat", moving)
     dotted = replace(
         path_of("/data/f"), raw_path="l/../x/../f", dotted="/data/l/../x/../f"
     )

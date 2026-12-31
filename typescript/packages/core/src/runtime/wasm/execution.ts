@@ -15,7 +15,7 @@
 import { workerWasm } from '#worker-wasm'
 import { AsyncLineIterator } from '../../io/async_line_iterator.ts'
 import type { ByteSource } from '../../io/types.ts'
-import { abortable, makeAbortError, sleep } from '../../utils/abort.ts'
+import { sleep } from '../../utils/abort.ts'
 import { boundSystemClock, systemNow } from '../../utils/clock.ts'
 import type { Descriptor } from '../files.ts'
 import type { OpenMode } from '../handles/mode.ts'
@@ -30,6 +30,7 @@ import {
 import { capMemory, KEPT_COMPILATIONS, pagesFor, startRefusal } from './limit.ts'
 import type { WasiFiles } from './files.ts'
 import { getLogger } from '../../utils/log.ts'
+import { abortable, makeAbortError } from '../../stdlib/asyncio.ts'
 
 const logger = getLogger('mirage.runtime.wasm.execution')
 

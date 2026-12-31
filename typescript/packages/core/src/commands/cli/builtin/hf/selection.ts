@@ -18,7 +18,7 @@
 import { GITATTRIBUTES } from '../../../../core/hf_hub/constants.ts'
 import type { TreeEntry } from '../../../../core/hf_hub/tree_entry.ts'
 import { fnmatchcase } from '../../../../utils/fnmatch.ts'
-import { compareCodePoints } from '../../../../utils/sort.ts'
+import { compareCodePoints } from '../../../../stdlib/str.ts'
 
 /** The file paths of a tree, sorted, its directories left out. */
 export function repoFiles(tree: Map<string, TreeEntry>): string[] {

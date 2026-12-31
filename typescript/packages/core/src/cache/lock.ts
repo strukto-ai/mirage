@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { hasAborted, makeAbortError } from '../utils/abort.ts'
+import { hasAborted, makeAbortError } from '../stdlib/asyncio.ts'
 
 /** One caller's hold on a `KeyLock` key. Mirrors Python's KeyHold. */
 export interface KeyHold {

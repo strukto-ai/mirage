@@ -13,18 +13,19 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { describe, expect, it } from 'vitest'
-import { LangfuseClient } from '../client.ts'
+import type { LangfuseClient } from '../client.ts'
 import { LangfuseVFS } from '../../../vfs/langfuse/langfuse.ts'
 import { Workspace } from '../../../workspace/workspace/workspace.ts'
 import type { DirListing } from '../../../types.ts'
 import { PathSpec, type FileStat } from '../../../types.ts'
 import { rowsOf } from '../../hierarchy/probe.ts'
-import { stripSlash } from '../../../utils/slash.ts'
-import { fetchTrace, type LangfuseTransport } from '../transport.ts'
+import { stripSlash } from '../../../stdlib/str.ts'
+import { fetchTrace } from '../transport.ts'
 import { PaginationStalledError } from '../../api/errors.ts'
 import type { LangfuseConfig } from '../../../vfs/langfuse/config.ts'
 import { latestStart, readdir } from './readdir.ts'
 import { jsonlBytes } from '../../render/json.ts'
+import { answering, type FakeApi } from '../../../../tests/core/langfuse/fake.ts'
 
 function names(listed: readonly FileStat[] | DirListing): string[] {
   return rowsOf(listed).map((row) => row.name)
@@ -35,7 +36,7 @@ interface Call {
   query?: Record<string, string | number | undefined>
 }
 
-class RecordingTransport implements LangfuseTransport {
+class RecordingTransport implements FakeApi {
   readonly calls: Call[] = []
 
   constructor(private readonly bodies: Record<string, unknown>) {}
@@ -46,10 +47,6 @@ class RecordingTransport implements LangfuseTransport {
     if (body === undefined) return Promise.resolve({ data: [] })
     return Promise.resolve(body)
   }
-}
-
-function client(transport: LangfuseTransport, config: Partial<LangfuseConfig> = {}) {
-  return new LangfuseClient(transport, config)
 }
 
 // A LangfuseVFS over `over`, so a mount lists through the test's transport.
@@ -74,7 +71,7 @@ describe('langfuse readdir prompt versions', () => {
         ],
       },
     })
-    const entries = await readdir(client(transport), spec('/prompts/greeting'))
+    const entries = await readdir(answering(transport), spec('/prompts/greeting'))
     expect(names(entries)).toEqual(['1.json', '2.json'])
   })
 
@@ -88,7 +85,7 @@ describe('langfuse readdir prompt versions', () => {
         ],
       },
     })
-    const entries = await readdir(client(transport), spec('/prompts'))
+    const entries = await readdir(answering(transport), spec('/prompts'))
     expect(names(entries)).toEqual(['greeting', 'qa-template'])
   })
 })
@@ -100,9 +97,9 @@ describe('langfuse readdir trace window', () => {
     const transport = new RecordingTransport({
       '/api/public/v2/observations': { data: [{ traceId: 'trace-old' }] },
     })
-    const entries = await readdir(client(transport), spec('/traces'))
+    const entries = await readdir(answering(transport), spec('/traces'))
     expect(names(entries)).toEqual(['trace-old.json'])
-    expect(transport.calls[0]?.query).not.toHaveProperty('fromStartTime')
+    expect(transport.calls[0]?.query?.fromStartTime).toBeUndefined()
   })
 
   it('passes an explicit fromTimestamp through', async () => {
@@ -110,17 +107,17 @@ describe('langfuse readdir trace window', () => {
       '/api/public/v2/observations': { data: [{ traceId: 'trace-new' }] },
     })
     await readdir(
-      client(transport, { defaultFromTimestamp: '2026-01-01T00:00:00Z' }),
+      answering(transport, { defaultFromTimestamp: '2026-01-01T00:00:00Z' }),
       spec('/traces'),
     )
-    expect(transport.calls[0]?.query?.fromStartTime).toBe('2026-01-01T00:00:00Z')
+    expect(transport.calls[0]?.query?.fromStartTime).toBe('2026-01-01T00:00:00.000Z')
   })
 
   it('defaults the trace limit to python default_trace_limit', async () => {
     const transport = new RecordingTransport({
       '/api/public/v2/observations': { data: [] },
     })
-    await readdir(client(transport), spec('/traces'))
+    await readdir(answering(transport), spec('/traces'))
     expect(transport.calls[0]?.query?.limit).toBe(100)
   })
 
@@ -130,7 +127,7 @@ describe('langfuse readdir trace window', () => {
         data: [{ traceId: 't1' }, { traceId: 't1' }, { traceId: 't2' }],
       },
     })
-    const entries = await readdir(client(transport), spec('/traces'))
+    const entries = await readdir(answering(transport), spec('/traces'))
     expect(names(entries)).toEqual(['t1.json', 't2.json'])
     expect(transport.calls[0]?.query?.isRootObservation).toBe('true')
   })
@@ -149,7 +146,7 @@ describe('langfuse readdir trace window', () => {
         ],
       },
     })
-    const listing = await readdir(client(transport), spec('/traces'))
+    const listing = await readdir(answering(transport), spec('/traces'))
     const rows = Array.isArray(listing) ? listing : listing.entries
     expect(rows.map((row) => [row.name, row.modified])).toEqual([
       ['abc123.json', '2026-12-16T11:09:00Z'],
@@ -170,14 +167,14 @@ describe('langfuse readdir sessions', () => {
         ],
       },
     })
-    expect(names(await readdir(client(transport), spec('/sessions')))).toEqual(['s1', 's2'])
+    expect(names(await readdir(answering(transport), spec('/sessions')))).toEqual(['s1', 's2'])
   })
 
   it("asks for one session's root observations", async () => {
     const transport = new RecordingTransport({
       '/api/public/v2/observations': { data: [{ traceId: 't1', sessionId: 's1' }] },
     })
-    expect(names(await readdir(client(transport), spec('/sessions/s1')))).toEqual(['t1.json'])
+    expect(names(await readdir(answering(transport), spec('/sessions/s1')))).toEqual(['t1.json'])
     expect(transport.calls[0]?.query?.sessionId).toBe('s1')
   })
 })
@@ -185,7 +182,7 @@ describe('langfuse readdir sessions', () => {
 describe('langfuse readdir dataset sizes', () => {
   it('lists the dataset without reading its items', async () => {
     const transport = new RecordingTransport({ '/api/public/v2/datasets/qa-eval': { id: 'ds-1' } })
-    const entries = rowsOf(await readdir(client(transport), spec('/datasets/qa-eval')))
+    const entries = rowsOf(await readdir(answering(transport), spec('/datasets/qa-eval')))
     expect(entries.map((row) => row.name)).toEqual(['items.jsonl', 'runs'])
     expect(entries[0]?.size).toBeNull()
     expect(transport.calls.map((c) => c.path)).toEqual(['/api/public/v2/datasets/qa-eval'])
@@ -197,7 +194,7 @@ describe('langfuse readdir dataset sizes', () => {
       '/api/public/v2/datasets/qa-eval': { id: 'ds-1' },
       '/api/public/experiments': { data: runs },
     })
-    const listed = rowsOf(await readdir(client(transport), spec('/datasets/qa-eval/runs')))
+    const listed = rowsOf(await readdir(answering(transport), spec('/datasets/qa-eval/runs')))
     expect(listed[0]?.name).toBe('run-a.jsonl')
     expect(listed[0]?.size).toBe(jsonlBytes([runs[0] as Record<string, unknown>]).byteLength)
   })
@@ -211,7 +208,7 @@ describe('langfuse bounded trace listing', () => {
   }
   it('fetches a full page once through the workspace index view', async () => {
     const transport = new RecordingTransport(TRACES)
-    const vfs = mountedVfs(client(transport, { defaultTraceLimit: 2 }))
+    const vfs = mountedVfs(answering(transport, { defaultTraceLimit: 2 }))
     const ws = new Workspace({ '/nested/lf/': vfs })
     try {
       const result = await ws.shell('ls -l /nested/lf/traces')
@@ -230,7 +227,7 @@ describe('langfuse bounded trace listing', () => {
   for (const [label, config] of cases) {
     it(`serves child stats without refetching a partial page (${label})`, async () => {
       const transport = new RecordingTransport(TRACES)
-      const ws = new Workspace({ '/lf/': mountedVfs(client(transport, config)) })
+      const ws = new Workspace({ '/lf/': mountedVfs(answering(transport, config)) })
       try {
         const paths = (await ws.dispatch('readdir', '/lf/traces')) as string[]
         for (const path of paths) await ws.dispatch('stat', path)
@@ -243,7 +240,7 @@ describe('langfuse bounded trace listing', () => {
     })
 
     it(`is not cached as the directory (${label})`, async () => {
-      const out = await readdir(client(new RecordingTransport(TRACES), config), spec('/traces'))
+      const out = await readdir(answering(new RecordingTransport(TRACES), config), spec('/traces'))
       expect(names(out)).toEqual(['t1.json', 't2.json'])
       expect((out as DirListing).partial).toBe(true)
     })
@@ -252,7 +249,7 @@ describe('langfuse bounded trace listing', () => {
   it('short of the limit is still not the directory', async () => {
     // A trace whose root observation never arrived is absent from any page.
     const out = await readdir(
-      client(new RecordingTransport(TRACES), { defaultTraceLimit: 3 }),
+      answering(new RecordingTransport(TRACES), { defaultTraceLimit: 3 }),
       spec('/traces'),
     )
     expect((out as DirListing).partial).toBe(true)
@@ -272,7 +269,7 @@ describe('langfuse single-page listings', () => {
   ])('writes %s as a window', async (path, bodies) => {
     // Each of these is one page of the newest entries: an older one that
     // drops off the page has not been deleted.
-    const out = await readdir(client(new RecordingTransport(bodies)), spec(path))
+    const out = await readdir(answering(new RecordingTransport(bodies)), spec(path))
     expect(rowsOf(out)).toHaveLength(1)
     expect((out as DirListing).window).toBe(true)
   })
@@ -282,7 +279,9 @@ it('refuses a repeated observations cursor', async () => {
   const transport = new RecordingTransport({
     '/api/public/v2/observations': { data: [{ id: 'trace' }], meta: { cursor: 'same' } },
   })
-  await expect(fetchTrace(transport, 'trace')).rejects.toBeInstanceOf(PaginationStalledError)
+  await expect(fetchTrace(answering(transport).transport, 'trace')).rejects.toBeInstanceOf(
+    PaginationStalledError,
+  )
   expect(transport.calls).toHaveLength(2)
 })
 
@@ -309,7 +308,7 @@ it('compares trace starts as instants, not text', () => {
 it.each(['datasets', 'prompts'])('paginates %s within the walk budget', async (kind) => {
   const pages: number[] = []
   const sizes: number[] = []
-  const over = client({
+  const over = answering({
     request(_path, { page, limit } = {}) {
       pages.push(Number(page))
       sizes.push(Number(limit))
@@ -336,7 +335,7 @@ it.each([false, true])(
   async (hidden) => {
     const runs = hidden ? ['.hidden', 'one', 'two'] : ['one', 'two']
     const calls: [string | number | undefined, number][] = []
-    const transport: LangfuseTransport = {
+    const transport: FakeApi = {
       request(path, { cursor, limit } = {}) {
         if (path === '/api/public/v2/datasets/qa') return Promise.resolve({ id: 'd' })
         calls.push([cursor, Number(limit)])
@@ -345,7 +344,7 @@ it.each([false, true])(
         return Promise.resolve({ data: [{ name: runs[index] }], meta: { cursor: following } })
       },
     }
-    const ws = new Workspace({ '/lf/': mountedVfs(client(transport)) })
+    const ws = new Workspace({ '/lf/': mountedVfs(answering(transport)) })
     try {
       const root = '/lf/datasets/qa/runs'
       const limited = await ws.dispatch('readdir', root, [], { limit: 1 })
@@ -372,14 +371,14 @@ it.each([false, true])(
 
 it('reads a one-row prefix without caching an incomplete file', async () => {
   const requests: [number, number][] = []
-  const transport: LangfuseTransport = {
+  const transport: FakeApi = {
     request(path, { page, limit } = {}) {
       if (path === '/api/public/v2/datasets/qa') return Promise.resolve({ id: 'd' })
       requests.push([Number(page), Number(limit)])
       return Promise.resolve({ data: [{ id: page }], meta: { page, totalPages: 2 } })
     },
   }
-  const vfs = mountedVfs(client(transport))
+  const vfs = mountedVfs(answering(transport))
   const ws = new Workspace({ '/lf/': vfs })
   try {
     const file = '/lf/datasets/qa/items.jsonl'
@@ -405,7 +404,7 @@ it.each([
 ] as const)('counts distinct visible names walking %s', async (folder, field, suffix) => {
   const names = ['one', 'one', '.hidden', 'two', 'three', 'past']
   const requests: [string | number | undefined, number][] = []
-  const transport: LangfuseTransport = {
+  const transport: FakeApi = {
     request(_path, { cursor, limit } = {}) {
       requests.push([cursor, Number(limit)])
       const start = Number(cursor ?? 0)
@@ -416,7 +415,7 @@ it.each([
       })
     },
   }
-  const ws = new Workspace({ '/lf/': mountedVfs(client(transport, { defaultTraceLimit: 5 })) })
+  const ws = new Workspace({ '/lf/': mountedVfs(answering(transport, { defaultTraceLimit: 5 })) })
   try {
     const root = '/lf/' + folder
     const rows = ['one', 'two', 'three'].map((name) => root + '/' + name + suffix)

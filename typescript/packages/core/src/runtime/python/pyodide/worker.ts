@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { WorkspaceBinding } from '../../binding.ts'
-import { adoptModule } from '../../../rs/stream.ts'
+import { adoptModule } from '../../../rs/wasm/stream_module.ts'
 import { PathSpec } from '../../../types.ts'
 import { PrefixResolver } from '../../resolver.ts'
 import type { BridgeDispatchFn } from '../../types.ts'

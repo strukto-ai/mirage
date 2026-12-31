@@ -14,7 +14,8 @@
 
 import { describe, expect, it, vi } from 'vitest'
 import { gnuStrftime, strftimeStream } from './strftime.ts'
-import { UTC_ZONE, resolveTz } from '../../../utils/timezone.ts'
+import { resolveTz } from '../../../utils/timezone.ts'
+import { UTC_ZONE } from '../../../stdlib/zoneinfo.ts'
 
 const MOMENT = new Date(Date.UTC(2026, 0, 1, 0, 0, 1, 123))
 

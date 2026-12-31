@@ -17,10 +17,11 @@ import type { util } from 'zod'
 import { YieldBudget } from '../io/yield_budget.ts'
 import { openStreamSync } from '../rs/stream.ts'
 import { byteView, encodeText, decodeText } from '../shell/bytes.ts'
-import { concat } from './bytes.ts'
-import { posixTransitions, resolveTz, type Zone } from './timezone.ts'
+import { concat } from '../stdlib/bytes.ts'
+import { posixTransitions, resolveTz } from './timezone.ts'
 import { systemDate } from './clock.ts'
 import { RACY_WINDOW_NS } from './constants.ts'
+import type { Zone } from '../stdlib/zoneinfo.ts'
 
 /** The UTC day `ts` (epoch milliseconds) falls on, as `YYYY-MM-DD`. */
 export function utcDateFolder(ts: number): string {

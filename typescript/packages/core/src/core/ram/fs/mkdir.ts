@@ -16,7 +16,7 @@ import type { RAMState } from '../client.ts'
 import type { PathSpec } from '../../../types.ts'
 import { nowIso } from '../../../utils/dates.ts'
 import { norm } from '../../../utils/path.ts'
-import { stripSlash } from '../../../utils/slash.ts'
+import { stripSlash } from '../../../stdlib/str.ts'
 
 import { checkDestParents, checkMkdirTarget, touchParent } from './dest.ts'
 

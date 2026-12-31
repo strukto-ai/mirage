@@ -30,7 +30,7 @@ const TS_ROOT = join(import.meta.dirname, '..', '..', '..', '..')
 const RULE = 'no-restricted-syntax'
 
 const COMMAND_FILE = join(TS_ROOT, 'packages/core/src/commands/builtin/generic/cat.ts')
-const PLAIN_FILE = join(TS_ROOT, 'packages/core/src/utils/sort.ts')
+const PLAIN_FILE = join(TS_ROOT, 'packages/core/src/stdlib/str.ts')
 const EXEMPT_FILE = join(TS_ROOT, 'packages/core/src/commands/registry.ts')
 const TEST_FILE = join(TS_ROOT, 'packages/core/src/commands/flag_query_names.test.ts')
 

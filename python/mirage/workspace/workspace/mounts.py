@@ -13,7 +13,6 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import asyncio
-import inspect
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from functools import partial
 
@@ -52,32 +51,16 @@ from mirage.workspace.workspace.types import MountSpec, VFSMount
 
 
 def check_vfs(prefix: str, vfs: VFS) -> None:
-    """Refuse a mount value that is not a VFS, naming the mount.
-
-    ``MountSpec.VFS`` is annotated ``VFS`` but the class is
-    a plain dataclass, so nothing enforced it and the wrong value rode
-    all the way to ``install_mounts``, where it surfaced as
-    ``'X' object has no attribute 'set_index'`` -- a method the caller
-    never called, in a file they never touched, with no mount named.
-
-    The coroutine arm is spelled out because it is the mistake this
-    function exists for: 0.0.5 briefly made ``build_vfs`` async, so
-    every caller written against 0.0.3/0.0.4 handed the mount table an
-    un-awaited coroutine.
+    """Refuse a mount value that is not a VFS, naming the mount, rather than
+    let it fail later in a method the caller never called.
 
     Args:
         prefix (str): the mount point the value was given for.
         vfs (VFS): the value to check.
 
     Raises:
-        TypeError: ``vfs`` is a coroutine or not a VFS.
+        TypeError: ``vfs`` is not a VFS.
     """
-    if inspect.iscoroutine(vfs):
-        raise TypeError(
-            f"mount {prefix!r}: got a coroutine, not a VFS. "
-            "build_vfs() is synchronous; if you wrote "
-            "`await build_vfs(...)` against 0.0.5, drop the await."
-        )
     if not isinstance(vfs, VFS):
         raise TypeError(
             f"mount {prefix!r}: expected a VFS, got {type(vfs).__name__}"

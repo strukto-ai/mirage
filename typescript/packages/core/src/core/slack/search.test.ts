@@ -16,7 +16,6 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 import type { SlackClient } from './client.ts'
 import { ALL_COMMANDS } from '../../policy/constants.ts'
 import { Limit, MountMode, type PathSpec } from '../../types.ts'
-import { compareCodePoints } from '../../utils/sort.ts'
 import type { Handed } from '../../vfs/types.ts'
 import { SlackVFS } from '../../vfs/slack/slack.ts'
 import { Mount } from '../../workspace/mount/spec.ts'
@@ -37,6 +36,7 @@ import {
 import type * as History from './history.ts'
 import { getHistoryJsonl } from './history.ts'
 import { MAX_PAGES } from './search.ts'
+import { compareCodePoints } from '../../stdlib/str.ts'
 
 // The days read are counted where a day's chat.jsonl is read: listing a day
 // fetches its history too, the same request, so the requests alone cannot

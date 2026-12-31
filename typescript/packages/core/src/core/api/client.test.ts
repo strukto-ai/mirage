@@ -23,9 +23,7 @@ import {
   apiRequest,
   readBytes,
   apiStream,
-  stallTimeout,
   bodyDelay,
-  buildUrl,
   flooredDelay,
   headerDelay,
 } from './client.ts'
@@ -35,6 +33,7 @@ import { EvaluationContext } from '../../workspace/evaluation.ts'
 import { SessionState } from '../../workspace/session/session.ts'
 import { ERROR_BODY_BYTES } from './constants.ts'
 import type { RetryPolicy } from './types.ts'
+import { captureLogs } from '../../test-utils.ts'
 
 const TARGET = 'https://api.test/v1/thing'
 
@@ -100,6 +99,12 @@ describe('apiRequest', () => {
     expect(url).toBe(`${TARGET}?a=1&b=x`)
     expect(init?.body).toBe(JSON.stringify({ content: 'hi' }))
     expect(new Headers(init?.headers).get('Authorization')).toBe('Bearer t')
+  })
+
+  it('params join the query the address already has', async () => {
+    const fakeFetch = vi.fn<typeof fetch>(() => Promise.resolve(jsonResponse({})))
+    await apiRequest('GET', `${TARGET}?a=0`, { errorOf, fetchFn: fakeFetch, params: { a: 1 } })
+    expect(fakeFetch.mock.calls[0]?.[0]).toBe(`${TARGET}?a=0&a=1`)
   })
 
   it('an error status maps through the hook', async () => {
@@ -537,6 +542,37 @@ describe('apiStream', () => {
     expect(cancel).toHaveBeenCalledOnce()
   })
 
+  it.each([
+    ['request', { cause: { code: 'ECONNREFUSED' } }, 'ECONNREFUSED'],
+    ['stream', {}, 'TypeError'],
+  ])('logs a retried %s at debug, without its address', async (kind, cause, named) => {
+    const target = `${TARGET}?token=k3y`
+    const retry: RetryPolicy = {
+      ...NO_RETRY,
+      statuses: new Set([503]),
+      maxRetries: 2,
+      retryTransport: true,
+    }
+    const fetchFn = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(new Response('', { status: 503, headers: { 'Retry-After': '3' } }))
+      .mockRejectedValueOnce(new TypeError(`no answer from ${target}`, cause))
+      .mockResolvedValueOnce(jsonResponse(1))
+    const options = { errorOf, fetchFn, retry, sleep: noWait }
+    const logs = captureLogs()
+    try {
+      if (kind === 'request') await apiRequest('GET', target, options)
+      else for await (const part of apiStream(target, options)) expect(part).toHaveLength(1)
+    } finally {
+      logs.restore()
+    }
+    const host = new URL(TARGET).hostname
+    expect(logs.records.map(({ name, level, message }) => [name, level, message])).toEqual([
+      ['mirage.core.api.client', 'debug', `GET to ${host} ended in HTTP 503, sent again in 3s`],
+      ['mirage.core.api.client', 'debug', `GET to ${host} ended in ${named}, sent again in 2s`],
+    ])
+  })
+
   it('retries opening the response, never a body already yielded', async () => {
     const waits: number[] = []
     const retry: RetryPolicy = {
@@ -664,15 +700,6 @@ it('releases a stalled streamed response when its fetch signal is aborted', asyn
   abort.abort()
   await expect(pulling).rejects.toMatchObject({ name: 'AbortError' })
   expect(body.locked).toBe(false)
-})
-
-describe('buildUrl', () => {
-  it('joins with one slash and encodes the defined query entries', () => {
-    expect(buildUrl('http://h/', 'api/x', { a: 'b c', n: 2, skip: undefined })).toBe(
-      'http://h/api/x?a=b%20c&n=2',
-    )
-    expect(buildUrl('http://h', '/api/x', {})).toBe('http://h/api/x')
-  })
 })
 
 function chunkedResponse(parts: readonly Uint8Array[], init?: ResponseInit) {
@@ -1034,49 +1061,6 @@ describe('buffered binary limits', () => {
       expect(fakeFetch).not.toHaveBeenCalled()
     },
   )
-})
-
-describe('stallTimeout', () => {
-  // A body that drips one byte after each gap, and errors with the request's
-  // abort reason the way a real fetch body does.
-  function drip(gapsMs: readonly number[]): typeof fetch {
-    return (_input, init) => {
-      const signal = init?.signal
-      const body = new ReadableStream<Uint8Array>({
-        async start(controller) {
-          signal?.addEventListener('abort', () => {
-            controller.error(signal.reason)
-          })
-          for (const gap of gapsMs) {
-            await new Promise((done) => setTimeout(done, gap))
-            if (signal?.aborted === true) return
-            controller.enqueue(new Uint8Array([120]))
-          }
-          controller.close()
-        },
-      })
-      return Promise.resolve(new Response(body))
-    }
-  }
-
-  it('lets a body that keeps flowing outlive the bound', async () => {
-    const response = await stallTimeout(0.05, drip([20, 20, 20, 20, 20]))(TARGET)
-    expect(await response.text()).toBe('xxxxx')
-  })
-
-  it('fails a body that stops flowing at the bound', async () => {
-    const response = await stallTimeout(0.05, drip([0, 500]))(TARGET)
-    await expect(response.text()).rejects.toMatchObject({ name: 'TimeoutError' })
-  })
-
-  it('hands back a 204 that Chrome gives an empty body', async () => {
-    const response = await stallTimeout(0.05, () => {
-      const reply = new Response(null, { status: 204 })
-      Object.defineProperty(reply, 'body', { value: new ReadableStream() })
-      return Promise.resolve(reply)
-    })(TARGET)
-    expect(response.status).toBe(204)
-  })
 })
 
 // A request a command makes answers to the call it runs in: the line that
@@ -1446,8 +1430,11 @@ it('sends a request as text', async () => {
   try {
     const address = server.address()
     assert(typeof address === 'object' && address !== null)
-    const url = buildUrl(`http://127.0.0.1:${String(address.port)}`, '/n', { q: 'a\udcff' })
-    await apiRequest('GET', url, { errorOf, headers: { 'X-Name': 'h\udcff\u00e9' } })
+    await apiRequest('GET', `http://127.0.0.1:${String(address.port)}/n`, {
+      errorOf,
+      params: { q: 'a\udcff' },
+      headers: { 'X-Name': 'h\udcff\u00e9' },
+    })
   } finally {
     server.close()
   }

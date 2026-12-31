@@ -24,8 +24,6 @@ import {
   prepareBackend,
   requireKernelBackend,
   resolveBackend,
-  unsizedMounts,
-  writableMounts,
 } from './backend.ts'
 import { FSKIT_MOUNT_ROOT } from './constants.ts'
 
@@ -74,7 +72,7 @@ describe('resolveBackend', () => {
     expect(() => prepareBackend('fskit', undefined, '/tmp/x')).toThrow(/only mounts under/)
     // size guard
     const ws = new Workspace({ '/': new RAMVFS() }, { mode: MountMode.WRITE })
-    expect(() => prepareBackend('fskit', ws, `${FSKIT_MOUNT_ROOT}/m`)).not.toThrow()
+    expect(() => prepareBackend('fskit', ws.vfs, `${FSKIT_MOUNT_ROOT}/m`)).not.toThrow()
   })
 })
 
@@ -141,12 +139,12 @@ describe('checkMountpoint', () => {
   })
 })
 
-describe('unsizedMounts / checkSizes', () => {
+describe('the size check', () => {
   it('reports nothing for a byte-store workspace', () => {
     const ws = new Workspace({ '/': new RAMVFS() }, { mode: MountMode.WRITE })
-    expect(unsizedMounts(ws)).toEqual([])
+    expect(ws.vfs.unsizedMounts()).toEqual([])
     expect(() => {
-      checkSizes(MountBackend.FSKIT, ws, '')
+      checkSizes(MountBackend.FSKIT, ws.vfs, '')
     }).not.toThrow()
   })
 
@@ -154,14 +152,14 @@ describe('unsizedMounts / checkSizes', () => {
     // /.bash_history renders from in-memory events, so it must not block a
     // root-scoped fskit mount.
     const ws = new Workspace({ '/': new RAMVFS() }, { mode: MountMode.WRITE })
-    const prefixes = unsizedMounts(ws).map(([prefix]) => prefix)
+    const prefixes = ws.vfs.unsizedMounts().map(([prefix]) => prefix)
     expect(prefixes).not.toContain('/.bash_history/')
   })
 
   it('ignores the fuse backend entirely', () => {
     const ws = new Workspace({ '/': new RAMVFS() }, { mode: MountMode.WRITE })
     expect(() => {
-      checkSizes(MountBackend.FUSE, ws, '')
+      checkSizes(MountBackend.FUSE, ws.vfs, '')
     }).not.toThrow()
   })
 
@@ -171,7 +169,7 @@ describe('unsizedMounts / checkSizes', () => {
       { mode: MountMode.WRITE },
     )
     expect(() => {
-      checkSizes(MountBackend.FSKIT, ws, '/ram/')
+      checkSizes(MountBackend.FSKIT, ws.vfs, '/ram/')
     }).not.toThrow()
   })
 
@@ -183,7 +181,7 @@ describe('unsizedMounts / checkSizes', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
     try {
       expect(() => {
-        checkSizes(MountBackend.FSKIT, ws, '')
+        checkSizes(MountBackend.FSKIT, ws.vfs, '')
       }).not.toThrow()
       expect(warn).toHaveBeenCalledOnce()
       const message = String(warn.mock.calls[0]?.[0])
@@ -201,7 +199,7 @@ describe('unsizedMounts / checkSizes', () => {
     const ws = new Workspace({ '/api/': new UnsizedVFS() }, { mode: MountMode.READ })
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
     try {
-      checkSizes(MountBackend.NFS, ws, '')
+      checkSizes(MountBackend.NFS, ws.vfs, '')
       expect(warn).toHaveBeenCalledOnce()
       const message = String(warn.mock.calls[0]?.[0])
       expect(message).toContain('the nfs mount backend')
@@ -213,7 +211,7 @@ describe('unsizedMounts / checkSizes', () => {
 
   it('writableMounts lists write-capable mounts', () => {
     const ws = new Workspace({ '/data/': new RAMVFS() }, { mode: MountMode.WRITE })
-    const prefixes = writableMounts(ws, '').map(([prefix]) => prefix)
+    const prefixes = ws.vfs.writableMounts().map(([prefix]) => prefix)
     expect(prefixes).toContain('/data/')
   })
 
@@ -221,7 +219,7 @@ describe('unsizedMounts / checkSizes', () => {
     const ws = new Workspace({ '/data/': new RAMVFS() }, { mode: MountMode.WRITE })
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
     try {
-      checkWrites(MountBackend.FSKIT, ws, '')
+      checkWrites(MountBackend.FSKIT, ws.vfs, '')
       expect(warn).toHaveBeenCalledOnce()
       const message = String(warn.mock.calls[0]?.[0])
       expect(message).toContain('zeroed pages')
@@ -236,8 +234,8 @@ describe('unsizedMounts / checkSizes', () => {
     const writable = new Workspace({ '/data/': new RAMVFS() }, { mode: MountMode.WRITE })
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
     try {
-      checkWrites(MountBackend.FSKIT, readOnly, '')
-      checkWrites(MountBackend.FUSE, writable, '')
+      checkWrites(MountBackend.FSKIT, readOnly.vfs, '')
+      checkWrites(MountBackend.FUSE, writable.vfs, '')
       expect(warn).not.toHaveBeenCalled()
     } finally {
       warn.mockRestore()

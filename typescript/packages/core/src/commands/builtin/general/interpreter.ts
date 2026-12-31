@@ -35,8 +35,8 @@ import { STOP_WAIT_SECONDS } from '../../../execution/job/constants.ts'
 import type { PathSpec, Producer } from '../../../types.ts'
 import { errorVirtualPath, isFsError } from '../../../errors/fs.ts'
 import { CommandTimeoutError } from '../../../errors/types.ts'
-import { hasAborted, mergeSignals, runCancellable, settledWithin } from '../../../utils/abort.ts'
-import { concat } from '../../../utils/bytes.ts'
+import { runCancellable } from '../../../utils/abort.ts'
+import { concat } from '../../../stdlib/bytes.ts'
 import type { CommandFnResult, Context } from '../../types.ts'
 import {
   CANNOT_EXECUTE_STATUS,
@@ -45,6 +45,7 @@ import {
 } from '../../../shell/constants.ts'
 import { getLogger } from '../../../utils/log.ts'
 import { ABORT_JOIN_MS } from '../../../utils/constants.ts'
+import { hasAborted, mergeSignals, settledWithin } from '../../../stdlib/asyncio.ts'
 
 const logger = getLogger('mirage.commands.builtin.general.interpreter')
 

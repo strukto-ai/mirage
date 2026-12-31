@@ -37,7 +37,7 @@ import {
   type Served,
 } from '../../../../rs/stream.ts'
 import { byteView, encodeText, utf8Locale } from '../../../../shell/bytes.ts'
-import { concat } from '../../../../utils/bytes.ts'
+import { concat } from '../../../../stdlib/bytes.ts'
 import { getLogger } from '../../../../utils/log.ts'
 import { windowSizes } from '../../../../utils/ranges.ts'
 import { fsError, isFsError } from '../../../../errors/fs.ts'

@@ -168,29 +168,6 @@ export function posixMode(st: FileStat): number {
   return (base & ~ALL_MODE_BITS) | (st.mode & ALL_MODE_BITS)
 }
 
-function permTriplet(bits: number, special?: string): string {
-  const execBit =
-    special !== undefined
-      ? bits & 1
-        ? special.toLowerCase()
-        : special.toUpperCase()
-      : bits & 1
-        ? 'x'
-        : '-'
-  return (bits & 4 ? 'r' : '-') + (bits & 2 ? 'w' : '-') + execBit
-}
-
-/** Render POSIX type and permission bits as an ls or SFTP long listing. */
-export function fileMode(mode: number): string {
-  const type = modeType(mode)
-  return (
-    (type === undefined ? '?' : (TYPE_CHARS[type] ?? '-')) +
-    permTriplet(mode >> 6, mode & 0o4000 ? 's' : undefined) +
-    permTriplet(mode >> 3, mode & 0o2000 ? 's' : undefined) +
-    permTriplet(mode, mode & 0o1000 ? 't' : undefined)
-  )
-}
-
 /**
  * The byte size a stat consumer should report, 0 when unknown.
  *

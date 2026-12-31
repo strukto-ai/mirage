@@ -12,13 +12,14 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import type * as z from 'zod'
 import type { DirListing, FileStat, PathSpec } from '../../types.ts'
 import { VFSName } from '../../types.ts'
 import { VFS } from '../base.ts'
-import type { RedactedSchema } from '../secrets.ts'
+import { parseConfigWithSchema, type RedactedSchema } from '../secrets.ts'
 import type { ConfigState, Handed } from '../types.ts'
 import { EmailClient } from '../../core/email/client.ts'
-import { buildEmailConfig, EmailConfig, type EmailConfigInput } from '../../core/email/config.ts'
+import { EmailConfig } from '../../core/email/config.ts'
 import { read as emailRead, batchRead as emailBatchRead } from '../../core/email/fs/read.ts'
 import { readdir as emailReaddir } from '../../core/email/fs/readdir.ts'
 import { filesContaining as emailFilesContaining } from '../../core/email/search.ts'
@@ -61,9 +62,9 @@ export class EmailVFS extends VFS {
   readonly config: EmailConfig
   override readonly client: EmailClient
 
-  constructor(input: EmailConfigInput) {
+  constructor(input: z.input<typeof EmailConfig>) {
     super()
-    this.config = buildEmailConfig(input)
+    this.config = parseConfigWithSchema(EmailConfig, input)
     this.client = new EmailClient(this.config)
   }
 

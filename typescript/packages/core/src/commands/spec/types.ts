@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { PathSpec } from '../../types.ts'
-import { ImmutableSet } from '../../utils/immutable_set.ts'
+import { FrozenSet } from '../../stdlib/frozenset.ts'
 
 // Command names the spec layer references by value. Not a registry of
 // every command: only names that appear away from their own module
@@ -229,7 +229,7 @@ export class CommandSpec {
     this.subcommands = Object.freeze([...(init.subcommands ?? [])])
     this.usageStyle = init.usageStyle ?? UsageStyle.ARGPARSE
     this.addHelp = init.addHelp ?? true
-    this.ignoreTokens = new ImmutableSet(init.ignoreTokens ?? [])
+    this.ignoreTokens = new FrozenSet(init.ignoreTokens ?? [])
     this.description = init.description ?? null
     this.epilog = init.epilog ?? null
     this.oldOptionStyle = init.oldOptionStyle ?? false

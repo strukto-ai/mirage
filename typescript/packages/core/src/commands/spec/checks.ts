@@ -12,12 +12,12 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { compareCodePoints } from '../../utils/sort.ts'
 import { BUILTIN_SPECS } from './builtins.ts'
 import { type CompiledSpec, argumentDest } from './compile.ts'
 import { FLOAT_VALUE, INT_VALUE, WORD_CHOICE_OPTIONS } from './constants.ts'
 import type { Argument, CommandSpec, ParsedFlagValue } from './types.ts'
 import { type WordChoices, matchWord, valueClasses } from './word_choice.ts'
+import { compareCodePoints } from '../../stdlib/str.ts'
 
 /**
  * The builtin `Argument` objects whose choices are word choices.

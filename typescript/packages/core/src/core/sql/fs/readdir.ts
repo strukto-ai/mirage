@@ -16,7 +16,6 @@ import type { SqlClient } from '../client.ts'
 import { memoryRoom } from '../../../io/memory.ts'
 import { DirListing, MetadataFields, type FileStat, type PathSpec } from '../../../types.ts'
 import { getLogger } from '../../../utils/log.ts'
-import { compareCodePoints } from '../../../utils/sort.ts'
 import type { SqlRow } from '../../../vfs/sql/types.ts'
 import type { ReadDirOptions } from '../../../vfs/types.ts'
 import {
@@ -39,6 +38,7 @@ import {
   type SyncAttr,
 } from '../inode.ts'
 import { notListable, target, walk } from '../path.ts'
+import { compareCodePoints } from '../../../stdlib/str.ts'
 
 const logger = getLogger('mirage.core.sql.fs.readdir')
 

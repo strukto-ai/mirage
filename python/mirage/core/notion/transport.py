@@ -18,9 +18,10 @@ from typing import Any
 
 import aiohttp
 
-from mirage.core.api.client import SessionPool, api_request, merge_headers
+from mirage.core.api.client import api_request, merge_headers
 from mirage.core.api.errors import error_body, header_secrets
 from mirage.core.api.responses import CommandAnswers
+from mirage.core.api.session import SessionPool
 from mirage.core.api.types import ReadMode, RetryPolicy
 from mirage.core.notion.config import NotionConfig
 from mirage.core.notion.constants import API_VERSION

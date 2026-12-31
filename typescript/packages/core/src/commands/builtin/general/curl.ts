@@ -25,17 +25,17 @@ import { CookieJar, sameOrigin } from '../utils/cookie.ts'
 import { resolveTarget } from '../utils/paths.ts'
 import { UsageError } from '../../errors.ts'
 import { fsStrerror, isFsError, isWalkError, enotsup } from '../../../errors/fs.ts'
-import { compareCodePoints } from '../../../utils/sort.ts'
 
 import { FlagView } from '../../spec/flag_view.ts'
-import { encodeBase64 } from '../../../utils/base64.ts'
+import { encodeBase64 } from '../../../stdlib/base64.ts'
 
 import { renderWriteOut } from './curl_write_out.ts'
-import { concat } from '../../../utils/bytes.ts'
+import { concat } from '../../../stdlib/bytes.ts'
 import { getLogger } from '../../../utils/log.ts'
 import { decodeText, encodeText } from '../../../shell/bytes.ts'
 import type { CommandFnResult, Context } from '../../types.ts'
 import type { HttpResponse } from '../utils/types.ts'
+import { compareCodePoints } from '../../../stdlib/str.ts'
 
 const ENC = new TextEncoder()
 

@@ -16,7 +16,7 @@ import { ScriptedMachine, captured, failed, ok, on } from '../../../../tests/fix
 import { ConfigClient } from '../../../core/api/base.ts'
 import type { RAMState } from '../../../core/ram/client.ts'
 import { AST_GREP } from '../../../commands/cli/builtin/ast_grep/index.ts'
-import { CLI, CLIHandler, type CLIVerbFn } from '../../../commands/cli/types.ts'
+import { CLI, CLIHandler } from '../../../commands/cli/types.ts'
 import { command } from '../../../commands/registry.ts'
 import { FlagView } from '../../../commands/spec/flag_view.ts'
 import { Argument, CommandSpec, UsageStyle } from '../../../commands/spec/types.ts'
@@ -47,6 +47,7 @@ import { reachesService } from '../../../commands/cli/walk.ts'
 import { handleCli } from './cli.ts'
 import * as commands from './command.ts'
 import type { Context } from '../../../commands/types.ts'
+import { type CommandFn } from '../../../commands/types.ts'
 
 // Mirrors python/tests/workspace/executor/command/test_cli.py.
 
@@ -198,7 +199,7 @@ describe('handleCli', () => {
     // Injection is skipped for a leaf that declares --help, so the
     // answer is the leaf's too: intercepting it anyway would make the
     // declaration unreachable.
-    const ownHelp: CLIVerbFn = (_config, _paths, _texts, ctx) => [
+    const ownHelp: CommandFn = (_config, _paths, _texts, ctx) => [
       new TextEncoder().encode(`help=${String(ctx.flags.help as boolean | undefined)}\n`),
       new IOResult(),
     ]

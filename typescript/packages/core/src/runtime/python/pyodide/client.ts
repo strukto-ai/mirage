@@ -25,7 +25,7 @@ import type { RuntimeFiles } from '../../files.ts'
 import { type OpenMode, READ } from '../../handles/mode.ts'
 import { applyMutation } from './journal.ts'
 import type { FilesMethod, FlushFailure } from './types.ts'
-import { compiledModule } from '../../../rs/stream.ts'
+import { compiledModule } from '../../../rs/wasm/stream_module.ts'
 import {
   answerOverBridge,
   failureText,
@@ -36,7 +36,6 @@ import { STOP_GRACE_SECONDS, STOP_POLL_SECONDS, stopSignal } from '../../../mach
 import { SIGKILL } from '../../../shell/constants.ts'
 import { GuestProcessTable } from './process.ts'
 import { clearSignals, endedOn, holdGuest, INTERRUPT_BYTES, sendSignal } from './interrupt.ts'
-import { mergeSignals, stopSignal as namedBy } from '../../../utils/abort.ts'
 import type {
   ExecuteRequest,
   HostStdio,
@@ -46,6 +45,7 @@ import type {
   WorkerResult,
 } from './types.ts'
 import { getLogger } from '../../../utils/log.ts'
+import { mergeSignals, stopSignal as namedBy } from '../../../stdlib/asyncio.ts'
 
 const logger = getLogger('mirage.runtime.python.pyodide.client')
 

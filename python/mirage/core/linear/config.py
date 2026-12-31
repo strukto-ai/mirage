@@ -15,6 +15,7 @@
 from pydantic import ConfigDict, SecretStr
 
 from mirage.core.api.config import TimeoutConfig
+from mirage.core.linear.constants import LINEAR_API
 
 
 class LinearConfig(TimeoutConfig):
@@ -25,5 +26,5 @@ class LinearConfig(TimeoutConfig):
     team_ids: list[str] | None = None
     """Only these teams are listed or readable. Unset shows every team the
     key can reach."""
-    base_url: str = "https://api.linear.app/graphql"
+    base_url: str = LINEAR_API
     """Linear GraphQL endpoint; override to point at a fake or proxy."""

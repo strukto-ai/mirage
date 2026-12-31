@@ -9,7 +9,6 @@ import { join } from 'node:path'
 import { Readable } from 'node:stream'
 import { buffer } from 'node:stream/consumers'
 import { memoryResourceStore } from '@struktoai/mirage-core/resources/memory'
-import { abortable } from '@struktoai/mirage-core/utils/abort'
 import { RAMWorkspaceStateStore } from '@struktoai/mirage-core/workspace/store/ram'
 import { DiskRecordClient, DiskWorkspaceStateStore } from '@struktoai/mirage-node'
 import { SignJWT } from 'jose'
@@ -20,6 +19,7 @@ import { SandboxFiles } from '../e2b/files.ts'
 import { CONNECT_STREAM } from '../e2b/constants.ts'
 import { CONFIGS_PREFIX, OWNERS_PREFIX } from '../constants.ts'
 import { e2bListener } from './e2b_test_support.ts'
+import { abortable } from '@struktoai/mirage-core/stdlib/asyncio'
 
 const API_KEY = { 'x-api-key': 'test-key' }
 const BEARER = { authorization: 'Bearer test-key' }

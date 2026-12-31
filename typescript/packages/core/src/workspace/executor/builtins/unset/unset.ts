@@ -19,10 +19,10 @@ import { FUNCNAME } from '../../../../shell/constants.ts'
 import type { EvaluationContext } from '../../../evaluation.ts'
 import { runOnShell } from '../../../expand/node.ts'
 import type { ExecuteFn } from '../../../expand/types.ts'
-import { compareCodePoints } from '../../../../utils/sort.ts'
 import { flagHelp } from '../help/help.ts'
 import { builtinUsage, fail, written } from '../shared.ts'
 import type { BuiltinCall } from '../types.ts'
+import { compareCodePoints } from '../../../../stdlib/str.ts'
 
 /**
  * Unset one operand on the shell, then what it named on the host, before the

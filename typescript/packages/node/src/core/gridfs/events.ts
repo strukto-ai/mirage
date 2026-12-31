@@ -19,7 +19,7 @@ import {
   type PathSpec,
 } from '@struktoai/mirage-core/types'
 import { normalize } from '@struktoai/mirage-core/utils/key_prefix'
-import { rstripSlash } from '@struktoai/mirage-core/utils/slash'
+import { rstripSlash } from '@struktoai/mirage-core/stdlib/str'
 import { eventAt, field, textField } from '@struktoai/mirage-core/events/index'
 import type { GridFSClient } from './client.ts'
 import { filesColl } from './transport.ts'

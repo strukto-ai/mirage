@@ -81,22 +81,6 @@ export interface Evicted {
   readonly folder: boolean
 }
 
-/** How a complete listing is written. */
-export interface SetDirOptions {
-  /**
-   * The entries are a capped window (the newest N messages, the last N
-   * days): served as the listing, but they prove nothing absent.
-   */
-  readonly window?: boolean
-  /** Nested mount roots whose rows and descendants must survive. */
-  readonly excluded?: readonly string[]
-  /**
-   * The backend version the listing was read at. It replaces the stored
-   * one, and null or unset clears it.
-   */
-  readonly version?: string | null
-}
-
 /** Entry rows and directory children from one refill. */
 export interface IndexSnapshot {
   readonly entries: ReadonlyMap<string, FileStat>

@@ -18,7 +18,7 @@ import { shellVoice } from '../../shell/voice.ts'
 import { encodeText } from '../../shell/bytes.ts'
 import { getText } from '../../shell/helpers.ts'
 import type { TSNodeLike } from '../../shell/types.ts'
-import { concat } from '../../utils/bytes.ts'
+import { concat } from '../../stdlib/bytes.ts'
 import type { EvaluationContext } from '../evaluation.ts'
 
 /** The stderr a statement's expansions left, in the order they spoke: a

@@ -22,7 +22,7 @@ import threading
 from collections.abc import Sequence
 from typing import Literal, TypeAlias, cast
 
-from mirage.bridge.sync import serving
+from mirage.context.serving import serving
 from mirage.core.sql.constants import SCHEMA
 from mirage.vfs.sql.types import SqlDialect, SqlRow, SqlStatement, SqlValue
 

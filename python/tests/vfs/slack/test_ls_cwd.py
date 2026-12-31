@@ -21,12 +21,8 @@ from mirage.workspace.workspace import Workspace
 
 @pytest.mark.asyncio
 async def test_ls_no_args_after_cd_returns_cwd_entries(slack_workspace):
-    """Regression for bug: `ls` (no args) returned empty after `cd /slack/...`.
-
-    Root cause: `slack/ls.py` rebuilt a fresh `PathSpec` from `cwd.virtual`
-    without preserving the mount prefix, so readdir treated the mount prefix
-    segment as a container name and returned [].
-    """
+    """`ls` with no operand lists the folder the session is in, whose mount
+    prefix is no container's name."""
     vfs = SlackVFS(slack_workspace.config())
     ws = Workspace({"/slack": vfs}, mode=MountMode.READ)
     try:

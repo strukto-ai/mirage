@@ -100,7 +100,7 @@ describe('cache invalidation at the write site', () => {
     }
   })
 
-  // Mirrors python/tests/integration/test_cache_write_through.py: a cat warms
+  // Mirrors python/tests/e2e/test_cache_write_through.py: a cat warms
   // the file cache, rm evicts that cached entry (not just the listing), so a
   // re-cat fails instead of serving the stale cached bytes.
   it('rm after cat evicts the file cache so a re-read fails', async () => {

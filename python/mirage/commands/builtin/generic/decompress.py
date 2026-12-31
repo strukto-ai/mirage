@@ -1,6 +1,5 @@
 import logging
 import posixpath
-import string
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import aclosing
 from dataclasses import dataclass, replace
@@ -43,6 +42,7 @@ from mirage.types import (
     SetAttrFields,
     StatFn,
 )
+from mirage.utils.ascii import lower_ascii
 from mirage.utils.clock import system_now
 from mirage.utils.compress import GzipFacts, gunzip_stream, read_gzip_facts
 from mirage.utils.dates import epoch_to_iso, iso_timestamp
@@ -51,12 +51,6 @@ from mirage.utils.errors import GzipDataError
 logger = logging.getLogger(__name__)
 
 SetAttrsFn = Callable[[PathSpec, SetAttrFields], Awaitable[Any]]
-
-
-def _ascii_lower(text: str) -> str:
-    return text.translate(
-        str.maketrans(string.ascii_uppercase, string.ascii_lowercase)
-    )
 
 
 def gzip_suffix(name: str, suffix: str) -> str | None:
@@ -77,11 +71,11 @@ def gzip_suffix(name: str, suffix: str) -> str | None:
         len(suffix) < len(known) and known.endswith(suffix)
         for known in GZIP_KNOWN_SUFFIXES
     )
-    own = _ascii_lower(suffix)
+    own = lower_ascii(suffix)
     order = (
         (*GZIP_KNOWN_SUFFIXES, own) if inner else (own, *GZIP_KNOWN_SUFFIXES)
     )
-    lowered = _ascii_lower(name)
+    lowered = lower_ascii(name)
     for known in order:
         cut = len(lowered) - len(known)
         if cut > 0 and lowered.endswith(known) and lowered[cut - 1] != "/":
@@ -115,7 +109,7 @@ def _decompressed(path: PathSpec, suffix: str) -> tuple[str, PathSpec] | None:
     found = gzip_suffix(path.raw_path, suffix)
     if found is None:
         return None
-    tar = ".tar" if _ascii_lower(found) in GZIP_TAR_SUFFIXES else ""
+    tar = ".tar" if lower_ascii(found) in GZIP_TAR_SUFFIXES else ""
     cut = len(found)
     return (
         path.raw_path[:-cut] + tar,

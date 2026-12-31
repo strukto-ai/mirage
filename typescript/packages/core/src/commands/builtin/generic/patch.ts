@@ -15,7 +15,6 @@
 import type { util } from 'zod'
 import { specOf } from '../../spec/builtins.ts'
 import { FlagView } from '../../spec/flag_view.ts'
-import { hasAborted, makeAbortError } from '../../../utils/abort.ts'
 import { mountKey } from '../../../utils/key_prefix.ts'
 import { ByteSpool } from '../../../io/spool.ts'
 import { IOResult, type CommandOutput, materialize, type ByteSource } from '../../../io/types.ts'
@@ -42,6 +41,7 @@ import { resolvePath } from '../../../utils/path.ts'
 import type { LinkView } from '../../../view/types.ts'
 import { getLogger } from '../../../utils/log.ts'
 import { CycleError } from '../../../utils/errors.ts'
+import { hasAborted, makeAbortError } from '../../../stdlib/asyncio.ts'
 
 const logger = getLogger('mirage.commands.builtin.generic.patch')
 

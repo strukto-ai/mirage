@@ -12,10 +12,9 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { lstripSlash, rstripSlash, stripSlash } from '../utils/slash.ts'
+import { lstripSlash, rstripSlash, stripSlash, compareCodePoints } from '../stdlib/str.ts'
 import { PathSpec } from '../types.ts'
 import { QUOTED_CHARS } from './constants.ts'
-import { compareCodePoints } from './sort.ts'
 
 /** Iterate a prefix range in already sorted keys. */
 export function* sortedPrefix(keys: readonly string[], prefix: string): IterableIterator<string> {

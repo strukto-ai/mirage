@@ -76,7 +76,7 @@ class TokenManager:
         self._expires_at: float = 0
         self._generation = 0
         self._lock = asyncio.Lock()
-        from mirage.core.api.client import (  # noqa: PLC0415 - cold start
+        from mirage.core.api.session import (  # noqa: PLC0415 - cold start
             SessionPool,
         )
 

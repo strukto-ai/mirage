@@ -14,8 +14,7 @@
 
 import { ROW_BYTES } from '../../cache/index/constants.ts'
 import { bindCaller, type Caller, currentCaller } from '../../context/session_context.ts'
-import { abortable, mergeSignals } from '../../utils/abort.ts'
-import { asyncContextIsolatesTasks } from '../../utils/async_context.ts'
+import { asyncContextIsolatesTasks } from '../../stdlib/contextvars.ts'
 import { memoryRoom } from '../../io/memory.ts'
 import { closeQuietly } from '../../io/stream.ts'
 import { YieldBudget } from '../../io/yield_budget.ts'
@@ -23,14 +22,14 @@ import { isEacces, isEnoent, isEnotdir } from '../../errors/fs.ts'
 import { type WalkDeclinedError, WalkLimitError } from '../../errors/types.ts'
 import type { DispatchFn } from '../../runtime/types.ts'
 import { FileStat, FileType, PathSpec } from '../../types.ts'
-import { compareCodePoints, compareComponents } from '../../utils/sort.ts'
 import { type LinkView, type MountRoot, type MountView, WalkRows } from '../../view/types.ts'
 import { CycleError } from '../../utils/errors.ts'
 import { WALK_REMAINING_DEPTH } from '../../view/constants.ts'
 import { LISTINGS_HELD, WALK_ROWS } from './constants.ts'
-import { rstripSlash, stripSlash } from '../../utils/slash.ts'
+import { rstripSlash, stripSlash, compareCodePoints, compareComponents } from '../../stdlib/str.ts'
 import { getLogger } from '../../utils/log.ts'
 import type { WalkTree, WalkFileCharge, ReadTree, WalkCall } from './types.ts'
+import { abortable, mergeSignals } from '../../stdlib/asyncio.ts'
 
 const logger = getLogger('mirage.workspace.planner.walk')
 

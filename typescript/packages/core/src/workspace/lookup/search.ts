@@ -20,7 +20,7 @@ import { BIN_PREFIX, SET_OPTION_DEFAULTS, STANDARD_PATH } from '../../shell/cons
 import { FileType, PathSpec, WritePolicy, type FileStat } from '../../types.ts'
 import { mountKey } from '../../utils/key_prefix.ts'
 import { parent, resolvePath } from '../../utils/path.ts'
-import { rstripSlash, stripSlash } from '../../utils/slash.ts'
+import { rstripSlash, stripSlash } from '../../stdlib/str.ts'
 import { MachineVFS } from '../../vfs/machine/machine.ts'
 import { RAMVFS } from '../../vfs/ram/ram.ts'
 import type { NamespaceLinks, StatPath } from '../../view/types.ts'

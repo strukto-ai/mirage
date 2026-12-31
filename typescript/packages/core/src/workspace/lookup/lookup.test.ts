@@ -874,12 +874,12 @@ async function reads(ws: Workspace, line: string): Promise<Reads> {
     return Reflect.apply(set, this, [key, value])
   })
   const open = stream.openStreamSync
-  const opened = vi.spyOn(stream, 'openStreamSync').mockImplementation((kind, config, movable) => {
+  const opened = vi.spyOn(stream, 'openStreamSync').mockImplementation((kind, config) => {
     if (kind === 'scan') {
       const tape = JSON.stringify([config.command, config.options])
       counted.scans.set(tape, (counted.scans.get(tape) ?? 0) + 1)
     }
-    return open(kind, config, movable)
+    return open(kind, config)
   })
   try {
     await ws.shell(line, { sessionId: 's' })

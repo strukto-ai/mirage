@@ -15,7 +15,7 @@
 import { TimeoutConfig } from '../api/config.ts'
 import type { ConfigOf } from '../../vfs/secrets.ts'
 import * as z from 'zod'
-import { parseConfigWithSchema, secretSchema, secretStr } from '../../vfs/secrets.ts'
+import { secretSchema, secretStr } from '../../vfs/secrets.ts'
 
 // The mount and the himalaya CLI share this schema and its secret markers.
 export const EmailConfig = z
@@ -97,13 +97,6 @@ export const EmailConfig = z
   })
 
 export type EmailConfig = ConfigOf<typeof EmailConfig>
-
-// What a caller writes, which is the schema before its defaults land.
-export type EmailConfigInput = z.input<typeof EmailConfig>
-
-export function buildEmailConfig(input: EmailConfigInput): EmailConfig {
-  return parseConfigWithSchema(EmailConfig, input)
-}
 
 /**
  * The token an XOAUTH2 login sends, a function asked now; null for an account

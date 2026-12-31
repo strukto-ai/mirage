@@ -12,8 +12,8 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { compareCodePoints } from '../utils/sort.ts'
 import { Effect, Target, type VfsCall } from '../types.ts'
+import { compareCodePoints } from '../stdlib/str.ts'
 
 const MARK = Symbol.for('mirage.vfsCall')
 

@@ -20,7 +20,7 @@ import { createFakeUpstash, spec, type FakeUpstash } from '../../../tests/test-u
 import { Workspace } from '../../workspace.ts'
 import { buildVfs, knownVfsNames } from '../registry.ts'
 import { RedisVFS } from './redis.ts'
-import { UpstashRedisStore } from './store.ts'
+import { UpstashRedisStore } from './upstash.ts'
 
 const DEC = new TextDecoder()
 const ALL_BYTES = Uint8Array.from({ length: 256 }, (_, i) => i)

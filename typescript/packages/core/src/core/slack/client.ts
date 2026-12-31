@@ -15,7 +15,7 @@
 import { BackendClient } from '../api/base.ts'
 import { ListingBodies, type ResponseCache } from '../api/responses.ts'
 import { TimeRange } from '../time_range.ts'
-import { NodeSlackTransport, type SlackTransport } from './transport.ts'
+import { HttpSlackTransport } from './transport.ts'
 import type { SlackConfig } from './config.ts'
 
 export class SlackClient extends BackendClient {
@@ -27,7 +27,7 @@ export class SlackClient extends BackendClient {
   searchFacts: Promise<[ReadonlySet<string>, ReadonlySet<string> | null]> | null = null
 
   constructor(
-    public readonly transport: SlackTransport,
+    public readonly transport: HttpSlackTransport,
     config: { startTime?: string | null; endTime?: string | null } = {},
   ) {
     super()
@@ -35,7 +35,7 @@ export class SlackClient extends BackendClient {
   }
 
   override caches(): readonly ResponseCache<unknown, unknown>[] {
-    return [this.bodies, ...(this.transport.answers === undefined ? [] : [this.transport.answers])]
+    return [this.bodies, this.transport.answers]
   }
 }
 
@@ -45,8 +45,5 @@ export class SlackClient extends BackendClient {
  * transport. Python passes `SlackClient` itself.
  */
 export function slackClient(config: unknown): SlackClient {
-  const cfg = config as SlackConfig
-  return new SlackClient(
-    new NodeSlackTransport(cfg.token, cfg.searchToken, cfg.baseUrl, cfg.timeout),
-  )
+  return new SlackClient(new HttpSlackTransport(config as SlackConfig))
 }

@@ -16,7 +16,7 @@ import type { SessionAccess } from '../../../view/types.ts'
 import { PathSpec } from '../../../types.ts'
 import type { MountRegistry } from '../../mount/registry.ts'
 import { dottedSpelling, posixNormpath } from '../../../utils/path.ts'
-import { stripSlash } from '../../../utils/slash.ts'
+import { stripSlash } from '../../../stdlib/str.ts'
 import { hasGlob, unmarkGlobs } from '../../../utils/glob_walk.ts'
 import { relativeSpec } from './relative.ts'
 

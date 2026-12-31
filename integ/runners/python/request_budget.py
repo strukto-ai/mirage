@@ -15,10 +15,11 @@
 import re
 from collections.abc import AsyncIterator
 from contextlib import ExitStack, asynccontextmanager
+from typing import Any
+from unittest.mock import patch
 from urllib.parse import parse_qsl, urlsplit, urlunsplit
 
 import aiohttp
-import httpx
 
 from mirage.core.langfuse.client import LangfuseClient
 from mirage.workspace import Workspace
@@ -70,30 +71,32 @@ async def _simulator(base: str) -> AsyncIterator[list[dict]]:
 async def _mounted_clients(ws: Workspace) -> AsyncIterator[list[dict]]:
     rows: list[dict] = []
 
-    async def sending(request: httpx.Request) -> None:
-        url = request.url
-        rows.append(
-            {
-                "method": request.method,
-                "path": url.path,
-                "query": dict(url.params),
-            }
-        )
+    def observe(session: aiohttp.ClientSession) -> Any:
+        # Observe actual sends, retries included, as they leave the session.
+        send = session._request
+
+        async def sending(
+            method: str, url: str, **kwargs: Any
+        ) -> aiohttp.ClientResponse:
+            params = kwargs.get("params") or {}
+            rows.append(
+                {
+                    "method": method,
+                    "path": urlsplit(url).path,
+                    "query": {name: str(params[name]) for name in params},
+                }
+            )
+            return await send(method, url, **kwargs)
+
+        return patch.object(session, "_request", sending)
 
     with ExitStack() as stack:
         attached = False
         for mount in ws.mounts():
             client = mount.vfs.client
             if isinstance(client, LangfuseClient):
-                # The generated API wraps its HTTPX client. Observe actual
-                # sends, including retries, without replacing the SDK.
-                sdk = client.api._client_wrapper.httpx_client.httpx_client
-                hooks = sdk.event_hooks["request"]
-                hooks.append(sending)
-                stack.callback(hooks.remove, sending)
-            else:
-                continue
-            attached = True
+                stack.enter_context(observe(client.pool.get()))
+                attached = True
         if not attached:
             raise ValueError(
                 "requests need a simulator or a supported HTTP client"

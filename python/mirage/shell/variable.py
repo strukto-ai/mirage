@@ -14,6 +14,7 @@
 
 from dataclasses import dataclass, field, replace
 from enum import StrEnum
+from functools import lru_cache
 
 from mirage.shell.array import ShellArray
 
@@ -159,6 +160,7 @@ def stored_attrs(var: ShellVar) -> str:
     return "".join(a.value for a in VarAttr if a in var.attrs)
 
 
+@lru_cache(maxsize=256)
 def attrs_from_letters(letters: str) -> frozenset[VarAttr]:
     """The attribute set a stored letter cluster spells.
 

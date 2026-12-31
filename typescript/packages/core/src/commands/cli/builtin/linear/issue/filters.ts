@@ -20,10 +20,10 @@ import {
 } from '../../../../../core/linear/transport.ts'
 import { enoent } from '../../../../../errors/fs.ts'
 import { asObject, records, stringOf } from '../../../../../utils/records.ts'
-import { compareCodePoints } from '../../../../../utils/sort.ts'
 import { UsageError } from '../../../../errors.ts'
 import type { FlagView } from '../../../../spec/flag_view.ts'
 import { findUser, resolveProjectId } from '../util.ts'
+import { compareCodePoints } from '../../../../../stdlib/str.ts'
 
 const DATE =
   /^[0-9]{4}-[0-9]{2}-[0-9]{2}(?:[Tt ][0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]+)?(?:[Zz]|[+-][0-9]{2}:[0-9]{2}))?$/

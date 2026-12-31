@@ -30,7 +30,7 @@ import { exitCodeFor } from '../grep_scan.ts'
 import { openGrep, streamConfig, streamInput } from '../grep_stream.ts'
 import { OutputStream, closeQuietly, ensureStream } from '../../../io/stream.ts'
 import { closeStream } from '../../../rs/stream.ts'
-import { concat } from '../../../utils/bytes.ts'
+import { concat } from '../../../stdlib/bytes.ts'
 
 const ZGREP_NO_PATTERN = "zgrep: missing pattern; try `zgrep --help' for help"
 

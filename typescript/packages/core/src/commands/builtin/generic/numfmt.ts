@@ -6,7 +6,7 @@ import { StreamRefusal } from '../../../rs/errors.ts'
 import { closeStream, openStream, streamOutputChunks, type OpenStream } from '../../../rs/stream.ts'
 import { OutputStream, closeQuietly } from '../../../io/stream.ts'
 import { byteView, encodeText } from '../../../shell/bytes.ts'
-import { concat } from '../../../utils/bytes.ts'
+import { concat } from '../../../stdlib/bytes.ts'
 import type { JsonValue } from '../../../types.ts'
 
 const ENC = new TextEncoder()

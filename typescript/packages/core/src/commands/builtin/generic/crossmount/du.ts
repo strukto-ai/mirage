@@ -28,7 +28,7 @@ import { IOResult, materialize, type ByteSource, type PathRecord } from '../../.
 import type { DispatchFn } from '../../../../runtime/types.ts'
 import type { FollowOperands } from '../../../../view/types.ts'
 import { PathSpec } from '../../../../types.ts'
-import { stripSlash } from '../../../../utils/slash.ts'
+import { stripSlash } from '../../../../stdlib/str.ts'
 import { virtualKey } from '../../utils/paths.ts'
 import type { Files } from '../../../../workspace/files.ts'
 import { mountView } from '../../utils/links.ts'

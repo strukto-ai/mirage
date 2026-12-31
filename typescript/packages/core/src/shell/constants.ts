@@ -12,9 +12,9 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { compareCodePoints } from '../utils/sort.ts'
 import { Channel } from './console/types.ts'
 import { BuiltinGroup, NodeType, ShellBuiltin, NodeType as NT } from './types.ts'
+import { compareCodePoints } from '../stdlib/str.ts'
 
 // A word that reads as itself in an argument list: no quoting, expansion,
 // glob, brace or tilde character, ASCII only. Its fields are its text, so the

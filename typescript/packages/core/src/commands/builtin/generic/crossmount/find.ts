@@ -27,10 +27,9 @@ import type { DispatchFn } from '../../../../runtime/types.ts'
 import type { FollowOperands } from '../../../../view/types.ts'
 import { PathSpec } from '../../../../types.ts'
 import { respellOne } from '../../../../utils/path.ts'
-import { compareCodePoints } from '../../../../utils/sort.ts'
 import type { Files } from '../../../../workspace/files.ts'
 import { mountView } from '../../utils/links.ts'
-import { rstripSlash, stripSlash } from '../../../../utils/slash.ts'
+import { rstripSlash, stripSlash, compareCodePoints } from '../../../../stdlib/str.ts'
 import { encodeText } from '../../../../shell/bytes.ts'
 
 // The tests whose verdict on one entry decides what the walk reads below it,

@@ -27,7 +27,7 @@ import {
   posixMode,
 } from '../utils/stat_view.ts'
 import { ABSENT_PATH, LISTING_ENTRY_CONCURRENCY } from './constants.ts'
-import { rstripSlash, stripSlash } from '../utils/slash.ts'
+import { rstripSlash, stripSlash, compareCodePoints } from '../stdlib/str.ts'
 import { normDir, resolvePath } from '../utils/path.ts'
 import { READ_CHUNK } from './handles/constants.ts'
 import type { OpenMode } from './handles/index.ts'
@@ -46,8 +46,7 @@ import {
   runLanding,
 } from '../context/session_context.ts'
 import { type FileStat, PathSpec, type SetAttrFields } from '../types.ts'
-import { concat } from '../utils/bytes.ts'
-import { compareCodePoints } from '../utils/sort.ts'
+import { concat } from '../stdlib/bytes.ts'
 import { entryName } from '../utils/remnants.ts'
 import type { VFSEntry, VFSStat } from './types.ts'
 import { getLogger } from '../utils/log.ts'

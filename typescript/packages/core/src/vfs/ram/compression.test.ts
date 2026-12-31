@@ -16,9 +16,9 @@ import { runRamCommand } from '../../../tests/fixtures/ram_command.ts'
 import { describe, expect, it } from 'vitest'
 import { RAMVFS } from './ram.ts'
 import { PathSpec } from '../../types.ts'
-import { gzip as gzipUtil, gunzip as gunzipUtil } from '../../utils/compress.ts'
 import { MountMode } from '../../types.ts'
 import { Workspace } from '../../workspace/workspace/workspace.ts'
+import { gzip as gzipUtil, gunzip as gunzipUtil } from '../../../tests/fixtures/gzip.ts'
 
 const ENC = new TextEncoder()
 const DEC = new TextDecoder()

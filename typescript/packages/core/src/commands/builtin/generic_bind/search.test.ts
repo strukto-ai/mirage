@@ -30,7 +30,6 @@ import {
   type FileSearchQuery,
 } from '../../../types.ts'
 import { mountedPath } from '../../../utils/key_prefix.ts'
-import { compareCodePoints, compareComponents } from '../../../utils/sort.ts'
 import { RAMVFS } from '../../../vfs/ram/ram.ts'
 import type { BatchStream, FileSearchControls, Handed } from '../../../vfs/types.ts'
 import type { MountView } from '../../../view/types.ts'
@@ -39,6 +38,7 @@ import { Workspace } from '../../../workspace/workspace/workspace.ts'
 import { GIT } from '../../cli/builtin/git/index.ts'
 import { OPERAND_CONCURRENCY } from '../constants.ts'
 import { cappedReads, ChargedReads } from './search.ts'
+import { compareCodePoints, compareComponents } from '../../../stdlib/str.ts'
 
 const TREE: Record<string, string> = {
   '/d/a.txt': 'ada here\nnothing\n',

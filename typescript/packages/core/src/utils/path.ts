@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { fnmatch } from './fnmatch.ts'
-import { rstripSlash, stripSlash } from './slash.ts'
+import { rstripSlash, stripSlash } from '../stdlib/str.ts'
 import { MAX_SYMLINK_HOPS } from './constants.ts'
 import { CycleError } from './errors.ts'
 

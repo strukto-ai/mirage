@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { createAsyncContext } from '../utils/async_context.ts'
+import { createAsyncContext } from '../stdlib/contextvars.ts'
 import { MemoryExhausted } from './errors.ts'
 import { MAX_BODY_BYTES } from './constants.ts'
 

@@ -51,7 +51,7 @@ import type { DispatchFn } from '../../../../runtime/types.ts'
 import { decodeText, encodeText } from '../../../../shell/bytes.ts'
 import { type FileStat, FileType, PathSpec, wordText } from '../../../../types.ts'
 import { dottedSpelling, gnuBasename, gnuDirname, posixNormpath } from '../../../../utils/path.ts'
-import { rstripSlash } from '../../../../utils/slash.ts'
+import { rstripSlash } from '../../../../stdlib/str.ts'
 import type { NamespaceLinks } from '../../../../view/types.ts'
 import type { NamespaceReader } from '../../../dispatcher/reader.ts'
 import type { Namespace } from '../../../mount/namespace/namespace.ts'
@@ -63,9 +63,9 @@ import {
 } from '../../../mount/namespace/probe.ts'
 import type { SessionState } from '../../../session/session.ts'
 import { absPath, fail, result, standardAnswer } from '../shared.ts'
-import { posixRelative } from './links.ts'
 import { getLogger } from '../../../../utils/log.ts'
 import { CycleError } from '../../../../utils/errors.ts'
+import { relpath } from '../../../../stdlib/posixpath.ts'
 
 const logger = getLogger('mirage.workspace.executor.builtins.links.ln')
 
@@ -735,7 +735,7 @@ async function attemptLink(
       } catch (err) {
         if (!(err instanceof CycleError)) throw err
       }
-      linkTarget = posixRelative(targetAbs, linkDir)
+      linkTarget = relpath(targetAbs, linkDir)
     }
   } else {
     const srcAbs = operandAbs(links, plan.source, cwd)

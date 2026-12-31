@@ -16,7 +16,7 @@ import type { MountView } from '../../../view/types.ts'
 import { FileStat, FileType, PathSpec } from '../../../types.ts'
 import { isMissError } from '../../../errors/fs.ts'
 import { operandName } from './operands.ts'
-import { rstripSlash, stripSlash } from '../../../utils/slash.ts'
+import { rstripSlash, stripSlash } from '../../../stdlib/str.ts'
 
 /** `path` as a PathSpec keyed by its whole virtual path. Mirrors Python's
  * to_pathspec. */

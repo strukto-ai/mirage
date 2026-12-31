@@ -16,7 +16,6 @@ import { GitHubClient } from '../../../../core/github/client.ts'
 import { GhConfig } from '../../../../core/github/config.ts'
 import { IOResult } from '../../../../io/types.ts'
 import type { PathSpec } from '../../../../types.ts'
-import { compareCodePoints } from '../../../../utils/sort.ts'
 import type { CommandFnResult, Context } from '../../../types.ts'
 import { Argument, CommandSpec, UsageStyle } from '../../../spec/types.ts'
 import { CLI, CLIHandler, lazyVerb } from '../../types.ts'
@@ -27,6 +26,7 @@ import { flag, JQ, JSON as JSON_FIELDS, REPO, TEMPLATE } from './args.ts'
 import { searchHandlers, searchSpec } from './search.ts'
 import type { RepoEditField } from './types.ts'
 import { encodeText } from '../../../../shell/bytes.ts'
+import { compareCodePoints } from '../../../../stdlib/str.ts'
 
 const LIMIT_30 = new Argument(['-L', '--limit'], {
   type: 'int',

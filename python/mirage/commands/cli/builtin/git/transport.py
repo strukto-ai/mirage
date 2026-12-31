@@ -205,7 +205,6 @@ def parse_advertisement(lines: Iterator[bytes | None]) -> Advertisement:
     """
     refs: dict[str, str] = {}
     peeled: dict[str, str] = {}
-    supports_filter = False
     head = None
     for line in lines:
         if line is None:
@@ -216,8 +215,6 @@ def parse_advertisement(lines: Iterator[bytes | None]) -> Advertisement:
             for cap in caps.decode().split():
                 if cap.startswith(SYMREF_HEAD):
                     head = cap[len(SYMREF_HEAD) :]
-                if cap == "filter":
-                    supports_filter = True
         oid, _, name = decode_text(text).partition(" ")
         if name == "capabilities^{}":
             continue
@@ -225,7 +222,7 @@ def parse_advertisement(lines: Iterator[bytes | None]) -> Advertisement:
             peeled[name[: -len(PEELED)]] = oid
         else:
             refs[name] = oid
-    return Advertisement(refs, peeled, head, supports_filter=supports_filter)
+    return Advertisement(refs, peeled, head)
 
 
 def display_url(url: str) -> str:
@@ -462,8 +459,6 @@ class HttpTransport:
         self._headers = {"User-Agent": USER_AGENT, **headers}
         self._credentials = credentials
         self._configured = "Authorization" in headers
-        self._supports_filter = False
-        self._blob_filter = False
 
     async def _request(
         self,
@@ -518,7 +513,6 @@ class HttpTransport:
 
     async def advertise(self) -> Advertisement:
         """GET ``info/refs`` for upload-pack and read what it lists."""
-        self._supports_filter = False
         body = await materialize(
             await self._request(
                 f"{self._url}/info/refs?service={SERVICE}", "GET", {}, None
@@ -532,17 +526,7 @@ class HttpTransport:
             raise GitError(
                 f"repository '{self._url}/' is not a smart HTTP git server"
             )
-        adv = parse_advertisement(lines)
-        self._supports_filter = adv.supports_filter
-        return adv
-
-    def enable_blob_filter(self) -> None:
-        """Request trees and commits only. The caller must fetch any
-        needed blobs separately.
-        """
-        if not self._supports_filter:
-            raise GitError("remote does not advertise filter support")
-        self._blob_filter = True
+        return parse_advertisement(lines)
 
     async def fetch_pack(
         self,
@@ -578,17 +562,11 @@ class HttpTransport:
             if depth is None and not shallow
             else f"{CAPABILITIES} shallow"
         )
-        if self._blob_filter:
-            if not self._supports_filter:
-                raise GitError("remote does not advertise filter support")
-            caps += " filter"
         body = [pkt_line(encode_text(f"want {wants[0]} {caps}\n"))]
         body += [pkt_line(encode_text(f"want {want}\n")) for want in wants[1:]]
         body += [pkt_line(encode_text(f"shallow {oid}\n")) for oid in shallow]
         if depth is not None:
             body.append(pkt_line(encode_text(f"deepen {depth}\n")))
-        if self._blob_filter:
-            body.append(pkt_line(b"filter blob:none\n"))
         body.append(FLUSH)
         body += [pkt_line(encode_text(f"have {have}\n")) for have in haves]
         body.append(pkt_line(b"done\n"))

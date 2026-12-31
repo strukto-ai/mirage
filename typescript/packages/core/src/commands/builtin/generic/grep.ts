@@ -22,10 +22,10 @@ import { fsStrerror, isEisdir, isFsError, isWalkError, walkRefusal } from '../..
 import { posixPhrase } from '../../../errors/posix.ts'
 import { followedStat } from '../../../view/namespace_view.ts'
 import { respellOne } from '../../../utils/path.ts'
-import { stripSlash } from '../../../utils/slash.ts'
+import { stripSlash } from '../../../stdlib/str.ts'
 import { mountParentReaddir, mountParentStat, toPathspec } from '../utils/wrap.ts'
 import { IOResult, materialize } from '../../../io/types.ts'
-import { concat } from '../../../utils/bytes.ts'
+import { concat } from '../../../stdlib/bytes.ts'
 import {
   FileType,
   LineFacts,

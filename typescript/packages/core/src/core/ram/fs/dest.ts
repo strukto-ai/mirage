@@ -19,7 +19,7 @@ import { edquot, eexist, einval, eisdir, enoent, enotdir, enotempty } from '../.
 import { type FsError } from '../../../errors/types.ts'
 import { memoryRoom } from '../../../io/memory.ts'
 import { mountedPath } from '../../../utils/key_prefix.ts'
-import { rstripSlash } from '../../../utils/slash.ts'
+import { rstripSlash } from '../../../stdlib/str.ts'
 import { nowIso } from '../../../utils/dates.ts'
 import type { RAMStore } from '../../../vfs/ram/store.ts'
 

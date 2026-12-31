@@ -14,7 +14,7 @@
 
 import type { GDriveClient } from '../client.ts'
 import type { FileStat, PathSpec } from '../../../types.ts'
-import { stripSlash } from '../../../utils/slash.ts'
+import { stripSlash } from '../../../stdlib/str.ts'
 
 /**
  * Whether anything is at `path`: the mount root, or a row its parent's

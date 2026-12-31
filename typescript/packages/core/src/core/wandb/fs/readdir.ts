@@ -5,7 +5,7 @@ import { enoent, enotdir } from '../../../errors/fs.ts'
 import { WandbAPIError } from '../errors.ts'
 import { LEAVES, parts, runVars, safeName } from '../pathing.ts'
 import { RUN_EXISTS } from '../queries.ts'
-import { rstripSlash } from '../../../utils/slash.ts'
+import { rstripSlash } from '../../../stdlib/str.ts'
 import type { IndexCacheStore } from '../../../cache/index/store.ts'
 import type { FileMetadata } from '../types.ts'
 

@@ -22,8 +22,7 @@ import { httpRequest } from '../../../builtin/utils/http.ts'
 import { materialize, type ByteSource } from '../../../../io/types.ts'
 import { chunks } from '../../../../io/cooperative.ts'
 import { closeQuietly } from '../../../../io/stream.ts'
-import { Digest } from '../../../../utils/hash.ts'
-import { fromHex } from '../../../../utils/hex.ts'
+import { Digest } from '../../../../stdlib/hashlib.ts'
 import type { Context } from '../../../types.ts'
 import { GITLINK_MODE, PEELED, SYMREF_PREFIX } from './constants.ts'
 import { discover } from './discover.ts'
@@ -41,9 +40,8 @@ import {
   storedItems,
   type Repo,
 } from './repo.ts'
-import { compareCodePoints } from '../../../../utils/sort.ts'
-import { concat } from '../../../../utils/bytes.ts'
-import { rstripSlash } from '../../../../utils/slash.ts'
+import { concat, fromHex } from '../../../../stdlib/bytes.ts'
+import { rstripSlash, compareCodePoints } from '../../../../stdlib/str.ts'
 import { decodeText, encodeText } from '../../../../shell/bytes.ts'
 import type { Advertisement } from './types.ts'
 
@@ -209,7 +207,6 @@ async function* packChunks(repo: Repo, oids: readonly string[]): AsyncGenerator<
 export function parseAdvertisement(lines: Iterable<Uint8Array | null>): Advertisement {
   const refs = new Map<string, string>()
   const peeled = new Map<string, string>()
-  let supportsFilter = false
   let head: string | null = null
   for (const line of lines) {
     if (line === null) continue
@@ -218,7 +215,6 @@ export function parseAdvertisement(lines: Iterable<Uint8Array | null>): Advertis
     if (nul >= 0) {
       for (const cap of text.slice(nul + 1).split(' ')) {
         if (cap.startsWith(SYMREF_HEAD)) head = cap.slice(SYMREF_HEAD.length)
-        if (cap === 'filter') supportsFilter = true
       }
       text = text.slice(0, nul)
     }
@@ -229,7 +225,7 @@ export function parseAdvertisement(lines: Iterable<Uint8Array | null>): Advertis
     if (name.endsWith(PEELED)) peeled.set(name.slice(0, -PEELED.length), oid)
     else refs.set(name, oid)
   }
-  return { refs, peeled, head, supportsFilter }
+  return { refs, peeled, head }
 }
 
 /** A remote's URL as git prints it: no credentials, no `.git`. */
@@ -411,8 +407,6 @@ export class LocalTransport implements Transport {
  * is what git does with `http.extraHeader`.
  */
 export class HttpTransport implements Transport {
-  private supportsFilter = false
-  private blobFilter = false
   private url: string
   private readonly headers: Record<string, string>
   private credentials: Record<string, string>
@@ -478,7 +472,6 @@ export class HttpTransport implements Transport {
 
   /** GET `info/refs` for upload-pack and read what it lists. */
   async advertise(): Promise<Advertisement> {
-    this.supportsFilter = false
     const body = await materialize(
       await this.request(`${this.url}/info/refs?service=${SERVICE}`, 'GET', {}, undefined),
     )
@@ -490,15 +483,7 @@ export class HttpTransport implements Transport {
       decodeText(first.value).replace(/\n$/, '') !== `# service=${SERVICE}`
     )
       throw new GitError(`repository '${this.url}/' is not a smart HTTP git server`)
-    const adv = parseAdvertisement(lines)
-    this.supportsFilter = adv.supportsFilter === true
-    return adv
-  }
-
-  /** Request trees and commits only. The caller must fetch any needed blobs separately. */
-  enableBlobFilter(): void {
-    if (!this.supportsFilter) throw new GitError('remote does not advertise filter support')
-    this.blobFilter = true
+    return parseAdvertisement(lines)
   }
 
   /**
@@ -517,17 +502,12 @@ export class HttpTransport implements Transport {
   ): Promise<Fetched> {
     const [first, ...rest] = wants
     if (first === undefined) return { pack: nothing(), shallow: [], unshallow: [] }
-    let caps = depth === null && !shallow.length ? CAPABILITIES : `${CAPABILITIES} shallow`
-    if (this.blobFilter) {
-      if (!this.supportsFilter) throw new GitError('remote does not advertise filter support')
-      caps += ' filter'
-    }
+    const caps = depth === null && !shallow.length ? CAPABILITIES : `${CAPABILITIES} shallow`
     const parts = [
       pktLine(`want ${first} ${caps}\n`),
       ...rest.map((want) => pktLine(`want ${want}\n`)),
       ...shallow.map((oid) => pktLine(`shallow ${oid}\n`)),
       ...(depth === null ? [] : [pktLine(`deepen ${String(depth)}\n`)]),
-      ...(this.blobFilter ? [pktLine('filter blob:none\n')] : []),
       ENC.encode(FLUSH),
       ...haves.map((have) => pktLine(`have ${have}\n`)),
       pktLine('done\n'),

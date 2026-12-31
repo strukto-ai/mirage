@@ -34,7 +34,7 @@ describe('BrowserDiscordTransport', () => {
       return Promise.resolve(jsonResponse([]))
     }
     const t = new BrowserDiscordTransport({ proxyUrl: 'https://example.com/api/discord/' })
-    ;(t as unknown as { fetch: typeof fetch }).fetch = fakeFetch
+    vi.stubGlobal('fetch', fakeFetch)
     await t.call('GET', '/users/@me/guilds')
     expect(observedUrl).toBe('https://example.com/api/discord/users/@me/guilds')
   })
@@ -47,7 +47,7 @@ describe('BrowserDiscordTransport', () => {
       return Promise.resolve(jsonResponse([]))
     }
     const t = new BrowserDiscordTransport({ proxyUrl: '/api/discord' })
-    ;(t as unknown as { fetch: typeof fetch }).fetch = fakeFetch
+    vi.stubGlobal('fetch', fakeFetch)
     await t.call('GET', '/users/@me/guilds')
     expect(observedUrl).toBe('http://example.com/api/discord/users/@me/guilds')
   })
@@ -72,7 +72,7 @@ describe('BrowserDiscordTransport', () => {
       return Promise.resolve(jsonResponse([]))
     }
     const t = new BrowserDiscordTransport({ proxyUrl: 'https://example.com/api/discord' })
-    ;(t as unknown as { fetch: typeof fetch }).fetch = fakeFetch
+    vi.stubGlobal('fetch', fakeFetch)
     await t.call('GET', '/users/@me/guilds')
     const h = new Headers(observedHeaders)
     expect(h.get('Authorization')).toBeNull()
@@ -88,7 +88,7 @@ describe('BrowserDiscordTransport', () => {
       proxyUrl: 'https://example.com/api/discord',
       getHeaders: () => ({ 'X-Auth': 'k' }),
     })
-    ;(t as unknown as { fetch: typeof fetch }).fetch = fakeFetch
+    vi.stubGlobal('fetch', fakeFetch)
     await t.call('GET', '/users/@me/guilds')
     const h = new Headers(observedHeaders)
     expect(h.get('X-Auth')).toBe('k')
@@ -104,7 +104,7 @@ describe('BrowserDiscordTransport', () => {
       proxyUrl: 'https://example.com/api/discord',
       getHeaders: () => Promise.resolve({ 'X-Auth': 'k' }),
     })
-    ;(t as unknown as { fetch: typeof fetch }).fetch = fakeFetch
+    vi.stubGlobal('fetch', fakeFetch)
     await t.call('GET', '/users/@me/guilds')
     const h = new Headers(observedHeaders)
     expect(h.get('X-Auth')).toBe('k')
@@ -121,7 +121,7 @@ describe('BrowserDiscordTransport', () => {
       proxyUrl: 'https://example.com/api/discord',
       getHeaders: () => ({ Authorization: 'Proxy x' }),
     })
-    ;(t as unknown as { fetch: typeof fetch }).fetch = fakeFetch
+    vi.stubGlobal('fetch', fakeFetch)
     await t.call('GET', '/users/@me/guilds')
     const h = new Headers(observedHeaders)
     expect(h.get('Authorization')).toBe('Proxy x')

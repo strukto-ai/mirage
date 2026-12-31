@@ -137,7 +137,6 @@ import { resolveSources } from '../../secrets/sources.ts'
 import type { ResolvedSource } from '../../secrets/types.ts'
 import { Terminal } from '../../shell/console/terminal.ts'
 import { BIN_PREFIX } from '../../shell/constants.ts'
-import { compareCodePoints } from '../../utils/sort.ts'
 import { HANGUP_EXIT_CODE, HANGUP_SIGNAL } from '../../execution/job/constants.ts'
 import { type Job, type JobState, JobTable } from '../../execution/job/index.ts'
 import { shellJoin } from '../../shell/join.ts'
@@ -156,8 +155,7 @@ import {
   underCeiling,
   WritePolicy,
 } from '../../types.ts'
-import { abortable, makeAbortError, SignalStop } from '../../utils/abort.ts'
-import { asyncContextIsolatesTasks, callersOwn, serving } from '../../utils/async_context.ts'
+import { asyncContextIsolatesTasks } from '../../stdlib/contextvars.ts'
 import {
   type Clock,
   parseSystemTime,
@@ -170,7 +168,7 @@ import { checkName, type IdSource, SystemIdSource } from '../../utils/ids.ts'
 import { parseLimit } from '../../utils/size.ts'
 import { mountKey } from '../../utils/key_prefix.ts'
 import { normDir, parent } from '../../utils/path.ts'
-import { rstripSlash } from '../../utils/slash.ts'
+import { rstripSlash, compareCodePoints } from '../../stdlib/str.ts'
 import type { VFS } from '../../vfs/base.ts'
 import { BinViewVFS } from '../../vfs/bin/bin.ts'
 import { HistoryViewVFS } from '../../vfs/history/history.ts'
@@ -186,7 +184,7 @@ import {
   functionVisible,
   visibleFunctions,
 } from '../tools/functions.ts'
-import { checkInterfaces, checkSourceName, sourceOf } from '../tools/registry.ts'
+import { checkInterfaces, checkSourceName } from '../tools/registry.ts'
 import type { ToolInput } from '../tools/input.ts'
 import type { CLIInstall, ToolInstall } from '../tools/types.ts'
 import { Dispatcher } from '../dispatcher/index.ts'
@@ -275,6 +273,8 @@ import { MAX_BODY_BYTES, MAX_MEMORY } from '../../io/constants.ts'
 import { JudgmentMode } from '../node/judgment.ts'
 import { holds } from '../node/verdict.ts'
 import { lineJudgments, offLineRefusal } from '../node/prejudge.ts'
+import { callersOwn, serving } from '../../context/serving.ts'
+import { abortable, makeAbortError, SignalStop } from '../../stdlib/asyncio.ts'
 
 const logger = getLogger('mirage.workspace.workspace.workspace')
 
@@ -730,21 +730,16 @@ export class Workspace {
         'staged_limit',
       )
     this.namespace = new Namespace(this.registry, (p) => this.resolveInternal(p), stores.namespace)
-    this.dispatcher = new Dispatcher(
-      this.namespace,
-      this.cache,
-      this.registry.policies,
-      this.drift,
-      (write) => this.admitWrite(write),
-      this.registry.decisions,
+    this.dispatcher = new Dispatcher(this.namespace, this.cache, this.drift, (write) =>
+      this.admitWrite(write),
     )
     this.registry.setReconciler(this.dispatcher.reconciler)
     this.registry.setDispatch(
       this.dispatcher.dispatch,
       (owner) => this.dispatcher.forSession(owner).dispatch,
     )
-    this.registry.setWriteOut(this.dispatcher.writeOut)
-    this.dispatcher.setLandings(this.meta)
+    this.registry.setWriteOut(this.dispatcher.heldWrites.writeOut)
+    this.dispatcher.heldWrites.setLandings(this.meta)
     // The file cache is a hidden store (attached above), never a mount. Arg-less
     // commands and root listing resolve against a neutral root anchor: reuse the
     // user's `/` mount if they gave one, else add a plain empty RAM mount at `/`.
@@ -1474,15 +1469,6 @@ export class Workspace {
     const install = this.registry.tools.bySource(name)
     if (!install) throw new Error('Tool unavailable')
     return install
-  }
-
-  /** Disconnect an MCP server by its original source name. */
-  async unregisterMcp(name: string): Promise<void> {
-    const install = this.registry.tools.bySource(name)
-    const source = install && sourceOf(install)
-    if (!install || !source || !('tools' in source))
-      throw new Error(`MCP server '${name}' is not registered`)
-    await this.unregisterCli(install.name)
   }
 
   /** Remove an installed CLI and close its client; its head word stops
@@ -2489,7 +2475,7 @@ export class Workspace {
    */
   private async finishLanding(landing: StagedLanding): Promise<void> {
     if (!(await this.meta.claimLanding(landing.unit))) return
-    const unfinished = await this.dispatcher.finishLanding(landing, currentCaller())
+    const unfinished = await this.dispatcher.heldWrites.finishLanding(landing, currentCaller())
     if (unfinished.length > 0) {
       const hint = this.cache.outlivesProcess
         ? ''

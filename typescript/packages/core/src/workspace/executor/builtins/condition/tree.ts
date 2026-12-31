@@ -21,12 +21,12 @@ import { makeArray } from '../../../../shell/array.ts'
 import { byteView, textView, utf8Locale } from '../../../../shell/bytes.ts'
 import { ArithError, ReadonlyVariableError } from '../../../../shell/errors.ts'
 import { fnmatchAsync } from '../../../../utils/fnmatch.ts'
-import { compareCodePoints } from '../../../../utils/sort.ts'
 import { seedVar, sessionArith, visibleEnv } from '../../../session/state.ts'
 import { FILE_PAIR_BINARY, INT_COMPARATORS } from './constants.ts'
 import { CondError } from './errors.ts'
 import { applyFilePair, applyUnary } from './operators.ts'
 import type { CondContext, CondNode } from './types.ts'
+import { compareCodePoints } from '../../../../stdlib/str.ts'
 
 /**
  * Evaluate a structured [[ ]] expression tree to its status.

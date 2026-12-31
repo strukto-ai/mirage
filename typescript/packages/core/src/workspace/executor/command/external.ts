@@ -17,7 +17,6 @@ import type { ExecutionKind, OutputFn, RunResult } from '../../../runtime/types.
 import type { Runtime } from '../../../runtime/base.ts'
 import { CommandTimeoutError } from '../../../errors/types.ts'
 import { SyncModeNotImplementedError } from '../../../machine/sync/errors.ts'
-import { hasAborted } from '../../../utils/abort.ts'
 import { runOutput } from '../../../commands/builtin/general/interpreter.ts'
 import { PipeClosed } from '../../../io/errors.ts'
 import type { ByteSource, IOResult } from '../../../io/types.ts'
@@ -35,9 +34,10 @@ import { envSnapshot } from '../../session/state.ts'
 import { ExecutionNode } from '../../types.ts'
 import { admissionDenial } from './run.ts'
 import { encodeText } from '../../../shell/bytes.ts'
-import { concat } from '../../../utils/bytes.ts'
+import { concat } from '../../../stdlib/bytes.ts'
 import { Channel, type JobConsole } from '../../../shell/console/index.ts'
 import { CANNOT_EXECUTE_STATUS } from '../../../shell/constants.ts'
+import { hasAborted } from '../../../stdlib/asyncio.ts'
 
 /**
  * The words a machine is handed for a program: on one with processes of its

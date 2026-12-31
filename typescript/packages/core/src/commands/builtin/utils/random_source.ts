@@ -14,7 +14,7 @@
 
 import { fsStrerror, isEisdir, isFsError } from '../../../errors/fs.ts'
 import type { PathSpec } from '../../../types.ts'
-import { concat } from '../../../utils/bytes.ts'
+import { concat } from '../../../stdlib/bytes.ts'
 import { shellQuote, shellQuoteAlways } from '../../../utils/quote.ts'
 import { RandomSourceError } from '../errors.ts'
 

@@ -646,7 +646,7 @@ async def test_box_rm_r_reports_a_web_link_it_may_not_delete(drive, workspace):
     )
     ws = workspace()
     url = f"{drive.box.run.url}/2.0/web_links/{link}"
-    denied = f"rm: Box DELETE {url} -> 403 " + '{"code":"forbidden"}\n'
+    denied = f"rm: Box DELETE {url} → 403 " + '{"code":"forbidden"}\n'
     assert await _run(ws, "rm -r /box/d") == (1, "", denied)
     assert await _run(ws, "ls /box") == (0, "d\nf\ng\n", "")
 

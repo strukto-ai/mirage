@@ -17,7 +17,7 @@ import { PathSpec } from '../../../types.ts'
 import type { MountRegistry } from '../../mount/registry.ts'
 import { hasGlob, unmarkGlobs } from '../../../utils/glob_walk.ts'
 import { dottedSpelling, posixNormpath } from '../../../utils/path.ts'
-import { rstripSlash, stripSlash } from '../../../utils/slash.ts'
+import { rstripSlash, stripSlash } from '../../../stdlib/str.ts'
 
 /**
  * Build the PathSpec for a word typed relative to cwd.

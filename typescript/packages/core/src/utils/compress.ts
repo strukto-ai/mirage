@@ -141,19 +141,6 @@ async function* codecStream(
   }
 }
 
-/** Encode one member through the shared codec. */
-export async function gzip(
-  bytes: Uint8Array,
-  name = '',
-  level: number | null = null,
-): Promise<Uint8Array> {
-  return materialize(gzipCompressStream(yieldBytes(bytes), level, name))
-}
-
-export async function gunzip(bytes: Uint8Array): Promise<Uint8Array> {
-  return materialize(gunzipStream(yieldBytes(bytes)))
-}
-
 /** Encode bounded chunks and close an abandoned source; `mtime` is the
  * time the header stores, 0 for none. */
 export function gzipCompressStream(

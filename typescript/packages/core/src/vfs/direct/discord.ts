@@ -15,7 +15,7 @@
 import { resolvedVfsInput } from '../../auth/input.ts'
 import type { Auth } from '../../auth/types.ts'
 import { DiscordClient } from '../../core/discord/client.ts'
-import { NodeDiscordTransport } from '../../core/discord/transport.ts'
+import { HttpDiscordTransport } from '../../core/discord/transport.ts'
 import { VFSName } from '../../types.ts'
 import { DiscordConfig } from '../discord/config.ts'
 import { DiscordVFS as CoreDiscordVFS, VFS_MD } from '../discord/discord.ts'
@@ -37,10 +37,7 @@ export class DiscordVFS extends CoreDiscordVFS {
     super()
     const config = parseConfigWithSchema(DiscordConfig, resolvedVfsInput('discord', input))
     this.config = config
-    this.client = new DiscordClient(
-      new NodeDiscordTransport(config.token, config.baseUrl, config.timeout),
-      config,
-    )
+    this.client = new DiscordClient(new HttpDiscordTransport(config), config)
     this.vfsMd = VFS_MD + this.client.timeRange.vfsMd()
   }
 

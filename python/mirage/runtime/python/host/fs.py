@@ -51,7 +51,7 @@ from mirage.runtime.stat import posix_stat
 from mirage.runtime.types import VFSStat
 from mirage.types import MountMode
 from mirage.utils.clock import system_now
-from mirage.utils.dates import timestamp_iso
+from mirage.utils.dates import stamp_iso
 from mirage.utils.path import owner_prefix
 from mirage.utils.remnants import entry_name
 from mirage.workspace.files import WorkspaceFiles, path_mode, reader_of
@@ -790,19 +790,21 @@ class HostFs:
                 )
             return
         if ns is not None:
-            access, stamp = (value / 1_000_000_000 for value in ns)
+            access, stamp = ns
         elif times is not None:
-            access, stamp = (float(value) for value in times)
+            access, stamp = (
+                round(float(value) * 1_000_000_000) for value in times
+            )
         else:
-            access = stamp = system_now()
+            access = stamp = round(system_now() * 1_000_000_000)
         # Writes a descriptor still owes land first (the adapter's core
         # sees to it), or landing them at its close would stamp over the
         # times set here.
         self._adapter.wait(
             self._adapter.setattr(
                 virtual,
-                atime=timestamp_iso(access),
-                mtime=timestamp_iso(stamp),
+                atime=stamp_iso(access),
+                mtime=stamp_iso(stamp),
                 nofollow=not follow_symlinks,
             )
         )

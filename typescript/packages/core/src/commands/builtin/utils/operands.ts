@@ -21,13 +21,12 @@ import type { FileStat, PathSpec, ReadStreamFn, StatFn } from '../../../types.ts
 import { FileType } from '../../../types.ts'
 import { eisdir, enoent, isDotWalkError, isFsError, isReadFailure } from '../../../errors/fs.ts'
 import { fsErrorLine } from '../../../errors/render.ts'
-import { rstripSlash } from '../../../utils/slash.ts'
-import { compareCodePoints } from '../../../utils/sort.ts'
+import { rstripSlash, compareCodePoints } from '../../../stdlib/str.ts'
 import { boundedMap } from '../../../concurrency/limiter.ts'
-import { abortable, hasAborted, makeAbortError } from '../../../utils/abort.ts'
 import { OPERAND_CONCURRENCY } from '../constants.ts'
 import { encodeText } from '../../../shell/bytes.ts'
-import { concat } from '../../../utils/bytes.ts'
+import { concat } from '../../../stdlib/bytes.ts'
+import { abortable, hasAborted, makeAbortError } from '../../../stdlib/asyncio.ts'
 
 // What a stat row's `name` should say for a path: the basename, or `/`
 // for the workspace root, which is the spelling `namespaceStat` already

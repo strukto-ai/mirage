@@ -17,7 +17,6 @@ import { shortenRef } from './ref_fields.ts'
 import { readsCommit } from './format.ts'
 import { logDiffFlags, printed, printsDiff } from './log.ts'
 import { loadRefs, otherHeads, readHead, validRefName } from './refs.ts'
-import { compareCodePoints } from '../../../../utils/sort.ts'
 import { entryName } from '../../../../utils/remnants.ts'
 import {
   bareOption,
@@ -42,6 +41,8 @@ import { HEAD, LOGS_DIR, ZERO, ALL_REFS, REFS_DIR, DO_WALK, COMMIT_TYPE } from '
 import type { DateMode, RepoLocation, ReflogEntry, LogFlags } from './types.ts'
 import type { Files } from '../../../../workspace/files.ts'
 import { decodeText, encodeText } from '../../../../shell/bytes.ts'
+import { compareCodePoints } from '../../../../stdlib/str.ts'
+import { merge } from '../../../../stdlib/heapq.ts'
 
 const HEAD_LOG = 'logs/HEAD'
 // A revision that starts a ref's log at one of its entries, and a line of a log
@@ -267,26 +268,6 @@ async function everyLog(
   return logs
 }
 
-/** Several refs' moves as one list, the newest first, whichever ref it is of. */
-function merged(logs: ReflogEntry[][]): ReflogEntry[] {
-  const out: ReflogEntry[] = []
-  const at = logs.map(() => 0)
-  for (;;) {
-    let next: ReflogEntry | undefined
-    let from = -1
-    for (const [i, log] of logs.entries()) {
-      const head = log[at[i] ?? 0]
-      if (head !== undefined && (next === undefined || head.when > next.when)) {
-        next = head
-        from = i
-      }
-    }
-    if (next === undefined) return out
-    out.push(next)
-    at[from] = (at[from] ?? 0) + 1
-  }
-}
-
 /**
  * Print where refs have pointed, as `log` prints history: the newest move first,
  * whichever ref it is of. `--date` tells a move by its date, unless the line
@@ -332,7 +313,13 @@ export async function shownReflogs(
   }
   const diff = await logDiffFlags(repo, fl, parsed)
   const whole = readsCommit(parsed.pretty) || printsDiff(diff)
-  const steps = await reflogSteps(repo, merged(logs), parsed, diff, whole)
+  const steps = await reflogSteps(
+    repo,
+    merge(logs, (a, b) => b.when - a.when),
+    parsed,
+    diff,
+    whole,
+  )
   return printed(
     repo,
     steps.map(([commit]) => commit),

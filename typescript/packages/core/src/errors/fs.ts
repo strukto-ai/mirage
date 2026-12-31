@@ -30,7 +30,7 @@ import type {
   StaleWriteError,
   WalkDeclinedError,
 } from './types.ts'
-import { rstripSlash, stripSlash } from '../utils/slash.ts'
+import { rstripSlash, stripSlash } from '../stdlib/str.ts'
 
 // Accepts a PathSpec (reads .rawPath, the word's spelling, which defaults
 // to .virtual) or a bare virtual-path string. Taking a structural shape

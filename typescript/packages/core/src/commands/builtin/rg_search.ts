@@ -14,6 +14,7 @@
 
 import { decodeText } from '../../shell/bytes.ts'
 import type { RgFlags, Tally } from './types.ts'
+import { charAt } from '../../stdlib/str.ts'
 const REPETITION = /\{[0-9]*(,[0-9]*)?\}/y
 
 /**
@@ -35,11 +36,6 @@ export function printsContext(f: RgFlags): boolean {
     return false
   }
   return f.contextBefore > 0 || f.contextAfter > 0
-}
-
-function charAt(text: string, i: number): string {
-  const cp = text.codePointAt(i)
-  return cp === undefined ? '' : String.fromCodePoint(cp)
 }
 
 // The literal a backslash escape at `i` stands for, if any, and where the

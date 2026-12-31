@@ -12,7 +12,6 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { compareCodePoints } from '../../utils/sort.ts'
 import type { FolderListing } from './types.ts'
 import type { FileStat, PathSpec, StatFn } from '../../types.ts'
 import { FileType } from '../../types.ts'
@@ -36,7 +35,7 @@ import type { LinkResolver } from './utils/links.ts'
 import { depthFirst } from './utils/tree.ts'
 import type { AsyncReaddirFn, Nested } from './utils/types.ts'
 import type { MountRoot } from '../../view/types.ts'
-import { rstripSlash } from '../../utils/slash.ts'
+import { rstripSlash, compareCodePoints } from '../../stdlib/str.ts'
 import { getLogger } from '../../utils/log.ts'
 
 const logger = getLogger('mirage.commands.builtin.rg_scan')

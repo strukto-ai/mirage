@@ -574,7 +574,7 @@ export async function filesContaining(
 // listing's token may read a private channel or a DM they are not in (a bot's
 // own DMs), whose days no search names. Mirrors Python's `_searched_channels`.
 async function searchedChannels(client: SlackClient): Promise<ReadonlySet<string> | null> {
-  const searcher = client.transport.searcher?.() ?? null
+  const searcher = client.transport.searcher()
   if (searcher === null) return null
   const listed = await listChannels(new SlackClient(searcher), { types: SEARCHED_TYPES })
   return new Set(listed.map((channel) => channel.id))
