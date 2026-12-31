@@ -3822,6 +3822,79 @@ async function calendarAsksHttp(at: string): Promise<void> {
 }
 
 // Google's answers on a temporary calendar of its own, 2026-12-28.
+// A request's `fields` picks what Calendar answers, as Google's guide to
+// partial responses describes it.
+async function calendarFieldsHttp(at: string): Promise<void> {
+  const base = `${at}/_run/fields`
+  const v3 = `${base}/calendar/v3`
+  const events = `${v3}/calendars/primary/events`
+  await reset(base, { tenants: ['t1'], epoch: EPOCH })
+  const ask = async (url: string, method = 'GET', body?: Obj): Promise<[number, Obj]> => {
+    const init = body === undefined ? { method } : { method, body: JSON.stringify(body) }
+    const answer = await api(url, 't1', init)
+    return [answer.status, obj(answer.body)]
+  }
+  const picked = (fields: string): string => `fields=${encodeURIComponent(fields)}`
+  const when = (hour: string): Obj => ({ dateTime: `2026-05-01T${hour}:00:00Z`, timeZone: 'UTC' })
+  const meeting = {
+    id: 'plain1',
+    summary: 'Walk',
+    start: when('09'),
+    end: when('10'),
+    attendees: [{ email: 'ann@example.com' }],
+    extendedProperties: { private: { team: 'qc' } },
+  }
+
+  const made = await ask(`${events}?${picked('id,start/dateTime')}`, 'POST', meeting)
+  assert.deepEqual(made, [200, { id: 'plain1', start: { dateTime: '2026-05-01T17:00:00+08:00' } }])
+  const cases: [string, string, Obj][] = [
+    [events, 'items(id,summary)', { items: [{ id: 'plain1', summary: 'Walk' }] }],
+    [events, 'items/attendees/email', { items: [{ attendees: [{ email: 'ann@example.com' }] }] }],
+    [events, 'items(gadget/title)', { items: [{}] }],
+    [
+      `${events}/plain1`,
+      'extendedProperties/private/team',
+      { extendedProperties: { private: { team: 'qc' } } },
+    ],
+    [`${events}/plain1/instances`, 'kind', { kind: 'calendar#events' }],
+    [`${v3}/calendars/primary`, 'kind', { kind: 'calendar#calendar' }],
+    [`${v3}/users/me/calendarList`, 'items/primary', { items: [{ primary: true }] }],
+    [`${v3}/users/me/calendarList/primary`, 'primary', { primary: true }],
+    [`${v3}/calendars/primary/acl`, 'kind', { kind: 'calendar#acl' }],
+    [`${v3}/users/me/settings/timezone`, 'id', { id: 'timezone' }],
+    [`${v3}/colors`, 'kind', { kind: 'calendar#colors' }],
+  ]
+  for (const [url, fields, body] of cases)
+    assert.deepEqual(await ask(`${url}?${picked(fields)}`), [200, body], fields)
+  assert.deepEqual(
+    (await ask(`${events}/plain1?${picked('*')}`))[1],
+    (await ask(`${events}/plain1`))[1],
+  )
+  const busy = { timeMin: '2026-05-01T00:00:00Z', timeMax: '2026-05-02T00:00:00Z' }
+  assert.deepEqual(
+    await ask(`${v3}/freeBusy?${picked('calendars/primary/busy/start')}`, 'POST', {
+      ...busy,
+      items: [{ id: 'primary' }],
+    }),
+    [200, { calendars: { primary: { busy: [{ start: '2026-05-01T09:00:00Z' }] } } }],
+  )
+
+  // A field Calendar has none of is refused before anything is written.
+  const [status, refused] = await ask(`${events}?${picked('id,nope')}`, 'POST', {
+    ...meeting,
+    id: 'plain2',
+  })
+  assert.equal(status, 400)
+  assert.equal(obj(refused.error).message, 'Invalid field selection nope')
+  assert.equal((await ask(`${events}/plain2`))[0], 404)
+  const [missing] = await ask(`${events}/none?${picked('id')}`)
+  assert.equal(missing, 404)
+  assert.equal(
+    (await api(`${events}/plain1?${picked('id')}`, 't1', { method: 'DELETE' })).status,
+    204,
+  )
+}
+
 async function calendarLiveHttp(at: string): Promise<void> {
   const base = `${at}/_run/live`
   const own = 'own@group.calendar.google.com'
@@ -5159,6 +5232,7 @@ async function main(): Promise<void> {
     await calendarSeriesHttp(at)
     await calendarEditsHttp(at)
     await calendarAsksHttp(at)
+    await calendarFieldsHttp(at)
     await calendarLiveHttp(at)
     await calendarEdgesHttp(at)
     // ---- the base world is fixture rows, not constructor state

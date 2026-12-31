@@ -112,7 +112,8 @@ function tokenRoutes(issued: Set<string>, runTokenPattern: string): Route[] {
 // Simplified, all deterministic so both language runners see byte-identical
 // responses:
 //   - ids and timestamps are counters over a fixed clock, not random
-//   - `fields` masks are read by Drive, Docs and Sheets, and ignored elsewhere
+//   - `fields` masks are read by Drive, Docs, Sheets and Calendar, and ignored
+//     elsewhere
 //   - an edit shows at once, where live Drive took seconds to show one
 //   - sheets formulas support literals, A1 cell/range references, + - * / ^ %
 //     & and comparisons, SUM/AVERAGE/MIN/MAX/COUNT/ROUND/IF; other syntax
