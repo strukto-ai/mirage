@@ -16,7 +16,7 @@ import base64
 import binascii
 import email
 import re
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from email.errors import MessageError
 from email.header import decode_header, make_header
 from email.message import EmailMessage
@@ -26,12 +26,15 @@ from functools import partial
 from typing import Any
 from urllib.parse import quote
 
+import httpx
 from mocks.errors import Refused
+from mocks.gateway import CallTool
 from mocks.gmail_wire import (
     RESERVED,
     GmailError,
     answering,
     body_of,
+    box_key,
     decoded,
     files_of,
     forwarding,
@@ -62,6 +65,9 @@ CHANGES = {
     "removeLabelIds": "remove_label_ids",
 }
 Shape = Callable[[Row], Row | None]
+# Each email being sent as a reply or a forward, as ``letter`` gives it, by
+# its sender's ``box_key``, the message it is of and the text of its own.
+Typed = dict[tuple[str, str, str], Row]
 
 
 class GmailWrites(GoogleWrites):
@@ -69,7 +75,26 @@ class GmailWrites(GoogleWrites):
     taken apart into the arguments of the tool that builds it again:
     ``gmail_reply_to_message`` for a reply, ``gmail_forward_message`` for a
     forward, and ``gmail_send_message`` for any other and for one the first
-    two would change."""
+    two would change.
+
+    Args:
+        admit (Callable[[str], Awaitable[None]]): lets a person in, raising
+            ``ToolRefusal`` for someone with no account.
+        call (CallTool): the gateway's tools.
+        mock (httpx.AsyncClient): the mock.
+        typed (Typed): where the tools find a reply or a forward as the
+            CLI wrote it.
+    """
+
+    def __init__(
+        self,
+        admit: Callable[[str], Awaitable[None]],
+        call: CallTool,
+        mock: httpx.AsyncClient,
+        typed: Typed,
+    ) -> None:
+        super().__init__(admit, call, mock)
+        self.typed = typed
 
     def routes(self) -> list[tuple[str, str, Handler]]:
         """Each write there is a tool for: its method, its path and what
@@ -236,13 +261,22 @@ class GmailWrites(GoogleWrites):
             write (Write): the write.
         """
         body = write.sent()
-        args = letter(body)
-        tool, args = (
-            await self.reply(write, args, opened(body).get("In-Reply-To"))
-            or await self.forward(write, args)
-            or ("gmail_send_message", args)
+        mail = letter(body)
+        answered = opened(body).get("In-Reply-To")
+        found = await self.reply(write, mail, answered) or await self.forward(
+            write, mail
         )
-        return message_row(await self.made(write, tool, args))
+        if found is None:
+            made = await self.made(write, "gmail_send_message", mail)
+            return message_row(made)
+        tool, args = found
+        # The tool has no argument for how the names and the quote are put.
+        at = box_key(write.user), args["message_id"], args["body"]
+        self.typed[at] = mail
+        try:
+            return message_row(await self.made(write, tool, args))
+        finally:
+            self.typed.pop(at, None)
 
     async def held(self, write: Write, path: str) -> Row:
         """What the sender's mailbox answers a read, empty for what they
@@ -281,14 +315,14 @@ class GmailWrites(GoogleWrites):
             header(mail, "Subject")
         ):
             return None
-        sent = [emails(args[name]) for name in ("to", "cc", "bcc")]
+        sent = emails([*args["to"], *args["cc"]]), emails(args["bcc"])
         for everyone in (False, True):
             try:
-                people = reply_to(mail, write.user, everyone)
+                to, cc, bcc = reply_to(mail, write.user, everyone)
             except GmailError:
                 # The tool answers no note to oneself, and the CLI does.
                 return None
-            if sent == [emails(listed) for listed in people]:
+            if sent == (emails([*to, *cc]), emails(bcc)):
                 return "gmail_reply_to_message", {
                     "message_id": mail["id"],
                     "reply_all": everyone,

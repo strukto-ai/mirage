@@ -190,6 +190,30 @@ async def test_each_slack_write_is_its_tools_call(
             "slack_schedule_message",
             {"channel_id": "C1", "message": "", "post_at": 1783346400},
         ),
+        # What a message's previews are, and the mock shows none.
+        (
+            "chat.postMessage",
+            {
+                "channel": "C1",
+                "text": "a",
+                "unfurl_links": "false",
+                "unfurl_media": "false",
+            },
+            "slack_send_message",
+            {"channel_id": "C1", "message": "a"},
+        ),
+        (
+            "chat.scheduleMessage",
+            {
+                "channel": "C1",
+                "text": "a",
+                "post_at": "1783346400",
+                "unfurl_links": "false",
+                "unfurl_media": "false",
+            },
+            "slack_schedule_message",
+            {"channel_id": "C1", "message": "a", "post_at": 1783346400},
+        ),
     ],
 )
 async def test_a_form_is_the_same_call_as_json(method, form, tool, args):

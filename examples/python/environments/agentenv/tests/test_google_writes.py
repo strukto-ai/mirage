@@ -58,7 +58,7 @@ def gmail(gateway: Gateway, upstream: Upstream) -> httpx.AsyncClient:
         Proxy(
             mock,
             gate=OwnReads("/gmail/", admit),
-            writes=GmailWrites(admit, gateway, mock),
+            writes=GmailWrites(admit, gateway, mock, {}),
         ),
     )
 
@@ -854,6 +854,8 @@ async def replied(
         ({"Subject": "RE: rent"}, {"Subject": "RE: rent"}, False),
         ({"Cc": "dee@x.com"}, {}, False),
         ({"Cc": f"dee@x.com, {ANA}"}, {"Cc": "Dee <dee@x.com>"}, True),
+        # The CLI copies the others a message was to.
+        ({"To": f"{ANA}, cam@x.com"}, {"Cc": "cam@x.com"}, True),
     ],
 )
 async def test_a_reply_is_the_benchmarks_own(answered, sent, everyone):
@@ -893,9 +895,7 @@ async def test_a_reply_is_the_benchmarks_own(answered, sent, everyone):
         ({}, {"Subject": "Re: something else"}),
         ({}, {"Reply_To": "desk@x.com"}),
         ({"Message_ID": "<2@x>"}, {}),
-        # The CLI copies the others a message was to, and the tool writes to
-        # them.
-        ({"To": f"{ANA}, cam@x.com"}, {"Cc": "cam@x.com"}),
+        ({"To": f"{ANA}, cam@x.com"}, {"Bcc": "cam@x.com"}),
         # The CLI answers Ana's own message to Ana.
         ({"From": ANA, "To": "ben@x.com"}, {"To": ANA}),
         ({"From": ANA}, {"To": ANA}),
