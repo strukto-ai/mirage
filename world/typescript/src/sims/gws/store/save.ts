@@ -456,6 +456,7 @@ export interface Rows {
     tabId: string
     title: string
     text: string
+    styles: string
     parentTabId: string | null
     seq: number
   }[]
@@ -861,6 +862,7 @@ export function buildRows(
           tabId: tab.tabId,
           title: tab.title,
           text: tab.text,
+          styles: JSON.stringify(tab.styles ?? []),
           parentTabId,
           seq: docTabSeq++,
         })

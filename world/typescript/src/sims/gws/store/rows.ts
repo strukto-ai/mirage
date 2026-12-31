@@ -137,6 +137,7 @@ export interface DocTab {
   tabId: string
   title: string
   text: string
+  styles: string
   parentTabId: string | null
   seq: number
 }

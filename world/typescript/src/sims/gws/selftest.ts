@@ -3861,6 +3861,7 @@ async function calendarFieldsHttp(at: string): Promise<void> {
     [`${v3}/users/me/calendarList`, 'items/primary', { items: [{ primary: true }] }],
     [`${v3}/users/me/calendarList/primary`, 'primary', { primary: true }],
     [`${v3}/calendars/primary/acl`, 'kind', { kind: 'calendar#acl' }],
+    [`${v3}/users/me/settings`, 'kind', { kind: 'calendar#settings' }],
     [`${v3}/users/me/settings/timezone`, 'id', { id: 'timezone' }],
     [`${v3}/colors`, 'kind', { kind: 'calendar#colors' }],
   ]
@@ -3870,6 +3871,17 @@ async function calendarFieldsHttp(at: string): Promise<void> {
     (await ask(`${events}/plain1?${picked('*')}`))[1],
     (await ask(`${events}/plain1`))[1],
   )
+  const own = { summaryOverride: 'Mine' }
+  const rule = { role: 'reader', scope: { type: 'user', value: 'ann@example.com' } }
+  const rules = `${v3}/calendars/primary/acl`
+  const role = picked('role')
+  assert.deepEqual(await ask(`${rules}?${role}`, 'POST', rule), [200, { role: 'reader' }])
+  for (const method of ['PUT', 'PATCH']) {
+    const entry = `${v3}/users/me/calendarList/primary?${picked('summaryOverride')}`
+    assert.deepEqual(await ask(entry, method, own), [200, own], method)
+    const changed = await ask(`${rules}/user:ann@example.com?${role}`, method, rule)
+    assert.deepEqual(changed, [200, { role: 'reader' }], method)
+  }
   const busy = { timeMin: '2026-05-01T00:00:00Z', timeMax: '2026-05-02T00:00:00Z' }
   assert.deepEqual(
     await ask(`${v3}/freeBusy?${picked('calendars/primary/busy/start')}`, 'POST', {
@@ -9675,6 +9687,255 @@ async function testDocsReads(): Promise<void> {
 
 // A Docs request must point inside the text: Google refuses any other, by the
 // messages live Docs gave, and then writes none of the batch.
+// Styled text, by the rules the Docs API reference states for updateTextStyle.
+async function testDocsStyles(): Promise<void> {
+  const home = await start(gwsSim, { fixtureRoot: FIXTURES })
+  try {
+    const at = home.endpoint
+    const text = 'Rent due\nPay Ann'
+    const style = (range: [number, number], textStyle: Obj, fields: string): Obj => ({
+      updateTextStyle: {
+        range: { startIndex: range[0], endIndex: range[1] },
+        textStyle,
+        fields,
+      },
+    })
+    const bold = style([1, 5], { bold: true }, 'bold')
+    const insert = (index: number, put: string): Obj => ({
+      insertText: { text: put, location: { index } },
+    })
+    const swap = (needle: string, replaceText: string): Obj => ({
+      replaceAllText: { containsText: { text: needle }, replaceText },
+    })
+    const runsOf = async (url: string): Promise<JsonValue[]> => {
+      const doc = obj((await api(url, 'default')).body)
+      return arr(obj(doc.body).content)
+        .flatMap((block) => arr(obj(obj(block).paragraph).elements))
+        .map((element) => {
+          const { startIndex, endIndex, textRun } = obj(element)
+          const { content, textStyle } = obj(textRun)
+          assert.equal(Number(endIndex) - Number(startIndex), String(content).length)
+          return [content ?? null, textStyle ?? null]
+        })
+    }
+    const make = async (
+      requests: JsonValue,
+    ): Promise<[string, { status: number; body: JsonValue }]> => {
+      const made = await post(`${at}/v1/documents`, 'default', { title: 'Styles' })
+      const url = `${at}/v1/documents/${String(obj(made.body).documentId)}`
+      const seeded = { requests: [insert(1, text)] }
+      assert.equal((await post(`${url}:batchUpdate`, 'default', seeded)).status, 200)
+      return [url, await post(`${url}:batchUpdate`, 'default', { requests })]
+    }
+    const plain = ['Pay Ann\n', {}]
+    const B = { bold: true }
+    const font = { fontFamily: 'Georgia', weight: 400 }
+    const red = { color: { rgbColor: { red: 1 } } }
+    const url = { url: 'https://acme.test' }
+    const linked = { underline: true, link: url }
+    const other = { url: 'https://other.test' }
+    const relinked = { underline: true, link: other }
+    const cases: [string, Obj[], JsonValue[]][] = [
+      ['bold', [bold], [['Rent', B], [' due\n', {}], plain]],
+      [
+        'a field the mask leaves out',
+        [style([1, 5], { bold: true, italic: true }, 'bold')],
+        [['Rent', B], [' due\n', {}], plain],
+      ],
+      [
+        'a field reset',
+        [bold, style([1, 3], {}, 'bold')],
+        [['Re', {}], ['nt', B], [' due\n', {}], plain],
+      ],
+      [
+        'the style text has unasked',
+        [bold, style([1, 5], { bold: false }, 'bold')],
+        [['Rent due\n', {}], plain],
+      ],
+      [
+        'every field',
+        [bold, style([1, 5], { italic: true }, '*')],
+        [['Rent', { italic: true }], [' due\n', {}], plain],
+      ],
+      [
+        'two styles that overlap',
+        [bold, style([3, 7], { italic: true }, 'italic')],
+        [
+          ['Re', B],
+          ['nt', { bold: true, italic: true }],
+          [' d', { italic: true }],
+          ['ue\n', {}],
+          plain,
+        ],
+      ],
+      [
+        'across paragraphs',
+        [style([6, 13], B, 'bold')],
+        [
+          ['Rent ', {}],
+          ['due\n', B],
+          ['Pay', B],
+          [' Ann\n', {}],
+        ],
+      ],
+      [
+        'to the very end',
+        [style([14, 18], B, 'bold')],
+        [
+          ['Rent due\n', {}],
+          ['Pay ', {}],
+          ['Ann\n', B],
+        ],
+      ],
+      ['text put after bold', [bold, insert(5, 'al')], [['Rental', B], [' due\n', {}], plain]],
+      ['text put at the start', [bold, insert(1, '> ')], [['> Rent', B], [' due\n', {}], plain]],
+      [
+        'bold cut short',
+        [bold, { deleteContentRange: { range: { startIndex: 3, endIndex: 7 } } }],
+        [['Re', B], ['ue\n', {}], plain],
+      ],
+      [
+        'bold text replaced',
+        [bold, swap('Rent', 'Deposit')],
+        [['Deposit', B], [' due\n', {}], plain],
+      ],
+      [
+        'text before bold replaced',
+        [style([6, 9], B, 'bold'), swap('Rent', 'Fee')],
+        [['Fee ', {}], ['due', B], ['\n', {}], plain],
+      ],
+      [
+        'a color, a size and a font',
+        [
+          style(
+            [1, 5],
+            {
+              fontSize: { magnitude: 14, unit: 'PT' },
+              foregroundColor: { color: { rgbColor: { red: 1, green: 0 } } },
+              weightedFontFamily: { fontFamily: 'Georgia' },
+            },
+            'foregroundColor,fontSize,weightedFontFamily',
+          ),
+        ],
+        [
+          [
+            'Rent',
+            {
+              foregroundColor: red,
+              fontSize: { magnitude: 14, unit: 'PT' },
+              weightedFontFamily: font,
+            },
+          ],
+          [' due\n', {}],
+          plain,
+        ],
+      ],
+      [
+        'a link, never on a newline',
+        [style([6, 13], { link: url }, 'link')],
+        [
+          ['Rent ', {}],
+          ['due', linked],
+          ['\n', {}],
+          ['Pay', linked],
+          [' Ann\n', {}],
+        ],
+      ],
+      [
+        'a link not underlined',
+        [style([1, 5], { link: url }, 'link,underline')],
+        [['Rent', { link: url }], [' due\n', {}], plain],
+      ],
+      [
+        'a link taken off',
+        [bold, style([5, 9], { link: url }, 'link'), style([5, 9], {}, 'link')],
+        [['Rent due', B], ['\n', {}], plain],
+      ],
+      [
+        'a new line inside a link',
+        [style([1, 5], { link: url }, 'link'), insert(3, '\n')],
+        [['Re', linked], ['\n', {}], ['nt', linked], [' due\n', {}], plain],
+      ],
+      [
+        'a link over part of another',
+        [bold, style([1, 7], { link: url }, 'link'), style([3, 6], { link: other }, 'link')],
+        [['Rent', { ...B, ...relinked }], [' d', relinked], ['ue\n', {}], plain],
+      ],
+    ]
+    for (const [what, requests, want] of cases) {
+      const [doc, answer] = await make(requests)
+      assert.equal(answer.status, 200, `${what}: ${JSON.stringify(answer.body)}`)
+      assert.deepEqual(await runsOf(doc), want, what)
+    }
+
+    const refused: [string, Obj, string][] = [
+      [
+        'no fields',
+        style([1, 5], B, ''),
+        "At least one field must be listed in 'fields'. (Use '*' to indicate all fields.)",
+      ],
+      ['an unknown field', style([1, 5], B, 'bald'), 'Invalid field: bald'],
+      [
+        'a font of no name',
+        style([1, 5], { weightedFontFamily: { weight: 700 } }, 'weightedFontFamily'),
+        'The font family must be set.',
+      ],
+      [
+        'a weight there is none of',
+        style(
+          [1, 5],
+          { weightedFontFamily: { fontFamily: 'Georgia', weight: 450 } },
+          'weightedFontFamily',
+        ),
+        'The font weight must be a multiple of 100 between 100 and 900.',
+      ],
+      ['an empty range', style([3, 3], B, 'bold'), 'The range should not be empty.'],
+      [
+        'a range past the end',
+        style([3, 40], B, 'bold'),
+        'Index 39 must be less than the end index of the referenced segment, 18.',
+      ],
+    ]
+    for (const [what, request, why] of refused) {
+      const [doc, answer] = await make([bold, request])
+      assert.equal(answer.status, 400, what)
+      assert.equal(
+        obj(obj(answer.body).error).message,
+        `Invalid requests[1].updateTextStyle: ${why}`,
+        what,
+      )
+      assert.deepEqual(await runsOf(doc), [['Rent due\n', {}], plain], `${what}: styles nothing`)
+    }
+    const [, heading] = await make([style([1, 5], { link: { headingId: 'h.1' } }, 'link')])
+    assert.equal(
+      obj(obj(heading.body).error).message,
+      'Unsupported request: updateTextStyle with a link into a document',
+    )
+
+    // Styles outlive the state a new row makes the sim read again, and a copy has its own.
+    const [doc] = await make([bold])
+    const id = doc.split('/').at(-1) ?? ''
+    const copied = await post(`${at}/drive/v3/files/${id}/copy`, 'default', { name: 'Copy' })
+    const copy = `${at}/v1/documents/${String(obj(copied.body).id)}`
+    await post(`${doc}:batchUpdate`, 'default', { requests: [style([1, 5], {}, 'bold')] })
+    const now = '2026-03-01T00:00:00.000Z'
+    const row = {
+      id: 'later',
+      name: 'later.txt',
+      mimeType: 'text/plain',
+      createdTime: now,
+      modifiedTime: now,
+    }
+    const added = await post(`${at}/_world/rows`, 'default', { driveFiles: [row] })
+    assert.equal(added.status, 200, JSON.stringify(added.body))
+    assert.deepEqual(await runsOf(doc), [['Rent due\n', {}], plain])
+    assert.deepEqual(await runsOf(copy), [['Rent', B], [' due\n', {}], plain])
+    process.stdout.write('  ok   docs styles: runs, masks, links, edits, reload\n')
+  } finally {
+    await home.close()
+  }
+}
+
 async function testDocsPositions(): Promise<void> {
   const home = await start(gwsSim, { fixtureRoot: FIXTURES })
   try {
@@ -10710,4 +10971,5 @@ await testDocsReads()
 await testDocsReplace()
 await testDocsConversions()
 await testDocsPositions()
+await testDocsStyles()
 passed('gws')

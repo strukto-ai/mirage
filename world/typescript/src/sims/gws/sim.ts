@@ -194,10 +194,13 @@ function tokenRoutes(issued: Set<string>, runTokenPattern: string): Route[] {
 //   - spreadsheets.getByDataFilter; the Sheets requests `UNMODELED` lists
 //     (copyPaste, mergeCells, charts, ...) are refused as unsupported
 //   - Docs requests that need document structure beyond a text body
-//     (insertTable, insertInlineImage, updateTextStyle, bullets), and
-//     replaceAllText's searchByRegex; each is refused by name
+//     (insertTable, insertInlineImage, updateParagraphStyle, bullets), a link to
+//     a heading, bookmark or tab, and replaceAllText's searchByRegex; each is
+//     refused by name
 //   - Drive makes a document only of text, and refuses the Markdown, HTML and Office
 //     files, and the CSV for a sheet, that live Drive converts
+//   - a link in a document is underlined and not colored, and an export shows no
+//     text style
 //   - a document exports as text, Markdown and PDF, not as HTML or an Office file,
 //     and lists no revisions
 //   - documents.get answers no `documentStyle` or `namedStyles`, and a target

@@ -227,6 +227,7 @@ Table `DocTab`; key `documentId`, `tabId`.
 | `tabId` | string | yes |  |  |
 | `title` | string | yes |  |  |
 | `text` | string | no | `""` |  |
+| `styles` | string | no | `"[]"` | JSON `[{length, style}]`, from the start of `text` |
 | `parentTabId` | string | no |  |  |
 | `seq` | int64 | no | `0` | its line number unless stated |
 

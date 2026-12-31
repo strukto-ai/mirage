@@ -112,6 +112,12 @@ export interface Presentation {
   slides: SlidePage[]
 }
 
+// A stretch of a tab's text and the TextStyle it has.
+export interface StyleRun {
+  length: number
+  style: JsonObj
+}
+
 // One tab of a document. `childTabs` is always present (empty for a leaf)
 // so a walk never has to test for it; the wire shape omits it when empty,
 // which is the renderer's business, not the store's.
@@ -119,6 +125,8 @@ export interface DocTab {
   tabId: string
   title: string
   text: string
+  // How its text is styled, from the start; absent when no text is.
+  styles?: StyleRun[]
   childTabs: DocTab[]
 }
 

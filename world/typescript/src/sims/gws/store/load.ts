@@ -299,6 +299,9 @@ export async function loadState(db: Db, tenant: string, epochMs?: number): Promi
         text: tabRow.text,
         childTabs: [],
       }
+      const styles = objs(tabRow.styles)
+      if (styles.length > 0)
+        tab.styles = styles.map((run) => ({ length: Number(run.length), style: asObj(run.style) }))
       built.set(tab.tabId, tab)
       if (tabRow.parentTabId === null) {
         roots.push(tab)

@@ -256,6 +256,8 @@ CREATE TABLE "DocTab" (
   "tabId" TEXT NOT NULL,
   "title" TEXT NOT NULL,
   "text" TEXT NOT NULL DEFAULT '',
+  -- JSON [{length, style}], from the start of the text; what it does not reach is plain.
+  "styles" TEXT NOT NULL DEFAULT '[]',
   "parentTabId" TEXT,
   "seq" INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY ("tenant", "documentId", "tabId"),
