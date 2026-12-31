@@ -64,36 +64,35 @@ it('keeps its own copy of what a source reuses', async () => {
   expect(await wholeOrStream(reused())).toEqual(enc('a\nb\n'))
 })
 
-it('replays the start of a long file, however small its chunks, then the rest', async () => {
-  const line = enc('0123456789abcde\n')
-  const count = READ_BYTES / line.byteLength
+it('replays a long file as soon as it proves long', async () => {
   async function* source(): AsyncIterable<Uint8Array> {
-    for (let i = 0; i < 2 * count; i++) yield await Promise.resolve(line)
+    const first = new Uint8Array(READ_BYTES)
+    first.set(enc('one\n'))
+    yield await Promise.resolve(first)
+    yield enc('x')
+    throw new Error('connection reset')
   }
   const found = await wholeOrStream(source())
   if (found instanceof Uint8Array) throw new Error('expected a stream')
-  let size = 0
-  for await (const data of found) {
-    for (let at = 0; at < data.byteLength; at++) {
-      if (data[at] !== line[(size + at) % line.byteLength]) throw new Error('out of order')
-    }
-    size += data.byteLength
-  }
-  expect(size).toBe(2 * READ_BYTES)
+  expect(decode(await heldLines(found, 0, 1))).toBe('one\n')
 })
 
-it('closes a long file dropped unread', async () => {
-  let closed = 0
-  const source = (async function* () {
-    try {
-      yield await Promise.resolve(new Uint8Array(2 * READ_BYTES))
-    } finally {
-      closed++
+it('replays a long file in order, however small its chunks', async () => {
+  const count = READ_BYTES / 64 + 1000
+  async function* source(): AsyncIterable<Uint8Array> {
+    const chunk = Buffer.alloc(64)
+    for (let i = 0; i < count; i++) {
+      chunk.writeUInt32LE(i)
+      yield await Promise.resolve(chunk)
     }
-  })()
-  const found = await wholeOrStream(source)
+  }
+  const found = await wholeOrStream(source())
   if (found instanceof Uint8Array) throw new Error('expected a stream')
-  expect(closed).toBe(0)
-  await found[Symbol.asyncIterator]().return?.()
-  expect(closed).toBe(1)
+  const parts: Buffer[] = []
+  for await (const part of found) parts.push(Buffer.from(part))
+  const data = Buffer.concat(parts)
+  expect(data.byteLength).toBe(count * 64)
+  for (let i = 0; i < count; i++) {
+    if (data.readUInt32LE(i * 64) !== i) throw new Error(`chunk ${String(i)} is out of order`)
+  }
 })

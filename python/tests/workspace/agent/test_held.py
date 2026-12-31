@@ -77,17 +77,28 @@ async def test_a_replayed_start_is_not_held_beside_its_lines():
     assert peak < 2.5 * READ_BYTES
 
 
+async def _crossing():
+    yield b"one\n" + bytes(READ_BYTES - 4)
+    yield b"x"
+    raise OSError("connection reset")
+
+
 @pytest.mark.asyncio
-async def test_a_long_file_dropped_unread_is_closed():
-    closed = []
+async def test_a_long_file_is_replayed_as_soon_as_it_proves_long():
+    found = await whole_or_stream(_crossing())
+    assert not isinstance(found, bytes)
+    assert await held_lines(found, 0, 1) == b"one\n"
 
-    async def source():
-        try:
-            yield bytes(2 * READ_BYTES)
-        finally:
-            closed.append(True)
 
-    found = await whole_or_stream(source())
-    assert not isinstance(found, bytes) and not closed
-    await found.aclose()
-    assert closed == [True]
+async def _numbered(count):
+    for i in range(count):
+        yield i.to_bytes(4, "little") + bytes(60)
+
+
+@pytest.mark.asyncio
+async def test_a_long_file_is_replayed_in_order_however_small_its_chunks():
+    count = READ_BYTES // 64 + 1000
+    found = await whole_or_stream(_numbered(count))
+    assert not isinstance(found, bytes)
+    data = b"".join([part async for part in found])
+    assert data == b"".join([part async for part in _numbered(count)])

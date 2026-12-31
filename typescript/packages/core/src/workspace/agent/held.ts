@@ -12,11 +12,10 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { CHUNK_SIZE } from '../../io/constants.ts'
+import { IO_BUFFER_SIZE } from '../../io/constants.ts'
 import { chunks } from '../../io/cooperative.ts'
 import { checkMemory } from '../../io/memory.ts'
 import { ByteSpool } from '../../io/spool.ts'
-import { OutputStream, rechunk } from '../../io/stream.ts'
 import { concat } from '../../utils/bytes.ts'
 import { READ_BYTES } from './constants.ts'
 import { ReadTooLongError } from './errors.ts'
@@ -54,36 +53,49 @@ export async function heldLines(
 export async function wholeOrStream(
   source: AsyncIterable<Uint8Array>,
 ): Promise<Uint8Array | AsyncIterable<Uint8Array>> {
-  // Each chunk its own: a source may write its next over the last.
-  async function* copies(): AsyncGenerator<Uint8Array> {
-    for await (const data of chunks(source)) yield data.slice()
-  }
-  const stream = rechunk(copies(), CHUNK_SIZE)
-  const start: Uint8Array[] = []
+  const iterator = chunks(source)
+  const start: ByteSpool[] = []
   let size = 0
   let long = false
-  // Each piece is let go of as it is handed on, so what a reader keeps of them
-  // is not held twice.
-  async function* resumed(): AsyncGenerator<Uint8Array> {
-    start.reverse()
-    for (let data = start.pop(); data !== undefined; data = start.pop()) yield data
-    yield* stream
+  // Each block is let go of as it is handed on, so what a reader keeps of the
+  // start is not held twice.
+  async function* kept(): AsyncGenerator<Uint8Array> {
+    for (let block = start.shift(); block !== undefined; block = start.shift()) {
+      yield await block.read(0, block.size)
+    }
+  }
+  async function* resumed(crossing: Uint8Array): AsyncGenerator<Uint8Array> {
+    try {
+      yield* kept()
+      yield crossing
+      yield* iterator
+    } finally {
+      start.length = 0
+      await iterator.return?.()
+    }
   }
   try {
     for (;;) {
-      const next = await stream.next()
-      if (next.done === true) return concat(start)
-      start.push(next.value)
-      size += next.value.byteLength
+      const next = await iterator.next()
+      if (next.done === true) break
+      const data = next.value
+      size += data.byteLength
       if (size > READ_BYTES) {
         long = true
-        return new OutputStream(resumed(), async () => {
-          await stream.return()
-        })
+        return resumed(data)
       }
       checkMemory(size)
+      let block = start.at(-1)
+      if (block === undefined || block.size + data.byteLength > IO_BUFFER_SIZE) {
+        block = new ByteSpool(IO_BUFFER_SIZE)
+        start.push(block)
+      }
+      await block.append(data)
     }
+    const parts: Uint8Array[] = []
+    for await (const data of kept()) parts.push(data)
+    return concat(parts)
   } finally {
-    if (!long) await stream.return()
+    if (!long) await iterator.return?.()
   }
 }

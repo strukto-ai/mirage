@@ -16,11 +16,10 @@ from collections import deque
 from collections.abc import AsyncIterator
 from contextlib import aclosing
 
-from mirage.io.constants import CHUNK_SIZE
+from mirage.io.constants import IO_BUFFER_SIZE
 from mirage.io.cooperative import chunks
 from mirage.io.memory import check_memory
 from mirage.io.spool import ByteSpool
-from mirage.io.stream import OutputStream, rechunk
 from mirage.workspace.agent.constants import READ_BYTES
 from mirage.workspace.agent.errors import ReadTooLongError
 from mirage.workspace.agent.io_text import line_window
@@ -61,35 +60,47 @@ async def held_lines(
 
 async def whole_or_stream(
     source: AsyncIterator[bytes],
-) -> bytes | OutputStream:
+) -> bytes | AsyncIterator[bytes]:
     """A file held whole, or, once it proves longer than ``READ_BYTES``,
     its stream again from the start.
 
     Args:
         source (AsyncIterator[bytes]): the open file.
     """
-    stream = rechunk(chunks(source), CHUNK_SIZE)
-    start: deque[bytes] = deque()
+    stream = chunks(source)
+    start: deque[ByteSpool] = deque()
     size = 0
     long = False
 
-    async def resumed() -> AsyncIterator[bytes]:
-        # Each piece is let go of as it is handed on, so what a reader keeps
-        # of them is not held twice.
+    async def kept() -> AsyncIterator[bytes]:
+        # Each block is let go of as it is handed on, so what a reader keeps
+        # of the start is not held twice.
         while start:
-            yield start.popleft()
-        async for data in stream:
-            yield data
+            block = start.popleft()
+            yield await block.read(0, block.size)
+
+    async def resumed(crossing: bytes) -> AsyncIterator[bytes]:
+        try:
+            async for data in kept():
+                yield data
+            yield crossing
+            async for data in stream:
+                yield data
+        finally:
+            start.clear()
+            await stream.aclose()
 
     try:
         async for data in stream:
-            start.append(data)
             size += len(data)
             if size > READ_BYTES:
                 long = True
-                return OutputStream(resumed(), stream.aclose)
+                return resumed(data)
             check_memory(size)
-        return b"".join(start)
+            if not start or start[-1].size + len(data) > IO_BUFFER_SIZE:
+                start.append(ByteSpool(IO_BUFFER_SIZE))
+            await start[-1].append(data)
+        return b"".join([data async for data in kept()])
     finally:
         if not long:
             await stream.aclose()
