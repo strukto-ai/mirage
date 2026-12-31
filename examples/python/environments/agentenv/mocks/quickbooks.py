@@ -246,12 +246,12 @@ class QuickBooks(Service):
                     "description": tool.said,
                     "inputSchema": tool.schema(),
                 },
-                functools.partial(self.serve, tool),
+                functools.partial(self.call_tool, tool),
             )
             for tool in TOOLS
         ]
 
-    async def serve(self, tool: Tool, **sent: Any) -> CallToolResult:
+    async def call_tool(self, tool: Tool, **sent: Any) -> CallToolResult:
         """Answer one call of a tool. As Intuit's server does, it says what
         QuickBooks refused in an answer like any other.
 
