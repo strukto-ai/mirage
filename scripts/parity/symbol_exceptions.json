@@ -749,6 +749,7 @@
     "_every": "The Python SDK lists one page per call, so its client walks the pages under MAX_PAGES itself; the TypeScript SDK walks every page within listMaxPages."
    },
    "typescript_only": {
+    "closeCancelled": "The JavaScript SDK lets a transport end one request through its requestSignal, so TypeScript closes the POST of a cancelled call; Python's SDK offers no such option before the 2026 protocol.",
     "withGrant": "The streamable-HTTP transport takes a fetch, so TypeScript carries a grant's token by wrapping it; Python passes httpx2 the GrantAuth class."
    }
   },
@@ -781,6 +782,9 @@
     "CONNECT_TIMEOUT": "httpx takes connect, write and pool timeouts of its own; fetch takes none, so TypeScript leaves them to the runtime's defaults.",
     "INFLATED": "Python's reply cap inflates a gzip or deflate body itself so it counts inflated bytes; fetch inflates every body before TypeScript's replyCap reads it.",
     "INFLATE_CHUNK": "Python's reply cap inflates a body in bounded steps with zlib; fetch inflates every body before TypeScript's replyCap reads it."
+   },
+   "typescript_only": {
+    "CANCEL_NOTICE_SECONDS": "Bounds the cancel notice closeCancelled sends before it closes a call's POST, which Python's SDK gives no way to do."
    }
   },
   "commands/cli/builtin/git/describe": {

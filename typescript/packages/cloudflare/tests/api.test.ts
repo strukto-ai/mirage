@@ -800,6 +800,7 @@ describe('the server API in workerd', () => {
   it('streams MCP progress across a yielded Monty cell calling the same server as a CLI', async () => {
     const seen: string[] = []
     const pending = new Map<string, () => void>()
+    const ended: string[] = []
     const release = async (text: string): Promise<void> => {
       await expect.poll(() => pending.has(text)).toBe(true)
       pending.get(text)?.()
@@ -851,6 +852,9 @@ describe('the server API in workerd', () => {
             res.end(`event: message\ndata: ${reply}\n\n`)
           }
           const text = msg.params?.arguments?.text ?? ''
+          res.on('close', () => {
+            if (!res.writableEnded) ended.push(text)
+          })
           if (['start', 'three', 'four', 'cancel'].includes(text)) pending.set(text, respond)
           else respond()
           return
@@ -945,6 +949,10 @@ describe('the server API in workerd', () => {
       expect(await stopped()).toMatchObject({
         result: { content: [{ type: 'text', text: 'Script terminated\n' }] },
       })
+      // The Worker request that opened the call has ended, and a later one cancelled it.
+      await expect.poll(() => ended).toEqual(['cancel'])
+      const after = await shell('mcp-cli', 'wiki echo-text --text five')
+      expect(after.stdout).toContain('echo: five')
       expect(seen.every((s) => s.endsWith('Bearer mcp-cloudflare'))).toBe(true)
     } finally {
       server.close()
