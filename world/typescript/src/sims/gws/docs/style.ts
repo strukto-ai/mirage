@@ -61,17 +61,29 @@ function keep(tab: DocTab, styles: readonly JsonObj[]): void {
   else tab.styles = runs
 }
 
+// What text put in at `at` looks like: the text before it, or after it at the
+// start of a paragraph. It joins a link only from inside, and not on a new line.
+function inserted(tab: DocTab, styles: readonly JsonObj[], at: number, text: string): JsonObj {
+  const opens = at === 0 || tab.text[at - 1] === '\n'
+  const next = styles[at] ?? PLAIN
+  const style = opens ? next : (styles[at - 1] ?? PLAIN)
+  if (style.link === undefined) return style
+  if (!opens && isDeepStrictEqual(next.link, style.link))
+    return text.startsWith('\n') ? PLAIN : style
+  return opens || next.link !== undefined ? PLAIN : next
+}
+
 /**
- * Put `text` in place of each span of a tab's text. New text looks like what it
- * replaces, or like what it follows: the API says no more than that inserted
- * text generally matches the text before it. A new line in a link is no part of it.
+ * Put `text` in place of each span of a tab's text. It looks like the first
+ * letter it replaces, as `looks` says, or as text put in there does.
  */
 export function edit(
   tab: DocTab,
   spans: readonly (readonly [number, number])[],
   text: string,
+  looks?: JsonObj,
 ): void {
-  const before = tab.styles === undefined ? null : stylesOf(tab)
+  const before = tab.styles === undefined && looks === undefined ? null : stylesOf(tab)
   const after: JsonObj[] = []
   let out = ''
   let cursor = 0
@@ -82,11 +94,11 @@ export function edit(
   for (const [start, stop] of spans) {
     upTo(start)
     out += text
-    const style = before?.[start === stop && start > 0 ? start - 1 : start] ?? PLAIN
-    const { link, underline: _, ...unlinked } = style
-    const newline = link === undefined ? style : unlinked
-    if (before !== null)
-      for (const unit of text.split('')) after.push(unit === '\n' ? newline : style)
+    if (before !== null) {
+      const style =
+        looks ?? (start === stop ? inserted(tab, before, start, text) : (before[start] ?? PLAIN))
+      for (let i = 0; i < text.length; i += 1) after.push(style)
+    }
     cursor = stop
   }
   upTo(tab.text.length)
@@ -104,71 +116,106 @@ function color(value: JsonObj): JsonObj {
   }
 }
 
-// A style as Docs keeps it: a font has a weight, and what is inherited is left out.
+// A style as Docs keeps it: bold is a weight of its own, and what is inherited is left out.
 function normal(style: JsonObj): JsonObj {
   const out = ordered(style, TEXT_STYLE)
   for (const key of ['backgroundColor', 'foregroundColor'])
     if (isObj(out[key])) out[key] = color(out[key])
-  if (isObj(out.weightedFontFamily))
-    out.weightedFontFamily = { weight: 400, ...out.weightedFontFamily }
+  if (out.bold === true && isObj(out.weightedFontFamily))
+    out.weightedFontFamily = { ...out.weightedFontFamily, weight: 400 }
   return Object.fromEntries(
     Object.entries(out).filter(([key, value]) => !isDeepStrictEqual(value, INHERITED[key])),
   )
 }
 
-function fontRefusal({ weightedFontFamily }: JsonObj): string | null {
-  if (weightedFontFamily === undefined) return null
-  const { fontFamily, weight } = asObj(weightedFontFamily)
-  if ((asStr(fontFamily) ?? '') === '') return 'The font family must be set.'
-  const steps = Number(weight) / 100
-  return Number.isInteger(steps) && steps >= 1 && steps <= 9
-    ? null
-    : 'The font weight must be a multiple of 100 between 100 and 900.'
+const REGULAR = 400
+const BOLD = 700
+
+// What a request asks of a font: its weight says whether the text is bold,
+// unless the request says that too. Or why there is no such font.
+function fontAsked(
+  sent: JsonObj,
+  paths: readonly MaskPath[],
+): [JsonObj, readonly MaskPath[]] | string {
+  const names = (field: string): boolean => isWhole(paths) || paths.some(([head]) => head === field)
+  if (sent.weightedFontFamily === undefined || !names('weightedFontFamily')) return [sent, paths]
+  const { fontFamily, weight: asked } = asObj(sent.weightedFontFamily)
+  if ((asStr(fontFamily) ?? '') === '')
+    return 'Invalid `weighted_font_family.font_family`. Must provide a valid font family.'
+  const weight = Number(asked ?? 0) || REGULAR
+  if (weight % 100 !== 0 || weight < 100 || weight > 900)
+    return `Font weight ${String(weight)} is not supported.`
+  const font = { fontFamily: fontFamily ?? '', weight: weight === BOLD ? REGULAR : weight }
+  return [
+    {
+      ...sent,
+      weightedFontFamily: font,
+      bold: names('bold') ? (sent.bold ?? false) : weight === BOLD,
+    },
+    [...paths, ['weightedFontFamily'], ['bold']],
+  ]
 }
 
+const LINK_COLOR: JsonObj = {
+  color: { rgbColor: { red: 0.06666667, green: 0.33333334, blue: 0.8 } },
+}
+
+// An address without a scheme is one of the web.
+const addressed = (url: string): string =>
+  /^(#|\s*[a-z][a-z\d+-]*:)/i.test(url) ? url : `http://${url}`
+
 /**
- * Give a stretch of a tab's text what `sent` holds of the fields `paths` names,
- * or say why not. A link underlines its text and is never on a newline; text a
- * link is taken off looks like the text before it. Docs also colors a link.
+ * Give a stretch of a tab's text what `asked` holds of the fields `mask`
+ * names, or say why not. Up to the end of a paragraph's text is up to the end
+ * of the paragraph. A link colors and underlines its text and is never on a
+ * newline; text it is taken off loses all three. Live Docs, 2026-12-31.
  */
 export function restyle(
   tab: DocTab,
-  [start, stop]: readonly [number, number],
-  sent: JsonObj,
-  paths: readonly MaskPath[],
+  [start, end]: readonly [number, number],
+  asked: JsonObj,
+  mask: readonly MaskPath[],
 ): string | null {
+  const font = fontAsked(asked, mask)
+  if (typeof font === 'string') return font
+  const [sent, paths] = font
+  const { link: to, ...bare } = sent
+  const { url, ...inside } = asObj(to)
+  const links = asStr(url) !== '' && Object.keys(asObj(to)).length > 0
+  // An empty address asks nothing of the link there is.
+  const names = isWhole(paths) || (url !== '' && paths.some(([head]) => head === 'link'))
+  const link = typeof url === 'string' ? { url: addressed(url) } : inside
+  const linked = names && links
   const styles = stylesOf(tab)
-  const names = isWhole(paths) || paths.some(([head]) => head === 'link')
-  const links = names && Object.keys(asObj(sent.link)).length > 0
-  const { link: ahead, ...before } = styles[start - 1] ?? PLAIN
-  const unlinked = ahead === undefined ? before : PLAIN
-  const { link: _, ...bare } = sent
   // A link the range takes a part of points to the new place all along.
   const relink = (from: number, step: number): void => {
     const held = styles[from]?.link
-    if (!links || held === undefined) return
+    if (!linked || held === undefined) return
     for (let i = from + step; isDeepStrictEqual(styles[i]?.link, held); i += step)
-      styles[i] = { ...styles[i], link: asObj(sent.link) }
+      styles[i] = { ...styles[i], link }
   }
   relink(start, -1)
-  relink(stop - 1, 1)
+  relink(end - 1, 1)
+  const stop = (tab.text[end] ?? '\n') === '\n' ? Math.min(end + 1, styles.length) : end
+  const others = paths.filter(([head]) => head !== 'link')
   // The new style of each old one, on text and on a newline.
   const made = [new Map<JsonObj, JsonObj>(), new Map<JsonObj, JsonObj>()] as const
   for (let i = start; i < stop; i += 1) {
-    const newline = i === tab.text.length || tab.text[i] === '\n'
+    const newline = (tab.text[i] ?? '\n') === '\n'
     const known = made[newline ? 1 : 0]
     const old = styles[i] ?? PLAIN
     let style = known.get(old)
     if (style === undefined) {
-      const linked = links && !newline
-      const base = linked
-        ? { ...old, underline: true }
-        : names && old.link !== undefined
-          ? unlinked
-          : old
-      style = normal(applyMask(base, linked ? sent : bare, paths, TEXT_STYLE))
-      const refused = fontRefusal(style)
-      if (refused !== null) return refused
+      const { link: held, underline: _, foregroundColor: __, ...rest } = old
+      const base =
+        linked && !newline
+          ? { ...old, underline: true, foregroundColor: LINK_COLOR }
+          : names && held !== undefined
+            ? rest
+            : old
+      style = applyMask(base, bare, others, TEXT_STYLE)
+      if (linked && !newline) style.link = link
+      style = normal(style)
       known.set(old, style)
     }
     styles[i] = style

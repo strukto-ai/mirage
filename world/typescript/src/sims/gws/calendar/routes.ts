@@ -16,15 +16,14 @@ import { isDeepStrictEqual } from 'node:util'
 
 import type { JsonValue, Route, Reply } from '../../../engine/index.ts'
 import { route } from '../wire/route.ts'
-import { selectionOf } from '../drive/resource.ts'
+import { driveReply } from '../drive/resource.ts'
 import { addressKey } from '../store/mailbox.ts'
 import type { GwsState } from '../store/state.ts'
 import type { CalendarEntry, CalendarEvent } from '../store/types.ts'
-import { selectFields } from '../wire/fields.ts'
 import type { Schema } from '../wire/fields.ts'
 import { asObj, asObjArr, asStr, isObj } from '../wire/json.ts'
 import type { JsonObj } from '../wire/json.ts'
-import { isReply, noContent, ok } from '../wire/reply.ts'
+import { noContent, ok } from '../wire/reply.ts'
 import { ROLES, calendarIn, calendarOr404, isPersonal, needsRole } from './access.ts'
 import type { SeenCalendar } from './access.ts'
 import { changeRule, deleteRule, getRule, insertRule, listRules } from './acl.ts'
@@ -563,8 +562,8 @@ function settingsOf(st: GwsState): JsonObj[] {
   )
 }
 
-// `schema` is what the answer's `fields` may name, checked before the handler
-// writes; null for an answer with no body.
+// `schema` is what the answer's `fields` may name, null for an answer with no
+// body. Live Calendar reads `fields` last: what it refuses is written.
 function served(
   method: string,
   path: string,
@@ -574,11 +573,9 @@ function served(
 ): Route {
   const answer = (ctx: GwsCtx): Reply => {
     try {
-      if (schema === null || !ctx.query.get('fields')) return handler(ctx)
-      const picked = selectionOf(ctx.query, schema, null)
-      if (isReply(picked)) return picked
       const reply = handler(ctx)
-      return { ...reply, body: selectFields(reply.body as JsonObj, picked) }
+      if (schema === null || reply.status !== 200 || !ctx.query.get('fields')) return reply
+      return { ...reply, ...driveReply(ctx.query, reply.body as JsonObj, schema, null) }
     } catch (err) {
       if (err instanceof Refused) return err.reply()
       throw err

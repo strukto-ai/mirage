@@ -23,10 +23,11 @@ import { googleError, invalidArgument, isReply, NO_ENTITY, ok } from '../wire/re
 import type { DocBody, DocTab, DriveItem } from '../store/types.ts'
 import { allDocTabs, copyDocTabs, findDocTab, firstTabOf, revisionIdOf } from './body.ts'
 import { isWhole } from '../sheets/mask.ts'
+import type { MaskPath } from '../sheets/mask.ts'
 import { maskOf } from '../sheets/request.ts'
 import { TEXT_STYLE } from './fields.ts'
 import { occurrencesOf } from './replace.ts'
-import { edit, restyle } from './style.ts'
+import { edit, restyle, stylesOf } from './style.ts'
 
 // Why a batch's writeControl refuses it, or null. A document keeps no revision
 // but its latest, so an older target is taken for that one.
@@ -131,6 +132,19 @@ function deleteRefusal(text: string, start: number, stop: number): string | null
     : null
 }
 
+// Why a style's link leads nowhere in the document, which has no headings and
+// no bookmarks to lead to, or null.
+function linkRefusal(doc: DocBody, style: JsonObj, paths: readonly MaskPath[]): string | null {
+  if (!isWhole(paths) && !paths.some(([head]) => head === 'link')) return null
+  const link = asObj(style.link)
+  const invalid = (what: string): string => `Cannot link to an invalid ${what} ID.`
+  if ('heading' in link || 'headingId' in link) return invalid('heading')
+  if ('bookmark' in link || 'bookmarkId' in link) return invalid('bookmark')
+  return 'tabId' in link && findDocTab(doc, asStr(link.tabId) ?? '') === undefined
+    ? invalid('tab')
+    : null
+}
+
 // eslint-disable-next-line no-control-regex
 const DROPPED = /[\u0000-\u0008\u000c-\u001f\ue000-\uf8ff]/g
 
@@ -196,7 +210,11 @@ export function docsBatchUpdate(st: GwsState, id: string, body: JsonObj): Reply 
     revision: live.revision,
   }
   const replies: JsonValue[] = []
+  // Where the request before this one deleted text, and what its first letter looked like.
+  let deleted: { tab: DocTab; at: number; style: JsonObj } | null = null
   for (const [i, request] of requests.entries()) {
+    const gap = deleted
+    deleted = null
     const [kind = ''] = Object.keys(request)
     const refuse = (why: string): Reply =>
       invalidArgument(`Invalid requests[${String(i)}].${kind}: ${why}`)
@@ -212,7 +230,8 @@ export function docsBatchUpdate(st: GwsState, id: string, body: JsonObj): Reply 
       const index = r.location === undefined ? endIndexOf(tab.text) - 1 : Number(at.index ?? 0)
       const refused = insertRefusal(at, tab.text, index)
       if (refused !== null) return refuse(refused)
-      edit(tab, [[index - 1, index - 1]], kept(text))
+      const looks = gap?.tab === tab && gap.at === index ? gap.style : undefined
+      edit(tab, [[index - 1, index - 1]], kept(text), looks)
       replies.push({})
     } else if ('deleteContentRange' in request) {
       const { range: sentRange } = asObj(request.deleteContentRange)
@@ -227,6 +246,8 @@ export function docsBatchUpdate(st: GwsState, id: string, body: JsonObj): Reply 
       const refused =
         rangeRefusal(range, tab.text, start, stop) ?? deleteRefusal(tab.text, start, stop)
       if (refused !== null) return refuse(refused)
+      const style = stylesOf(tab)[start - 1] ?? {}
+      if (style.link === undefined) deleted = { tab, at: start, style }
       edit(tab, [[start - 1, stop - 1]], '')
       replies.push({})
     } else if ('replaceAllText' in request) {
@@ -255,8 +276,9 @@ export function docsBatchUpdate(st: GwsState, id: string, body: JsonObj): Reply 
         replaceAllText: occurrences === 0 ? {} : { occurrencesChanged: occurrences },
       })
     } else if ('updateTextStyle' in request) {
-      // The API reference says what is refused here; live Docs was not asked for its words.
       const r = asObj(request.updateTextStyle)
+      if (r.range === undefined)
+        return refuse('Update text style requests must specify an update range.')
       const range = asObj(r.range)
       const tab = tabFor(doc, range)
       if (tab === null) return refuse(UNKNOWN_TAB)
@@ -266,15 +288,10 @@ export function docsBatchUpdate(st: GwsState, id: string, body: JsonObj): Reply 
         return refuse('Invalid range: must contain a start and end index')
       const [start, stop] = [Number(range.startIndex), Number(range.endIndex)]
       const style = asObj(r.textStyle)
-      const { url: _, ...inside } = asObj(style.link)
-      const names = isWhole(paths) || paths.some(([head]) => head === 'link')
-      if (names && Object.keys(inside).length > 0)
-        return invalidArgument('Unsupported request: updateTextStyle with a link into a document')
-      // Half an emoji is styled with its other half.
-      const first = start - Number(splitsPair(tab.text, start)) - 1
-      const last = stop + Number(splitsPair(tab.text, stop)) - 1
       const refused =
-        rangeRefusal(range, tab.text, start, stop) ?? restyle(tab, [first, last], style, paths)
+        rangeRefusal(range, tab.text, start, stop) ??
+        linkRefusal(doc, style, paths) ??
+        restyle(tab, [start - 1, stop - 1], style, paths)
       if (refused !== null) return refuse(refused)
       replies.push({})
     } else {

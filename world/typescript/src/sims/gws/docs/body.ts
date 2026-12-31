@@ -49,7 +49,9 @@ function buildDocBody(tab: DocTab): { content: JsonValue[] } {
       const textStyle = styles[from - 1] ?? {}
       if (at < endIndex && styles[at - 1] === textStyle) continue
       const run = paraText.slice(from - startIndex, at - startIndex)
-      elements.push({ startIndex: from, endIndex: at, textRun: { content: run, textStyle } })
+      // Half an emoji, styled apart from its other half, reads as a question mark.
+      const content = run.replace(/\p{Surrogate}/gu, '?')
+      elements.push({ startIndex: from, endIndex: at, textRun: { content, textStyle } })
       from = at
     }
     content.push({

@@ -1332,9 +1332,9 @@ async function driveLinksHttp(at: string): Promise<void> {
   })
   const kept = obj((await api(`${at1}?fields=name`, 't1')).body)
   eq(
-    'drive links: a write whose fields are refused changes nothing',
+    'drive links: a write whose fields are refused is made, as live Drive makes it',
     [rejected.status, kept.name ?? null],
-    [400, 'notes.csv'],
+    [400, 'renamed.csv'],
   )
   await post(`${at1}/permissions`, 't1', { type: 'anyone', role: 'reader' })
   const shared = obj((await api(`${at1}?fields=shared`, 't1')).body)
@@ -3850,7 +3850,8 @@ async function calendarFieldsHttp(at: string): Promise<void> {
   const cases: [string, string, Obj][] = [
     [events, 'items(id,summary)', { items: [{ id: 'plain1', summary: 'Walk' }] }],
     [events, 'items/attendees/email', { items: [{ attendees: [{ email: 'ann@example.com' }] }] }],
-    [events, 'items(gadget/title)', { items: [{}] }],
+    [events, 'items(gadget/title)', { items: [] }],
+    [events, 'items(start/date),kind', { kind: 'calendar#events', items: [] }],
     [
       `${events}/plain1`,
       'extendedProperties/private/team',
@@ -3891,32 +3892,51 @@ async function calendarFieldsHttp(at: string): Promise<void> {
     [200, { calendars: { primary: { busy: [{ start: '2026-05-01T09:00:00Z' }] } } }],
   )
 
-  // A wildcard picks the fields that have what is under it, as Google's own do.
+  // Live Calendar's answers, of 2026-12-31. What is under a wildcard is asked
+  // of the objects it reaches, and an object left with nothing is left out.
   const shown = async (fields: string): Promise<Obj> =>
     (await ask(`${events}/plain1?${picked(fields)}`))[1]
-  assert.deepEqual(await shown('start/*'), await shown('start'))
-  assert.deepEqual(await shown('id/*'), { id: 'plain1' })
-  const under = await shown('*/timeZone')
-  assert.deepEqual(under.end, { timeZone: 'UTC' })
-  assert.equal(under.id, undefined)
-  assert.deepEqual(await shown(''), await shown('*'))
-  const queries = ['nope', 'start/*/nope', 'id/nope', 'constructor', '*,nope']
-  for (const fields of queries)
-    assert.equal((await ask(`${events}/plain1?${picked(fields)}`))[0], 400, fields)
-  assert.equal((await ask(`${v3}/colors?${picked('calendar/1/nope')}`))[0], 400)
-  assert.deepEqual(
-    Object.keys(obj((await ask(`${v3}/colors?${picked('event/1/background')}`))[1].event)),
-    ['1'],
-  )
+  const all = await shown('*')
+  for (const fields of ['', '*,start/date', '*/*', '*/*/*/x'])
+    assert.deepEqual(await shown(fields), all)
+  for (const fields of ['start/*', 'start/*/nope', 'start/dateTime,start'])
+    assert.deepEqual(await shown(fields), await shown('start'), fields)
+  for (const fields of [
+    'id/*',
+    'id/*/x',
+    'id,start/date',
+    'id,start()',
+    'id,extendedProperties/private/x',
+  ])
+    assert.deepEqual(await shown(fields), { id: 'plain1' }, fields)
+  assert.deepEqual(await shown('extendedProperties/*/team'), await shown('extendedProperties'))
+  assert.deepEqual(await shown('start/date'), {})
+  const unknown: [string, string][] = [
+    ['nope', 'nope'],
+    ['id/nope', 'nope'],
+    ['constructor', 'constructor'],
+    ['*,nope', 'nope'],
+    ['start(*,nope)', 'nope'],
+    ['*/timeZone', 'timeZone'],
+    ['extendedProperties/private/team/x', 'x'],
+    ['id,,summary', 'id,,summary'],
+    ['id summary', 'id summary'],
+    ['id)', 'id)'],
+  ]
+  for (const [fields, named] of unknown) {
+    const [code, body] = await ask(`${events}/plain1?${picked(fields)}`)
+    assert.deepEqual([code, obj(body.error).message], [400, `Invalid field selection ${named}`])
+  }
+  assert.equal((await ask(`${events}/none?${picked('nope')}`))[0], 404)
 
-  // A field Calendar has none of is refused before anything is written.
+  // A field Calendar has none of is refused after the write, as live Calendar does.
   const [status, refused] = await ask(`${events}?${picked('id,nope')}`, 'POST', {
     ...meeting,
     id: 'plain2',
   })
   assert.equal(status, 400)
   assert.equal(obj(refused.error).message, 'Invalid field selection nope')
-  assert.equal((await ask(`${events}/plain2`))[0], 404)
+  assert.equal((await ask(`${events}/plain2`))[0], 200)
   const [missing] = await ask(`${events}/none?${picked('id')}`)
   assert.equal(missing, 404)
   assert.equal(
@@ -9747,12 +9767,30 @@ async function testDocsStyles(): Promise<void> {
     }
     const plain = ['Pay Ann\n', {}]
     const B = { bold: true }
-    const font = { fontFamily: 'Georgia', weight: 400 }
+    const georgia = { fontFamily: 'Georgia', weight: 400 }
     const red = { color: { rgbColor: { red: 1 } } }
     const url = { url: 'https://acme.test' }
-    const linked = { underline: true, link: url }
+    const blue = { color: { rgbColor: { red: 0.06666667, green: 0.33333334, blue: 0.8 } } }
+    const linked = { underline: true, foregroundColor: blue, link: url }
     const other = { url: 'https://other.test' }
-    const relinked = { underline: true, link: other }
+    const relinked = { ...linked, link: other }
+    const link = (range: [number, number], to: Obj = url): Obj => style(range, { link: to }, 'link')
+    const font = (weight?: number): Obj =>
+      style(
+        [1, 5],
+        {
+          weightedFontFamily: {
+            fontFamily: 'Georgia',
+            ...(weight === undefined ? {} : { weight }),
+          },
+        },
+        'weightedFontFamily',
+      )
+    const cut = (startIndex: number, endIndex: number): Obj => ({
+      deleteContentRange: { range: { startIndex, endIndex } },
+    })
+    const due = [' due\n', {}]
+    // Each answer is live Docs', of 2026-12-31.
     const cases: [string, Obj[], JsonValue[]][] = [
       ['bold', [bold], [['Rent', B], [' due\n', {}], plain]],
       [
@@ -9820,7 +9858,7 @@ async function testDocsStyles(): Promise<void> {
       [
         'text before bold replaced',
         [style([6, 9], B, 'bold'), swap('Rent', 'Fee')],
-        [['Fee ', {}], ['due', B], ['\n', {}], plain],
+        [['Fee ', {}], ['due\n', B], plain],
       ],
       [
         'a color, a size and a font',
@@ -9841,7 +9879,7 @@ async function testDocsStyles(): Promise<void> {
             {
               foregroundColor: red,
               fontSize: { magnitude: 14, unit: 'PT' },
-              weightedFontFamily: font,
+              weightedFontFamily: georgia,
             },
           ],
           [' due\n', {}],
@@ -9862,12 +9900,12 @@ async function testDocsStyles(): Promise<void> {
       [
         'a link not underlined',
         [style([1, 5], { link: url }, 'link,underline')],
-        [['Rent', { link: url }], [' due\n', {}], plain],
+        [['Rent', { foregroundColor: blue, link: url }], [' due\n', {}], plain],
       ],
       [
         'a link taken off',
         [bold, style([5, 9], { link: url }, 'link'), style([5, 9], {}, 'link')],
-        [['Rent due', B], ['\n', {}], plain],
+        [['Rent', B], due, plain],
       ],
       [
         'a new line inside a link',
@@ -9880,11 +9918,179 @@ async function testDocsStyles(): Promise<void> {
         [['Rent', { ...B, ...relinked }], [' d', relinked], ['ue\n', {}], plain],
       ],
       [
+        'every field but a link',
+        [style([1, 5], { link: url }, '*')],
+        [['Rent', { link: url }], due, plain],
+      ],
+      [
+        'a link on colored text',
+        [style([1, 5], { foregroundColor: red }, 'foregroundColor'), link([1, 5])],
+        [['Rent', linked], due, plain],
+      ],
+      [
+        'a link and its color',
+        [style([1, 5], { link: url, foregroundColor: red }, 'link,foregroundColor')],
+        [['Rent', { ...linked, foregroundColor: red }], due, plain],
+      ],
+      ['a link off bold text', [bold, link([1, 5]), link([1, 5], {})], [['Rent', B], due, plain]],
+      [
+        'a link that was not there',
+        [style([1, 5], { underline: true }, 'underline'), link([1, 5], {})],
+        [['Rent', { underline: true }], due, plain],
+      ],
+      [
+        'an empty address',
+        [link([1, 3]), style([1, 5], { bold: true, link: { url: '' } }, 'link,bold')],
+        [['Re', { ...B, ...linked }], ['nt', B], due, plain],
+      ],
+      [
+        'a link to a tab',
+        [link([1, 5], { tabId: 't.0' })],
+        [['Rent', { ...linked, link: { tabId: 't.0' } }], due, plain],
+      ],
+      [
+        'text in a link',
+        [link([1, 5]), insert(3, 'a\nb')],
+        [['Rea\n', linked], ['bnt', linked], due, plain],
+      ],
+      [
+        'text on a new line in a link',
+        [bold, link([1, 5]), insert(3, '\na')],
+        [
+          ['Re', { ...B, ...linked }],
+          ['\n', {}],
+          ['a', {}],
+          ['nt', { ...B, ...linked }],
+          due,
+          plain,
+        ],
+      ],
+      [
+        'text after a link',
+        [bold, link([1, 5]), insert(5, 'al')],
+        [['Rent', { ...B, ...linked }], ['al due\n', {}], plain],
+      ],
+      [
+        'text after a link in bold',
+        [style([1, 9], B, 'bold'), link([1, 5]), insert(5, 'al')],
+        [['Rent', { ...B, ...linked }], ['al due\n', B], plain],
+      ],
+      [
+        'text before a link',
+        [style([1, 9], B, 'bold'), link([1, 5]), insert(1, 'X')],
+        [['X', {}], ['Rent', { ...B, ...linked }], [' due\n', B], plain],
+      ],
+      [
+        'text between links',
+        [link([1, 3]), link([3, 5], other), insert(3, 'X')],
+        [['Re', linked], ['X', {}], ['nt', relinked], due, plain],
+      ],
+      ['a link replaced', [link([1, 5]), swap('Rent', 'Fee')], [['Fee', linked], due, plain]],
+      [
+        'up to the end of a paragraph',
+        [style([6, 9], { ...B, link: url }, 'bold,link')],
+        [['Rent ', {}], ['due', { ...B, ...linked }], ['\n', B], plain],
+      ],
+      [
+        'up to the end of the text',
+        [style([14, 17], B, 'bold'), insert(17, 'a')],
+        [
+          ['Rent due\n', {}],
+          ['Pay ', {}],
+          ['Anna\n', B],
+        ],
+      ],
+      [
+        'a new paragraph after a bold one',
+        [style([1, 10], B, 'bold'), insert(10, 'XX')],
+        [
+          ['Rent due\n', B],
+          ['XXPay Ann\n', {}],
+        ],
+      ],
+      [
+        'a new start of a bold paragraph',
+        [style([10, 13], B, 'bold'), insert(10, 'XX')],
+        [
+          ['Rent due\n', {}],
+          ['XXPay', B],
+          [' Ann\n', {}],
+        ],
+      ],
+      [
+        'text in place of bold text',
+        [style([3, 5], B, 'bold'), cut(3, 5), insert(3, 'XX')],
+        [['Re', {}], ['XX', B], due, plain],
+      ],
+      [
+        'text in place of a link',
+        [link([3, 5]), cut(3, 5), insert(3, 'XX')],
+        [['ReXX due\n', {}], plain],
+      ],
+      [
+        'text in place of bold text, later on',
+        [style([3, 5], B, 'bold'), cut(3, 5), insert(3, 'XX'), insert(3, 'YY')],
+        [['ReYY', {}], ['XX', B], due, plain],
+      ],
+      ['a bold font', [font(700)], [['Rent', { ...B, weightedFontFamily: georgia }], due, plain]],
+      [
+        'a bold font made plain',
+        [font(700), style([1, 5], {}, 'bold')],
+        [['Rent', { weightedFontFamily: georgia }], due, plain],
+      ],
+      [
+        'a font on bold text',
+        [bold, font()],
+        [['Rent', { weightedFontFamily: georgia }], due, plain],
+      ],
+      [
+        'bold on a font of some weight',
+        [font(500), bold],
+        [['Rent', { ...B, weightedFontFamily: georgia }], due, plain],
+      ],
+      [
+        'a font reset on bold text',
+        [bold, style([1, 5], {}, 'weightedFontFamily')],
+        [['Rent', B], due, plain],
+      ],
+      [
+        'a font of some weight, not bold',
+        [font(500), style([1, 5], { bold: false }, 'bold')],
+        [['Rent', { weightedFontFamily: { ...georgia, weight: 500 } }], due, plain],
+      ],
+      [
+        'half an emoji',
+        [insert(1, '😀'), style([1, 2], B, 'bold')],
+        [['?', B], ['?Rent due\n', {}], plain],
+      ],
+      [
+        'both halves of an emoji',
+        [insert(1, '😀'), style([1, 2], B, 'bold'), style([2, 3], B, 'bold')],
+        [['😀', B], ['Rent due\n', {}], plain],
+      ],
+      [
         'a link the mask leaves out',
         [style([1, 5], { bold: true, link: { headingId: 'h.1' } }, 'bold')],
         [['Rent', B], [' due\n', {}], plain],
       ],
     ]
+    const addresses = [
+      ['acme.test', 'http://acme.test'],
+      ['acme.test:80/x', 'http://acme.test:80/x'],
+      ['/a/b', 'http:///a/b'],
+      ['ann@acme.test', 'http://ann@acme.test'],
+      ['mailto:ann@acme.test', 'mailto:ann@acme.test'],
+      ['localhost:3000', 'localhost:3000'],
+      ['HTTPS://Acme.TEST', 'HTTPS://Acme.TEST'],
+      [' https://a.test ', ' https://a.test '],
+      ['#h', '#h'],
+    ]
+    for (const [sent, kept] of addresses)
+      cases.push([
+        `a link to ${String(sent)}`,
+        [link([1, 5], { url: sent ?? '' })],
+        [['Rent', { ...linked, link: { url: kept ?? '' } }], due, plain],
+      ])
     for (const [what, requests, want] of cases) {
       const [doc, answer] = await make(requests)
       assert.equal(answer.status, 200, `${what}: ${JSON.stringify(answer.body)}`)
@@ -9901,7 +10107,7 @@ async function testDocsStyles(): Promise<void> {
       [
         'a font of no name',
         style([1, 5], { weightedFontFamily: { weight: 700 } }, 'weightedFontFamily'),
-        'The font family must be set.',
+        'Invalid `weighted_font_family.font_family`. Must provide a valid font family.',
       ],
       [
         'a weight there is none of',
@@ -9910,8 +10116,24 @@ async function testDocsStyles(): Promise<void> {
           { weightedFontFamily: { fontFamily: 'Georgia', weight: 450 } },
           'weightedFontFamily',
         ),
-        'The font weight must be a multiple of 100 between 100 and 900.',
+        'Font weight 450 is not supported.',
       ],
+      [
+        'no range',
+        { updateTextStyle: { textStyle: B, fields: 'bold' } },
+        'Update text style requests must specify an update range.',
+      ],
+      [
+        'a link to no heading',
+        link([1, 5], { headingId: 'h.1' }),
+        'Cannot link to an invalid heading ID.',
+      ],
+      [
+        'a link to no bookmark',
+        link([1, 5], { bookmark: { id: 'b.1', tabId: 't.0' } }),
+        'Cannot link to an invalid bookmark ID.',
+      ],
+      ['a link to no tab', link([1, 5], { tabId: 't.9' }), 'Cannot link to an invalid tab ID.'],
       ['an empty range', style([3, 3], B, 'bold'), 'The range should not be empty.'],
       [
         'a range past the end',
@@ -9929,12 +10151,6 @@ async function testDocsStyles(): Promise<void> {
       )
       assert.deepEqual(await runsOf(doc), [['Rent due\n', {}], plain], `${what}: styles nothing`)
     }
-    const [, heading] = await make([style([1, 5], { link: { headingId: 'h.1' } }, 'link')])
-    assert.equal(
-      obj(obj(heading.body).error).message,
-      'Unsupported request: updateTextStyle with a link into a document',
-    )
-
     // Styles outlive the state a new row makes the sim read again, and a copy has its own.
     const [doc] = await make([bold])
     const id = doc.split('/').at(-1) ?? ''

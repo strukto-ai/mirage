@@ -17,7 +17,7 @@ import type { JsonObj } from './json.ts'
 
 // A `fields` selection, Google's partial response: each field kept, with the
 // selection inside it, or null for the whole value. `*` keeps every field.
-export type Selection = Map<string, Selection | null>
+type Selection = Map<string, Selection | null>
 
 // What a field may hold, for checking a selection: a nested schema, null for
 // a value with nothing selectable inside (a scalar, or a map Google keeps
@@ -52,9 +52,10 @@ function merge(into: Selection, key: string, sub: Selection | null): void {
  * Parses a `fields` value: comma-separated items, each a field path
  * (`capabilities/canEdit`) with an optional parenthesised selection inside its
  * last field (`files(id,name)`). Spaces around items are ignored, as Google
- * ignores them; an empty value selects nothing.
+ * ignores them; an empty value selects nothing. One that does not parse is
+ * refused whole.
  */
-export function parseFields(raw: string): Selection {
+function parseFields(raw: string): Selection {
   let at = 0
   const skip = (): void => {
     while (at < raw.length && raw[at] === ' ') at += 1
@@ -62,7 +63,7 @@ export function parseFields(raw: string): Selection {
   const name = (): string => {
     const start = at
     while (at < raw.length && /[A-Za-z0-9_*@.$-]/.test(raw[at] ?? '')) at += 1
-    if (at === start) throw new FieldsError(raw.slice(start) || raw)
+    if (at === start) throw new FieldsError(raw)
     return raw.slice(start, at)
   }
   const list = (): Selection => {
@@ -78,8 +79,9 @@ export function parseFields(raw: string): Selection {
       let inner: Selection | null = null
       if (raw[at] === '(') {
         at += 1
-        inner = list()
-        if (raw[at] !== ')') throw new FieldsError(raw.slice(at) || raw)
+        skip()
+        inner = raw[at] === ')' ? new Map() : list()
+        if (raw[at] !== ')') throw new FieldsError(raw)
         at += 1
       }
       let sub: Selection | null = inner
@@ -93,51 +95,59 @@ export function parseFields(raw: string): Selection {
   skip()
   if (at >= raw.length) return new Map()
   const sel = list()
-  if (at < raw.length) throw new FieldsError(raw.slice(at))
+  if (at < raw.length) throw new FieldsError(raw)
   return sel
 }
 
-// What `key` reaches in a value: nothing when the value has no such field.
-function reached(held: Held, key: string): Held[] {
-  if (held === 'keys') return [held]
-  if (held === null) return key === '*' ? [held] : []
-  if (key === '*') return Object.values(held)
-  const field = Object.hasOwn(held, key) ? key : '*'
-  return Object.hasOwn(held, field) ? [held[field] ?? null] : []
+// What `key` holds in a value, or undefined where the value has no such field.
+function heldAt(held: Held, key: string): Held | undefined {
+  if (held === null) return undefined
+  if (held === 'keys') return null
+  if (Object.hasOwn(held, key)) return held[key]
+  return Object.hasOwn(held, '*') ? held['*'] : undefined
 }
 
-function check(sel: Selection, held: readonly Held[]): void {
+// Refuses a field named that is not there. What is under a `*` is left to `pick`.
+function check(sel: Selection, held: Held): void {
   for (const [key, sub] of sel) {
-    const inner = held.flatMap((one) => reached(one, key))
-    if (inner.length === 0) throw new FieldsError(key)
+    if (key === '*') continue
+    const inner = heldAt(held, key)
+    if (inner === undefined) throw new FieldsError(key)
     if (sub !== null) check(sub, inner)
   }
 }
 
-/**
- * Refuses the first field of `sel` that `schema` does not have, a field
- * selected inside a scalar included, as Google names it. What is under a `*`
- * has to be in one of the fields it stands for.
- */
-export function checkFields(sel: Selection, schema: Schema): void {
-  check(sel, [schema])
-}
-
-/** Keeps of `value` what `sel` selects, in `value`'s own key order. */
-export function selectFields(value: JsonValue, sel: Selection | null): JsonValue {
-  if (sel === null) return value
-  if (Array.isArray(value)) return value.map((one) => selectFields(one, sel))
-  if (value === null || typeof value !== 'object') return value
-  const all = sel.get('*') ?? null
-  // A plain value has nothing for a `*` to pick a field from.
-  const passes = (inner: JsonValue): boolean =>
-    all === null || all.has('*') || (inner !== null && typeof inner === 'object')
+// What `sel` keeps of `value`, or undefined for an object left with nothing.
+function pick(value: JsonValue, sel: Selection | null, held: Held): JsonValue | undefined {
+  if (sel === null || value === null || typeof value !== 'object') return value
+  if (Array.isArray(value))
+    return value.map((one) => pick(one, sel, held)).filter((one) => one !== undefined)
+  const all = sel.get('*')
+  if (all === null) return value
   const out: JsonObj = {}
   for (const [key, inner] of Object.entries(value)) {
-    if (sel.has(key)) out[key] = selectFields(inner, sel.get(key) ?? null)
-    else if (sel.has('*') && passes(inner)) out[key] = selectFields(inner, all)
+    const named = sel.get(key)
+    const sub = named === undefined ? all : named
+    if (sub === undefined) continue
+    const below = heldAt(held, key) ?? null
+    if (named === undefined && sub !== null && below !== null) check(sub, below)
+    const kept = pick(inner, sub, below)
+    if (kept !== undefined) out[key] = kept
   }
-  return out
+  return Object.keys(out).length > 0 ? out : undefined
+}
+
+/**
+ * Keeps of `value`, a resource of `schema`, what the `fields` value `raw`
+ * selects, in `value`'s own key order. Throws FieldsError for a field that is
+ * not there. What is under a `*` is asked only of the objects `value` has,
+ * and an object left with nothing is left out, as live Drive and Calendar did
+ * on 2026-12-31.
+ */
+export function selectFields(value: JsonObj, raw: string, schema: Schema): JsonValue {
+  const sel = parseFields(raw)
+  check(sel, schema)
+  return pick(value, sel, schema) ?? {}
 }
 
 /** `value` with its keys in `order`, any it does not name after them. */
