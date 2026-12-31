@@ -853,9 +853,7 @@ async def test_what_the_cli_answers_or_forwards_arrives_as_it_was_written(
         transport=httpx.ASGITransport(
             app=Proxy(
                 env.mock.http,
-                writes=GmailWrites(
-                    env.admit, call, env.mock.http, env.typed
-                ),
+                writes=GmailWrites(env.admit, call, env.mock.http, env.typed),
             )
         ),
     ).post(
