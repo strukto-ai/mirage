@@ -43,7 +43,7 @@ async def test_a_file_is_held_whole_or_streamed_again_and_closed(size):
     if size <= READ_BYTES:
         assert isinstance(found, bytes) and len(found) == size
     else:
-        assert not isinstance(found, bytes)
+        assert not isinstance(found, bytes) and not closed
         assert await held_lines(found, 0, 1) == b"a\n"
     assert closed == [True]
 

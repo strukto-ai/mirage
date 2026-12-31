@@ -39,6 +39,7 @@ it.each([READ_BYTES, READ_BYTES + 1, 3 * READ_BYTES])(
       expect(found.byteLength).toBe(size)
     } else {
       if (found instanceof Uint8Array) throw new Error('expected a stream')
+      expect(closed).toBe(0)
       expect(decode(await heldLines(found, 0, 1))).toBe('a\n')
     }
     expect(closed).toBe(1)
