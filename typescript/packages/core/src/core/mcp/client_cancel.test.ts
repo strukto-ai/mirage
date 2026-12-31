@@ -43,6 +43,7 @@ let url: string
 let client: MCPClient
 let calls: Call[]
 let log: string[]
+let opened: number
 let sse: boolean
 let notices: ServerResponse[]
 let answersNotices: boolean
@@ -53,14 +54,14 @@ function note(entry: string): void {
   wake()
 }
 
-/** The log once it holds `count` entries. Polling would move the fake clock. */
-async function logged(count: number): Promise<string[]> {
-  while (log.length < count) {
+/** `list` once the server has put `count` entries in it. Polling would move the fake clock. */
+async function reached<T>(list: T[], count: number): Promise<T[]> {
+  while (list.length < count) {
     await new Promise<void>((resolve) => {
       wake = resolve
     })
   }
-  return log
+  return list
 }
 
 function reply(call: Call, id: unknown = call.id): void {
@@ -72,6 +73,7 @@ function reply(call: Call, id: unknown = call.id): void {
 beforeEach(async () => {
   calls = []
   log = []
+  opened = 0
   notices = []
   wake = () => undefined
   sse = false
@@ -92,6 +94,7 @@ beforeEach(async () => {
         params: { name?: string; requestId?: number }
       }
       if (message.method === 'initialize') {
+        opened += 1
         const result = {
           protocolVersion: LATEST_PROTOCOL_VERSION,
           capabilities: { tools: {} },
@@ -119,6 +122,7 @@ beforeEach(async () => {
       }
       const call = { id: message.id, tool: message.params.name ?? '', res }
       calls.push(call)
+      wake()
       res.on('close', () => {
         if (!res.writableEnded) note(`closed ${call.tool}`)
       })
@@ -148,18 +152,18 @@ describe('a cancelled MCP call', () => {
     const abort = new AbortController()
     const cancelled = client.callTool('a', {}, abort.signal)
     const refused = expect(cancelled).rejects.toThrow('aborted')
-    await expect.poll(() => calls.length).toBe(1)
+    await reached(calls, 1)
     const beside = client.callTool('b', {})
-    await expect.poll(() => calls.length).toBe(2)
+    await reached(calls, 2)
     log.length = 0
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     abort.abort()
     await refused
-    expect(await logged(2)).toEqual(['notice a', 'closed a'])
+    expect(await reached(log, 2)).toEqual(['notice a', 'closed a'])
     for (const call of calls) if (call.tool === 'b') reply(call)
     await expect(beside).resolves.toMatchObject({ content: [] })
     const next = client.callTool('c', {})
-    await expect.poll(() => calls.length).toBe(3)
+    await reached(calls, 3)
     for (const call of calls) if (call.tool === 'c') reply(call)
     await expect(next).resolves.toMatchObject({ content: [] })
     expect(log).toEqual(['notice a', 'closed a'])
@@ -169,13 +173,14 @@ describe('a cancelled MCP call', () => {
     const apart = 10_000
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     const refused = expect(client.callTool('a', {})).rejects.toThrow('timed out')
-    await expect.poll(() => calls.length).toBe(1)
+    await reached(calls, 1)
     await vi.advanceTimersByTimeAsync(apart)
     const beside = client.callTool('b', {})
-    await expect.poll(() => calls.length).toBe(2)
+    await reached(calls, 2)
+    expect(opened).toBe(1)
     await vi.advanceTimersByTimeAsync(TIMEOUT * 1000 - apart)
     await refused
-    expect(await logged(2)).toEqual(['notice a', 'closed a'])
+    expect(await reached(log, 2)).toEqual(['notice a', 'closed a'])
     for (const call of calls) if (call.tool === 'b') reply(call)
     await expect(beside).resolves.toMatchObject({ content: [] })
     expect(log).toEqual(['notice a', 'closed a'])
@@ -198,7 +203,7 @@ describe('a cancelled MCP call', () => {
     })
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     await transport.send(notice)
-    expect(await logged(2)).toEqual(['notice a', 'closed a'])
+    expect(await reached(log, 2)).toEqual(['notice a', 'closed a'])
     await vi.advanceTimersByTimeAsync(ABORT_JOIN_MS)
     await transport.send(notice)
     expect(log).toEqual(['notice a', 'closed a', 'notice a'])
@@ -210,16 +215,16 @@ describe('a cancelled MCP call', () => {
     const abort = new AbortController()
     const cancelled = client.callTool('a', {}, abort.signal)
     const refused = expect(cancelled).rejects.toThrow('aborted')
-    await expect.poll(() => calls.length).toBe(1)
+    await reached(calls, 1)
     log.length = 0
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     abort.abort()
     await refused
-    expect(await logged(1)).toEqual(['notice a'])
+    expect(await reached(log, 1)).toEqual(['notice a'])
     await vi.advanceTimersByTimeAsync(ABORT_JOIN_MS)
-    expect(await logged(2)).toEqual(['notice a', 'closed a'])
+    expect(await reached(log, 2)).toEqual(['notice a', 'closed a'])
     await vi.advanceTimersByTimeAsync(CANCEL_NOTICE_SECONDS * 1000)
-    expect(await logged(3)).toEqual(['notice a', 'closed a', 'notice closed'])
+    expect(await reached(log, 3)).toEqual(['notice a', 'closed a', 'notice closed'])
   })
 })
 
