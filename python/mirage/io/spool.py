@@ -173,7 +173,8 @@ class ByteSpool:
             raise ValueError("spool window must be nonnegative")
         self._usable()
         if self._file is None:
-            return bytes(self._memory[offset : offset + size])
+            with memoryview(self._memory) as held:
+                return bytes(held[offset : offset + size])
         start = offset - self._cache_offset
         if (
             not self._memory
