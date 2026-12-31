@@ -285,6 +285,7 @@ def split_footer(data: bytes, summary: bool) -> tuple[bytes, Totals | None]:
         not in (
             b"",
             b"\n",
+            b"\0",
         )
     ):
         return data, None

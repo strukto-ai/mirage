@@ -59,9 +59,9 @@ from mirage.commands.builtin.generic.grep import (
 )
 from mirage.commands.builtin.generic.rg import (
     RgResult,
+    between_files,
     filters_files,
     haystacks,
-    headed,
     ignore_reader,
     ignore_rules,
     is_implicit_cwd,
@@ -771,6 +771,8 @@ async def run_search(
         rg is not None and not rg.list_files and (rg.stats or json_summary(rg))
     )
     separator = run_separator(name, flags)
+    # --stats counts the separators one thread writes.
+    counted = 0 if rg is None or runs_parallel(rg) else len(separator)
     separates_records = _separates_grep_records(request, view)
     # Keep one copy of the startup diagnostics each native run repeats.
     # Planned discovery adds its directory ignore notes to the same list.
@@ -924,6 +926,11 @@ async def run_search(
                                 continue
                             if first and grouped and separator:
                                 if own is None or own.opened:
+                                    if not (
+                                        isinstance(run, RgResult)
+                                        and run.damaged
+                                    ):
+                                        totals.printed += counted
                                     yield separator
                             if first and open_record:
                                 yield b"\n"
@@ -998,9 +1005,8 @@ def _cut_footer(
     and added to ``totals``. A run that failed before it keeps every line,
     whatever the last ones look like.
 
-    A run that walked a directory on ripgrep's parallel searcher closed
-    its last --heading group with a blank line too; that line goes with
-    its footer.
+    A run that walked a directory on ripgrep's parallel searcher set its
+    totals off with the separator too; that goes with its footer.
 
     Args:
         data (bytes): the run's output.
@@ -1016,8 +1022,8 @@ def _cut_footer(
     if part is None:
         return data
     totals.merge(part)
-    blank = not summary and headed(f) and runs_parallel(f)
-    return head[:-1] if blank and head and walked else head
+    apart = walked and not summary and runs_parallel(f)
+    return head.removesuffix(between_files(f)) if apart else head
 
 
 def _total_footer(
@@ -1035,7 +1041,7 @@ def _total_footer(
     summary = json_summary(f)
     if summary:
         return format_totals(totals, "summary", total)
-    blank = headed(f) and runs_parallel(f)
-    return (b"\n" if blank and printed else b"") + format_totals(
+    apart = printed and runs_parallel(f)
+    return (between_files(f) if apart else b"") + format_totals(
         totals, "stats", total
     )

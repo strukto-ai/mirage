@@ -19,7 +19,8 @@ enum Message {
     Lead {
         heading: bool,
         summary: bool,
-        no_filename: bool,
+        /// On several threads the separator ends with LF, whatever ends a line.
+        parallel: bool,
         context: bool,
         #[serde(deserialize_with = "crate::latin1_opt")]
         separator: Option<Vec<u8>>,
@@ -171,7 +172,7 @@ pub(crate) fn format(input: &[u8], out: &mut Vec<u8>) -> Result<(), StreamError>
         Message::Lead {
             heading,
             summary,
-            no_filename,
+            parallel,
             context,
             separator,
             label,
@@ -181,15 +182,18 @@ pub(crate) fn format(input: &[u8], out: &mut Vec<u8>) -> Result<(), StreamError>
             binary,
         } => {
             let headed = heading && !summary;
+            let separator = if headed {
+                Some(Vec::new())
+            } else {
+                separator.filter(|_| context)
+            };
             let mut gap = Vec::new();
-            if printed {
-                if headed && !no_filename {
+            if let Some(separator) = separator.filter(|_| printed) {
+                gap = separator;
+                if parallel {
                     gap.push(b'\n');
-                } else if context {
-                    if let Some(separator) = separator {
-                        gap.extend(separator);
-                        gap.push(b'\n');
-                    }
+                } else {
+                    gap.extend_from_slice(&terminator);
                 }
             }
             let mut head = Vec::new();

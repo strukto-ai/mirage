@@ -18,6 +18,7 @@ import type { CrossResult, RunSingle, OwnedScope, OperandOrigin } from './types.
 import { operandOutput, runSeparator } from './utils.ts'
 import { GrepResult, endsEarly, filenameMode, lineWarnings, parseFlags } from '../grep.ts'
 import {
+  betweenFiles,
   labelFlags,
   mapsAhead,
   mapsFiles,
@@ -26,7 +27,6 @@ import {
   filtersFiles,
   haystacks,
   ignoreReader,
-  headed,
   ignoreRules,
   jsonSummary,
   runsParallel,
@@ -595,6 +595,8 @@ export async function runSearch(
   }
   const footed = rg !== null && !rg.listFiles && (rg.stats === true || jsonSummary(rg))
   const separator = runSeparator(name, flags)
+  // --stats counts the separators one thread writes.
+  const counted = rg === null || runsParallel(rg) ? 0 : encodeText(separator).length
   const separatesRecords = separatesGrepRecords(request, view)
   // Keep one copy of the startup diagnostics each native run repeats.
   // Planned discovery adds its directory ignore notes to the same list.
@@ -699,8 +701,10 @@ export async function runSearch(
           let first = true
           for await (const data of pieces) {
             if (data.byteLength === 0) continue
-            if (first && grouped && separator !== '' && own?.opened !== false)
+            if (first && grouped && separator !== '' && own?.opened !== false) {
+              if (!(run instanceof RgResult && run.damaged)) totals.printed += counted
               yield encodeText(separator)
+            }
             if (first && openRecord) yield encodeText('\n')
             first = false
             printed = true
@@ -753,8 +757,8 @@ export async function runSearch(
  * One run's output with its --stats block or --json summary cut off and added
  * to `totals`. A run that failed before it keeps every line, whatever the last
  * ones look like. A run that walked a directory on ripgrep's parallel searcher
- * closed its last --heading group with a blank line too; that line goes with
- * its footer. Mirrors Python's `_cut_footer`.
+ * set its totals off with the separator too; that goes with its footer.
+ * Mirrors Python's `_cut_footer`.
  */
 function cutFooter(
   data: Uint8Array,
@@ -768,8 +772,9 @@ function cutFooter(
   const [head, part] = splitFooter(data, summary)
   if (part === null) return data
   totals.merge(part)
-  const blank = !summary && headed(f) && runsParallel(f)
-  return blank && head.length > 0 && walked ? head.subarray(0, -1) : head
+  const gap = encodeText(walked && !summary && runsParallel(f) ? betweenFiles(f) : '')
+  const end = head.length - gap.length
+  return end >= 0 && startsWith(head.subarray(end), gap) ? head.subarray(0, end) : head
 }
 
 /**
@@ -784,9 +789,9 @@ async function totalFooter(
 ): Promise<Uint8Array> {
   const total = (performance.now() - started) / 1000
   if (jsonSummary(f)) return formatTotals(totals, 'summary', total)
-  const blank = headed(f) && runsParallel(f)
+  const apart = printed && runsParallel(f)
   return concat([
-    blank && printed ? encodeText('\n') : new Uint8Array(),
+    encodeText(apart ? betweenFiles(f) : ''),
     await formatTotals(totals, 'stats', total),
   ])
 }
