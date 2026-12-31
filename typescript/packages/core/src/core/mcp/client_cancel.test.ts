@@ -16,6 +16,7 @@ import { createServer, type Server, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import {
   LATEST_PROTOCOL_VERSION,
+  StreamableHTTPClientTransport,
   type JSONRPCMessage,
   type Transport,
   type TransportSendOptions,
@@ -38,6 +39,7 @@ const PRIMED = 'retry: 0\nid: 1\ndata:\n\n'
 
 /** Holds every call open until the test answers it, whatever it is told. */
 let server: Server
+let url: string
 let client: MCPClient
 let calls: Call[]
 let log: string[]
@@ -123,7 +125,7 @@ beforeEach(async () => {
     })
   })
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
-  const url = `http://127.0.0.1:${String((server.address() as AddressInfo).port)}/mcp`
+  url = `http://127.0.0.1:${String((server.address() as AddressInfo).port)}/mcp`
   client = new MCPClient(parseConfigWithSchema(MCPConfig, { url }))
 })
 
@@ -153,8 +155,6 @@ describe('a cancelled MCP call', () => {
     abort.abort()
     await refused
     expect(await logged(2)).toEqual(['notice a', 'closed a'])
-    // Past when the SDK would resume the stream.
-    await vi.advanceTimersByTimeAsync(ABORT_JOIN_MS)
     for (const call of calls) if (call.tool === 'b') reply(call)
     await expect(beside).resolves.toMatchObject({ content: [] })
     const next = client.callTool('c', {})
@@ -162,6 +162,30 @@ describe('a cancelled MCP call', () => {
     for (const call of calls) if (call.tool === 'c') reply(call)
     await expect(next).resolves.toMatchObject({ content: [] })
     expect(log).toEqual(['notice a', 'closed a'])
+  })
+
+  it('does not resume the stream it closed', async () => {
+    sse = true
+    const transport = new StreamableHTTPClientTransport(new URL(url))
+    closeCancelled(transport)
+    await transport.start()
+    const call = { jsonrpc: '2.0', id: 5, method: 'tools/call', params: { name: 'a' } } as const
+    const notice = {
+      jsonrpc: '2.0',
+      method: 'notifications/cancelled',
+      params: { requestId: 5 },
+    } as const
+    // The SDK resumes only a stream whose first event it has read.
+    await new Promise<string>((resolve) => {
+      void transport.send(call, { onresumptiontoken: resolve })
+    })
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    await transport.send(notice)
+    expect(await logged(2)).toEqual(['notice a', 'closed a'])
+    await vi.advanceTimersByTimeAsync(ABORT_JOIN_MS)
+    await transport.send(notice)
+    expect(log).toEqual(['notice a', 'closed a', 'notice a'])
+    await transport.close()
   })
 
   it('closes both when the server never answers the notice', async () => {
@@ -250,6 +274,19 @@ describe('closeCancelled', () => {
     )
     await failing.send(request)
     await expect(failing.send(notice)).rejects.toThrow('down')
+  })
+
+  it('leaves the transport alone where signals cannot be combined', async () => {
+    const any = Object.getOwnPropertyDescriptor(AbortSignal, 'any')
+    Reflect.deleteProperty(AbortSignal, 'any')
+    try {
+      const transport = wrapped()
+      await transport.send(request)
+      expect(sent[0]?.[1]).toBeUndefined()
+      expect(transport.onmessage).toBeUndefined()
+    } finally {
+      if (any !== undefined) Object.defineProperty(AbortSignal, 'any', any)
+    }
   })
 
   it("keeps the SDK's own signal", async () => {

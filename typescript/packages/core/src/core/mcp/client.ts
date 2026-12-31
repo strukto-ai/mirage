@@ -180,6 +180,9 @@ export function withGrant(inner: FetchLike, grant: GrantTokenManager): FetchLike
  * Call it before a client connects, which chains onto `onmessage`.
  */
 export function closeCancelled(transport: Transport): void {
+  // Without it (browsers before 2024) the SDK leaves a listener behind for every
+  // request that has a signal, until the client closes.
+  if (typeof AbortSignal.any !== 'function') return
   const open = new Map<number, AbortController>()
   const send = transport.send.bind(transport)
   const cancel = async (
