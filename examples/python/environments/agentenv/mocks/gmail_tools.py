@@ -38,7 +38,7 @@ from mocks import gmail_wire as wire
 from mocks import roster
 from mocks.gateway import ToolGateway
 from mocks.gmail_wire import DRAFT, INBOX, SENT, UNREAD, File, GmailError
-from mocks.gmail_writes import GmailWrites
+from mocks.gmail_writes import GmailWrites, Typed
 from mocks.jobs import Jobs
 from mocks.landing import Landing
 from mocks.mock import Mock
@@ -80,6 +80,7 @@ class GmailTools(Proxied, Service, Jobs):
         self.landing = Landing.opened()
         self.landed = asyncio.Lock()
         self.opening = asyncio.Lock()
+        self.typed: Typed = {}
         self.forget()
 
     def forget(self) -> None:
@@ -106,7 +107,9 @@ class GmailTools(Proxied, Service, Jobs):
         Args:
             upstream (httpx.AsyncClient): the mock, at its own address.
         """
-        writes = GmailWrites(self.admit, ToolGateway(self.clock), upstream)
+        writes = GmailWrites(
+            self.admit, ToolGateway(self.clock), upstream, self.typed
+        )
         gate = OwnReads("/gmail/", self.admit)
         return Proxy(upstream, gate=gate, writes=writes)
 
@@ -1287,6 +1290,11 @@ class GmailTools(Proxied, Service, Jobs):
         owner = await self.owner(user_email)
         mail = await self.message(owner, message_id)
         to, cc, bcc = wire.reply_to(mail, owner, reply_all)
+        asked = self.typed.get(
+            (wire.box_key(owner), message_id, body, reply_all)
+        )
+        if asked:
+            to, cc, bcc = asked["to"], asked["cc"], asked["bcc"]
         raw = await self.write(
             owner,
             to,
@@ -1326,14 +1334,12 @@ class GmailTools(Proxied, Service, Jobs):
         owner = await self.owner(user_email)
         mail = await self.message(owner, message_id)
         files = await self.carried(owner, mail) if include_attachments else []
-        subject = wire.header(mail, "Subject")
-        if not subject.lower().startswith("fwd:"):
-            subject = f"Fwd: {subject}"
+        asked = self.typed.get((wire.box_key(owner), message_id, body, None))
         raw = await self.write(
             owner,
             to or (),
-            subject,
-            wire.forwarded(mail, body),
+            wire.forwarding(wire.header(mail, "Subject")),
+            asked["body"] if asked else wire.forwarded(mail, body),
             cc=cc,
             bcc=bcc,
             files=files,

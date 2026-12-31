@@ -26,6 +26,7 @@ from mocks.errors import UnknownIdentity
 from mocks.gcal_tools import CalendarTools
 from mocks.gcal_writes import CalendarWrites
 from mocks.gmail_tools import GmailTools
+from mocks.gmail_wire import encoded
 from mocks.gmail_writes import GmailWrites
 from mocks.personal import OwnReads
 from mocks.proxy import Proxy
@@ -57,7 +58,7 @@ def gmail(gateway: Gateway, upstream: Upstream) -> httpx.AsyncClient:
         Proxy(
             mock,
             gate=OwnReads("/gmail/", admit),
-            writes=GmailWrites(admit, gateway, mock),
+            writes=GmailWrites(admit, gateway, mock, {}),
         ),
     )
 
@@ -756,3 +757,326 @@ async def test_a_write_that_cannot_be_read_back_is_still_made():
     )
 
     assert (answer.status_code, answer.json()) == (200, made)
+
+
+NO_FILE: tuple[tuple[str, bytes], ...] = ()
+SHEET = (("a.pdf", b"\x00\x01"),)
+SENT_AT = "Wed, 01 Jul 2026 14:47:01 +0000"
+
+
+def held(files: tuple = NO_FILE, **headers: str) -> dict:
+    """A message in Ana's mailbox, as Gmail's API answers it in full.
+
+    Args:
+        files (tuple): the name and the bytes of each file it carries.
+        **headers (str): its headers besides the usual, ``_`` for ``-``.
+    """
+    named = {
+        "From": "ben@x.com",
+        "To": ANA,
+        "Subject": "Café – rent",
+        "Date": SENT_AT,
+        "Message-ID": "<1@x>",
+        **{k.replace("_", "-"): v for k, v in headers.items()},
+    }
+    words = {"body": {"data": encoded("It leaks.\ncafé".encode()), "size": 1}}
+    parts = [
+        {"mimeType": "text/plain", "filename": "", **words},
+        *(
+            {
+                "mimeType": "application/pdf",
+                "filename": name,
+                "body": {"attachmentId": name, "size": len(data)},
+            }
+            for name, data in files
+        ),
+    ]
+    return {
+        "id": "m1",
+        "threadId": "t1",
+        "payload": {
+            "headers": [{"name": k, "value": v} for k, v in named.items()],
+            **({"parts": parts} if files else parts[0]),
+        },
+    }
+
+
+def written(body: str, files: tuple = NO_FILE, **headers: str) -> str:
+    """An email as every sending verb of the ``gws`` CLI builds one.
+
+    Args:
+        body (str): its text.
+        files (tuple): the name and the bytes of each file it carries.
+        **headers (str): its headers, ``_`` for ``-``.
+    """
+    mail = MIMEText(body, policy=SMTP)
+    if files:
+        words, mail = mail, MIMEMultipart(policy=SMTP)
+        mail.attach(words)
+        for name, data in files:
+            part = MIMEApplication(data, "pdf")
+            part.add_header("Content-Disposition", "attachment", filename=name)
+            mail.attach(part)
+    return raw(mail, **headers)
+
+
+async def replied(
+    gateway: Gateway, upstream: Any, files: tuple = NO_FILE, **headers: str
+) -> httpx.Response:
+    """What the ``gws`` CLI is answered when Ana answers ``held``.
+
+    Args:
+        gateway (Gateway): the gateway.
+        upstream (Any): the mock.
+        files (tuple): the name and the bytes of each file it carries.
+        **headers (str): its headers besides the usual, ``_`` for ``-``.
+    """
+    named = {
+        "To": "ben@x.com",
+        "Subject": "Re: Café – rent",
+        "In_Reply_To": "<1@x>",
+        "References": "<1@x>",
+        **headers,
+    }
+    return await gmail(gateway, upstream).post(
+        f"{MAIL}/messages/send",
+        json={"raw": written("At 9.\n", files, **named), "threadId": "t1"},
+        headers=KEY,
+    )
+
+
+@pytest.mark.parametrize(
+    ("answered", "sent", "everyone"),
+    [
+        ({}, {}, False),
+        ({"From": '"Lee, Ben" <Ben@x.com>'}, {}, False),
+        ({"Reply_To": "desk@x.com"}, {"To": "desk@x.com"}, False),
+        ({"Subject": "RE: rent"}, {"Subject": "RE: rent"}, False),
+        ({"Cc": "dee@x.com"}, {}, False),
+        ({"Cc": f"dee@x.com, {ANA}"}, {"Cc": "Dee <dee@x.com>"}, True),
+        # The CLI copies the others a message was to.
+        ({"To": f"{ANA}, cam@x.com"}, {"Cc": "cam@x.com"}, True),
+    ],
+)
+async def test_a_reply_is_the_benchmarks_own(answered, sent, everyone):
+    gateway = Gateway(GmailTools, gmail_reply_to_message=ROW)
+    upstream = Upstream(t1={"messages": [held(**answered)]})
+
+    answer = await replied(gateway, upstream, SHEET, **sent)
+
+    assert (answer.status_code, answer.json()) == (200, SHOWN)
+    [(user, tool, args)] = gateway.calls
+    assert (user, tool) == (ANA, "gmail_reply_to_message")
+    assert args == {
+        "message_id": "m1",
+        "reply_all": everyone,
+        "body": "At 9.\n",
+        "html_body": "",
+        "attachments": [
+            {
+                "filename": "a.pdf",
+                "mime_type": "application/pdf",
+                "data_b64": "AAE=",
+            }
+        ],
+    }
+    [read] = upstream.seen
+    assert (read.method, read.url.path) == ("GET", f"{MAIL}/threads/t1")
+    assert read.headers["authorization"] == KEY["Authorization"]
+
+
+@pytest.mark.parametrize(
+    ("answered", "sent"),
+    [
+        ({}, {"Cc": "dee@x.com"}),
+        ({}, {"Bcc": "dee@x.com"}),
+        ({}, {"To": "ben@x.com, dee@x.com"}),
+        ({}, {"To": "ben@x.com, no one"}),
+        ({}, {"Subject": "Re: something else"}),
+        ({}, {"Reply_To": "desk@x.com"}),
+        ({"Message_ID": "<2@x>"}, {}),
+        ({"To": f"{ANA}, cam@x.com"}, {"Bcc": "cam@x.com"}),
+        # The CLI answers Ana's own message to Ana.
+        ({"From": ANA, "To": "ben@x.com"}, {"To": ANA}),
+        ({"From": ANA}, {"To": ANA}),
+    ],
+)
+async def test_a_reply_the_tool_would_change_is_sent_as_it_is(answered, sent):
+    gateway = Gateway(GmailTools, gmail_send_message=ROW)
+    upstream = Upstream(t1={"messages": [held(**answered)]})
+
+    await replied(gateway, upstream, **sent)
+
+    [(_, tool, args)] = gateway.calls
+    assert tool == "gmail_send_message"
+    listed = {
+        name: [one for one in sent.get(name.title(), "").split(", ") if one]
+        for name in ("to", "cc", "bcc")
+    }
+    assert {name: args[name] for name in listed} == {
+        **listed,
+        "to": listed["to"] or ["ben@x.com"],
+    }
+    assert args["subject"] == sent.get("Subject", "Re: Café – rent")
+    assert (args["body"], args["thread_id"]) == ("At 9.\n", "t1")
+
+
+@pytest.mark.parametrize(
+    ("headers", "body"),
+    [
+        ({}, {"threadId": "t1"}),
+        ({"In_Reply_To": "<1@x>"}, {}),
+        ({"Subject": "Re: Café – rent"}, {}),
+    ],
+)
+async def test_an_email_that_answers_no_message_is_a_new_one(headers, body):
+    gateway, upstream = Gateway(GmailTools, gmail_send_message=ROW), Upstream()
+    sent = {"raw": written("x", To="ben@x.com", **headers), **body}
+
+    await gmail(gateway, upstream).post(
+        f"{MAIL}/messages/send", json=sent, headers=KEY
+    )
+
+    assert [tool for _, tool, _ in gateway.calls] == ["gmail_send_message"]
+    assert upstream.seen == []
+
+
+@pytest.mark.parametrize("status", [403, 404])
+async def test_a_reply_to_what_one_cannot_see_is_the_tools_to_refuse(status):
+    said = {"error": {"code": 400, "message": "thread_not_found: 't1'"}}
+    gateway = Gateway(GmailTools, gmail_send_message=refusal(said))
+
+    answer = await replied(gateway, lambda _: httpx.Response(status))
+
+    assert [tool for _, tool, _ in gateway.calls] == ["gmail_send_message"]
+    assert (answer.status_code, answer.json()) == (400, said)
+
+
+async def test_a_reply_is_not_sent_while_the_mailbox_cannot_be_read():
+    gateway = Gateway(GmailTools)
+
+    answer = await replied(gateway, lambda _: httpx.Response(503))
+
+    assert answer.status_code == 503
+    assert gateway.calls == []
+
+
+async def test_a_refused_reply_is_not_sent_another_way():
+    gateway = Gateway(GmailTools, gmail_reply_to_message=refusal("disabled"))
+
+    answer = await replied(gateway, Upstream(t1={"messages": [held()]}))
+
+    assert answer.status_code == 403
+    assert [tool for _, tool, _ in gateway.calls] == ["gmail_reply_to_message"]
+
+
+QUOTED = (
+    "---------- Forwarded message ----------\n"
+    f"From: ben@x.com\nDate: {SENT_AT}\nSubject: Café – rent\n\n"
+    "It leaks.\ncafé"
+)
+
+
+async def forwarded(
+    gateway: Gateway,
+    body: str,
+    files: tuple = SHEET,
+    found: tuple[str, ...] = ("m1",),
+    more: bool = False,
+    **headers: str,
+) -> Upstream:
+    """The mock's stand-in after Ana forwards ``held`` with the ``gws`` CLI.
+
+    Args:
+        gateway (Gateway): the gateway.
+        body (str): the email's text.
+        files (tuple): the name and the bytes of each file it carries.
+        found (tuple[str, ...]): the messages a search finds.
+        more (bool): whether it finds others it does not list.
+        **headers (str): its headers besides the usual, ``_`` for ``-``.
+    """
+    upstream = Upstream(
+        messages={
+            **({"messages": [{"id": i} for i in found]} if found else {}),
+            **({"nextPageToken": "2"} if more else {}),
+        },
+        m0=held(SHEET, From="eve@x.com"),
+        m1=held(SHEET, From='"Lee, Ben" <ben@x.com>'),
+        m2={**held(SHEET, To=f"{ANA}, dee@x.com"), "id": "m2"},
+        **{name: {"data": encoded(data)} for name, data in SHEET},
+    )
+    named = {
+        "To": "cam@x.com, dee@x.com",
+        "Cc": "eve@x.com",
+        "Bcc": "flo@x.com",
+        "Subject": "Fwd: Café – rent",
+        **headers,
+    }
+    await gmail(gateway, upstream).post(
+        f"{MAIL}/messages/send",
+        json={"raw": written(body, files, **named)},
+        headers=KEY,
+    )
+    return upstream
+
+
+@pytest.mark.parametrize("found", [("m1",), ("m0", "m1")])
+@pytest.mark.parametrize("note", ["", "See below.\n\nAna"])
+async def test_a_forward_is_the_benchmarks_own(note, found):
+    gateway = Gateway(GmailTools, gmail_forward_message=ROW)
+
+    upstream = await forwarded(
+        gateway, f"{note}\n\n{QUOTED}" if note else QUOTED, found=found
+    )
+
+    assert gateway.calls == [
+        (
+            ANA,
+            "gmail_forward_message",
+            {
+                "message_id": "m1",
+                "to": ["cam@x.com", "dee@x.com"],
+                "cc": ["eve@x.com"],
+                "bcc": ["flo@x.com"],
+                "body": note,
+            },
+        )
+    ]
+    assert dict(upstream.seen[0].url.params) == {
+        "q": "in:anywhere after:1782917221 before:1782917222"
+    }
+
+
+@pytest.mark.parametrize(
+    ("body", "more"),
+    [
+        (QUOTED, {"files": (*SHEET, ("b.pdf", b"\x02"))}),
+        (QUOTED, {"files": NO_FILE}),
+        (QUOTED, {"files": (("a.pdf", b"\x02"),)}),
+        (QUOTED, {"files": (("a.pdf", b"\x09\x09"),)}),
+        (QUOTED, {"found": ()}),
+        # Two messages say the same, to other people.
+        (QUOTED, {"found": ("m1", "m2")}),
+        (QUOTED, {"more": True}),
+        (QUOTED, {"Subject": "Café – rent"}),
+        (QUOTED, {"Reply_To": "desk@x.com"}),
+        (f"{QUOTED}!", {}),
+        (f"See {QUOTED}", {}),
+        (f"See\n{QUOTED}", {}),
+        (f"\n\n{QUOTED}", {}),
+        (QUOTED.replace(SENT_AT, "yesterday"), {}),
+        (QUOTED.replace("2026", "20260"), {}),
+        ("---------- Forwarded message ----------", {}),
+    ],
+)
+async def test_a_forward_the_tool_would_change_is_sent_as_it_is(body, more):
+    gateway = Gateway(GmailTools, gmail_send_message=ROW)
+
+    await forwarded(gateway, body, **more)
+
+    [(_, tool, args)] = gateway.calls
+    assert (tool, args["body"]) == ("gmail_send_message", body)
+    files = more.get("files", SHEET)
+    assert [f["filename"] for f in args["attachments"]] == [
+        n for n, _ in files
+    ]

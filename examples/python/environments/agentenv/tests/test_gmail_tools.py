@@ -27,6 +27,7 @@ from mocks import gmail_wire as wire
 from mocks.errors import Refused
 from mocks.gmail_tools import GmailTools
 from mocks.gmail_wire import INBOX, UNREAD, File, GmailError
+from mocks.gmail_writes import GmailWrites
 from mocks.landing import Landing
 from mocks.mock import Mock
 from mocks.personal import OwnReads
@@ -43,7 +44,13 @@ def mail(**more: str) -> dict:
     Args:
         **more (str): its other headers, ``_`` for ``-``.
     """
-    headers = {"From": f"Sam Ray <{SAM}>", "To": PAT, "Subject": "Turn 3C"}
+    headers = {
+        "From": f"Sam Ray <{SAM}>",
+        "To": PAT,
+        "Subject": "Turn 3C",
+        "Date": "Wed, 01 Jul 2026 14:47:01 +0000",
+        "Message-ID": "<1@x>",
+    }
     headers |= {k.replace("_", "-"): v for k, v in more.items()}
     return {
         "id": "m1",
@@ -72,7 +79,8 @@ class Api:
     """Gmail's API with one message in Pat's mailbox; it keeps the calls
     it was made."""
 
-    def __init__(self) -> None:
+    def __init__(self, **headers: str) -> None:
+        self.headers = headers
         self.calls: list[tuple[str, str, dict]] = []
         self.owners: list[tuple[str, str]] = []
         self.down = False
@@ -99,6 +107,8 @@ class Api:
                 for name in ("INBOX", "TRASH", "UNREAD")
             ]
             return httpx.Response(200, json={"labels": labels})
+        if (request.method, path) == ("GET", "messages"):
+            return httpx.Response(200, json={"messages": [{"id": "m1"}]})
         if path == "threads/t1":
             row = {"id": "t1", "historyId": "1", "messages": [self.m1()]}
             return httpx.Response(200, json=row)
@@ -132,7 +142,7 @@ class Api:
     def m1(self) -> dict:
         """The message as it is now; one with no label has no
         ``labelIds``, as the mock answers it."""
-        row = mail()
+        row = mail(**self.headers)
         del row["labelIds"]
         labels = sorted(self.labels, reverse=True)
         return {**row, **({"labelIds": labels} if labels else {})}
@@ -788,3 +798,132 @@ async def test_a_batch_that_fails_has_nothing_still_under_way():
     with pytest.raises(GmailError, match="down"):
         await env.each(["m1", "m2"], do)
     assert done == ["m2"]
+
+
+@pytest.mark.parametrize(
+    ("tool", "headers", "body", "more"),
+    [
+        (
+            "gmail_reply_to_message",
+            {
+                "To": f'"Sam Ray" <{SAM}>',
+                "Subject": "Re: Turn 3C",
+                "In-Reply-To": "<1@x>",
+            },
+            "On my way.",
+            {"threadId": "t1"},
+        ),
+        # The CLI copies the others a message was to.
+        (
+            "gmail_reply_to_message",
+            {
+                "To": SAM,
+                "Cc": '"Cam Lee" <cam@x.com>',
+                "Subject": "Re: Turn 3C",
+                "In-Reply-To": "<1@x>",
+            },
+            "On my way.",
+            {"threadId": "t1"},
+        ),
+        (
+            "gmail_forward_message",
+            {"To": SAM, "Subject": "Fwd: Turn 3C"},
+            "See below.\n\n---------- Forwarded message ----------\n"
+            f"From: {SAM}\nDate: Wed, 01 Jul 2026 14:47:01 +0000\n"
+            "Subject: Turn 3C\n\nhello",
+            {},
+        ),
+    ],
+)
+async def test_what_the_cli_answers_or_forwards_arrives_as_it_was_written(
+    tool, headers, body, more
+):
+    listed = {"To": f"{PAT}, cam@x.com"} if "Cc" in headers else {}
+    api = Api(**listed)
+    env = gmail(api)
+    made = {}
+
+    async def call(user: str, tool: str, args: dict) -> dict:
+        made[tool] = await getattr(env, tool)(**args)
+        return made[tool]
+
+    raw = wire.composed(headers.items(), body)
+    answer = await httpx.AsyncClient(
+        base_url="http://gmail",
+        transport=httpx.ASGITransport(
+            app=Proxy(
+                env.mock.http,
+                writes=GmailWrites(env.admit, call, env.mock.http, env.typed),
+            )
+        ),
+    ).post(
+        "/gmail/v1/users/me/messages/send",
+        json={"raw": raw, **more},
+        headers={"Authorization": f"Bearer default:{PAT}"},
+    )
+
+    assert answer.json()["id"] == "m2"
+    people = [SAM, "cam@x.com"] if "Cc" in headers else [SAM]
+    assert [(t, m["recipientEmails"]) for t, m in made.items()] == [
+        (tool, people)
+    ]
+    [sent] = [b for _, p, b in api.calls if p == "messages/send"]
+    assert {k: v for k, v in sent.items() if k != "raw"} == more
+    mail = parsed(sent["raw"])
+    assert {k: mail[k] for k in headers} == headers
+    assert mail.get_payload(decode=True).decode() == body
+    assert env.typed == {}
+
+
+async def test_a_reply_and_a_forward_at_once_are_not_mixed_up():
+    api = Api()
+    env = gmail(api)
+    forwarding, replied = asyncio.Event(), asyncio.Event()
+
+    async def call(user: str, tool: str, args: dict) -> dict:
+        if tool == "gmail_reply_to_message":
+            await forwarding.wait()
+            made = await env.gmail_reply_to_message(**args)
+            replied.set()
+            return made
+        forwarding.set()
+        await replied.wait()
+        return await env.gmail_forward_message(**args)
+
+    cli = httpx.AsyncClient(
+        base_url="http://gmail",
+        transport=httpx.ASGITransport(
+            app=Proxy(
+                env.mock.http,
+                writes=GmailWrites(env.admit, call, env.mock.http, env.typed),
+            )
+        ),
+    )
+    quoted = (
+        "x\n\n---------- Forwarded message ----------\n"
+        f"From: {SAM}\nDate: Wed, 01 Jul 2026 14:47:01 +0000\n"
+        "Subject: Turn 3C\n\nhello"
+    )
+    reply = {"To": SAM, "Subject": "Re: Turn 3C", "In-Reply-To": "<1@x>"}
+    forward = {"To": "cam@x.com", "Subject": "Fwd: Turn 3C"}
+    async with asyncio.timeout(10):
+        await asyncio.gather(
+            *(
+                cli.post(
+                    "/gmail/v1/users/me/messages/send",
+                    json={"raw": wire.composed(headers.items(), body), **more},
+                    headers={"Authorization": f"Bearer default:{PAT}"},
+                )
+                for headers, body, more in (
+                    (reply, "x", {"threadId": "t1"}),
+                    (forward, quoted, {}),
+                )
+            )
+        )
+
+    sent = [parsed(b["raw"]) for _, p, b in api.calls if p == "messages/send"]
+    assert {
+        m["Subject"]: (m["To"], m.get_payload(decode=True).decode())
+        for m in sent
+    } == {"Re: Turn 3C": (SAM, "x"), "Fwd: Turn 3C": ("cam@x.com", quoted)}
+    assert env.typed == {}

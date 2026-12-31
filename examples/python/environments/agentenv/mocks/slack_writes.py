@@ -28,9 +28,12 @@ logger = logging.getLogger(__name__)
 
 # The longest name of a conversation.
 NAME = 80
+# Whether a message's links get previews: the mock shows none.
+PREVIEWS = {"unfurl_links": None, "unfurl_media": None}
 # Each write that is one tool's call: the tool, the argument each field of
-# the request's body is, and what of the tool's answer the API answers.
-CALLS: dict[str, tuple[str, dict[str, str], tuple[str, ...]]] = {
+# the request's body is (None for one that changes nothing here), and what of
+# the tool's answer the API answers.
+CALLS: dict[str, tuple[str, dict[str, str | None], tuple[str, ...]]] = {
     "chat.postMessage": (
         "slack_send_message",
         {
@@ -38,6 +41,7 @@ CALLS: dict[str, tuple[str, dict[str, str], tuple[str, ...]]] = {
             "text": "message",
             "thread_ts": "thread_ts",
             "reply_broadcast": "reply_broadcast",
+            **PREVIEWS,
         },
         ("channel", "ts", "message"),
     ),
@@ -48,6 +52,7 @@ CALLS: dict[str, tuple[str, dict[str, str], tuple[str, ...]]] = {
             "text": "message",
             "post_at": "post_at",
             "thread_ts": "thread_ts",
+            **PREVIEWS,
         },
         ("channel", "scheduled_message_id", "post_at"),
     ),
@@ -193,19 +198,22 @@ def fields_of(headers: list[tuple[str, str]], body: bytes) -> dict[str, Any]:
     return sent
 
 
-def renamed(sent: dict[str, Any], fields: dict[str, str]) -> dict[str, Any]:
+def renamed(
+    sent: dict[str, Any], fields: dict[str, str | None]
+) -> dict[str, Any]:
     """A request's body as a tool's arguments.
 
     Args:
         sent (dict[str, Any]): the body.
-        fields (dict[str, str]): the argument each field is.
+        fields (dict[str, str | None]): the argument each field is, None
+            for one to leave out.
 
     Raises:
         Refused: it has a field the tool has no argument for.
     """
     if not sent.keys() <= fields.keys():
         raise refusal("invalid_arguments")
-    return {fields[k]: v for k, v in sent.items()}
+    return {name: v for k, v in sent.items() if (name := fields[k])}
 
 
 def refused(exc: ToolRefusal) -> dict[str, Any]:
