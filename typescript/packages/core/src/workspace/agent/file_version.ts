@@ -21,7 +21,7 @@ import { getLogger } from '../../utils/log.ts'
 import { runWithMemory } from '../../io/memory.ts'
 import { READ_BYTES } from './constants.ts'
 import { ReadTooLongError } from './errors.ts'
-import { heldLines, wholeOrStream } from './io_text.ts'
+import { heldLines, wholeOrStream } from './held.ts'
 
 const logger = getLogger('mirage.workspace.agent.file_version')
 

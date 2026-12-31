@@ -58,10 +58,10 @@ from mirage.workspace.agent.descriptions import (
     code_execute_input,
 )
 from mirage.workspace.agent.file_version import FileVersionTracker
+from mirage.workspace.agent.held import held_lines
 from mirage.workspace.agent.io_text import (
     decode,
     error_text,
-    held_lines,
     io_to_str,
     replace_text,
 )
@@ -277,8 +277,8 @@ async def missing(vfs: Files, path: str) -> bool:
 
     A probe the workspace refuses means the path is there: a hidden one
     answers absent, never refused. A probe that fails for any other
-    filesystem reason proves nothing either way. In both cases the
-    read's own error stands rather than the probe's.
+    filesystem reason, or runs out of memory, proves nothing either way.
+    In both cases the read's own error stands rather than the probe's.
 
     Args:
         vfs (Files): ``ws.vfs`` the read went through.
@@ -286,7 +286,7 @@ async def missing(vfs: Files, path: str) -> bool:
     """
     try:
         return not await vfs.exists(path)
-    except OSError as exc:
+    except (OSError, MemoryExhausted) as exc:
         logger.debug("exists probe failed for %s: %s", path, exc)
         return False
 

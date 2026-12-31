@@ -24,7 +24,7 @@ from mirage.io.memory import run_with_memory
 from mirage.utils.path import resolve_path
 from mirage.workspace.agent.constants import READ_BYTES
 from mirage.workspace.agent.errors import ReadTooLongError
-from mirage.workspace.agent.io_text import held_lines, whole_or_stream
+from mirage.workspace.agent.held import held_lines, whole_or_stream
 from mirage.workspace.files import Files, reader_of
 
 logger = logging.getLogger(__name__)

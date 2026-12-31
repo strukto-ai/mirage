@@ -960,13 +960,13 @@ describe('session tools', () => {
     const state = await toStateDict(source)
     const ws = await plain()
     const reads = await ws.sessionReads(null)
-    const real = reads.read.bind(reads)
+    const real = reads.readLines.bind(reads)
     let entered!: () => void
     let release!: () => void
     const inside = new Promise<void>((resolve) => (entered = resolve))
     const gate = new Promise<void>((resolve) => (release = resolve))
-    reads.read = async (path: string) => {
-      const data = await real(path)
+    reads.readLines = async (path: string, skip: number, limit: number) => {
+      const data = await real(path, skip, limit)
       entered()
       await gate
       return data

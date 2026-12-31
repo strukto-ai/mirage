@@ -16,6 +16,7 @@ from mirage.context.session_context import (
     reset_caller,
     set_current_session,
 )
+from mirage.io.errors import MemoryExhausted
 from mirage.machine.handle import MachineHandle
 from mirage.policy import Route, VfsContext
 from mirage.policy.constants import ALL_COMMANDS
@@ -760,6 +761,21 @@ async def test_a_file_refused_down_to_its_stat_is_a_tool_error():
     assert written.is_error and written.text.startswith("Error: ")
     assert globbed.text == "/d/open.txt\n"
     assert literal.text == "" and not literal.is_error
+
+
+@pytest.mark.asyncio
+async def test_a_probe_out_of_memory_leaves_the_read_error(monkeypatch):
+    async def exhausted(self, path, *, session_id=None):
+        raise MemoryExhausted()
+
+    monkeypatch.setattr(Files, "exists", exhausted)
+    ws = Workspace({"/": RAMVFS()}, mode=MountMode.WRITE)
+    try:
+        read = await ws.tools.call("read", {"path": "/gone.txt"})
+    finally:
+        await ws.close()
+    assert read.is_error
+    assert read.text == "Error: /gone.txt: No such file or directory"
 
 
 @pytest.mark.asyncio

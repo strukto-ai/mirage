@@ -17,13 +17,9 @@ from contextlib import aclosing
 
 from mirage.errors.fs import error_virtual_path, fs_strerror
 from mirage.io.cooperative import chunks
-from mirage.io.memory import check_memory
-from mirage.io.spool import ByteSpool
 from mirage.io.types import IOResult
 from mirage.policy import PolicyDenied, describe_decision
 from mirage.types import PolicyDecision
-from mirage.workspace.agent.constants import READ_BYTES
-from mirage.workspace.agent.errors import ReadTooLongError
 
 
 def decode(value: bytes | None) -> str:
@@ -66,76 +62,6 @@ async def line_window(
                 yield data[start:end]
             if not limit:
                 return
-
-
-async def held_lines(
-    source: AsyncIterator[bytes], skip: int, limit: int
-) -> bytes:
-    """The lines ``line_window`` keeps, held whole.
-
-    Args:
-        source (AsyncIterator[bytes]): the open file.
-        skip (int): number of leading lines to discard.
-        limit (int): maximum number of lines to return.
-
-    Raises:
-        ReadTooLongError: they are over ``READ_BYTES``.
-    """
-    held = ByteSpool(READ_BYTES)
-    newline = False
-    async with aclosing(line_window(source, skip, limit)) as lines:
-        async for data in lines:
-            room = READ_BYTES - held.size
-            newline = newline or b"\n" in data[:room]
-            if len(data) > room:
-                most = f"{READ_BYTES // 1024 // 1024} MiB"
-                raise ReadTooLongError(
-                    f"the lines asked for are over {most}; "
-                    "read fewer with limit"
-                    if newline
-                    else f"line {skip + 1} is over {most}; read part of it "
-                    "in a command, as with cut -c"
-                )
-            check_memory(held.size + len(data))
-            await held.append(data)
-    return await held.read(0, held.size)
-
-
-async def whole_or_stream(
-    source: AsyncIterator[bytes],
-) -> bytes | AsyncIterator[bytes]:
-    """A file held whole, or, once it proves longer than ``READ_BYTES``,
-    its stream again from the start.
-
-    Args:
-        source (AsyncIterator[bytes]): the open file.
-    """
-    stream = chunks(source)
-    held = ByteSpool(READ_BYTES)
-    long = False
-
-    async def resumed(crossing: bytes) -> AsyncIterator[bytes]:
-        try:
-            async for data in held.stream():
-                yield data
-            await held.close()
-            yield crossing
-            async for data in stream:
-                yield data
-        finally:
-            await stream.aclose()
-
-    try:
-        async for data in stream:
-            if held.size + len(data) > READ_BYTES:
-                long = True
-                return resumed(data)
-            check_memory(held.size + len(data))
-            await held.append(data)
-        return await held.read(0, held.size)
-    finally:
-        if not long:
-            await stream.aclose()
 
 
 def decision_line(decision: PolicyDecision | None) -> str:

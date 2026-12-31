@@ -21,6 +21,7 @@ import {
   toolInput,
   toolOutput,
 } from '../tools/functions.ts'
+import { MemoryExhausted } from '../../io/errors.ts'
 import { runWithMemory } from '../../io/memory.ts'
 import type { Clock } from '../../utils/clock.ts'
 import { operationSpan, privateScope, toolSpan } from '../../observe/trace.ts'
@@ -60,7 +61,8 @@ import type { CodeCells, Observation } from '../code_mode/execution.ts'
 import { checkedNumber, parseSource } from '../code_mode/input.ts'
 import type { ShellExecution } from '../shell_execution.ts'
 import { FileVersionTracker } from './file_version.ts'
-import { decode, errorText, heldLines, ioToStr, replaceText } from './io_text.ts'
+import { heldLines } from './held.ts'
+import { decode, errorText, ioToStr, replaceText } from './io_text.ts'
 import { mayBeMedia, mediaOf, type WorkspaceMediaRead } from './read_file.ts'
 import { getLogger } from '../../utils/log.ts'
 import type { ToolResult, MCPTool, CodeTool } from './types.ts'
@@ -215,8 +217,11 @@ async function missing(vfs: Files, path: string): Promise<boolean> {
     return !(await vfs.exists(path))
   } catch (err) {
     // An errno-stamped error is the TypeScript shape of Python's OSError;
-    // anything else (an unknown session) is not a probe answer.
-    if (typeof (err as { code?: unknown } | null)?.code !== 'string') throw err
+    // anything else (an unknown session) is not a probe answer. One that runs
+    // out of memory proves nothing, so the read's own error stands.
+    const answered =
+      err instanceof MemoryExhausted || typeof (err as { code?: unknown } | null)?.code === 'string'
+    if (!answered) throw err
     // A policy refusal is routine (the policy that refused the read refuses
     // the probe too); any other failure, a backend EACCES included, is logged.
     if (!(err instanceof PolicyDenied)) {

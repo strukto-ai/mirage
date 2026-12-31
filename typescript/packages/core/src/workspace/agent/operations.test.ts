@@ -13,6 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { MemoryExhausted } from '../../io/errors.ts'
 import { functionsCli } from '../../commands/cli/functions/index.ts'
 import { setCurrentSession } from '../../context/session_context.ts'
 import { MachineHandle } from '../../machine/handle.ts'
@@ -729,6 +730,17 @@ describe('a session', () => {
     expect(textOf(globbed)).toBe('/d/open.txt\n')
     expect(textOf(literal)).toBe('')
     expect(literal.isError).not.toBe(true)
+  })
+
+  it('answers a probe that runs out of memory with the read error', async () => {
+    const spy = vi.spyOn(Files.prototype, 'exists').mockRejectedValue(new MemoryExhausted())
+    try {
+      const read = await ops.call('read', { path: '/gone.txt' })
+      expect(read.isError).toBe(true)
+      expect(textOf(read)).toBe('Error: /gone.txt: No such file or directory')
+    } finally {
+      spy.mockRestore()
+    }
   })
 
   it('answers a probe that fails with the tool error', async () => {
