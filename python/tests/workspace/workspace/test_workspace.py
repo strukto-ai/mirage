@@ -1145,15 +1145,15 @@ async def test_a_read_in_flight_during_a_restore_counts_for_no_one():
     await ws.shell("echo one > /a.txt")
     reads = await ws._session_reads(None)
     entered, release = asyncio.Event(), asyncio.Event()
-    real = reads.read
+    real = reads.read_lines
 
-    async def held(path: str) -> bytes:
-        data = await real(path)
+    async def held(path: str, skip: int, limit: int):
+        data = await real(path, skip, limit)
         entered.set()
         await release.wait()
         return data
 
-    reads.read = held  # type: ignore[method-assign]
+    reads.read_lines = held  # type: ignore[method-assign]
     try:
         pending = asyncio.create_task(
             ws.tools.call("read", {"path": "/a.txt"})

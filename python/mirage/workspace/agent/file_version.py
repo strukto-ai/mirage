@@ -16,10 +16,15 @@ import base64
 import hashlib
 import logging
 import posixpath
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
+from typing import NamedTuple
 
-from mirage.errors.fs import stale_write
+from mirage.errors.fs import is_aborting, stale_write
+from mirage.io.memory import run_with_memory
 from mirage.utils.path import resolve_path
+from mirage.workspace.agent.constants import READ_BYTES
+from mirage.workspace.agent.errors import ReadTooLongError
+from mirage.workspace.agent.held import held_lines, whole_or_stream
 from mirage.workspace.files import Files, reader_of
 
 logger = logging.getLogger(__name__)
@@ -41,6 +46,15 @@ def fingerprint(content: bytes) -> str:
 async def _read_bytes(vfs: Files, path: str) -> bytes:
     """Bypass renderers so reads, edits and version checks see the same bytes."""
     return await vfs.read(path, raw=True)
+
+
+class Fetched(NamedTuple):
+    """What a read brought back: all of a file, or only the lines asked
+    for, if they fit."""
+
+    data: bytes
+    whole: bool
+    refused: str | None = None
 
 
 class FileVersionTracker:
@@ -65,6 +79,7 @@ class FileVersionTracker:
         self._read_versions: dict[str, str] = {}
         self._writes: dict[str, int] = {}
         self._full_versions: dict[str, str] = {}
+        self._too_long: set[str] = set()
 
     def key(self, path: str) -> str:
         """The stamp key for a path: one key per file, not per spelling.
@@ -104,6 +119,10 @@ class FileVersionTracker:
             else self._read_versions.get(key)
         )
         if expected is None:
+            # A read running beside this write found the file too long to
+            # show whole.
+            if key in self._too_long and await self.vfs.exists(path):
+                raise stale_write(path)
             return
         incomplete = (
             edit_version is None and self._full_versions.get(key) != expected
@@ -121,6 +140,8 @@ class FileVersionTracker:
         if not self._enabled:
             return
         self._writes[key] = self._writes.get(key, 0) + 1
+        if edit_version is None:
+            self._too_long.discard(key)
         version = await self._current_version(path)
         if version is None:
             self._read_versions.pop(key, None)
@@ -148,8 +169,80 @@ class FileVersionTracker:
         version = self._full_versions.get(key)
         return version is not None and version == self._read_versions.get(key)
 
+    def read_too_long(self, path: str) -> bool:
+        """Whether the last read of the file found it too long to be shown
+        whole.
+
+        Args:
+            path (str): Virtual path.
+        """
+        return self.key(path) in self._too_long
+
     async def read(self, path: str) -> tuple[bytes, Callable[[], None]]:
-        """Read a file and record what the agent was shown.
+        """Read all of a file, and record what the agent was shown.
+
+        Args:
+            path (str): Virtual path.
+
+        Returns:
+            tuple[bytes, Callable[[], None]]: The stored bytes and a
+            callback to use only when this entire version was shown.
+        """
+
+        async def fetch() -> Fetched:
+            return Fetched(await _read_bytes(self.vfs, path), True)
+
+        found, mark_seen = await self._record(path, fetch)
+        return found.data, mark_seen
+
+    async def read_lines(
+        self, path: str, skip: int, limit: int
+    ) -> tuple[Fetched, Callable[[], None]]:
+        """Read a file for a few of its lines: all of it, as ``read``
+        does, or only those lines when it is longer than ``READ_BYTES``.
+        The agent then holds no version of it, so an edit goes by the file
+        as it is and a write over it is refused.
+
+        Args:
+            path (str): Virtual path.
+            skip (int): number of leading lines to discard.
+            limit (int): maximum number of lines to return.
+        """
+
+        async def fetch() -> Fetched:
+            long = not self._enabled or await self._known_long(path)
+            source = await self.vfs.read(path, raw=True, stream=True)
+            found = source if long else await whole_or_stream(source)
+            if isinstance(found, bytes):
+                return Fetched(found, True)
+            try:
+                data = await held_lines(found, skip, limit)
+            except ReadTooLongError as exc:
+                return Fetched(b"", False, str(exc))
+            # Fewer lines than asked for, from the first: that was the whole
+            # file, whatever size it was said to have.
+            return Fetched(data, skip == 0 and data.count(b"\n") < limit)
+
+        memory = reader_of(self.vfs).memory
+        return await self._record(
+            path, lambda: run_with_memory(memory, fetch())
+        )
+
+    async def _known_long(self, path: str) -> bool:
+        # A size the mount can't tell, or tells too late, is found by reading.
+        try:
+            size = (await self.vfs.stat(path)).size
+        except Exception as exc:
+            if is_aborting(exc):
+                raise
+            logger.debug("sizing %s before its read failed: %s", path, exc)
+            return False
+        return size is not None and size > READ_BYTES
+
+    async def _record(
+        self, path: str, fetch: Callable[[], Awaitable[Fetched]]
+    ) -> tuple[Fetched, Callable[[], None]]:
+        """Record what a read shows the agent.
 
         The bytes fetched may predate a write that lands while the read
         is in flight, so such a read fetches once more: the agent is
@@ -159,26 +252,31 @@ class FileVersionTracker:
 
         Args:
             path (str): Virtual path.
-
-        Returns:
-            tuple[bytes, Callable[[], None]]: The stored bytes and a
-            callback to use only when this entire version was shown.
+            fetch (Callable[[], Awaitable[Fetched]]): Reads the file.
         """
         key = self.key(path)
         writes = self._writes.get(key)
-        content = await _read_bytes(self.vfs, path)
+        found = await fetch()
         version = None
         if self._enabled:
             if self._writes.get(key) != writes:
-                content = await _read_bytes(self.vfs, path)
-            version = fingerprint(content)
-            self._read_versions[key] = version
+                found = await fetch()
+            if found.whole:
+                version = fingerprint(found.data)
+                self._read_versions[key] = version
+                self._too_long.discard(key)
+            else:
+                self._read_versions.pop(key, None)
+                self._full_versions.pop(key, None)
+                self._too_long.add(key)
+        if found.refused is not None:
+            raise ReadTooLongError(found.refused)
 
         def mark_seen() -> None:
             if version is not None and self._read_versions.get(key) == version:
                 self._full_versions[key] = version
 
-        return content, mark_seen
+        return found, mark_seen
 
     async def read_for_edit(self, path: str, edits: dict[str, str]) -> str:
         """Read a file the agent is about to rewrite.

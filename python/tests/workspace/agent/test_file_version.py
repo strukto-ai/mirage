@@ -1,9 +1,13 @@
 import asyncio
+from contextlib import aclosing
+from dataclasses import replace
 
 import pytest
 
 from mirage import RAMVFS, MountMode, Session, Workspace
 from mirage.errors.types import StaleWriteError
+from mirage.utils.errors import MirageAbortError
+from mirage.workspace.agent.constants import READ_BYTES
 from mirage.workspace.agent.file_version import FileVersionTracker, fingerprint
 from mirage.workspace.agent.operations import MirageToolOperations
 
@@ -120,6 +124,138 @@ async def test_writes_during_both_fetches_keep_the_shown_stamp(workspace):
     with pytest.raises(StaleWriteError):
         await tracker.batch_write([("/a.txt", "four")])
     assert await workspace.vfs.read("/a.txt") == b"three"
+
+
+class _OnStream:
+    """Runs ``opened`` on each stream it opens."""
+
+    def __init__(self, ops, opened):
+        self._ops = ops
+        self._opened = opened
+
+    def __getattr__(self, name):
+        return getattr(self._ops, name)
+
+    async def read(self, path, *, raw=False, stream=False):
+        found = await self._ops.read(path, raw=raw, stream=stream)
+        return await self._opened(found) if stream else found
+
+
+_BODY = "line\n" * (READ_BYTES // 4)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "before, after, whole",
+    [
+        (f"one\n{_BODY}", f"two\n{_BODY}", False),
+        ("x" * (READ_BYTES + 1), "two\n", True),
+    ],
+    ids=["lines", "one line"],
+)
+async def test_a_write_landing_while_a_long_file_is_read_is_shown(
+    workspace, before, after, whole
+):
+    await workspace.vfs.write("/a.txt", before.encode())
+    landing = [("/a.txt", after)]
+
+    async def land(found):
+        if landing:
+            await tracker.batch_write([landing.pop()])
+        return found
+
+    tracker = FileVersionTracker(_OnStream(workspace.vfs, land))
+    found, _ = await tracker.read_lines("/a.txt", 0, 1)
+    assert found == (b"two\n", whole, None)
+    assert tracker.read_too_long("/a.txt") is not whole
+
+
+class _Sized:
+    """Answers every stat through ``sizing``."""
+
+    def __init__(self, ops, sizing):
+        self._ops = ops
+        self._sizing = sizing
+
+    def __getattr__(self, name):
+        return getattr(self._ops, name)
+
+    async def stat(self, path):
+        return self._sizing(await self._ops.stat(path))
+
+
+@pytest.mark.asyncio
+async def test_a_short_file_said_to_be_long_is_stamped(workspace):
+    await workspace.vfs.write("/a.txt", b"one\ntwo")
+    tracker = FileVersionTracker(
+        _Sized(workspace.vfs, lambda row: replace(row, size=READ_BYTES + 1))
+    )
+    found, _ = await tracker.read_lines("/a.txt", 0, 1)
+    assert not found.whole
+    found, mark_seen = await tracker.read_lines("/a.txt", 0, 2)
+    assert found == (b"one\ntwo", True, None)
+    mark_seen()
+    assert tracker.has_read("/a.txt")
+    assert not tracker.read_too_long("/a.txt")
+
+
+@pytest.mark.asyncio
+async def test_only_an_abort_while_sizing_ends_the_read(workspace):
+    await workspace.vfs.write("/a.txt", b"one\n")
+
+    def failing(exc):
+        def sizing(_row):
+            raise exc
+
+        return FileVersionTracker(_Sized(workspace.vfs, sizing))
+
+    with pytest.raises(MirageAbortError):
+        await failing(MirageAbortError()).read_lines("/a.txt", 0, 1)
+    found, _ = await failing(RuntimeError("no size")).read_lines(
+        "/a.txt", 0, 1
+    )
+    assert found == (b"one\n", True, None)
+
+
+async def _reset(found):
+    async with aclosing(found):
+        async for part in found:
+            yield part
+            raise OSError("connection reset")
+
+
+async def _resetting(found):
+    return _reset(found)
+
+
+@pytest.mark.asyncio
+async def test_a_long_read_that_breaks_off_keeps_the_stamp(workspace):
+    await workspace.vfs.write("/a.txt", b"one\n")
+
+    tracker = FileVersionTracker(_OnStream(workspace.vfs, _resetting))
+    _, mark_seen = await tracker.read("/a.txt")
+    mark_seen()
+    await workspace.vfs.write("/a.txt", _BODY.encode())
+    with pytest.raises(OSError, match="connection reset"):
+        await tracker.read_lines("/a.txt", READ_BYTES, 1)
+    assert tracker.has_read("/a.txt")
+    with pytest.raises(StaleWriteError):
+        await tracker.batch_write([("/a.txt", "gone")])
+
+
+@pytest.mark.asyncio
+async def test_a_write_beside_a_read_of_a_long_file_is_refused(workspace):
+    await workspace.vfs.write("/a.txt", b"one\n")
+    tracker = FileVersionTracker(workspace.vfs)
+    _, mark_seen = await tracker.read("/a.txt")
+    mark_seen()
+    await workspace.vfs.write("/a.txt", _BODY.encode())
+    assert tracker.has_read("/a.txt")
+    await tracker.read_lines("/a.txt", 0, 1)
+    with pytest.raises(StaleWriteError):
+        await tracker.batch_write([("/a.txt", "gone")])
+    await workspace.vfs.unlink("/a.txt")
+    assert await tracker.batch_write([("/a.txt", "new")]) == [None]
 
 
 @pytest.mark.asyncio

@@ -18,3 +18,6 @@ from mirage.runtime.types import CodeRuntime
 INTERPRETERS: dict[CodeRuntime, str] = {"monty": "python3", "quickjs": "node"}
 
 DEFAULT_READ_LIMIT = 2000
+
+# The longest file, or run of lines, the read tool holds at once.
+READ_BYTES = 8 * 1024 * 1024

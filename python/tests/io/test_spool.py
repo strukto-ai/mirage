@@ -1,6 +1,7 @@
 import asyncio
 import errno
 import threading
+import tracemalloc
 from collections.abc import AsyncIterator
 from typing import Never
 
@@ -303,3 +304,20 @@ async def test_failed_overwrite_poisons_the_spool(
         with pytest.raises(OSError) as lost:
             await spool.read(0, 3)
         assert lost.value.errno == errno.EIO
+
+
+@pytest.mark.asyncio
+async def test_a_buffered_window_is_copied_once():
+    size = 4 * 1024 * 1024
+    async with ByteSpool(size) as spool:
+        await spool.append(bytes(size))
+        tracemalloc.start()
+        try:
+            data = await spool.read(0, size)
+            _, peak = tracemalloc.get_traced_memory()
+        finally:
+            tracemalloc.stop()
+        assert len(data) == size
+        assert peak < size * 1.5
+        await spool.append(b"more")
+        assert await spool.read(size, 4) == b"more"

@@ -48,8 +48,9 @@ WRITE_DESCRIPTION = (
 
 EDIT_DESCRIPTION = (
     "Replace a string in a UTF-8 file on the Mirage virtual filesystem. "
-    "Fails if the file changed since it was last read, old_string is not "
-    "found, or old_string appears more than once. "
+    "Fails if the file changed since it was last read (reading part of a file "
+    "over 8 MiB does not count), old_string is not found, or old_string "
+    "appears more than once. "
     "Pass replace_all=true (default false) to replace every occurrence. To "
     "make several edits in one call, in one file or many, pass edits, a list "
     "of {path, old_string, new_string, replace_all}, instead: edits to one "

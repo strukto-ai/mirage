@@ -179,7 +179,8 @@ class MirageToolkit(Toolkit):
         replace_all: bool = False,
     ) -> str:
         """Replace a string in an existing file, refusing one that changed
-        since it was last read.
+        since it was last read (reading part of a file over 8 MiB does not
+        count).
 
         Args:
             path (str): Absolute path of the file to edit.

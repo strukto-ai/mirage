@@ -12,7 +12,7 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator, AsyncIterator
 from contextlib import aclosing
 
 from mirage.errors.fs import error_virtual_path, fs_strerror
@@ -30,7 +30,7 @@ def decode(value: bytes | None) -> str:
 
 async def line_window(
     source: AsyncIterator[bytes], skip: int, limit: int
-) -> AsyncIterator[bytes]:
+) -> AsyncGenerator[bytes, None]:
     """Keep only the requested lines, even when a skipped line spans chunks.
 
     Args:

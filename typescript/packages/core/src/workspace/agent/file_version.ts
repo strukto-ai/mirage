@@ -12,12 +12,16 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { fsError } from '../../errors/fs.ts'
+import { fsError, isAborting } from '../../errors/fs.ts'
 import { posixPhrase } from '../../errors/posix.ts'
 import { type Files, readerOf } from '../files.ts'
 import { posixNormpath, resolvePath } from '../../utils/path.ts'
 import { encodeBase64 } from '../../utils/base64.ts'
 import { getLogger } from '../../utils/log.ts'
+import { runWithMemory } from '../../io/memory.ts'
+import { READ_BYTES } from './constants.ts'
+import { ReadTooLongError } from './errors.ts'
+import { heldLines, wholeOrStream } from './held.ts'
 
 const logger = getLogger('mirage.workspace.agent.file_version')
 
@@ -39,10 +43,18 @@ async function readBytes(vfs: Files, path: string): Promise<Uint8Array> {
   return (await vfs.read(path, { raw: true })).slice()
 }
 
+/** What a read brought back: all of a file, or only the lines asked for, if they fit. */
+interface Fetched {
+  data: Uint8Array
+  whole: boolean
+  refused?: string
+}
+
 export class FileVersionTracker {
   private readonly readVersions = new Map<string, string>()
   private readonly writes = new Map<string, number>()
   private readonly fullVersions = new Map<string, string>()
+  private readonly tooLong = new Set<string>()
 
   /**
    * @param vfs The file API to read and write through, run as the
@@ -89,9 +101,14 @@ export class FileVersionTracker {
     editVersion: string | undefined,
   ): Promise<void> {
     const expected = editVersion ?? this.readVersions.get(key)
-    if (expected === undefined) return
     const incomplete = editVersion === undefined && this.fullVersions.get(key) !== expected
-    if (incomplete || (await this.currentVersion(path)) !== expected) {
+    // With no version, a read running beside this write may have found the
+    // file too long to show whole.
+    const stale =
+      expected === undefined
+        ? this.tooLong.has(key) && (await this.vfs.exists(path))
+        : incomplete || (await this.currentVersion(path)) !== expected
+    if (stale) {
       // The tool adapters pass the message on whole, so it says what happened.
       throw fsError(path, 'STALE_WRITE', `${path}: ${posixPhrase('STALE_WRITE')}`)
     }
@@ -108,6 +125,7 @@ export class FileVersionTracker {
   ): Promise<void> {
     if (!this.enabled) return
     this.writes.set(key, (this.writes.get(key) ?? 0) + 1)
+    if (editVersion === undefined) this.tooLong.delete(key)
     const version = await this.currentVersion(path)
     if (version === null) {
       this.readVersions.delete(key)
@@ -133,30 +151,94 @@ export class FileVersionTracker {
     return version !== undefined && version === this.readVersions.get(key)
   }
 
+  /** Whether the last read of the file found it too long to be shown whole. */
+  readTooLong(path: string): boolean {
+    return this.tooLong.has(this.key(path))
+  }
+
+  /** Read all of a file, and record what the agent was shown. */
+  read(path: string): Promise<Fetched & { markSeen: () => void }> {
+    return this.record(path, async () => ({ data: await readBytes(this.vfs, path), whole: true }))
+  }
+
+  /**
+   * Read a file for `limit` of its lines past the first `skip`: all of it, as
+   * `read` does, or only those lines when it is longer than `READ_BYTES`. The
+   * agent then holds no version of it, so an edit goes by the file as it is
+   * and a write over it is refused.
+   */
+  readLines(
+    path: string,
+    skip: number,
+    limit: number,
+  ): Promise<Fetched & { markSeen: () => void }> {
+    const fetch = async (): Promise<Fetched> => {
+      const long = !this.enabled || (await this.knownLong(path))
+      const source = await this.vfs.read(path, { raw: true, stream: true })
+      const found = long ? source : await wholeOrStream(source)
+      if (found instanceof Uint8Array) return { data: found, whole: true }
+      try {
+        const data = await heldLines(found, skip, limit)
+        // Fewer lines than asked for, from the first: that was the whole file,
+        // whatever size it was said to have.
+        const ends = (): number => data.reduce((count, byte) => count + (byte === 10 ? 1 : 0), 0)
+        return { data, whole: skip === 0 && ends() < limit }
+      } catch (err) {
+        if (!(err instanceof ReadTooLongError)) throw err
+        return { data: new Uint8Array(), whole: false, refused: err.message }
+      }
+    }
+    return this.record(path, () => runWithMemory(readerOf(this.vfs).memory, fetch))
+  }
+
+  // A size the mount can't tell, or tells too late, is found by reading.
+  private async knownLong(path: string): Promise<boolean> {
+    try {
+      const { size } = await this.vfs.stat(path)
+      return size !== null && size > READ_BYTES
+    } catch (err) {
+      if (isAborting(err)) throw err
+      logger.debug?.(`sizing ${path} before its read failed: ${String(err)}`)
+      return false
+    }
+  }
+
   // The bytes a read fetched may predate a write that lands while it is
   // in flight, so such a read fetches once more: the agent is never shown
   // bytes older than a write it already saw finish. A write that lands
   // during the second fetch too leaves the stamp of what was shown, and
   // the next write is refused as stale.
-  async read(path: string): Promise<{ data: Uint8Array; markSeen: () => void }> {
+  private async record(
+    path: string,
+    fetch: () => Promise<Fetched>,
+  ): Promise<Fetched & { markSeen: () => void }> {
     const key = this.key(path)
     const writes = this.writes.get(key)
-    let data = await readBytes(this.vfs, path)
+    const stampOf = ({ data, whole }: Fetched) => (whole ? fingerprint(data) : undefined)
+    let found = await fetch()
     let version: string | undefined
     if (this.enabled) {
-      version = await fingerprint(data)
+      version = await stampOf(found)
       if (this.writes.get(key) !== writes) {
-        data = await readBytes(this.vfs, path)
-        version = await fingerprint(data)
+        found = await fetch()
+        version = await stampOf(found)
       }
-      this.readVersions.set(key, version)
+      if (version === undefined) {
+        this.readVersions.delete(key)
+        this.fullVersions.delete(key)
+        this.tooLong.add(key)
+      } else {
+        this.readVersions.set(key, version)
+        this.tooLong.delete(key)
+      }
     }
+    if (found.refused !== undefined) throw new ReadTooLongError(found.refused)
     const markSeen = (): void => {
       if (version !== undefined && this.readVersions.get(key) === version) {
         this.fullVersions.set(key, version)
       }
     }
-    return { data, markSeen }
+    return { ...found, markSeen }
   }
 
   async readForEdit(path: string, edits: Map<string, string>): Promise<string> {

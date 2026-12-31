@@ -351,6 +351,7 @@ class Namespace:
                 self._registry.mount_rows,
                 session_id,
                 lambda: visibility(session_id),
+                self._registry.memory,
             )
 
         return reader

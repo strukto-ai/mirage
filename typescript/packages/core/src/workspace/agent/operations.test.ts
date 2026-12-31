@@ -13,6 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { MemoryExhausted } from '../../io/errors.ts'
 import { functionsCli } from '../../commands/cli/functions/index.ts'
 import { setCurrentSession } from '../../context/session_context.ts'
 import { MachineHandle } from '../../machine/handle.ts'
@@ -22,7 +23,7 @@ import { SessionProfile } from '../../policy/profile.ts'
 import type { Route, VfsContext } from '../../policy/types.ts'
 import type { OutputFn, RunResult } from '../../runtime/types.ts'
 import { render } from '../../test-utils.ts'
-import { Limit, MountMode } from '../../types.ts'
+import { FileStat, FileType, Limit, MountMode, type PathSpec } from '../../types.ts'
 import { MontyRuntime } from '../../runtime/python/monty/index.ts'
 import { PyodideRuntime } from '../../runtime/python/pyodide/runtime.ts'
 import type { ByteSource } from '../../io/types.ts'
@@ -32,6 +33,7 @@ import { Files } from '../files.ts'
 import { RAMWorkspaceStateStore } from '../store/ram.ts'
 import { Session, Workspace } from '../workspace/workspace.ts'
 import { TOOL_NAMES } from '../tools/constants.ts'
+import { READ_BYTES } from './constants.ts'
 import { codeMode, MirageToolOperations } from './operations.ts'
 
 const DEC = new TextDecoder()
@@ -730,6 +732,17 @@ describe('a session', () => {
     expect(literal.isError).not.toBe(true)
   })
 
+  it('answers a probe that runs out of memory with the read error', async () => {
+    const spy = vi.spyOn(Files.prototype, 'exists').mockRejectedValue(new MemoryExhausted())
+    try {
+      const read = await ops.call('read', { path: '/gone.txt' })
+      expect(read.isError).toBe(true)
+      expect(textOf(read)).toBe('Error: /gone.txt: No such file or directory')
+    } finally {
+      spy.mockRestore()
+    }
+  })
+
   it('answers a probe that fails with the tool error', async () => {
     // A backend that cannot answer the existence probe proves nothing, so
     // the tool reports the failure as its result instead of raising it.
@@ -1115,6 +1128,155 @@ describe('a tool call on a staged mount', () => {
       expect(new TextDecoder().decode(await staged.vfs.read('/d/a.txt'))).toBe('z')
     } finally {
       await staged.close()
+    }
+  })
+})
+
+/** One file of `size` bytes, made as it is pulled, in lines of `width`. */
+class Long extends VFS {
+  override readonly name = 'long'
+  pulled = 0
+
+  constructor(
+    readonly size: number,
+    readonly width = 16,
+    readonly sized = true,
+  ) {
+    super()
+  }
+
+  override stat(path: PathSpec): Promise<FileStat> {
+    return Promise.resolve(
+      new FileStat({
+        name: path.virtual.split('/').pop() ?? '',
+        type: FileType.FILE,
+        size: this.sized ? this.size : null,
+      }),
+    )
+  }
+
+  override read(): Promise<ByteSource> {
+    return Promise.resolve(this.parts())
+  }
+
+  private async *parts(): AsyncIterable<Uint8Array> {
+    for (let at = 0; at < this.size;) {
+      const part = new Uint8Array(Math.min(65536, this.size - at)).fill(120)
+      const first = this.width - 1 - (at % this.width)
+      for (let i = first; i < part.byteLength; i += this.width) part[i] = 10
+      at += part.byteLength
+      this.pulled += part.byteLength
+      yield await Promise.resolve(part)
+    }
+  }
+}
+
+describe.each([MountMode.READ, MountMode.WRITE])('a long file on a %s mount', (mode) => {
+  const MIB = 1024 * 1024
+  const line = 'x'.repeat(15)
+
+  async function readOf(file: Long, offset?: number, limit?: number) {
+    const own = new Workspace({ '/d': [file, mode] })
+    try {
+      return await own.tools.read('/d/f', offset, limit)
+    } finally {
+      await own.close()
+    }
+  }
+
+  it.each([
+    [READ_BYTES, true],
+    [READ_BYTES + 1, true],
+    [200 * MIB, true],
+    [READ_BYTES, false],
+    [READ_BYTES + 1, false],
+    [200 * MIB, false],
+  ])('shows the lines asked for: %i bytes, size known %s', async (size, sized) => {
+    const file = new Long(size, 16, sized)
+    const result = await readOf(file, 5000, 2)
+    expect(textOf(result)).toBe(`  5001\t${line}\n  5002\t${line}\n`)
+    const whole = mode === MountMode.WRITE && (!sized || size <= READ_BYTES)
+    expect(file.pulled).toBeLessThanOrEqual(whole ? READ_BYTES + 65536 : 3 * 65536)
+  })
+
+  it.each([true, false])('names a line too long to show, size known %s', async (sized) => {
+    const file = new Long(200 * MIB, 200 * MIB, sized)
+    const result = await readOf(file)
+    expect(result.isError).toBe(true)
+    expect(textOf(result)).toBe(
+      'Error: line 1 is over 8 MiB; read part of it in a command, as with cut -c',
+    )
+    expect(file.pulled).toBeLessThanOrEqual(READ_BYTES + 2 * 65536)
+  })
+
+  it('stays within the memory the workspace has', async () => {
+    const own = new Workspace({ '/d': [new Long(MIB), mode] }, { maxMemory: '256KB' })
+    try {
+      const result = await own.tools.read('/d/f', 0, 1_000_000)
+      expect(result.isError).toBe(true)
+      expect(textOf(result)).toContain('memory exhausted')
+    } finally {
+      await own.close()
+    }
+  })
+
+  it('reads a line of a long file with room for no more than the limit', async () => {
+    const own = new Workspace(
+      { '/d': [new Long(2 * READ_BYTES, 16, false), mode] },
+      { maxMemory: READ_BYTES },
+    )
+    try {
+      expect(textOf(await own.tools.read('/d/f', 0, 1))).toBe(`     1\t${line}\n`)
+    } finally {
+      await own.close()
+    }
+  })
+
+  it('names a line whose newline is the byte past the limit', async () => {
+    const result = await readOf(new Long(2 * (READ_BYTES + 1), READ_BYTES + 1), 1, 1)
+    expect(textOf(result)).toContain('line 2 is over 8 MiB')
+  })
+
+  it('refuses more lines than it can hold', async () => {
+    const file = new Long(200 * MIB)
+    const result = await readOf(file, 0, 100_000_000)
+    expect(result.isError).toBe(true)
+    expect(textOf(result)).toBe('Error: the lines asked for are over 8 MiB; read fewer with limit')
+    expect(file.pulled).toBeLessThanOrEqual(READ_BYTES + 2 * 65536)
+  })
+})
+
+describe('a file grown too long to show whole', () => {
+  it.each([
+    ['tail\n'.repeat(READ_BYTES / 4), undefined],
+    ['x'.repeat(READ_BYTES + 1), true],
+  ])('edits it as it is after a read, and never writes over it', async (grown, refused) => {
+    await ws.vfs.write('/a.txt', 'top\n')
+    await ops.read('/a.txt')
+    await ws.vfs.write('/a.txt', `mark${grown}`)
+    expect((await ops.edit('/a.txt', 'mark', 'edit')).isError).toBe(true)
+    expect((await ops.read('/a.txt', 0, 1)).isError).toBe(refused)
+    const denied = await ops.write('/a.txt', 'gone')
+    expect(textOf(denied)).toBe(
+      "Error: file '/a.txt' was too long to read in full (over 8 MiB); overwrite it in a command",
+    )
+    expect((await ops.edit('/a.txt', 'mark', 'edit')).isError).toBeUndefined()
+    expect((await ws.vfs.stat('/a.txt')).size).toBe(grown.length + 4)
+    expect(textOf(await ops.write('/a.txt', 'gone'))).toBe(textOf(denied))
+    await ws.vfs.write('/a.txt', 'short\n')
+    await ops.read('/a.txt')
+    expect((await ops.write('/a.txt', 'new')).isError).toBeUndefined()
+  })
+
+  it('shows the stored bytes the agent can edit', async () => {
+    const ram = new RAMVFS()
+    render(ram, '.tally', () => Promise.resolve(ENC.encode('view')))
+    const own = new Workspace({ '/data': ram }, { mode: MountMode.WRITE })
+    try {
+      await own.vfs.write('/data/f.tally', 'stored\n'.repeat(READ_BYTES / 4))
+      expect(textOf(await own.tools.read('/data/f.tally', 0, 1))).toBe('     1\tstored\n')
+    } finally {
+      await own.close()
     }
   })
 })

@@ -16,15 +16,17 @@ from mirage.context.session_context import (
     reset_caller,
     set_current_session,
 )
+from mirage.io.errors import MemoryExhausted
 from mirage.machine.handle import MachineHandle
 from mirage.policy import Route, VfsContext
 from mirage.policy.constants import ALL_COMMANDS
 from mirage.runtime.python.local.runtime import LocalRuntime
 from mirage.runtime.python.monty import MontyRuntime
 from mirage.runtime.types import RunResult
-from mirage.types import Limit, PathSpec
+from mirage.types import FileStat, FileType, Limit, PathSpec
 from mirage.vfs.base import VFS
 from mirage.vfs.disk import DiskVFS
+from mirage.workspace.agent.constants import READ_BYTES
 from mirage.workspace.agent.operations import number_lines
 from mirage.workspace.agent.types import ToolResult
 from mirage.workspace.files import Files
@@ -761,6 +763,22 @@ async def test_a_file_refused_down_to_its_stat_is_a_tool_error():
     assert literal.text == "" and not literal.is_error
 
 
+async def _exhausted(self, path, *, session_id=None):
+    raise MemoryExhausted()
+
+
+@pytest.mark.asyncio
+async def test_a_probe_out_of_memory_leaves_the_read_error(monkeypatch):
+    monkeypatch.setattr(Files, "exists", _exhausted)
+    ws = Workspace({"/": RAMVFS()}, mode=MountMode.WRITE)
+    try:
+        read = await ws.tools.call("read", {"path": "/gone.txt"})
+    finally:
+        await ws.close()
+    assert read.is_error
+    assert read.text == "Error: /gone.txt: No such file or directory"
+
+
 @pytest.mark.asyncio
 async def test_a_probe_that_fails_leaves_the_tool_error(monkeypatch):
     # A backend that cannot answer the existence probe proves nothing, so
@@ -1235,3 +1253,152 @@ async def test_code_execute_names_a_runtime_its_workspace_does_not_run():
         )
     finally:
         await ws.close()
+
+
+class _Long(VFS):
+    """One file of ``size`` bytes, made as it is pulled, in lines of
+    ``width``."""
+
+    name = "long"
+
+    def __init__(self, size, width=16, sized=True):
+        super().__init__()
+        self.size = size
+        self.width = width
+        self.sized = sized
+        self.pulled = 0
+
+    async def stat(self, path):
+        return FileStat(
+            name=path.virtual.rsplit("/", 1)[-1],
+            type=FileType.FILE,
+            size=self.size if self.sized else None,
+        )
+
+    async def read(self, path, offset=0, size=None):
+        return self.parts()
+
+    async def parts(self):
+        at = 0
+        while at < self.size:
+            part = bytearray(b"x" * min(65536, self.size - at))
+            first = self.width - 1 - at % self.width
+            for i in range(first, len(part), self.width):
+                part[i] = 10
+            at += len(part)
+            self.pulled += len(part)
+            yield bytes(part)
+
+
+_MIB = 1024 * 1024
+_MODES = pytest.mark.parametrize("mode", [MountMode.READ, MountMode.WRITE])
+
+
+@pytest.mark.asyncio
+@_MODES
+@pytest.mark.parametrize("sized", [True, False])
+@pytest.mark.parametrize("size", [READ_BYTES, READ_BYTES + 1, 200 * _MIB])
+async def test_a_long_file_shows_the_lines_asked_for(mode, size, sized):
+    file = _Long(size, sized=sized)
+    with Workspace({"/d": (file, mode)}) as ws:
+        result = await ws.tools.read("/d/f", offset=5000, limit=2)
+    line = "x" * 15
+    assert result.text == f"  5001\t{line}\n  5002\t{line}\n"
+    whole = mode == MountMode.WRITE and (not sized or size <= READ_BYTES)
+    assert file.pulled <= (READ_BYTES + 65536 if whole else 3 * 65536)
+
+
+@pytest.mark.asyncio
+@_MODES
+@pytest.mark.parametrize("sized", [True, False])
+async def test_a_line_too_long_to_show_is_named(mode, sized):
+    file = _Long(200 * _MIB, 200 * _MIB, sized)
+    with Workspace({"/d": (file, mode)}) as ws:
+        result = await ws.tools.read("/d/f")
+    assert result.is_error
+    assert result.text == (
+        "Error: line 1 is over 8 MiB; read part of it in a command, "
+        "as with cut -c"
+    )
+    assert file.pulled <= READ_BYTES + 2 * 65536
+
+
+@pytest.mark.asyncio
+@_MODES
+async def test_a_read_stays_within_the_memory_the_workspace_has(mode):
+    with Workspace({"/d": (_Long(_MIB), mode)}, max_memory="256KB") as ws:
+        result = await ws.tools.read("/d/f", limit=1_000_000)
+    assert result.is_error
+    assert "memory exhausted" in result.text
+
+
+@pytest.mark.asyncio
+@_MODES
+async def test_a_long_file_is_read_with_room_for_only_the_limit(mode):
+    file = _Long(2 * READ_BYTES, sized=False)
+    with Workspace({"/d": (file, mode)}, max_memory=READ_BYTES) as ws:
+        result = await ws.tools.read("/d/f", limit=1)
+    assert result.text == "     1\t" + "x" * 15 + "\n"
+
+
+@pytest.mark.asyncio
+@_MODES
+async def test_a_line_whose_newline_is_past_the_limit_is_named(mode):
+    file = _Long(2 * (READ_BYTES + 1), READ_BYTES + 1)
+    with Workspace({"/d": (file, mode)}) as ws:
+        result = await ws.tools.read("/d/f", offset=1, limit=1)
+    assert "line 2 is over 8 MiB" in result.text
+
+
+@pytest.mark.asyncio
+@_MODES
+async def test_more_lines_than_a_read_holds_are_refused(mode):
+    file = _Long(200 * _MIB)
+    with Workspace({"/d": (file, mode)}) as ws:
+        result = await ws.tools.read("/d/f", limit=100_000_000)
+    assert result.is_error
+    assert result.text == (
+        "Error: the lines asked for are over 8 MiB; read fewer with limit"
+    )
+    assert file.pulled <= READ_BYTES + 2 * 65536
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "grown, refused",
+    [("tail\n" * (READ_BYTES // 4), False), ("x" * (READ_BYTES + 1), True)],
+    ids=["lines", "one line"],
+)
+async def test_a_file_grown_too_long_is_edited_as_it_is_never_overwritten(
+    ops, workspace, grown, refused
+):
+    await workspace.vfs.write("/a.txt", b"top\n")
+    await ops.read("/a.txt")
+    await workspace.vfs.write("/a.txt", f"mark{grown}".encode())
+    assert (await ops.edit("/a.txt", "mark", "edit")).is_error
+    assert (await ops.read("/a.txt", limit=1)).is_error is refused
+    denied = await ops.write("/a.txt", "gone")
+    assert denied.text == (
+        "Error: file '/a.txt' was too long to read in full (over 8 MiB); "
+        "overwrite it in a command"
+    )
+    assert not (await ops.edit("/a.txt", "mark", "edit")).is_error
+    assert (await workspace.vfs.stat("/a.txt")).size == len(grown) + 4
+    assert (await ops.write("/a.txt", "gone")).text == denied.text
+    await workspace.vfs.write("/a.txt", b"short\n")
+    await ops.read("/a.txt")
+    assert not (await ops.write("/a.txt", "new")).is_error
+
+
+async def _view(*_args, **_kwargs):
+    return b"view"
+
+
+@pytest.mark.asyncio
+async def test_a_long_file_shows_the_stored_bytes_the_agent_can_edit():
+    ram = RAMVFS()
+    render(ram, ".tally", _view)
+    with Workspace({"/data": ram}, mode=MountMode.WRITE) as ws:
+        await ws.vfs.write("/data/f.tally", b"stored\n" * (READ_BYTES // 4))
+        shown = await ws.tools.read("/data/f.tally", limit=1)
+    assert shown.text == "     1\tstored\n"
