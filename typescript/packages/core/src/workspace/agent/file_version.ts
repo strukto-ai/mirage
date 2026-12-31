@@ -181,8 +181,8 @@ export class FileVersionTracker {
         const data = await heldLines(found, skip, limit)
         // Fewer lines than asked for, from the first: that was the whole file,
         // whatever size it was said to have.
-        const ends = data.reduce((count, byte) => count + (byte === 10 ? 1 : 0), 0)
-        return { data, whole: skip === 0 && ends < limit }
+        const ends = (): number => data.reduce((count, byte) => count + (byte === 10 ? 1 : 0), 0)
+        return { data, whole: skip === 0 && ends() < limit }
       } catch (err) {
         if (!(err instanceof ReadTooLongError)) throw err
         return { data: new Uint8Array(), whole: false, refused: err.message }
