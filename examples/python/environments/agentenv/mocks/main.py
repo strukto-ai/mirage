@@ -23,6 +23,7 @@ from mocks.gmail_tools import GmailTools
 from mocks.gsheets import GSheets
 from mocks.hubspot import HubSpot
 from mocks.linear import Linear
+from mocks.quickbooks import QuickBooks
 from mocks.slack_tools import SlackTools
 
 SERVICES = {
@@ -37,6 +38,7 @@ SERVICES = {
         GSheets,
         HubSpot,
         Linear,
+        QuickBooks,
         SlackTools,
     )
 }

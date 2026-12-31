@@ -28,8 +28,6 @@ from bundle import (
     multi,
 )
 
-QUICKBOOKS = "coopbench-star-pm-v2-quickbooks-server"
-
 
 def test_the_agent_trusts_the_vfs_envs_host_key_and_no_other(
     tmp_path: Path,
@@ -85,7 +83,7 @@ def published(bundle: Path) -> Path:
     """
     env = bundle / "envs" / MULTI / "env.toml"
     env.parent.mkdir(parents=True)
-    named = "".join(f'  "{name}",\n' for name in (*OURS, QUICKBOOKS))
+    named = "".join(f'  "{name}",\n' for name in OURS)
     env.write_text(f'type = "multi"\nmcp_server_envs = [\n{named}]\n')
     return env
 
@@ -100,10 +98,9 @@ def test_each_mocked_server_gives_its_place_to_its_mock(
 
     assert tomllib.loads(env.read_text())["mcp_server_envs"] == [
         *(f"mirage-{service}" for service in OURS.values()),
-        QUICKBOOKS,
         "mirage-vfs",
     ]
-    assert {"slack", "gmail", "gcalendar", "contacts"} < set(OURS.values())
+    assert {"slack", "contacts", "quickbooks"} < set(OURS.values())
 
 
 def test_a_bundle_has_an_env_for_each_mock(tmp_path: Path) -> None:
