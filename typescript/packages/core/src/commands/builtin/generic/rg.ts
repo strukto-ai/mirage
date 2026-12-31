@@ -450,8 +450,8 @@ export async function ignoreRules(
 
 /**
  * What mirage's own rg answers with, so a search composed of several runs can
- * tell when none had a file to search. Settled, as the status is, once the
- * output drains.
+ * print the separators one rg would, and tell when none had a file to search.
+ * Settled, as the status is, once the output drains.
  */
 export class RgResult extends IOResult {
   /**
@@ -461,6 +461,11 @@ export class RgResult extends IOResult {
   searchedFiles = true
   /** Whether it got to print its --stats block or its --json summary. */
   footed = false
+  /**
+   * Whether its output opens with the separator, where an earlier run
+   * printed. Settled by the first output.
+   */
+  opened = true
 }
 
 // Read ignore files through the dispatcher and bound parent discovery.
@@ -1094,7 +1099,7 @@ async function* settled(
   f: RgFlags,
   label: string | null,
   tally: Tally,
-  io: IOResult,
+  io: RgResult,
   // The operand as typed, which a failed read names.
   shown: string,
   // The haystack as rg prints it, which a search that gave up names.
@@ -1106,8 +1111,12 @@ async function* settled(
   let cut = false
   try {
     for await (const chunk of chunks) {
-      const heading = printed ? null : lead(f, label, false, tally.binary === true, program)[1]
-      if (heading !== null && heading.length > 0) yield heading
+      if (!printed) {
+        const binary = tally.binary === true
+        io.opened = opens(f, binary)
+        const [, heading] = lead(f, label, false, binary, program)
+        if (heading.length > 0) yield heading
+      }
       printed = true
       yield chunk
     }
@@ -1160,6 +1169,14 @@ export function runsParallel(f: RgFlags): boolean {
   return f.threads !== 1 && (f.sort === null || f.sort === 'none')
 }
 
+// Whether the separator goes ahead of a file's output, where an earlier file
+// printed. One thread writes it with the file's first line, so a notice alone
+// (`binary`) goes without; the parallel searcher writes it ahead of whatever
+// the file printed (14.1.1).
+function opens(f: RgFlags, binary: boolean): boolean {
+  return runsParallel(f) || !binary
+}
+
 // A path as ripgrep prints it, every `/` spelled as --path-separator asks.
 export function printedPath(path: string, f: RgFlags): string {
   return f.pathSeparator === null ? path : path.replaceAll('/', f.pathSeparator)
@@ -1186,7 +1203,7 @@ function lead(
     label: label === null ? null : byteView(label),
     terminator: byteView(recordEnd(f)),
     null: f.null,
-    printed,
+    printed: printed && opens(f, binary),
     binary,
   }
   const [gap, heading] = JSON.parse(
@@ -1584,7 +1601,9 @@ async function* searchAll(
             continue
           }
           if (!filePrinted) {
-            const before = concat(lead(f, label, printed, tally.binary === true, pat))
+            const binary = tally.binary === true
+            if (!printed) io.opened = opens(f, binary)
+            const before = concat(lead(f, label, printed, binary, pat))
             if (before.length > 0) yield before
             filePrinted = printed = true
           }
@@ -1643,7 +1662,9 @@ async function* searchAll(
           totals.add(tally, 0, elapsed)
         }
       } else if (chunks.length > 0) {
-        const [gap, heading] = lead(f, label, printed, tally.binary === true, pat)
+        const binary = tally.binary === true
+        if (!printed) io.opened = opens(f, binary)
+        const [gap, heading] = lead(f, label, printed, binary, pat)
         // -c and -l counts and names are not what --stats counts.
         const sent =
           heading.length + (listingOrCount ? 0 : chunks.reduce((sum, c) => sum + c.length, 0))

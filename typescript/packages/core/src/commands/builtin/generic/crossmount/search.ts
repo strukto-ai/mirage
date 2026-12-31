@@ -682,8 +682,9 @@ export async function runSearch(
           ...(scope.chargeWalkFile === undefined ? {} : { chargeWalkFile: scope.chargeWalkFile }),
         })
         const before = spoken
-        // A match in a binary file opens no group, and grep prints the
-        // separator after it. A user command does not say.
+        // A match in a binary file opens no group in grep, nor in rg on one
+        // thread, and the separator goes after it. A user command does not say.
+        const own = run instanceof GrepResult || run instanceof RgResult ? run : null
         const groups = run instanceof GrepResult ? run : null
         const walked = scope.stat?.type === FileType.DIRECTORY
         const pieces = inPlace(
@@ -698,7 +699,7 @@ export async function runSearch(
           let first = true
           for await (const data of pieces) {
             if (data.byteLength === 0) continue
-            if (first && grouped && separator !== '' && groups?.opened !== false)
+            if (first && grouped && separator !== '' && own?.opened !== false)
               yield encodeText(separator)
             if (first && openRecord) yield encodeText('\n')
             first = false

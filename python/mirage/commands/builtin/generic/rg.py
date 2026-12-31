@@ -582,18 +582,21 @@ async def ignore_rules(
 
 class RgResult(IOResult):
     """What mirage's own rg answers with, so a search composed of several
-    runs can tell when none had a file to search. Settled, as the status
-    is, once the output drains.
+    runs can print the separators one rg would, and tell when none had a
+    file to search. Settled, as the status is, once the output drains.
 
     Args:
         searched_files (bool): whether the run searched a file. An index
             that named none and spared the listing counts as a search.
         footed (bool): whether it got to print its --stats block or its
             --json summary.
+        opened (bool): whether its output opens with the separator, where
+            an earlier run printed. Settled by the first output.
     """
 
     searched_files: bool = True
     footed: bool = False
+    opened: bool = True
 
 
 class _DispatchReader:
@@ -1384,7 +1387,7 @@ async def _settled(
     f: RgFlags,
     label: str | None,
     tally: Tally,
-    io: IOResult,
+    io: RgResult,
     shown: str,
     name: str,
     program: RgProgram,
@@ -1397,7 +1400,7 @@ async def _settled(
         f (RgFlags): the parsed flags.
         label (str | None): the haystack's label.
         tally (Tally): what the search selected.
-        io (IOResult): receives the exit status.
+        io (RgResult): receives the exit status.
         shown (str): the operand as typed, which a failed read names.
         name (str): the haystack as rg prints it, which a search that
             gave up names.
@@ -1405,10 +1408,10 @@ async def _settled(
     printed = failed = cut = False
     try:
         async for chunk in chunks:
-            if not printed and (
-                heading := _lead(f, label, False, tally.binary, program)[1]
-            ):
-                yield heading
+            if not printed:
+                io.opened = _opens(f, tally.binary)
+                if heading := _lead(f, label, False, tally.binary, program)[1]:
+                    yield heading
             printed = True
             yield chunk
     except PipeClosed:
@@ -1481,6 +1484,19 @@ def runs_parallel(f: RgFlags) -> bool:
     return f.threads != 1 and f.sort in (None, "none")
 
 
+def _opens(f: RgFlags, binary: bool) -> bool:
+    """Whether the separator goes ahead of a file's output, where an earlier
+    file printed. One thread writes it with the file's first line, so a
+    notice alone goes without; the parallel searcher writes it ahead of
+    whatever the file printed (14.1.1).
+
+    Args:
+        f (RgFlags): the parsed flags.
+        binary (bool): a binary file's notice is all it printed.
+    """
+    return runs_parallel(f) or not binary
+
+
 def printed_path(path: str, f: RgFlags) -> str:
     """A path as ripgrep prints it, every ``/`` spelled as
     --path-separator asks.
@@ -1521,7 +1537,7 @@ def _lead(
         "label": None if label is None else byte_view(label),
         "terminator": record_end(f).decode("latin-1"),
         "null": f.null,
-        "printed": printed,
+        "printed": printed and _opens(f, binary),
         "binary": binary,
     }
     gap, heading = json.loads(
@@ -1994,6 +2010,8 @@ async def _search_all(
                             chunks.append(c)
                             continue
                         if not file_printed:
+                            if not printed:
+                                io.opened = _opens(f, tally.binary)
                             if lead := b"".join(
                                 _lead(f, label, printed, tally.binary, pat)
                             ):
@@ -2058,6 +2076,8 @@ async def _search_all(
                 elif f.quiet and tally.selected and not damaged:
                     totals.add(tally, 0, elapsed)
             elif chunks:
+                if not printed:
+                    io.opened = _opens(f, tally.binary)
                 gap, heading = _lead(f, label, printed, tally.binary, pat)
                 # -c and -l counts and names are not what --stats counts.
                 sent = len(heading) + (

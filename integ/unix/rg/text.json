@@ -62,10 +62,10 @@
         "tidb-filesystem",
         "box"
       ],
-      "command": "mkdir -p /data/crbn && cd /data/crbn && printf 'needle\\000tail\\n' > a && printf 'needle\\nx\\000y\\n' > b && printf 'x\\000y\\nneedle\\n' > c && printf 'plain needle\\n' > t; rg needle a; echo rc=$?; rg -n needle b; rg -c needle c; rg -j1 needle a b t; rg -o needle b; rg -v zz b; rg -A1 needle b; printf 'needle\\000x\\n' | rg needle; rg -j1 --heading needle a t; rg -a -c needle a; cd /",
+      "command": "mkdir -p /data/crbn && cd /data/crbn && printf 'needle\\000tail\\n' > a && printf 'needle\\nx\\000y\\n' > b && printf 'x\\000y\\nneedle\\n' > c && printf 'plain needle\\n' > t; rg needle a; echo rc=$?; rg -n needle b; rg -c needle c; rg -j1 needle a b t; rg -o needle b; rg -v zz b; rg -A1 needle b; printf 'needle\\000x\\n' | rg needle; rg -j1 --heading needle a t; rg -a -c needle a; for o in '-j1 --heading' '--sort path -C1' --heading -C1; do echo \"rg $o\"; rg $o needle a t b a t b; done; cd /",
       "expect": {
         "exit": 0,
-        "stdout": "binary file matches (found \"\\0\" byte around offset 6)\nrc=0\nbinary file matches (found \"\\0\" byte around offset 8)\n1\na: binary file matches (found \"\\0\" byte around offset 6)\nb: binary file matches (found \"\\0\" byte around offset 8)\nt:plain needle\nbinary file matches (found \"\\0\" byte around offset 8)\nbinary file matches (found \"\\0\" byte around offset 8)\nbinary file matches (found \"\\0\" byte around offset 8)\nbinary file matches (found \"\\0\" byte around offset 6)\na: binary file matches (found \"\\0\" byte around offset 6)\n\nt\nplain needle\n1\n",
+        "stdout": "binary file matches (found \"\\0\" byte around offset 6)\nrc=0\nbinary file matches (found \"\\0\" byte around offset 8)\n1\na: binary file matches (found \"\\0\" byte around offset 6)\nb: binary file matches (found \"\\0\" byte around offset 8)\nt:plain needle\nbinary file matches (found \"\\0\" byte around offset 8)\nbinary file matches (found \"\\0\" byte around offset 8)\nbinary file matches (found \"\\0\" byte around offset 8)\nbinary file matches (found \"\\0\" byte around offset 6)\na: binary file matches (found \"\\0\" byte around offset 6)\n\nt\nplain needle\n1\nrg -j1 --heading\na: binary file matches (found \"\\0\" byte around offset 6)\n\nt\nplain needle\nb: binary file matches (found \"\\0\" byte around offset 8)\na: binary file matches (found \"\\0\" byte around offset 6)\n\nt\nplain needle\nb: binary file matches (found \"\\0\" byte around offset 8)\nrg --sort path -C1\na: binary file matches (found \"\\0\" byte around offset 6)\n--\nt:plain needle\nb: binary file matches (found \"\\0\" byte around offset 8)\na: binary file matches (found \"\\0\" byte around offset 6)\n--\nt:plain needle\nb: binary file matches (found \"\\0\" byte around offset 8)\nrg --heading\na: binary file matches (found \"\\0\" byte around offset 6)\n\nt\nplain needle\n\nb: binary file matches (found \"\\0\" byte around offset 8)\n\na: binary file matches (found \"\\0\" byte around offset 6)\n\nt\nplain needle\n\nb: binary file matches (found \"\\0\" byte around offset 8)\nrg -C1\na: binary file matches (found \"\\0\" byte around offset 6)\n--\nt:plain needle\n--\nb: binary file matches (found \"\\0\" byte around offset 8)\n--\na: binary file matches (found \"\\0\" byte around offset 6)\n--\nt:plain needle\n--\nb: binary file matches (found \"\\0\" byte around offset 8)\n",
         "stderr": ""
       },
       "flags": [
@@ -74,6 +74,7 @@
         "o",
         "v",
         "A",
+        "C",
         "heading"
       ]
     },

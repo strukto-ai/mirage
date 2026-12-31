@@ -911,8 +911,10 @@ async def run_search(
                     say,
                     cut,
                 )
-                # A match in a binary file opens no group, and grep prints
-                # the separator after it. A user command does not say.
+                # A match in a binary file opens no group in grep, nor in rg
+                # on one thread, and the separator goes after it. A user
+                # command does not say.
+                own = run if isinstance(run, (GrepResult, RgResult)) else None
                 groups = run if isinstance(run, GrepResult) else None
                 try:
                     first = True
@@ -921,7 +923,7 @@ async def run_search(
                             if not data:
                                 continue
                             if first and grouped and separator:
-                                if groups is None or groups.opened:
+                                if own is None or own.opened:
                                     yield separator
                             if first and open_record:
                                 yield b"\n"
