@@ -1879,12 +1879,12 @@ def test_drive_passes_mail_and_calendars_on_to_the_envs_that_have_them():
     }
 
 
-async def test_a_doc_exports_as_text_and_not_as_a_pdf():
+async def test_a_doc_exports_as_text_and_as_a_pdf():
     seen: list[str] = []
 
     def answer(request: httpx.Request) -> httpx.Response:
         seen.append(request.url.params["mimeType"])
-        return httpx.Response(200)
+        return httpx.Response(200, content=b"%PDF-1.4")
 
     mock = httpx.AsyncClient(
         base_url="http://up", transport=httpx.MockTransport(answer)
@@ -1898,9 +1898,38 @@ async def test_a_doc_exports_as_text_and_not_as_a_pdf():
     text = await client.get(url, params={"mimeType": "text/plain"})
     pdf = await client.get(url, params={"mimeType": "application/pdf"})
 
-    assert (text.status_code, pdf.status_code) == (200, 400)
-    assert "not supported" in pdf.json()["error"]["message"]
-    assert seen == ["text/plain"]
+    assert (text.status_code, pdf.status_code) == (200, 200)
+    assert pdf.content == b"%PDF-1.4"
+    assert seen == ["text/plain", "application/pdf"]
+
+
+@pytest.mark.parametrize(
+    "asked, kind, held",
+    [
+        (None, "text/markdown", ("text", "rent due")),
+        ("application/pdf", "application/pdf", ("data", "cmVudCBkdWU=")),
+    ],
+)
+async def test_a_doc_is_read_as_text_or_as_the_pdf_it_asks_for(
+    asked, kind, held
+):
+    def answer(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/export"):
+            assert request.url.params["mimeType"] == kind
+            return httpx.Response(200, content=b"rent due")
+        doc = {"id": "f1", "name": "Notice", "mimeType": DOC}
+        return httpx.Response(200, json={**doc, "access_token": "t"})
+
+    mock = Mock("http://gdrive")
+    mock.http = httpx.AsyncClient(
+        base_url="http://gdrive", transport=httpx.MockTransport(answer)
+    )
+    drive = GDrive(mock)
+    drive.user = lambda: "pat@x.com"
+
+    read = await drive.gdrive_read_file("f1", exportMimeType=asked)
+
+    assert (read["mimeType"], read.get(held[0])) == (kind, held[1])
 
 
 @pytest.mark.parametrize("name", SERVICES)
