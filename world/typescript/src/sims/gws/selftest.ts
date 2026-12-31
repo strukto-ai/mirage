@@ -1388,8 +1388,8 @@ async function driveLinksHttp(at: string): Promise<void> {
   const bySize = await order('quotaBytesUsed')
   eq(
     'drive links: quota order reads a Sheets file as the 1024 bytes it reports',
-    bySize.indexOf('S') > bySize.indexOf('notes.csv'),
-    true,
+    bySize.filter((name) => name === 'S' || name === 'renamed.csv'),
+    ['renamed.csv', 'S'],
   )
   await made({ name: '\u{1F600} smile' })
   await made({ name: ' private' })
@@ -10141,6 +10141,17 @@ async function testDocsStyles(): Promise<void> {
         [bold, cut(1, 5), insert(2, 'XX')],
         [[' XXdue\n', {}], plain],
       ],
+      ...[700, 450].map((weight): (typeof cases)[number] => [
+        `a weight of ${String(weight)} its mask leaves out`,
+        [
+          style(
+            [1, 5],
+            { weightedFontFamily: { ...georgia, weight } },
+            'weightedFontFamily.fontFamily',
+          ),
+        ],
+        [['Rent', { weightedFontFamily: georgia }], due, plain],
+      ]),
       [
         'a kind of link the style has not',
         [link([1, 5]), style([2, 3], { link: other }, 'link.tabId')],

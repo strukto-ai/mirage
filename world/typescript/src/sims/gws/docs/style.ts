@@ -146,7 +146,10 @@ function fontAsked(
   const { fontFamily, weight: asked } = asObj(sent.weightedFontFamily)
   if ((asStr(fontFamily) ?? '') === '')
     return 'Invalid `weighted_font_family.font_family`. Must provide a valid font family.'
-  const weight = Number(asked ?? 0) || REGULAR
+  const weighed =
+    isWhole(paths) ||
+    paths.some(([head, part]) => head === 'weightedFontFamily' && (part ?? 'weight') === 'weight')
+  const weight = (weighed && Number(asked ?? 0)) || REGULAR
   if (weight % 100 !== 0 || weight < 100 || weight > 900)
     return `Font weight ${String(weight)} is not supported.`
   const font = { fontFamily: fontFamily ?? '', weight: weight === BOLD ? REGULAR : weight }
