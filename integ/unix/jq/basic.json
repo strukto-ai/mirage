@@ -849,6 +849,25 @@
       ]
     },
     {
+      "id": "jq_long_nested_array_indices",
+      "seq": 701233,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs"
+      ],
+      "command": "timeout 5 jq -n '[range(1e5) | [0]] | indices([range(9999) | [0]] + [[1]]) | length'; echo code=$?",
+      "expect": {
+        "exit": 0,
+        "stdout": "0\ncode=0\n",
+        "stderr": ""
+      },
+      "flags": [
+        "n"
+      ]
+    },
+    {
       "id": "jq_subtraction_of_long_arrays",
       "seq": 701231,
       "targets": [
