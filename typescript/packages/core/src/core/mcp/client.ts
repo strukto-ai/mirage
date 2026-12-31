@@ -204,11 +204,10 @@ export function closeCancelled(transport: Transport): void {
   transport.send = async (message, options) => {
     if (!('method' in message)) return send(message, options)
     if (!('id' in message)) {
+      if (message.method !== 'notifications/cancelled') return send(message, options)
       const id = Number(message.params?.requestId)
       const request = open.get(id)
-      if (message.method !== 'notifications/cancelled' || request === undefined) {
-        return send(message, options)
-      }
+      if (request === undefined) return send(message, options)
       open.delete(id)
       return cancel(message, request, options)
     }

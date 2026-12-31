@@ -78,7 +78,8 @@ beforeEach(async () => {
   answersNotices = true
   server = createServer((req, res) => {
     if (req.method !== 'POST') {
-      note(req.method ?? '')
+      // Not the GET the SDK opens by itself once connected, which may come at any time.
+      if (req.headers['last-event-id'] !== undefined) note('resumed')
       res.writeHead(405).end()
       return
     }
@@ -249,6 +250,14 @@ describe('closeCancelled', () => {
     expect(sent[0]?.[1]?.requestSignal?.aborted).toBe(true)
     await transport.send(notice)
     expect(sent[2]?.[1]).toBeUndefined()
+  })
+
+  it('passes on another notification unread', async () => {
+    const transport = wrapped()
+    const params = { requestId: { toString: 0, valueOf: 0 } }
+    await transport.send({ jsonrpc: '2.0', method: 'custom/update', params })
+    expect(sent).toHaveLength(1)
+    expect(sent[0]?.[1]).toBeUndefined()
   })
 
   it('sends the notice with the options it was given', async () => {
