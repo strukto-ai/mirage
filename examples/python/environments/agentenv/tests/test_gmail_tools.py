@@ -906,19 +906,20 @@ async def test_a_reply_and_a_forward_at_once_are_not_mixed_up():
     )
     reply = {"To": SAM, "Subject": "Re: Turn 3C", "In-Reply-To": "<1@x>"}
     forward = {"To": "cam@x.com", "Subject": "Fwd: Turn 3C"}
-    await asyncio.gather(
-        *(
-            cli.post(
-                "/gmail/v1/users/me/messages/send",
-                json={"raw": wire.composed(headers.items(), body), **more},
-                headers={"Authorization": f"Bearer default:{PAT}"},
-            )
-            for headers, body, more in (
-                (reply, "x", {"threadId": "t1"}),
-                (forward, quoted, {}),
+    async with asyncio.timeout(10):
+        await asyncio.gather(
+            *(
+                cli.post(
+                    "/gmail/v1/users/me/messages/send",
+                    json={"raw": wire.composed(headers.items(), body), **more},
+                    headers={"Authorization": f"Bearer default:{PAT}"},
+                )
+                for headers, body, more in (
+                    (reply, "x", {"threadId": "t1"}),
+                    (forward, quoted, {}),
+                )
             )
         )
-    )
 
     sent = [parsed(b["raw"]) for _, p, b in api.calls if p == "messages/send"]
     assert {
