@@ -114,7 +114,6 @@ import type { EnterFolder, TypeChange, TypeSelection, RgFlags, Tally } from '../
 
 const logger = getLogger('mirage.commands.builtin.generic.rg')
 
-const ENC = new TextEncoder()
 // ripgrep's own words for a line with no pattern, exit 2 (14.1.1).
 export const RG_NO_PATTERN = 'rg: ripgrep requires at least one pattern to execute a search'
 // -z selects a decoder by suffix. xz -d detects its input format.
@@ -1155,14 +1154,6 @@ export function jsonSummary(f: RgFlags): boolean {
   return f.json === true && !(f.countOnly || f.countMatches || f.filesOnly || f.filesWithoutMatch)
 }
 
-// Whether --heading names each file above its lines: only the line output
-// has one, never the counts or the listings.
-export function headed(f: RgFlags): boolean {
-  return (
-    f.heading && !(f.countOnly || f.countMatches || f.filesOnly || f.filesWithoutMatch || f.quiet)
-  )
-}
-
 // Whether ripgrep searches more than one path on its parallel searcher: -j1
 // and a sort hold it to one thread.
 export function runsParallel(f: RgFlags): boolean {
@@ -1182,8 +1173,10 @@ export function printedPath(path: string, f: RgFlags): string {
   return f.pathSeparator === null ? path : path.replaceAll('/', f.pathSeparator)
 }
 
+// The separator between two files' output, none for --files, which searches
+// nothing.
 export function betweenFiles(f: RgFlags): string {
-  return decodeText(lead(f, null, true, false)[0])
+  return f.listFiles ? '' : decodeText(lead(f, null, true, false)[0])
 }
 
 function lead(
@@ -1197,7 +1190,7 @@ function lead(
     kind: 'lead',
     heading: f.heading,
     summary: f.countOnly || f.countMatches || f.filesOnly || f.filesWithoutMatch || f.quiet,
-    no_filename: f.noFilename,
+    parallel: runsParallel(f),
     context: printsContext(f),
     separator: f.contextSeparator === null ? null : byteView(f.contextSeparator),
     label: label === null ? null : byteView(label),
@@ -1665,9 +1658,12 @@ async function* searchAll(
         const binary = tally.binary === true
         if (!printed) io.opened = opens(f, binary)
         const [gap, heading] = lead(f, label, printed, binary, pat)
-        // -c and -l counts and names are not what --stats counts.
+        // -c and -l counts and names are not what --stats counts, nor a
+        // separator the parallel searcher writes.
         const sent =
-          heading.length + (listingOrCount ? 0 : chunks.reduce((sum, c) => sum + c.length, 0))
+          heading.length +
+          (runsParallel(f) ? 0 : gap.length) +
+          (listingOrCount ? 0 : chunks.reduce((sum, c) => sum + c.length, 0))
         if (gap.length + heading.length > 0) yield concat([gap, heading])
         for (const chunk of chunks) yield chunk
         printed = true
@@ -1687,10 +1683,13 @@ async function* searchAll(
     const total = (performance.now() - started) / 1000
     if (records) yield formatOutput(pat, { kind: 'summary', totals: totalsConfig(totals), total })
     else if (f.stats === true) {
-      // ripgrep's parallel searcher gives the last --heading group its blank
-      // line too; one thread, as for a lone file, does not.
-      if (printed && headed(f) && runsParallel(f) && !lone) yield ENC.encode('\n')
-      yield formatOutput(pat, { kind: 'stats', totals: totalsConfig(totals), total })
+      // ripgrep's parallel searcher sets its totals off as it does a file's
+      // output; one thread, as for a lone file, does not.
+      const apart = printed && runsParallel(f) && !lone
+      yield concat([
+        encodeText(apart ? betweenFiles(f) : ''),
+        formatOutput(pat, { kind: 'stats', totals: totalsConfig(totals), total }),
+      ])
     }
   } catch (err) {
     if (!(err instanceof PipeClosed)) throw err

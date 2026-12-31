@@ -261,8 +261,8 @@ export function splitFooter(data: Uint8Array, summary: boolean): [Uint8Array, To
     totals.elapsed = stats.elapsed.secs + stats.elapsed.nanos / 1e9
     return [data.subarray(0, at + 1), totals]
   }
-  // The block opens with a blank line.
-  if (at > 0 && data[at - 1] !== 10) return [data, null]
+  // The block opens with a blank line, after a NUL under --null-data.
+  if (at > 0 && data[at - 1] !== 10 && data[at - 1] !== 0) return [data, null]
   const values: string[] = []
   for (const [k, label] of STATS_ROWS.entries()) {
     const row = rows[k] ?? ''

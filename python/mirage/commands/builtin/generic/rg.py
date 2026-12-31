@@ -1458,22 +1458,6 @@ def json_summary(f: RgFlags) -> bool:
     )
 
 
-def headed(f: RgFlags) -> bool:
-    """Whether --heading names each file above its lines: only the line
-    output has one, never the counts or the listings.
-
-    Args:
-        f (RgFlags): the parsed flags.
-    """
-    return f.heading and not (
-        f.count_only
-        or f.count_matches
-        or f.files_only
-        or f.files_without_match
-        or f.quiet
-    )
-
-
 def runs_parallel(f: RgFlags) -> bool:
     """Whether ripgrep searches more than one path on its parallel
     searcher: -j1 and a sort hold it to one thread.
@@ -1511,7 +1495,13 @@ def printed_path(path: str, f: RgFlags) -> str:
 
 
 def between_files(f: RgFlags) -> bytes:
-    return _lead(f, None, True, False)[0]
+    """The separator between two files' output, none for --files, which
+    searches nothing.
+
+    Args:
+        f (RgFlags): the parsed flags.
+    """
+    return b"" if f.list_files else _lead(f, None, True, False)[0]
 
 
 def _lead(
@@ -1529,7 +1519,7 @@ def _lead(
         or f.files_only
         or f.files_without_match
         or f.quiet,
-        "no_filename": f.no_filename,
+        "parallel": runs_parallel(f),
         "context": prints_context(f),
         "separator": None
         if f.context_separator is None
@@ -2079,14 +2069,19 @@ async def _search_all(
                 if not printed:
                     io.opened = _opens(f, tally.binary)
                 gap, heading = _lead(f, label, printed, tally.binary, pat)
-                # -c and -l counts and names are not what --stats counts.
-                sent = len(heading) + (
-                    0
-                    if f.count_only
-                    or f.count_matches
-                    or f.files_only
-                    or f.files_without_match
-                    else sum(len(c) for c in chunks)
+                # -c and -l counts and names are not what --stats counts,
+                # nor a separator the parallel searcher writes.
+                sent = (
+                    len(heading)
+                    + (0 if runs_parallel(f) else len(gap))
+                    + (
+                        0
+                        if f.count_only
+                        or f.count_matches
+                        or f.files_only
+                        or f.files_without_match
+                        else sum(len(c) for c in chunks)
+                    )
                 )
                 if gap + heading:
                     yield gap + heading
@@ -2118,11 +2113,10 @@ async def _search_all(
                 },
             )
         elif f.stats:
-            # ripgrep's parallel searcher gives the last --heading group its
-            # blank line too; one thread, as for a lone file, does not.
-            if printed and headed(f) and runs_parallel(f) and not lone:
-                yield b"\n"
-            yield format_output(
+            # ripgrep's parallel searcher sets its totals off as it does a
+            # file's output; one thread, as for a lone file, does not.
+            apart = printed and runs_parallel(f) and not lone
+            yield (between_files(f) if apart else b"") + format_output(
                 pat,
                 {
                     "kind": "stats",

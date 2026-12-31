@@ -23,10 +23,10 @@
         "tidb-filesystem",
         "box"
       ],
-      "command": "mkdir -p /data/rgfl/sub; printf 'alpha\\nfoo\\nbar\\nbaz\\nfoo\\nqux\\n' > /data/rgfl/a.txt; printf 'nothing\\n' > /data/rgfl/b.txt; printf 'x1\\nx2\\nx3\\nx4\\nx5\\nx6\\nx7\\nx8\\n' > /data/rgfl/c.txt; printf 'one\\r\\ntwo\\r\\n' > /data/rgfl/crlf.txt; rg -n 'two$' /data/rgfl/crlf.txt; echo rc=$?; rg -n --crlf 'two$' /data/rgfl/crlf.txt | tr '\\r' '@'; rg --crlf -o 'o$' /data/rgfl/crlf.txt | tr '\\r' '@'; rg --crlf -U -n 'one\\r?\\ntwo' /data/rgfl/crlf.txt | tr '\\r' '@'; rg --crlf --no-crlf -c 'one$' /data/rgfl/crlf.txt; echo rc=$?",
+      "command": "mkdir -p /data/rgfl/sub; printf 'alpha\\nfoo\\nbar\\nbaz\\nfoo\\nqux\\n' > /data/rgfl/a.txt; printf 'nothing\\n' > /data/rgfl/b.txt; printf 'x1\\nx2\\nx3\\nx4\\nx5\\nx6\\nx7\\nx8\\n' > /data/rgfl/c.txt; printf 'one\\r\\ntwo\\r\\n' > /data/rgfl/crlf.txt; rg -n 'two$' /data/rgfl/crlf.txt; echo rc=$?; rg -n --crlf 'two$' /data/rgfl/crlf.txt | tr '\\r' '@'; rg --crlf -o 'o$' /data/rgfl/crlf.txt | tr '\\r' '@'; rg --crlf -U -n 'one\\r?\\ntwo' /data/rgfl/crlf.txt | tr '\\r' '@'; rg --crlf --no-crlf -c 'one$' /data/rgfl/crlf.txt; echo rc=$?; for o in '-j1 --heading' '-j1 -A1' --heading -A1; do echo \"rg $o\"; rg $o --crlf 'alpha$|two$' /data/rgfl/a.txt /data/rgfl/crlf.txt | tr '\\r' '@'; done; rg -j1 --heading --null-data nothing /data/rgfl/b.txt /data/rgfl/b.txt | tr '\\0' '@'; echo",
       "expect": {
         "exit": 0,
-        "stdout": "rc=1\n2:two@\no@\n1:one@\n2:two@\nrc=1\n",
+        "stdout": "rc=1\n2:two@\no@\n1:one@\n2:two@\nrc=1\nrg -j1 --heading\n/data/rgfl/a.txt@\nalpha\n@\n/data/rgfl/crlf.txt@\ntwo@\nrg -j1 -A1\n/data/rgfl/a.txt:alpha\n/data/rgfl/a.txt-foo\n--@\n/data/rgfl/crlf.txt:two@\nrg --heading\n/data/rgfl/a.txt@\nalpha\n\n/data/rgfl/crlf.txt@\ntwo@\nrg -A1\n/data/rgfl/a.txt:alpha\n/data/rgfl/a.txt-foo\n--\n/data/rgfl/crlf.txt:two@\n/data/rgfl/b.txt@nothing\n@@/data/rgfl/b.txt@nothing\n@\n",
         "stderr": ""
       },
       "flags": [
