@@ -218,6 +218,19 @@ describe('the memory a stream grows', () => {
     })
   })
 
+  it('is stopped partway through a chunk larger than its input window', async () => {
+    const module = new StreamModule(compiledModule(), 4 * MB, true)
+    await runWithMemory(new MemoryBudget(8 * MB, () => 0), () => {
+      const beside = new OpenStream('base64', DECODE, false, module)
+      const { exports } = beside as unknown as { exports: { memory: WebAssembly.Memory } }
+      const endless = new OpenStream('uniq', {}, false, module)
+      expect(() => endless.feed(new Uint8Array(32 * MB).fill(120))).toThrow(MemoryExhausted)
+      expect(exports.memory.buffer.byteLength).toBeLessThan(32 * MB)
+      beside.close()
+      return Promise.resolve()
+    })
+  })
+
   it('counts what it takes as it opens, and leaves nothing open when that is too much', async () => {
     const module = new StreamModule(compiledModule(), 4 * MB, true)
     const lzma = { operation: 'encode', format: 'lzma' }

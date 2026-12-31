@@ -33,8 +33,10 @@ export class OpenStream {
     | undefined
   /** The most bytes one call into the stream takes: its input window. */
   readonly capacity: number
-  // The bytes opening it and its calls grew the instance's memory by.
+  // The bytes opening it and its calls grew the instance's memory by, and
+  // the memory's size when it last counted them.
   private grown = 0
+  private size: number
   private exhausted = false
 
   /**
@@ -52,7 +54,8 @@ export class OpenStream {
     this.capacity = exports.mirage_rs_input_capacity()
     if (movable) module.keep(exports, this)
     // An lzma encoder takes all it will hold as it opens.
-    this.charge(grew)
+    this.size = exports.memory.buffer.byteLength - grew
+    this.charge()
   }
 
   /** Whether the stream is still open; a movable one closes when its instance retires. */
@@ -251,10 +254,10 @@ export class OpenStream {
   // done, and the next stream gets a fresh instance.
   private guard<T>(call: () => T): T {
     const active = this.active
-    const size = active?.exports.memory.buffer.byteLength ?? 0
+    if (active !== undefined) this.size = active.exports.memory.buffer.byteLength
     try {
       const result = call()
-      if (active !== undefined) this.charge(active.exports.memory.buffer.byteLength - size)
+      this.charge()
       return result
     } catch (err) {
       if (err instanceof WebAssembly.RuntimeError && active !== undefined) {
@@ -271,10 +274,13 @@ export class OpenStream {
   // workspace has left is refused between calls, so the streams beside it go
   // on, where a memory that ran out would trap them all. Each may grow it by
   // what an idle instance keeps, so a full workspace can still sort a listing.
-  private charge(bytes: number): void {
-    const module = this.active?.module
-    if (bytes === 0 || module?.metered !== true) return
-    this.grown += bytes
+  private charge(): void {
+    if (this.active?.module.metered !== true) return
+    const { exports, module } = this.active
+    const size = exports.memory.buffer.byteLength
+    if (size === this.size) return
+    this.grown += size - this.size
+    this.size = size
     const room = memoryRoom()
     if (room === null || this.grown <= Math.max(room, module.recycle)) return
     this.exhausted = true
@@ -298,6 +304,7 @@ export class OpenStream {
       const window = exports.mirage_rs_input(handle)
       new Uint8Array(exports.memory.buffer, window, piece.byteLength).set(piece)
       const out = this.collect(feed(piece.byteLength), parts)
+      this.charge()
       if (out.byteLength) parts.push(out)
     }
     const [only] = parts
