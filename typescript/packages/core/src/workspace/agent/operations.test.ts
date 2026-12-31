@@ -1208,6 +1208,18 @@ describe.each([MountMode.READ, MountMode.WRITE])('a long file on a %s mount', (m
     }
   })
 
+  it('reads a line of a long file with room for no more than the limit', async () => {
+    const own = new Workspace(
+      { '/d': [new Long(2 * READ_BYTES, 16, false), mode] },
+      { maxMemory: READ_BYTES },
+    )
+    try {
+      expect(textOf(await own.tools.read('/d/f', 0, 1))).toBe(`     1\t${line}\n`)
+    } finally {
+      await own.close()
+    }
+  })
+
   it('names a line whose newline is the byte past the limit', async () => {
     const result = await readOf(new Long(2 * (READ_BYTES + 1), READ_BYTES + 1), 1, 1)
     expect(textOf(result)).toContain('line 2 is over 8 MiB')

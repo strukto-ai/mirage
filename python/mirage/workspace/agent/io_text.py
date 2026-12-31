@@ -14,11 +14,11 @@
 
 from collections.abc import AsyncGenerator, AsyncIterator
 from contextlib import aclosing
-from io import BytesIO
 
 from mirage.errors.fs import error_virtual_path, fs_strerror
 from mirage.io.cooperative import chunks
 from mirage.io.memory import check_memory
+from mirage.io.spool import ByteSpool
 from mirage.io.types import IOResult
 from mirage.policy import PolicyDenied, describe_decision
 from mirage.types import PolicyDecision
@@ -81,26 +81,24 @@ async def held_lines(
     Raises:
         ReadTooLongError: they are over ``READ_BYTES``.
     """
-    held = BytesIO()
-    size = 0
+    held = ByteSpool(READ_BYTES)
     newline = False
     async with aclosing(line_window(source, skip, limit)) as lines:
         async for data in lines:
-            size += len(data)
-            if size > READ_BYTES:
-                fits = data[: len(data) - (size - READ_BYTES)]
+            room = READ_BYTES - held.size
+            newline = newline or b"\n" in data[:room]
+            if len(data) > room:
                 most = f"{READ_BYTES // 1024 // 1024} MiB"
                 raise ReadTooLongError(
                     f"the lines asked for are over {most}; "
                     "read fewer with limit"
-                    if newline or b"\n" in fits
+                    if newline
                     else f"line {skip + 1} is over {most}; read part of it "
                     "in a command, as with cut -c"
                 )
-            check_memory(size)
-            newline = newline or b"\n" in data
-            held.write(data)
-    return held.getvalue()
+            check_memory(held.size + len(data))
+            await held.append(data)
+    return await held.read(0, held.size)
 
 
 async def whole_or_stream(
@@ -113,13 +111,15 @@ async def whole_or_stream(
         source (AsyncIterator[bytes]): the open file.
     """
     stream = chunks(source)
-    held = BytesIO()
+    held = ByteSpool(READ_BYTES)
     long = False
 
-    async def resumed() -> AsyncIterator[bytes]:
+    async def resumed(crossing: bytes) -> AsyncIterator[bytes]:
         try:
-            yield held.getvalue()
-            held.close()
+            async for data in held.stream():
+                yield data
+            await held.close()
+            yield crossing
             async for data in stream:
                 yield data
         finally:
@@ -127,12 +127,12 @@ async def whole_or_stream(
 
     try:
         async for data in stream:
-            held.write(data)
-            check_memory(held.tell())
-            if held.tell() > READ_BYTES:
+            if held.size + len(data) > READ_BYTES:
                 long = True
-                return resumed()
-        return held.getvalue()
+                return resumed(data)
+            check_memory(held.size + len(data))
+            await held.append(data)
+        return await held.read(0, held.size)
     finally:
         if not long:
             await stream.aclose()

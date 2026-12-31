@@ -14,7 +14,7 @@
 
 import { chunks } from '../../io/cooperative.ts'
 import { checkMemory } from '../../io/memory.ts'
-import { concat } from '../../utils/bytes.ts'
+import { ByteSpool } from '../../io/spool.ts'
 import { PolicyDenied, describeDecision } from '../../policy/errors.ts'
 import type { PolicyDecision } from '../../types.ts'
 import type { ExecuteResult } from '../workspace/types.ts'
@@ -58,25 +58,23 @@ export async function heldLines(
   skip: number,
   limit: number,
 ): Promise<Uint8Array> {
-  const held: Uint8Array[] = []
-  let size = 0
+  const held = new ByteSpool(READ_BYTES)
   let newline = false
   for await (const data of lineWindow(source, skip, limit)) {
-    size += data.byteLength
-    if (size > READ_BYTES) {
-      const fits = data.subarray(0, data.byteLength - (size - READ_BYTES))
+    const room = READ_BYTES - held.size
+    newline ||= data.subarray(0, room).includes(10)
+    if (data.byteLength > room) {
       const most = `${String(READ_BYTES / 1024 / 1024)} MiB`
       throw new ReadTooLongError(
-        newline || fits.includes(10)
+        newline
           ? `the lines asked for are over ${most}; read fewer with limit`
           : `line ${String(skip + 1)} is over ${most}; read part of it in a command, as with cut -c`,
       )
     }
-    checkMemory(size)
-    newline ||= data.includes(10)
-    held.push(new Uint8Array(data))
+    checkMemory(held.size + data.byteLength)
+    await held.append(data)
   }
-  return concat(held)
+  return held.read(0, held.size)
 }
 
 /**
@@ -87,33 +85,32 @@ export async function wholeOrStream(
   source: AsyncIterable<Uint8Array>,
 ): Promise<Uint8Array | AsyncIterable<Uint8Array>> {
   const iterator = chunks(source)
-  const held: Uint8Array[] = []
-  let size = 0
+  const held = new ByteSpool(READ_BYTES)
   let long = false
   try {
-    while (!long) {
+    for (;;) {
       const next = await iterator.next()
-      if (next.done === true) return concat(held)
-      held.push(new Uint8Array(next.value))
-      size += next.value.byteLength
-      checkMemory(size)
-      long = size > READ_BYTES
+      if (next.done === true) return await held.read(0, held.size)
+      const data = next.value
+      if (held.size + data.byteLength > READ_BYTES) {
+        long = true
+        return (async function* () {
+          try {
+            yield* held.stream()
+            await held.close()
+            yield data
+            yield* iterator
+          } finally {
+            await iterator.return?.()
+          }
+        })()
+      }
+      checkMemory(held.size + data.byteLength)
+      await held.append(data)
     }
   } finally {
     if (!long) await iterator.return?.()
   }
-  return (async function* () {
-    try {
-      for (let part = held.shift(); part !== undefined; part = held.shift()) yield part
-      for (;;) {
-        const next = await iterator.next()
-        if (next.done === true) return
-        yield next.value
-      }
-    } finally {
-      await iterator.return?.()
-    }
-  })()
 }
 
 export function decode(value: Uint8Array | null | undefined): string {

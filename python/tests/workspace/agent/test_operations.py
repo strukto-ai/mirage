@@ -1317,6 +1317,15 @@ async def test_a_read_stays_within_the_memory_the_workspace_has(mode):
 
 @pytest.mark.asyncio
 @_MODES
+async def test_a_long_file_is_read_with_room_for_only_the_limit(mode):
+    file = _Long(2 * READ_BYTES, sized=False)
+    with Workspace({"/d": (file, mode)}, max_memory=READ_BYTES) as ws:
+        result = await ws.tools.read("/d/f", limit=1)
+    assert result.text == "     1\t" + "x" * 15 + "\n"
+
+
+@pytest.mark.asyncio
+@_MODES
 async def test_a_line_whose_newline_is_past_the_limit_is_named(mode):
     file = _Long(2 * (READ_BYTES + 1), READ_BYTES + 1)
     with Workspace({"/d": (file, mode)}) as ws:
