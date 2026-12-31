@@ -325,6 +325,24 @@ describe('mirage in workerd', () => {
     expect(after?.stdout).toBe('ok\n')
   })
 
+  it('counts what a Rust stream holds against max_memory, and the next one runs', async () => {
+    const line = "seq 1 3000000 | tr '\\n' ' '"
+    const results = await run(
+      [
+        `${line} | sort | wc -c`,
+        `${line} | grep -c 1`,
+        `${line} | rg -c 1`,
+        'seq 1 3000000 | column -t | wc -c',
+        'seq 1 1000 | sort -n | tail -1',
+      ],
+      '8MB',
+    )
+    expect(results.slice(0, 4).map((held) => held.stderr)).toEqual(
+      ['sort', 'grep', 'rg', 'column'].map((name) => `${name}: memory exhausted\n`),
+    )
+    expect(results[4]?.stdout).toBe('1000\n')
+  })
+
   it('streams a redirect into its file as its command writes it, a group included', async () => {
     const results = await run(
       [

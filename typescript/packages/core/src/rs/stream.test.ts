@@ -14,6 +14,8 @@
 
 import { describe, expect, it, vi } from 'vitest'
 import { CHUNK_SIZE } from '../io/constants.ts'
+import { MemoryExhausted } from '../io/errors.ts'
+import { MemoryBudget, runWithMemory } from '../io/memory.ts'
 import { encodeBase64 } from '../stdlib/base64.ts'
 import { concat } from '../stdlib/bytes.ts'
 import { StreamRefusal } from './errors.ts'
@@ -30,6 +32,7 @@ import {
 import { StreamModule, compiledModule } from './wasm/stream_module.ts'
 
 const DECODE = { mode: 'decode', ignore_garbage: false }
+const MB = 1024 * 1024
 
 // The instance a stream runs on.
 function instance(stream: unknown): unknown {
@@ -178,6 +181,68 @@ describe('openStream', () => {
     } finally {
       stream.close()
     }
+  })
+})
+
+describe('the memory a stream grows', () => {
+  const chunk = new Uint8Array(CHUNK_SIZE).fill(120)
+  // How much of a record with no end `stream` takes, up to 64 MB, and what stops it.
+  function fill(stream: OpenStream): [number, unknown] {
+    for (let fed = 0; fed < 64 * MB; fed += chunk.byteLength) {
+      try {
+        stream.feed(chunk)
+      } catch (err) {
+        return [fed, err]
+      }
+    }
+    return [64 * MB, null]
+  }
+
+  it('is held to what its workspace has left, and a stream beside it goes on', async () => {
+    const module = new StreamModule(compiledModule(), 4 * MB, true)
+    await runWithMemory(new MemoryBudget(16 * MB, () => 4 * MB), () => {
+      const beside = new OpenStream('base64', DECODE, false, module)
+      const endless = new OpenStream('uniq', {}, false, module)
+      const [fed, stopped] = fill(endless)
+      expect(stopped).toBeInstanceOf(MemoryExhausted)
+      expect(fed).toBeGreaterThan(2 * MB)
+      expect(fed).toBeLessThan(12 * MB)
+      // Whatever is asked of it on the way out says the same.
+      expect(endless.live).toBe(false)
+      expect(() => endless.finish()).toThrow(MemoryExhausted)
+      expect(() => endless.takeStderr()).toThrow(MemoryExhausted)
+      endless.close()
+      expect(new TextDecoder().decode(beside.feed(new TextEncoder().encode('aGk=')))).toBe('hi')
+      beside.close()
+      return Promise.resolve()
+    })
+  })
+
+  it('may reach what an idle instance keeps in a workspace with nothing left', async () => {
+    const module = new StreamModule(compiledModule(), 8 * MB, true)
+    await runWithMemory(new MemoryBudget(MB, () => MB), () => {
+      const small = new OpenStream('uniq', {}, false, module)
+      for (let fed = 0; fed < MB; fed += chunk.byteLength) small.feed(chunk)
+      let size = small.finish().byteLength
+      while (small.busy()) size += small.drain().byteLength
+      expect(size).toBe(MB + 1)
+      small.close()
+      return Promise.resolve()
+    })
+  })
+
+  it('has no limit where there is no workspace, or no isolate to share', async () => {
+    const shared = new StreamModule(compiledModule(), 4 * MB, true)
+    const alone = new OpenStream('uniq', {}, false, shared)
+    expect(fill(alone)).toEqual([64 * MB, null])
+    alone.close()
+    const module = new StreamModule(compiledModule(), 4 * MB)
+    await runWithMemory(new MemoryBudget(8 * MB, () => 0), () => {
+      const stream = new OpenStream('uniq', {}, false, module)
+      expect(fill(stream)).toEqual([64 * MB, null])
+      stream.close()
+      return Promise.resolve()
+    })
   })
 })
 

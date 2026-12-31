@@ -14,6 +14,8 @@
 
 import type { util } from 'zod'
 import { chunks } from '../io/cooperative.ts'
+import { MemoryExhausted } from '../io/errors.ts'
+import { memoryRoom } from '../io/memory.ts'
 import { YieldBudget } from '../io/yield_budget.ts'
 import { concat } from '../stdlib/bytes.ts'
 import { StreamRefusal } from './errors.ts'
@@ -31,6 +33,9 @@ export class OpenStream {
     | undefined
   /** The most bytes one call into the stream takes: its input window. */
   readonly capacity: number
+  // The bytes its calls grew the instance's memory by.
+  private grown = 0
+  private exhausted = false
 
   /**
    * Open the stream `kind` on `module`. A `movable` one does not keep a grown
@@ -54,13 +59,17 @@ export class OpenStream {
   }
 
   private get exports(): StreamExports {
-    if (this.active === undefined) throw new Error('stream is closed')
+    if (this.active === undefined) throw this.gone()
     return this.active.exports
   }
 
   private get handle(): number {
-    if (this.active === undefined) throw new Error('stream is closed')
+    if (this.active === undefined) throw this.gone()
     return this.active.handle
+  }
+
+  private gone(): Error {
+    return this.exhausted ? new MemoryExhausted() : new Error('stream is closed')
   }
 
   /** Push one chunk and return what it produced. */
@@ -240,8 +249,11 @@ export class OpenStream {
   // done, and the next stream gets a fresh instance.
   private guard<T>(call: () => T): T {
     const active = this.active
+    const size = active?.exports.memory.buffer.byteLength ?? 0
     try {
-      return call()
+      const result = call()
+      if (active !== undefined) this.charge(active.exports.memory.buffer.byteLength - size)
+      return result
     } catch (err) {
       if (err instanceof WebAssembly.RuntimeError && active !== undefined) {
         this.drop(false)
@@ -249,6 +261,23 @@ export class OpenStream {
       }
       throw err
     }
+  }
+
+  // What a stream holds (a record with no end, a table's cells) is in linear
+  // memory, where the workspace's budget does not see it, and every stream of
+  // an isolate shares the instance. One whose own calls grew it past what its
+  // workspace has left is refused between calls, so the streams beside it go
+  // on, where a memory that ran out would trap them all. Each may grow it by
+  // what an idle instance keeps, so a full workspace can still sort a listing.
+  private charge(bytes: number): void {
+    const module = this.active?.module
+    if (bytes === 0 || module?.metered !== true) return
+    this.grown += bytes
+    const room = memoryRoom()
+    if (room === null || this.grown <= Math.max(room, module.recycle)) return
+    this.exhausted = true
+    this.close()
+    throw new MemoryExhausted()
   }
 
   private push(chunk: Uint8Array, feed: (len: number) => number): Uint8Array {

@@ -61,13 +61,10 @@ export interface StreamExports {
 // with it, and their owners open them again on the next instance. One in the
 // middle of a search (busy) does hold it, so the search keeps its progress.
 // A long-lived Workers isolate shares its heap budget with later requests.
-const RECYCLE_BYTES =
-  ((globalThis as { navigator?: { userAgent: string } }).navigator?.userAgent ===
+const WORKERS =
+  (globalThis as { navigator?: { userAgent: string } }).navigator?.userAgent ===
   'Cloudflare-Workers'
-    ? 8
-    : 32) *
-  1024 *
-  1024
+const RECYCLE_BYTES = (WORKERS ? 8 : 32) * 1024 * 1024
 
 const encoder = new TextEncoder()
 const decoder = new TextDecoder()
@@ -123,11 +120,14 @@ export class StreamModule {
 
   /**
    * `recycle`: the size past which an instance a stream grew is dropped
-   * once none is open on it.
+   * once none is open on it. `metered`: whether a stream answers for the
+   * memory it grows (`OpenStream.charge`), as on Workers, where one isolate's
+   * 128 MB is all that its workspaces have between them.
    */
   constructor(
     private readonly source: ModuleSource,
     readonly recycle = RECYCLE_BYTES,
+    readonly metered = WORKERS,
   ) {}
 
   compiledModule(): WebAssembly.Module {
