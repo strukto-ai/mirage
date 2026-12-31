@@ -21,7 +21,6 @@ import {
   toolInput,
   toolOutput,
 } from '../tools/functions.ts'
-import { materialize } from '../../io/types.ts'
 import type { Clock } from '../../utils/clock.ts'
 import { operationSpan, privateScope, toolSpan } from '../../observe/trace.ts'
 import { type Files, pathMode, withCaller } from '../files.ts'
@@ -44,7 +43,7 @@ import type { MountEntry } from '../mount/mount.ts'
 import { DEV_PREFIX } from '../mount/constants.ts'
 import type { SessionState } from '../session/session.ts'
 import type { ExecuteResult, SessionExecuteOptions } from '../workspace/types.ts'
-import { INTERPRETERS, DEFAULT_READ_LIMIT } from './constants.ts'
+import { INTERPRETERS, DEFAULT_READ_LIMIT, READ_BYTES } from './constants.ts'
 import { TOOL_NAMES } from '../tools/constants.ts'
 import { type ToolEntry, searchTools, sources } from '../tools/catalog.ts'
 import type { ToolMatch, ToolSourceSummary } from '../tools/types.ts'
@@ -60,7 +59,7 @@ import type { CodeCells, Observation } from '../code_mode/execution.ts'
 import { checkedNumber, parseSource } from '../code_mode/input.ts'
 import type { ShellExecution } from '../shell_execution.ts'
 import { FileVersionTracker } from './file_version.ts'
-import { decode, errorText, ioToStr, lineWindow, replaceText } from './io_text.ts'
+import { decode, errorText, heldLines, ioToStr, replaceText } from './io_text.ts'
 import { mayBeMedia, mediaOf, type WorkspaceMediaRead } from './read_file.ts'
 import { getLogger } from '../../utils/log.ts'
 import type { ToolResult, MCPTool, CodeTool } from './types.ts'
@@ -767,21 +766,18 @@ export class MirageToolOperations {
       const path = given.startsWith('/') ? given : `${rstripSlash(this.session.state.cwd)}/${given}`
       let file
       try {
+        const counted =
+          Number.isSafeInteger(offset) && offset >= 0 && Number.isSafeInteger(limit) && limit >= 0
         if ((await pathMode(vfs, path)) === MountMode.READ) {
-          if (
-            !Number.isSafeInteger(offset) ||
-            offset < 0 ||
-            !Number.isSafeInteger(limit) ||
-            limit < 0
-          ) {
+          if (!counted) {
             const data = await vfs.read(path)
             return textResult(numberLines(decode(data), offset, limit))
           }
-          const stream = await vfs.read(path, { stream: true })
-          const data = await materialize(lineWindow(stream, offset, limit))
+          const data = await heldLines(await vfs.read(path, { stream: true }), offset, limit)
           return textResult(numberLines(decode(data), 0, limit, offset))
         }
-        file = await versions.read(path)
+        file = counted ? await versions.readLines(path, offset, limit) : await versions.read(path)
+        if (!file.whole) return textResult(numberLines(decode(file.data), 0, limit, offset))
       } catch (err) {
         return this.readFailure(versions, path, err)
       }
@@ -888,7 +884,11 @@ export class MirageToolOperations {
           return errorResult(errorText(err))
         }
         if (present && !versions.hasRead(path)) {
-          return errorResult(`Error: file '${path}' exists; read all of it before overwriting it`)
+          return errorResult(
+            versions.readTooLong(path)
+              ? `Error: file '${path}' was too long to read in full (over ${String(READ_BYTES / 1024 / 1024)} MiB); overwrite it in a command`
+              : `Error: file '${path}' exists; read all of it before overwriting it`,
+          )
         }
       }
       let failures: (Error | null)[]

@@ -13,10 +13,14 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { chunks } from '../../io/cooperative.ts'
+import { checkMemory } from '../../io/memory.ts'
+import { concat } from '../../utils/bytes.ts'
 import { PolicyDenied, describeDecision } from '../../policy/errors.ts'
 import type { PolicyDecision } from '../../types.ts'
 import type { ExecuteResult } from '../workspace/types.ts'
 import { errorVirtualPath, fsStrerror } from '../../errors/fs.ts'
+import { READ_BYTES } from './constants.ts'
+import { ReadTooLongError } from './errors.ts'
 
 /** Keep only the requested lines, even when a skipped line spans chunks. */
 export async function* lineWindow(
@@ -46,6 +50,70 @@ export async function* lineWindow(
     if (end > start) yield data.subarray(start, end)
     if (limit === 0) return
   }
+}
+
+/** The lines `lineWindow` keeps, held whole: refused past `READ_BYTES`. */
+export async function heldLines(
+  source: AsyncIterable<Uint8Array>,
+  skip: number,
+  limit: number,
+): Promise<Uint8Array> {
+  const held: Uint8Array[] = []
+  let size = 0
+  let newline = false
+  for await (const data of lineWindow(source, skip, limit)) {
+    size += data.byteLength
+    if (size > READ_BYTES) {
+      const fits = data.subarray(0, data.byteLength - (size - READ_BYTES))
+      const most = `${String(READ_BYTES / 1024 / 1024)} MiB`
+      throw new ReadTooLongError(
+        newline || fits.includes(10)
+          ? `the lines asked for are over ${most}; read fewer with limit`
+          : `line ${String(skip + 1)} is over ${most}; read part of it in a command, as with cut -c`,
+      )
+    }
+    checkMemory(size)
+    newline ||= data.includes(10)
+    held.push(data)
+  }
+  return concat(held)
+}
+
+/**
+ * A file held whole, or, once it proves longer than `READ_BYTES`, its stream
+ * again from the start.
+ */
+export async function wholeOrStream(
+  source: AsyncIterable<Uint8Array>,
+): Promise<Uint8Array | AsyncIterable<Uint8Array>> {
+  const iterator = chunks(source)
+  const held: Uint8Array[] = []
+  let size = 0
+  let long = false
+  try {
+    while (!long) {
+      const next = await iterator.next()
+      if (next.done === true) return concat(held)
+      held.push(next.value)
+      size += next.value.byteLength
+      checkMemory(size)
+      long = size > READ_BYTES
+    }
+  } finally {
+    if (!long) await iterator.return?.()
+  }
+  return (async function* () {
+    try {
+      yield* held
+      for (;;) {
+        const next = await iterator.next()
+        if (next.done === true) return
+        yield next.value
+      }
+    } finally {
+      await iterator.return?.()
+    }
+  })()
 }
 
 export function decode(value: Uint8Array | null | undefined): string {

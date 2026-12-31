@@ -17,6 +17,7 @@ import type { Files } from '../files.ts'
 import { MountMode } from '../../types.ts'
 import { RAMVFS } from '../../vfs/ram/ram.ts'
 import { Workspace } from '../workspace/workspace.ts'
+import { READ_BYTES } from './constants.ts'
 import { FileVersionTracker, fingerprint } from './file_version.ts'
 
 const DEC = new TextDecoder()
@@ -125,6 +126,70 @@ describe('FileVersionTracker', () => {
       code: 'STALE_WRITE',
     })
     expect(DEC.decode(await ws.vfs.read('/a.txt'))).toBe('three')
+  })
+
+  // `ws.vfs`, with `opened` run on each stream it opens.
+  function onStream(opened: (found: AsyncIterable<Uint8Array>) => Promise<unknown>): Files {
+    const read = async (path: string, options?: { stream?: boolean }): Promise<unknown> => {
+      const found: unknown = await ws.vfs.read(path, options as { raw: true })
+      return options?.stream === true ? await opened(found as AsyncIterable<Uint8Array>) : found
+    }
+    return Object.assign(Object.create(ws.vfs) as Files, { read })
+  }
+
+  const body = 'line\n'.repeat(READ_BYTES / 4)
+
+  it.each([
+    [`one\n${body}`, `two\n${body}`, false],
+    ['x'.repeat(READ_BYTES + 1), 'two\n', true],
+  ])('shows a write that lands while a long file is read', async (before, after, whole) => {
+    await ws.vfs.write('/a.txt', before)
+    const landing = [after]
+    const tracker: FileVersionTracker = new FileVersionTracker(
+      onStream(async (found) => {
+        const text = landing.pop()
+        if (text !== undefined) await tracker.batchWrite([['/a.txt', text]])
+        return found
+      }),
+    )
+    const found = await tracker.readLines('/a.txt', 0, 1)
+    expect([DEC.decode(found.data), found.whole]).toEqual(['two\n', whole])
+    expect(tracker.readTooLong('/a.txt')).toBe(!whole)
+  })
+
+  it('keeps the stamp when a long read breaks off', async () => {
+    await ws.vfs.write('/a.txt', 'one\n')
+    const tracker = new FileVersionTracker(
+      onStream(() =>
+        Promise.resolve(
+          (async function* () {
+            yield await Promise.resolve(new Uint8Array(65536))
+            throw new Error('connection reset')
+          })(),
+        ),
+      ),
+    )
+    ;(await tracker.read('/a.txt')).markSeen()
+    await ws.vfs.write('/a.txt', body)
+    await expect(tracker.readLines('/a.txt', 0, 1)).rejects.toThrow('connection reset')
+    expect(tracker.hasRead('/a.txt')).toBe(true)
+    await expect(tracker.batchWrite([['/a.txt', 'gone']])).rejects.toMatchObject({
+      code: 'STALE_WRITE',
+    })
+  })
+
+  it('refuses a write once a read beside it found the file too long', async () => {
+    await ws.vfs.write('/a.txt', 'one\n')
+    const tracker = new FileVersionTracker(ws.vfs)
+    ;(await tracker.read('/a.txt')).markSeen()
+    await ws.vfs.write('/a.txt', body)
+    expect(tracker.hasRead('/a.txt')).toBe(true)
+    await tracker.readLines('/a.txt', 0, 1)
+    await expect(tracker.batchWrite([['/a.txt', 'gone']])).rejects.toMatchObject({
+      code: 'STALE_WRITE',
+    })
+    await ws.vfs.unlink('/a.txt')
+    expect(await tracker.batchWrite([['/a.txt', 'new']])).toEqual([null])
   })
 
   it('hands back bytes the caller can change without changing the file', async () => {

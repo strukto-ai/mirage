@@ -12,14 +12,17 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator, AsyncIterator
 from contextlib import aclosing
 
 from mirage.errors.fs import error_virtual_path, fs_strerror
 from mirage.io.cooperative import chunks
+from mirage.io.memory import check_memory
 from mirage.io.types import IOResult
 from mirage.policy import PolicyDenied, describe_decision
 from mirage.types import PolicyDecision
+from mirage.workspace.agent.constants import READ_BYTES
+from mirage.workspace.agent.errors import ReadTooLongError
 
 
 def decode(value: bytes | None) -> str:
@@ -30,7 +33,7 @@ def decode(value: bytes | None) -> str:
 
 async def line_window(
     source: AsyncIterator[bytes], skip: int, limit: int
-) -> AsyncIterator[bytes]:
+) -> AsyncGenerator[bytes, None]:
     """Keep only the requested lines, even when a skipped line spans chunks.
 
     Args:
@@ -62,6 +65,78 @@ async def line_window(
                 yield data[start:end]
             if not limit:
                 return
+
+
+async def held_lines(
+    source: AsyncIterator[bytes], skip: int, limit: int
+) -> bytes:
+    """The lines ``line_window`` keeps, held whole.
+
+    Args:
+        source (AsyncIterator[bytes]): the open file.
+        skip (int): number of leading lines to discard.
+        limit (int): maximum number of lines to return.
+
+    Raises:
+        ReadTooLongError: they are over ``READ_BYTES``.
+    """
+    held: list[bytes] = []
+    size = 0
+    newline = False
+    async with aclosing(line_window(source, skip, limit)) as lines:
+        async for data in lines:
+            size += len(data)
+            if size > READ_BYTES:
+                fits = data[: len(data) - (size - READ_BYTES)]
+                most = f"{READ_BYTES // 1024 // 1024} MiB"
+                raise ReadTooLongError(
+                    f"the lines asked for are over {most}; "
+                    "read fewer with limit"
+                    if newline or b"\n" in fits
+                    else f"line {skip + 1} is over {most}; read part of it "
+                    "in a command, as with cut -c"
+                )
+            check_memory(size)
+            newline = newline or b"\n" in data
+            held.append(bytes(data))
+    return b"".join(held)
+
+
+async def whole_or_stream(
+    source: AsyncIterator[bytes],
+) -> bytes | AsyncIterator[bytes]:
+    """A file held whole, or, once it proves longer than ``READ_BYTES``,
+    its stream again from the start.
+
+    Args:
+        source (AsyncIterator[bytes]): the open file.
+    """
+    stream = chunks(source)
+    held: list[bytes] = []
+    size = 0
+    long = False
+
+    async def resumed() -> AsyncIterator[bytes]:
+        try:
+            for data in held:
+                yield data
+            async for data in stream:
+                yield data
+        finally:
+            await stream.aclose()
+
+    try:
+        async for data in stream:
+            held.append(bytes(data))
+            size += len(data)
+            check_memory(size)
+            if size > READ_BYTES:
+                long = True
+                return resumed()
+        return b"".join(held)
+    finally:
+        if not long:
+            await stream.aclose()
 
 
 def decision_line(decision: PolicyDecision | None) -> str:

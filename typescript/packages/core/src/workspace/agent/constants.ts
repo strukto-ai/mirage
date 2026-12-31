@@ -21,3 +21,6 @@ export const INTERPRETERS: Readonly<Record<CodeRuntime, string>> = {
 }
 
 export const DEFAULT_READ_LIMIT = 2000
+
+/** The longest file, or run of lines, the read tool holds at once. */
+export const READ_BYTES = 8 * 1024 * 1024

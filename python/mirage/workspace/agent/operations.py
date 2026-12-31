@@ -31,7 +31,7 @@ from typing import (
 
 from mirage.context import strongest_under_session
 from mirage.errors.types import StaleWriteError
-from mirage.io.types import IOResult, materialize
+from mirage.io.types import IOResult
 from mirage.observe.trace import operation_span, tool_span
 from mirage.policy.decisions import Decisions
 from mirage.policy.match import closed, runs
@@ -43,7 +43,11 @@ from mirage.utils.activity import Activity
 from mirage.utils.clock import Clock
 from mirage.utils.hidden import path_visible
 from mirage.utils.path import gnu_dirname
-from mirage.workspace.agent.constants import DEFAULT_READ_LIMIT, INTERPRETERS
+from mirage.workspace.agent.constants import (
+    DEFAULT_READ_LIMIT,
+    INTERPRETERS,
+    READ_BYTES,
+)
 from mirage.workspace.agent.descriptions import (
     CODE_WAIT_DESCRIPTION,
     CODE_WAIT_INPUT,
@@ -55,8 +59,8 @@ from mirage.workspace.agent.file_version import FileVersionTracker
 from mirage.workspace.agent.io_text import (
     decode,
     error_text,
+    held_lines,
     io_to_str,
-    line_window,
     replace_text,
 )
 from mirage.workspace.agent.types import CodeTool, MCPTool, ToolResult
@@ -537,11 +541,21 @@ class MirageToolOperations:
                         number_lines(decode(data), offset, limit)
                     )
                 stream = await versions.vfs.read(path, stream=True)
-                data = await materialize(line_window(stream, offset, limit))
+                data = await held_lines(stream, offset, limit)
                 return ToolResult(
                     number_lines(decode(data), 0, limit, skipped=offset)
                 )
-            data, mark_seen = await versions.read(path)
+            if offset < 0 or limit < 0:
+                data, mark_seen = await versions.read(path)
+            else:
+                found, mark_seen = await versions.read_lines(
+                    path, offset, limit
+                )
+                data = found.data
+                if not found.whole:
+                    return ToolResult(
+                        number_lines(decode(data), 0, limit, skipped=offset)
+                    )
         except (OSError, ValueError) as exc:
             if await missing(versions.vfs, path):
                 return _error_result(f"Error: file '{path}' not found")
@@ -602,6 +616,12 @@ class MirageToolOperations:
             except OSError as exc:
                 return _error_result(error_text(exc))
             if present and not versions.has_read(path):
+                if versions.read_too_long(path):
+                    return _error_result(
+                        f"Error: file '{path}' was too long to read in full "
+                        f"(over {READ_BYTES // 1024 // 1024} MiB); "
+                        "overwrite it in a command"
+                    )
                 return _error_result(
                     f"Error: file '{path}' exists; read all of it before "
                     "overwriting it"
