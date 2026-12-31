@@ -926,7 +926,11 @@ async def run_search(
                                 continue
                             if first and grouped and separator:
                                 if own is None or own.opened:
-                                    totals.printed += counted
+                                    if not (
+                                        isinstance(run, RgResult)
+                                        and run.damaged
+                                    ):
+                                        totals.printed += counted
                                     yield separator
                             if first and open_record:
                                 yield b"\n"

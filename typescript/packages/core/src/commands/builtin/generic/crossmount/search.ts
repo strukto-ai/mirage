@@ -702,7 +702,7 @@ export async function runSearch(
           for await (const data of pieces) {
             if (data.byteLength === 0) continue
             if (first && grouped && separator !== '' && own?.opened !== false) {
-              totals.printed += counted
+              if (!(run instanceof RgResult && run.damaged)) totals.printed += counted
               yield encodeText(separator)
             }
             if (first && openRecord) yield encodeText('\n')

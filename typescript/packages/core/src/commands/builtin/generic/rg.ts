@@ -465,6 +465,11 @@ export class RgResult extends IOResult {
    * printed. Settled by the first output.
    */
   opened = true
+  /**
+   * Whether the file it opens with failed part way. --stats counts neither
+   * that file nor a separator before it.
+   */
+  damaged = false
 }
 
 // Read ignore files through the dispatcher and bound parent discovery.
@@ -1656,7 +1661,10 @@ async function* searchAll(
         }
       } else if (chunks.length > 0) {
         const binary = tally.binary === true
-        if (!printed) io.opened = opens(f, binary)
+        if (!printed) {
+          io.opened = opens(f, binary)
+          io.damaged = damaged
+        }
         const [gap, heading] = lead(f, label, printed, binary, pat)
         // -c and -l counts and names are not what --stats counts, nor a
         // separator the parallel searcher writes.

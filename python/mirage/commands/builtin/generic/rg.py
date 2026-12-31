@@ -592,11 +592,14 @@ class RgResult(IOResult):
             --json summary.
         opened (bool): whether its output opens with the separator, where
             an earlier run printed. Settled by the first output.
+        damaged (bool): whether the file it opens with failed part way.
+            --stats counts neither that file nor a separator before it.
     """
 
     searched_files: bool = True
     footed: bool = False
     opened: bool = True
+    damaged: bool = False
 
 
 class _DispatchReader:
@@ -2068,6 +2071,7 @@ async def _search_all(
             elif chunks:
                 if not printed:
                     io.opened = _opens(f, tally.binary)
+                    io.damaged = damaged
                 gap, heading = _lead(f, label, printed, tally.binary, pat)
                 # -c and -l counts and names are not what --stats counts,
                 # nor a separator the parallel searcher writes.
