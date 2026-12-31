@@ -333,14 +333,16 @@ describe('mirage in workerd', () => {
         `${line} | grep -c 1`,
         `${line} | rg -c 1`,
         'seq 1 3000000 | column -t | wc -c',
+        'seq 1 1000 | xz | wc -c',
+        'seq 1 1000 | xz --format=lzma | wc -c',
         'seq 1 1000 | sort -n | tail -1',
       ],
       '8MB',
     )
-    expect(results.slice(0, 4).map((held) => held.stderr)).toEqual(
-      ['sort', 'grep', 'rg', 'column'].map((name) => `${name}: memory exhausted\n`),
+    expect(results.slice(0, 6).map((held) => held.stderr)).toEqual(
+      ['sort', 'grep', 'rg', 'column', 'xz', 'xz'].map((name) => `${name}: memory exhausted\n`),
     )
-    expect(results[4]?.stdout).toBe('1000\n')
+    expect(results[6]?.stdout).toBe('1000\n')
   })
 
   it('streams a redirect into its file as its command writes it, a group included', async () => {

@@ -218,6 +218,24 @@ describe('the memory a stream grows', () => {
     })
   })
 
+  it('counts what it takes as it opens, and leaves nothing open when that is too much', async () => {
+    const module = new StreamModule(compiledModule(), 4 * MB, true)
+    const lzma = { operation: 'encode', format: 'lzma' }
+    await runWithMemory(new MemoryBudget(48 * MB, () => 0), () => {
+      const beside = new OpenStream('base64', DECODE, false, module)
+      const { exports } = beside as unknown as { exports: { mirage_rs_open_count(): number } }
+      expect(() => new OpenStream('compress', lzma, false, module)).toThrow(MemoryExhausted)
+      expect(exports.mirage_rs_open_count()).toBe(1)
+      expect(new TextDecoder().decode(beside.feed(new TextEncoder().encode('aGk=')))).toBe('hi')
+      beside.close()
+      return Promise.resolve()
+    })
+    await runWithMemory(new MemoryBudget(128 * MB, () => 0), () => {
+      new OpenStream('compress', lzma, false, module).close()
+      return Promise.resolve()
+    })
+  })
+
   it('may reach what an idle instance keeps in a workspace with nothing left', async () => {
     const module = new StreamModule(compiledModule(), 8 * MB, true)
     await runWithMemory(new MemoryBudget(MB, () => MB), () => {

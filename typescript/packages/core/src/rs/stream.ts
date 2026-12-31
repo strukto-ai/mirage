@@ -33,7 +33,7 @@ export class OpenStream {
     | undefined
   /** The most bytes one call into the stream takes: its input window. */
   readonly capacity: number
-  // The bytes its calls grew the instance's memory by.
+  // The bytes opening it and its calls grew the instance's memory by.
   private grown = 0
   private exhausted = false
 
@@ -47,10 +47,12 @@ export class OpenStream {
     readonly movable = false,
     module: StreamModule = MAIN,
   ) {
-    const [exports, handle] = module.open(kind, config)
+    const [exports, handle, grew] = module.open(kind, config)
     this.active = { exports, module, handle }
     this.capacity = exports.mirage_rs_input_capacity()
     if (movable) module.keep(exports, this)
+    // An lzma encoder takes all it will hold as it opens.
+    this.charge(grew)
   }
 
   /** Whether the stream is still open; a movable one closes when its instance retires. */

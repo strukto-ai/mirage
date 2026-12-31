@@ -210,9 +210,16 @@ export class StreamModule {
     return this.exports
   }
 
-  /** Open the stream `kind` on the live instance; the instance and the handle it has there. */
-  open(kind: string, config: Readonly<Record<string, util.JSONType>>): [StreamExports, number] {
+  /**
+   * Open the stream `kind` on the live instance; the instance, the handle it
+   * has there and the bytes opening it grew the memory by.
+   */
+  open(
+    kind: string,
+    config: Readonly<Record<string, util.JSONType>>,
+  ): [StreamExports, number, number] {
     const exports = this.instance
+    const before = exports.memory.buffer.byteLength
     const kindBytes = encoder.encode(kind)
     const configBytes = encoder.encode(JSON.stringify(config))
     const size = kindBytes.byteLength + configBytes.byteLength
@@ -228,7 +235,7 @@ export class StreamModule {
       )
       throw new StreamRefusal(message, new Uint8Array(), exports.mirage_rs_error_status(0))
     }
-    return [exports, handle]
+    return [exports, handle, exports.memory.buffer.byteLength - before]
   }
 
   /** Close `stream` when the instance it is on retires. */
