@@ -13,7 +13,7 @@ use super::meter::{self, Charge};
 use super::parse::parse_value;
 use super::value::StringBuffer;
 use super::value::{
-    Comparing, Key, List, MAX_DEPTH, Number, Object, Str, TooDeep, Value, try_compare,
+    Comparing, Key, List, MAX_DEPTH, Number, NumberForm, Object, Str, TooDeep, Value, try_compare,
 };
 
 const PATH_DEPTH: usize = 10000;
@@ -1349,9 +1349,8 @@ impl Splitting {
 }
 
 /// One `indices` in progress, of a string in a string (`_strindices`) or
-/// of an array in an array (`.[$array]`): every position is tried, which a
-/// long needle makes quadratic, so the search pauses between drains and
-/// stops at the array limit.
+/// of an array in an array (`.[$array]`): the search pauses between drains
+/// and stops at the array limit.
 pub(crate) struct Indexing {
     within: Within,
     ended: bool,
@@ -1370,14 +1369,146 @@ enum Within {
         chars: usize,
         _needle: Charge,
     },
-    /// The position being tried, and how much of the needle matches there.
-    List {
-        items: Arc<List>,
-        needle: Arc<List>,
-        start: usize,
-        matched: usize,
-        comparing: Option<Comparing>,
-    },
+    List(ListSearch),
+}
+
+/// The position being tried, and how much of the needle matches there.
+struct ListSearch {
+    items: Arc<List>,
+    needle: Arc<List>,
+    start: usize,
+    matched: usize,
+    moving: bool,
+    borders: Borders,
+    comparing: Option<Comparing>,
+}
+
+impl ListSearch {
+    fn step(&mut self, budget: &mut u64) -> Option<Found> {
+        let next = self.start + usize::from(self.moving);
+        if next + self.needle.len() > self.items.len() {
+            return Some(Found::Ended);
+        }
+        if self.moving {
+            self.advance(budget)?;
+            return Some(Found::Searching);
+        }
+        self.compare(budget)
+    }
+
+    fn compare(&mut self, budget: &mut u64) -> Option<Found> {
+        let item = &self.items[self.start + self.matched];
+        let wanted = &self.needle[self.matched];
+        if equal(&mut self.comparing, item, wanted, budget)? {
+            self.matched += 1;
+            if self.matched == self.needle.len() {
+                self.moving = true;
+                return Some(Found::At(self.start));
+            }
+        } else if self.matched == 0 {
+            self.start += 1;
+        } else {
+            self.moving = true;
+        }
+        Some(Found::Searching)
+    }
+
+    /// Moves on past a match once the table covers it, or builds the table
+    /// one step further.
+    fn advance(&mut self, budget: &mut u64) -> Option<()> {
+        if let Some(&kept) = self.borders.lengths.get(self.matched - 1) {
+            self.start += self.matched - kept;
+            self.matched = kept;
+        } else if self.matched == 1 || self.borders.stopped {
+            self.start += 1;
+            self.matched = 0;
+        } else {
+            return self.borders.step(&self.needle, &mut self.comparing, budget);
+        }
+        self.moving = false;
+        Some(())
+    }
+}
+
+/// The KMP prefix table, built only as far as a match has reached.
+///
+/// jq's equality is not transitive: 100000000000000000001 and
+/// 100000000000000000002 differ, but both equal the computed 1e20. The table
+/// stops before any item that could break the search, and a longer match
+/// moves on by one position.
+struct Borders {
+    lengths: Vec<usize>,
+    longest: usize,
+    form: Option<NumberForm>,
+    stopped: bool,
+    charge: Charge,
+}
+
+impl Borders {
+    fn new() -> Self {
+        Self {
+            lengths: Vec::new(),
+            longest: 0,
+            form: None,
+            stopped: false,
+            charge: Charge::open(0),
+        }
+    }
+
+    /// Whether jq's equality stays transitive with `item` in the table.
+    fn admit(&mut self, item: &Value) -> bool {
+        match item {
+            Value::Null | Value::False | Value::True | Value::String(_) => true,
+            Value::Number(number) => {
+                let form = number.form();
+                form != NumberForm::Literal && *self.form.get_or_insert(form) == form
+            }
+            Value::Array(_) | Value::Object(_) => false,
+        }
+    }
+
+    /// Runs one comparison for the next needle item: None when `budget` ran
+    /// out first.
+    fn step(
+        &mut self,
+        needle: &List,
+        comparing: &mut Option<Comparing>,
+        budget: &mut u64,
+    ) -> Option<()> {
+        let at = self.lengths.len();
+        if comparing.is_none() && !self.admit(&needle[at]) {
+            self.stopped = true;
+            return Some(());
+        }
+        if at > 0 && equal(comparing, &needle[at], &needle[self.longest], budget)? {
+            self.longest += 1;
+        } else if self.longest > 0 {
+            self.longest = self.lengths[self.longest - 1];
+            return Some(());
+        }
+        self.lengths.push(self.longest);
+        self.charge
+            .set(self.lengths.capacity() * std::mem::size_of::<usize>());
+        Some(())
+    }
+}
+
+/// Compares `a` and `b`, resuming `comparing`: None when `budget` ran out
+/// first.
+fn equal(
+    comparing: &mut Option<Comparing>,
+    a: &Value,
+    b: &Value,
+    budget: &mut u64,
+) -> Option<bool> {
+    if *budget == 0 {
+        *budget = 1;
+    }
+    let answer = comparing
+        .get_or_insert_with(|| Comparing::equality(a.clone(), b.clone()))
+        .run(budget)?;
+    *comparing = None;
+    Some(answer.is_ok_and(|order| order == Ordering::Equal))
 }
 
 /// What one step of an `indices` search came to.
@@ -1415,13 +1546,15 @@ impl Indexing {
         };
         Some(Indexing {
             ended: needle.is_empty() || needle.len() > items.len(),
-            within: Within::List {
+            within: Within::List(ListSearch {
                 items: Arc::clone(items),
                 needle: Arc::clone(needle),
                 start: 0,
                 matched: 0,
+                moving: false,
+                borders: Borders::new(),
                 comparing: None,
-            },
+            }),
             found: Vec::new(),
             charge: Charge::open(0),
         })
@@ -1478,40 +1611,7 @@ impl Indexing {
                 *chars += 1;
                 Found::At(found)
             }
-            Within::List {
-                items,
-                needle,
-                start,
-                matched,
-                comparing,
-            } => {
-                if *start + needle.len() > items.len() {
-                    return Found::Ended;
-                }
-                if *matched == needle.len() {
-                    let found = *start;
-                    *start += 1;
-                    *matched = 0;
-                    return Found::At(found);
-                }
-                if *budget == 0 {
-                    *budget = 1;
-                }
-                let pair = comparing.get_or_insert_with(|| {
-                    Comparing::equality(items[*start + *matched].clone(), needle[*matched].clone())
-                });
-                let Some(answer) = pair.run(budget) else {
-                    return Found::Paused;
-                };
-                *comparing = None;
-                if answer.is_ok_and(|order| order == Ordering::Equal) {
-                    *matched += 1;
-                } else {
-                    *start += 1;
-                    *matched = 0;
-                }
-                Found::Searching
-            }
+            Within::List(search) => search.step(budget).unwrap_or(Found::Paused),
         }
     }
 
@@ -1524,20 +1624,14 @@ impl Indexing {
     }
 
     pub(crate) fn retire(&mut self) -> Option<Value> {
-        if let Within::List {
-            comparing: Some(pair),
-            ..
-        } = &mut self.within
-        {
-            if let Some(value) = pair.retire() {
+        if let Within::List(search) = &mut self.within {
+            if let Some(value) = search.comparing.as_mut().and_then(Comparing::retire) {
                 return Some(value);
             }
-        }
-        if let Within::List { comparing, .. } = &mut self.within {
-            *comparing = None;
+            search.comparing = None;
         }
         self.found.pop().or_else(|| match &mut self.within {
-            Within::List { items, needle, .. } => {
+            Within::List(ListSearch { items, needle, .. }) => {
                 if !items.is_empty() {
                     Some(Value::Array(std::mem::take(items)))
                 } else if !needle.is_empty() {
@@ -2653,6 +2747,129 @@ mod tests {
         assert!(meter.live() >= before + 100_000);
         drop(indexing);
         assert_eq!(meter.live(), before);
+    }
+
+    fn positions(items: &[Value], needle: &[Value]) -> Vec<f64> {
+        if needle.is_empty() {
+            return Vec::new();
+        }
+        items
+            .windows(needle.len())
+            .enumerate()
+            .filter(|(_, tried)| tried.iter().zip(needle).all(|(a, b)| a.equals(b)))
+            .map(|(at, _)| at as f64)
+            .collect()
+    }
+
+    fn searched(items: &[Value], needle: &[Value], slice: u64) -> Vec<f64> {
+        let (items, needle) = (Value::array(items.to_vec()), Value::array(needle.to_vec()));
+        let mut indexing = Indexing::list(&items, &needle).unwrap();
+        loop {
+            let mut budget = slice;
+            let Some(answer) = indexing.run(&mut budget, LIMITS.items) else {
+                continue;
+            };
+            let Ok(Value::Array(found)) = answer else {
+                panic!("not an array");
+            };
+            return found
+                .iter()
+                .map(|at| match at {
+                    Value::Number(at) => at.value(),
+                    _ => panic!("not a number"),
+                })
+                .collect();
+        }
+    }
+
+    /// jq's equality is not transitive over some of these values.
+    #[test]
+    fn an_array_search_finds_what_trying_every_position_does() {
+        let literal = |text| Value::Number(Number::literal(text));
+        let array = |item| Value::array(vec![item]);
+        let object = |item| {
+            let mut object = Object::default();
+            object.insert("a".into(), item);
+            Value::Object(Arc::new(object))
+        };
+        let nan = array(Value::number(f64::NAN));
+        let large = [
+            Value::number(1e20),
+            literal("100000000000000000001"),
+            literal("100000000000000000002"),
+        ];
+        let alphabets = [
+            vec![literal("0"), literal("1")],
+            vec![Value::number(0.0), Value::number(-0.0), Value::number(1.0)],
+            vec![literal("0"), literal("-0"), literal("0.0"), literal("1")],
+            vec![Value::Null, Value::True, Value::string("a"), literal("1")],
+            large.to_vec(),
+            large.clone().map(array).to_vec(),
+            large.clone().map(object).to_vec(),
+            vec![
+                Value::number(1.0),
+                literal("1"),
+                literal("1.00000000000000000001"),
+            ],
+            vec![Value::number(f64::NAN), Value::number(1.0), nan.clone()],
+            vec![nan, array(literal("1")), array(Value::number(1.0))],
+        ];
+        let mut seed = 0x2545_f491_4f6c_dd1d_u64;
+        let mut pick = |below: usize| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            (seed >> 32) as usize % below
+        };
+        let mut matches = 0;
+        for alphabet in &alphabets {
+            for round in 0..1500 {
+                let mut items = |len| -> Vec<Value> {
+                    (0..len)
+                        .map(|_| alphabet[pick(alphabet.len())].clone())
+                        .collect()
+                };
+                // Fibonacci words have nested borders.
+                let (mut needle, mut last) = (items(2), items(1));
+                for _ in 0..4 {
+                    let longer = [needle.as_slice(), &last].concat();
+                    last = std::mem::replace(&mut needle, longer);
+                }
+                needle.truncate(1 + round % 13);
+                let mut text = items(round % 9);
+                text.extend_from_slice(&needle);
+                if round % 4 > 0 {
+                    text.extend_from_slice(&needle);
+                    text.extend(items(8));
+                }
+                let want = positions(&text, &needle);
+                matches += want.len();
+                for slice in [1, 3, u64::MAX] {
+                    assert_eq!(
+                        searched(&text, &needle, slice),
+                        want,
+                        "{needle:?} in {text:?}, {slice} steps at a time"
+                    );
+                }
+            }
+        }
+        assert!(matches > 10_000, "{matches} matches");
+    }
+
+    #[test]
+    fn an_array_search_charges_its_borders() {
+        let zeros = |len| Value::array(vec![Value::number(0.0); len]);
+        let (items, needle) = (zeros(1001), zeros(1000));
+        let meter = Arc::new(Meter::default());
+        let _installed = meter::install(&meter);
+        let mut indexing = Indexing::list(&items, &needle).unwrap();
+        let mut peak = 0;
+        while indexing.run(&mut 100, LIMITS.items).is_none() {
+            peak = peak.max(meter.live());
+        }
+        assert!(peak >= 1000 * std::mem::size_of::<usize>(), "{peak} bytes");
+        drop(indexing);
+        assert_eq!(meter.live(), 0);
     }
 
     #[test]

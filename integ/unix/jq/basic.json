@@ -704,7 +704,7 @@
         "redis",
         "opfs"
       ],
-      "command": "timeout 0.5 jq -n '[range(1e5) | 0] | indices([range(1e4) | 0]) | length'; echo code=$?",
+      "command": "timeout 0.5 jq -n '[range(1e5) | [0]] | indices([range(1e4) | [0]]) | length'; echo code=$?",
       "expect": {
         "exit": 0,
         "stdout": "code=124\n",
@@ -825,6 +825,26 @@
         "stderr": ""
       },
       "flags": [
+        "n"
+      ]
+    },
+    {
+      "id": "jq_long_array_indices",
+      "seq": 701230,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs"
+      ],
+      "command": "timeout 5 jq -nc '[range(1e5) | 0] | [indices([range(1e4) | 0]), indices([range(9999) | 0] + [1])] | map(length)'; echo code=$?",
+      "expect": {
+        "exit": 0,
+        "stdout": "[90001,0]\ncode=0\n",
+        "stderr": ""
+      },
+      "flags": [
+        "c",
         "n"
       ]
     }

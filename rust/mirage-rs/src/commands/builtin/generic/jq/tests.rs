@@ -512,6 +512,11 @@ const CASES: &[(&str, &str, &[&str])] = &[
     ),
     ("[range(0; 10; 3)]", "null", &["[0,3,6,9]"]),
     ("indices(1)", "[0,1,2,1]", &["[1,3]"]),
+    (
+        "indices([1,1,2,1,1,1])",
+        "[1,1,2,1,1,1,2,1,1,1]",
+        &["[0,4]"],
+    ),
     ("index(\",\"), rindex(\",\")", r#""a,b,c""#, &["1", "3"]),
     (
         "[.[] | ltrimstr(\"a\")]",
@@ -3199,7 +3204,7 @@ fn long_builtins_pause_with_the_budget() {
         (r#""x"*30000 | explode | length"#, "30000"),
         (r#""a"*30000 | indices("a"*100) | length"#, "29901"),
         (
-            "[range(3000) | 0] | indices([range(10) | 0]) | length",
+            "[range(3000) | [0]] | indices([range(10) | [0]]) | length",
             "2991",
         ),
         ("[range(1000)] as $a | $a | contains($a | reverse)", "true"),
@@ -3248,13 +3253,61 @@ fn delpaths_pauses_with_the_budget() {
     }
 }
 
+/// An almost matching needle is not compared from its start at every
+/// position.
+#[test]
+fn an_array_search_takes_time_in_line_with_its_operands() {
+    for (item, needle, want) in [
+        ("0", "[range(5000) | 0]", "5001"),
+        ("0", "([range(4999) | 0] + [1])", "0"),
+        (". * 0", "([range(4999) | . * 0] + [range(1; 2)])", "0"),
+        ("0", "([range(4999) | 0] + [[0]])", "0"),
+        ("null", "([range(4999) | null] + [0])", "0"),
+        (r#""a""#, r#"([range(4999) | "a"] + ["b"])"#, "0"),
+    ] {
+        let built = format!("[range(10000) | {item}] as $a | {needle} as $n | $a");
+        let (base, _) = drains(&format!("{built} | length"), "null", 1 << 10);
+        let program = format!("{built} | indices($n) | length");
+        let (count, got) = drains(&program, "null", 1 << 10);
+        assert!(
+            count > base + 20,
+            "{program}: {count} drains, {base} without"
+        );
+        assert!(
+            count < base + 200,
+            "{program}: {count} drains, {base} without"
+        );
+        assert_eq!(got, vec![Frame::Out(want.into())], "{program}");
+        for at in (base..count).step_by(5) {
+            cancelled(&program, at);
+        }
+    }
+}
+
+/// Cancels `program` after `at` drains.
+fn cancelled(program: &str, at: usize) {
+    let mut stream = open(program, 1 << 10);
+    let mut wire = Vec::new();
+    stream.feed(b"null", &mut wire).unwrap();
+    stream.finish(&mut wire).unwrap();
+    for _ in 0..at {
+        stream.drain(&mut wire).unwrap();
+    }
+    assert!(stream.busy(), "{program}");
+    assert!(stream.cancel(), "{program}");
+    while stream.busy() {
+        stream.drain(&mut wire).unwrap();
+    }
+    assert!(wire.is_empty(), "{program}");
+}
+
 /// A run cancelled while one of them is paused ends cleanly.
 #[test]
 fn cancel_ends_a_paused_split_search_or_containment() {
     for program in [
         r#"","*300000 | split(",") | length"#,
         r#""a"*300000 | indices("a"*100) | length"#,
-        "[range(30000) | 0] | indices([range(10) | 0]) | length",
+        "[range(3000) | [0]] | indices([range(1000) | [0]]) | length",
         "[range(3000)] as $a | $a | contains($a | reverse)",
     ] {
         let mut stream = open(program, 1 << 10);
@@ -3283,6 +3336,7 @@ fn builders_stop_at_the_array_and_string_limits() {
         r#""x"*20 | split("")"#,
         r#""x"*20 | explode"#,
         r#"","*20 | indices(",")"#,
+        r#""[0" + ",0"*19 + "]" | fromjson | indices([0,0])"#,
         "[range(10)] + [range(10)]",
     ] {
         assert_eq!(

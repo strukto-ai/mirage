@@ -30,6 +30,16 @@ pub(crate) struct Number {
     literal: Option<Arc<Text>>,
 }
 
+/// How a number is stored, which decides what it equals.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum NumberForm {
+    Computed,
+    /// A literal whose double prints back as written.
+    RoundTrip,
+    /// Any other literal, such as `1.0`.
+    Literal,
+}
+
 /// The literal of a number its double prints back as written: one shared
 /// empty text, so such a number holds no text of its own. No literal read
 /// from text is empty.
@@ -80,6 +90,14 @@ impl Number {
 
     pub(crate) fn value(&self) -> f64 {
         self.value
+    }
+
+    pub(crate) fn form(&self) -> NumberForm {
+        match &self.literal {
+            None => NumberForm::Computed,
+            Some(text) if text.is_empty() => NumberForm::RoundTrip,
+            Some(_) => NumberForm::Literal,
+        }
     }
 
     /// decNumber's minus: a literal keeps its digits, and zero its sign
