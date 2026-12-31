@@ -22,12 +22,11 @@ import type { JsonObj } from '../wire/json.ts'
 import { googleError, invalidArgument, isReply, NO_ENTITY, ok } from '../wire/reply.ts'
 import type { DocBody, DocTab, DriveItem } from '../store/types.ts'
 import { allDocTabs, copyDocTabs, findDocTab, firstTabOf, revisionIdOf } from './body.ts'
-import { isWhole } from '../sheets/mask.ts'
 import type { MaskPath } from '../sheets/mask.ts'
 import { maskOf } from '../sheets/request.ts'
 import { TEXT_STYLE } from './fields.ts'
 import { occurrencesOf } from './replace.ts'
-import { edit, restyle, stylesOf } from './style.ts'
+import { edit, linkAsked, restyle, stylesOf } from './style.ts'
 
 // Why a batch's writeControl refuses it, or null. A document keeps no revision
 // but its latest, so an older target is taken for that one.
@@ -135,8 +134,7 @@ function deleteRefusal(text: string, start: number, stop: number): string | null
 // Why a style's link leads nowhere in the document, which has no headings and
 // no bookmarks to lead to, or null.
 function linkRefusal(doc: DocBody, style: JsonObj, paths: readonly MaskPath[]): string | null {
-  if (!isWhole(paths) && !paths.some(([head]) => head === 'link')) return null
-  const link = asObj(style.link)
+  const link = linkAsked(style, paths) ?? {}
   const invalid = (what: string): string => `Cannot link to an invalid ${what} ID.`
   if ('heading' in link || 'headingId' in link) return invalid('heading')
   if ('bookmark' in link || 'bookmarkId' in link) return invalid('bookmark')

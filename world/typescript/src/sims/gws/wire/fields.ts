@@ -35,17 +35,15 @@ export class FieldsError extends Error {
   }
 }
 
-function merge(into: Selection, key: string, sub: Selection | null): void {
-  if (!into.has(key)) {
-    into.set(key, sub)
-    return
+// What either selection keeps.
+function joined(a: Selection | null, b: Selection | null): Selection | null {
+  if (a === null || b === null) return null
+  const out = new Map(a)
+  for (const [key, sub] of b) {
+    const held = out.get(key)
+    out.set(key, held === undefined ? sub : joined(held, sub))
   }
-  const held = into.get(key)
-  if (held === null || held === undefined || sub === null) {
-    into.set(key, null)
-    return
-  }
-  for (const [k, v] of sub) merge(held, k, v)
+  return out
 }
 
 /**
@@ -67,7 +65,7 @@ function parseFields(raw: string): Selection {
     return raw.slice(start, at)
   }
   const list = (): Selection => {
-    const out: Selection = new Map()
+    let out: Selection = new Map()
     for (;;) {
       skip()
       const path = [name()]
@@ -86,7 +84,7 @@ function parseFields(raw: string): Selection {
       }
       let sub: Selection | null = inner
       for (const part of path.slice(1).reverse()) sub = new Map([[part, sub]])
-      merge(out, path[0] ?? '', sub)
+      out = joined(out, new Map([[path[0] ?? '', sub]])) ?? out
       skip()
       if (raw[at] !== ',') return out
       at += 1
@@ -127,10 +125,10 @@ function pick(value: JsonValue, sel: Selection | null, held: Held): JsonValue | 
   const out: JsonObj = {}
   for (const [key, inner] of Object.entries(value)) {
     const named = sel.get(key)
-    const sub = named === undefined ? all : named
+    const sub = all === undefined ? named : named === undefined ? all : joined(named, all)
     if (sub === undefined) continue
     const below = heldAt(held, key) ?? null
-    if (named === undefined && sub !== null && below !== null) check(sub, below)
+    if (all !== undefined && below !== null) check(all, below)
     const kept = pick(inner, sub, below)
     if (kept !== undefined) out[key] = kept
   }
@@ -140,7 +138,7 @@ function pick(value: JsonValue, sel: Selection | null, held: Held): JsonValue | 
 /**
  * Keeps of `value`, a resource of `schema`, what the `fields` value `raw`
  * selects, in `value`'s own key order. Throws FieldsError for a field that is
- * not there. What is under a `*` is asked only of the objects `value` has,
+ * not there. What is under a `*` is asked only of the fields `value` has,
  * and an object left with nothing is left out, as live Drive and Calendar did
  * on 2026-12-31.
  */

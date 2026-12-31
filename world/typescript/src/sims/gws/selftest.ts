@@ -1330,6 +1330,28 @@ async function driveLinksHttp(at: string): Promise<void> {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ name: 'renamed.csv' }),
   })
+  const opened = await fetch(`${base}/upload/drive/v3/files?uploadType=resumable&fields=bogus`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'x-simworld-tenant': 't1',
+      Authorization: 'Bearer gws-integ-token',
+    },
+    body: JSON.stringify({ name: 'once.txt' }),
+  })
+  const session = opened.headers.get('location') ?? ''
+  const sends = []
+  for (let i = 0; i < 2; i += 1)
+    sends.push((await api(session, 't1', { method: 'PUT', body: 'hello' })).status)
+  const once = await api(
+    `${base}/drive/v3/files?q=${encodeURIComponent("name = 'once.txt'")}`,
+    't1',
+  )
+  eq(
+    'drive links: an upload whose fields are refused is made once',
+    [sends, arr(obj(once.body).files).length],
+    [[400, 404], 1],
+  )
   const kept = obj((await api(`${at1}?fields=name`, 't1')).body)
   eq(
     'drive links: a write whose fields are refused is made, as live Drive makes it',
@@ -3893,11 +3915,11 @@ async function calendarFieldsHttp(at: string): Promise<void> {
   )
 
   // Live Calendar's answers, of 2026-12-31. What is under a wildcard is asked
-  // of the objects it reaches, and an object left with nothing is left out.
+  // of the fields there are, and an object left with nothing is left out.
   const shown = async (fields: string): Promise<Obj> =>
     (await ask(`${events}/plain1?${picked(fields)}`))[1]
   const all = await shown('*')
-  for (const fields of ['', '*,start/date', '*/*', '*/*/*/x'])
+  for (const fields of ['', '*,start/date', '*/*', '*/*,start/date', '*/*/*/x'])
     assert.deepEqual(await shown(fields), all)
   for (const fields of ['start/*', 'start/*/nope', 'start/dateTime,start'])
     assert.deepEqual(await shown(fields), await shown('start'), fields)
@@ -10074,6 +10096,33 @@ async function testDocsStyles(): Promise<void> {
         [['Rent', B], [' due\n', {}], plain],
       ],
     ]
+    cases.push(
+      [
+        'a heading with an empty line below',
+        [insert(5, '\n\n'), style([1, 6], B, 'bold')],
+        [['Rent\n', B], ['\n', {}], [' due\n', {}], plain],
+      ],
+      [
+        'text by the place of bold text',
+        [bold, cut(1, 5), insert(2, 'XX')],
+        [[' XXdue\n', {}], plain],
+      ],
+      [
+        'a kind of link the style has not',
+        [link([1, 5]), style([2, 3], { link: other }, 'link.tabId')],
+        [['Rent', linked], due, plain],
+      ],
+      [
+        'a kind of link plain text has not',
+        [style([1, 5], { link: url }, 'link.headingId')],
+        [['Rent due\n', {}], plain],
+      ],
+      [
+        'an address taken off by its name',
+        [link([1, 5]), style([1, 5], {}, 'link.url')],
+        [['Rent due\n', {}], plain],
+      ],
+    )
     const addresses = [
       ['acme.test', 'http://acme.test'],
       ['acme.test:80/x', 'http://acme.test:80/x'],

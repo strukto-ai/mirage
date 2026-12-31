@@ -156,6 +156,15 @@ function fontAsked(
   ]
 }
 
+/** The part of a style's link a mask names, or null when it names none. */
+export function linkAsked(style: JsonObj, paths: readonly MaskPath[]): JsonObj | null {
+  const link = asObj(style.link)
+  const kinds = paths.filter(([head]) => head === 'link').map(([, kind]) => kind)
+  if (isWhole(paths) || kinds.includes(undefined)) return link
+  if (kinds.length === 0) return null
+  return Object.fromEntries(Object.entries(link).filter(([kind]) => kinds.includes(kind)))
+}
+
 const LINK_COLOR: JsonObj = {
   color: { rgbColor: { red: 0.06666667, green: 0.33333334, blue: 0.8 } },
 }
@@ -179,13 +188,16 @@ export function restyle(
   const font = fontAsked(asked, mask)
   if (typeof font === 'string') return font
   const [sent, paths] = font
-  const { link: to, ...bare } = sent
-  const { url, ...inside } = asObj(to)
-  const links = asStr(url) !== '' && Object.keys(asObj(to)).length > 0
-  // An empty address asks nothing of the link there is.
-  const names = isWhole(paths) || (url !== '' && paths.some(([head]) => head === 'link'))
-  const link = typeof url === 'string' ? { url: addressed(url) } : inside
-  const linked = names && links
+  const { link: _, ...bare } = sent
+  const to = linkAsked(sent, paths)
+  const url = to?.url
+  const link = typeof url === 'string' ? { url: addressed(url) } : (to ?? {})
+  // An empty address is no link, and asks nothing of the one there is.
+  const linked = url !== '' && Object.keys(link).length > 0
+  const kinds = paths.filter(([head]) => head === 'link').map(([, kind]) => kind)
+  const unlinks = (held: JsonObj): boolean =>
+    isWhole(paths) ||
+    (url !== '' && kinds.some((kind) => kind === undefined || Object.hasOwn(held, kind)))
   const styles = stylesOf(tab)
   // A link the range takes a part of points to the new place all along.
   const relink = (from: number, step: number): void => {
@@ -196,21 +208,22 @@ export function restyle(
   }
   relink(start, -1)
   relink(end - 1, 1)
-  const stop = (tab.text[end] ?? '\n') === '\n' ? Math.min(end + 1, styles.length) : end
+  const newlineAt = (i: number): boolean => (tab.text[i] ?? '\n') === '\n'
+  const stop = newlineAt(end) && !newlineAt(end - 1) ? end + 1 : end
   const others = paths.filter(([head]) => head !== 'link')
   // The new style of each old one, on text and on a newline.
   const made = [new Map<JsonObj, JsonObj>(), new Map<JsonObj, JsonObj>()] as const
   for (let i = start; i < stop; i += 1) {
-    const newline = (tab.text[i] ?? '\n') === '\n'
+    const newline = newlineAt(i)
     const known = made[newline ? 1 : 0]
     const old = styles[i] ?? PLAIN
     let style = known.get(old)
     if (style === undefined) {
-      const { link: held, underline: _, foregroundColor: __, ...rest } = old
+      const { link: held, underline: __, foregroundColor: ___, ...rest } = old
       const base =
         linked && !newline
           ? { ...old, underline: true, foregroundColor: LINK_COLOR }
-          : names && held !== undefined
+          : held !== undefined && unlinks(asObj(held))
             ? rest
             : old
       style = applyMask(base, bare, others, TEXT_STYLE)

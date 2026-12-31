@@ -382,7 +382,8 @@ function uploadChunk(ctx: GwsCtx): Reply {
       : item === undefined
         ? fileNotFound(session.fileId)
         : replaceContent(ctx, item, held, session.mimeType, session.metadata)
-  if (reply.status === 200) ctx.db.uploads.delete(session.id)
+  // The file is made even when its `fields` are refused, so the session is spent either way.
+  ctx.db.uploads.delete(session.id)
   return reply
 }
 
