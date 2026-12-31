@@ -26,7 +26,7 @@ import { ABORT_JOIN_MS } from '../../utils/constants.ts'
 import { parseConfigWithSchema } from '../../vfs/secrets.ts'
 import { closeCancelled, MCPClient } from './client.ts'
 import { MCPConfig } from './config.ts'
-import { CANCEL_NOTICE_SECONDS } from './constants.ts'
+import { CANCEL_NOTICE_SECONDS, TIMEOUT } from './constants.ts'
 
 interface Call {
   id: number
@@ -162,6 +162,22 @@ describe('a cancelled MCP call', () => {
     await expect.poll(() => calls.length).toBe(3)
     for (const call of calls) if (call.tool === 'c') reply(call)
     await expect(next).resolves.toMatchObject({ content: [] })
+    expect(log).toEqual(['notice a', 'closed a'])
+  })
+
+  it('closes the request of a call that timed out, not of the one beside it', async () => {
+    const apart = 10_000
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const refused = expect(client.callTool('a', {})).rejects.toThrow('timed out')
+    await expect.poll(() => calls.length).toBe(1)
+    await vi.advanceTimersByTimeAsync(apart)
+    const beside = client.callTool('b', {})
+    await expect.poll(() => calls.length).toBe(2)
+    await vi.advanceTimersByTimeAsync(TIMEOUT * 1000 - apart)
+    await refused
+    expect(await logged(2)).toEqual(['notice a', 'closed a'])
+    for (const call of calls) if (call.tool === 'b') reply(call)
+    await expect(beside).resolves.toMatchObject({ content: [] })
     expect(log).toEqual(['notice a', 'closed a'])
   })
 
