@@ -31,6 +31,8 @@ from typing import (
 
 from mirage.context import strongest_under_session
 from mirage.errors.types import StaleWriteError
+from mirage.io.errors import MemoryExhausted
+from mirage.io.memory import run_with_memory
 from mirage.io.types import IOResult
 from mirage.observe.trace import operation_span, tool_span
 from mirage.policy.decisions import Decisions
@@ -67,7 +69,7 @@ from mirage.workspace.agent.types import CodeTool, MCPTool, ToolResult
 from mirage.workspace.code_mode.config import CodeModeLimits
 from mirage.workspace.code_mode.execution import CodeCells, Observation
 from mirage.workspace.code_mode.input import checked_number, parse_source
-from mirage.workspace.files import Files, path_mode
+from mirage.workspace.files import Files, path_mode, reader_of
 from mirage.workspace.mount.constants import DEV_PREFIX
 from mirage.workspace.mount.mount import MountEntry
 from mirage.workspace.session.session import SessionState
@@ -541,7 +543,10 @@ class MirageToolOperations:
                         number_lines(decode(data), offset, limit)
                     )
                 stream = await versions.vfs.read(path, stream=True)
-                data = await held_lines(stream, offset, limit)
+                data = await run_with_memory(
+                    reader_of(versions.vfs).memory,
+                    held_lines(stream, offset, limit),
+                )
                 return ToolResult(
                     number_lines(decode(data), 0, limit, skipped=offset)
                 )
@@ -556,7 +561,7 @@ class MirageToolOperations:
                     return ToolResult(
                         number_lines(decode(data), 0, limit, skipped=offset)
                     )
-        except (OSError, ValueError) as exc:
+        except (OSError, ValueError, MemoryExhausted) as exc:
             if await missing(versions.vfs, path):
                 return _error_result(f"Error: file '{path}' not found")
             return _error_result(error_text(exc))

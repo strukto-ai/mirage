@@ -21,9 +21,10 @@ import {
   toolInput,
   toolOutput,
 } from '../tools/functions.ts'
+import { runWithMemory } from '../../io/memory.ts'
 import type { Clock } from '../../utils/clock.ts'
 import { operationSpan, privateScope, toolSpan } from '../../observe/trace.ts'
-import { type Files, pathMode, withCaller } from '../files.ts'
+import { type Files, pathMode, readerOf, withCaller } from '../files.ts'
 import type { Decisions } from '../../policy/decisions.ts'
 import { PolicyDenied } from '../../policy/errors.ts'
 import { type JsonValue, MOUNT_MODE_RANK, MountMode } from '../../types.ts'
@@ -773,7 +774,10 @@ export class MirageToolOperations {
             const data = await vfs.read(path)
             return textResult(numberLines(decode(data), offset, limit))
           }
-          const data = await heldLines(await vfs.read(path, { stream: true }), offset, limit)
+          const stream = await vfs.read(path, { stream: true })
+          const data = await runWithMemory(readerOf(vfs).memory, () =>
+            heldLines(stream, offset, limit),
+          )
           return textResult(numberLines(decode(data), 0, limit, offset))
         }
         file = counted ? await versions.readLines(path, offset, limit) : await versions.read(path)

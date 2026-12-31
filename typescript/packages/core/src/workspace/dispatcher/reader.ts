@@ -13,6 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { currentCaller } from '../../context/session_context.ts'
+import type { MemoryBudget } from '../../io/memory.ts'
 import { excludeBound, walkBound } from '../../policy/builtin/output_cap.ts'
 import { type FileStat, Limit, PathSpec, type Visibility } from '../../types.ts'
 import { getLogger } from '../../utils/log.ts'
@@ -67,12 +68,14 @@ export class NamespaceReader implements NamespaceLinks {
    * @param sessionId the session the answers are for, which decides the
    *   mounts it is told of at all.
    * @param visibility the visibility of that session, asked when a question is.
+   * @param memory the workspace's memory budget, null for no cap.
    */
   constructor(
     private readonly links: NamespaceLinks | null,
     private readonly allRows: () => readonly MountRow[],
     private readonly sessionId: string | null,
     private readonly visibility: () => Visibility | null,
+    readonly memory: MemoryBudget | null = null,
   ) {}
 
   /** Whether a link table stands behind the answers. */

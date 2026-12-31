@@ -6,6 +6,7 @@ from mirage.io.types import IOResult
 from mirage.policy import PolicyDenied
 from mirage.types import PolicyDecision
 from mirage.workspace.agent.constants import READ_BYTES
+from mirage.workspace.agent.errors import ReadTooLongError
 from mirage.workspace.agent.io_text import (
     decode,
     error_text,
@@ -178,3 +179,25 @@ async def test_a_file_is_held_whole_or_streamed_again_and_closed(size):
         assert not isinstance(found, bytes) and not closed
         assert await held_lines(found, 0, 1) == b"a\n"
     assert closed == [True]
+
+
+@pytest.mark.asyncio
+async def test_fewer_lines_are_asked_for_when_the_first_just_fits():
+    async def source():
+        yield bytes(READ_BYTES - 1)
+        yield b"\nmore"
+
+    with pytest.raises(ReadTooLongError, match="read fewer with limit"):
+        await held_lines(source(), 0, 2)
+
+
+@pytest.mark.asyncio
+async def test_what_a_source_reuses_is_copied():
+    async def reused():
+        buffer = bytearray(b"a\n")
+        yield buffer
+        buffer[:] = b"b\n"
+        yield buffer
+
+    assert await held_lines(reused(), 0, 2) == b"a\nb\n"
+    assert await whole_or_stream(reused()) == b"a\nb\n"

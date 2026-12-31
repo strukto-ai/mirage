@@ -74,7 +74,7 @@ export async function heldLines(
     }
     checkMemory(size)
     newline ||= data.includes(10)
-    held.push(data)
+    held.push(new Uint8Array(data))
   }
   return concat(held)
 }
@@ -94,7 +94,7 @@ export async function wholeOrStream(
     while (!long) {
       const next = await iterator.next()
       if (next.done === true) return concat(held)
-      held.push(next.value)
+      held.push(new Uint8Array(next.value))
       size += next.value.byteLength
       checkMemory(size)
       long = size > READ_BYTES
@@ -104,7 +104,7 @@ export async function wholeOrStream(
   }
   return (async function* () {
     try {
-      yield* held
+      for (let part = held.shift(); part !== undefined; part = held.shift()) yield part
       for (;;) {
         const next = await iterator.next()
         if (next.done === true) return

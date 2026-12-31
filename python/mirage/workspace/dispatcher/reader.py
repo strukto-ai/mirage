@@ -18,6 +18,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import replace
 
 from mirage.context.session_context import current_caller
+from mirage.io.memory import MemoryBudget
 from mirage.policy.builtin.output_cap import exclude_bound, walk_bound
 from mirage.types import FileStat, Limit, PathSpec, Visibility
 from mirage.utils.errors import CycleError
@@ -75,6 +76,8 @@ class NamespaceReader:
             decides the mounts it is told of at all.
         visibility (Callable[[], Visibility | None]): the visibility of
             that session, asked when a question is.
+        memory (MemoryBudget | None): the workspace's memory budget, None
+            for no cap.
     """
 
     def __init__(
@@ -83,11 +86,13 @@ class NamespaceReader:
         rows: Callable[[], list[MountRow]],
         session_id: str | None,
         visibility: Callable[[], Visibility | None],
+        memory: MemoryBudget | None = None,
     ) -> None:
         self._links = links
         self._rows = rows
         self._session_id = session_id
         self._visibility = visibility
+        self.memory = memory
 
     @property
     def linked(self) -> bool:

@@ -14,6 +14,7 @@
 
 from collections.abc import AsyncGenerator, AsyncIterator
 from contextlib import aclosing
+from io import BytesIO
 
 from mirage.errors.fs import error_virtual_path, fs_strerror
 from mirage.io.cooperative import chunks
@@ -80,7 +81,7 @@ async def held_lines(
     Raises:
         ReadTooLongError: they are over ``READ_BYTES``.
     """
-    held: list[bytes] = []
+    held = BytesIO()
     size = 0
     newline = False
     async with aclosing(line_window(source, skip, limit)) as lines:
@@ -98,8 +99,8 @@ async def held_lines(
                 )
             check_memory(size)
             newline = newline or b"\n" in data
-            held.append(bytes(data))
-    return b"".join(held)
+            held.write(data)
+    return held.getvalue()
 
 
 async def whole_or_stream(
@@ -112,14 +113,13 @@ async def whole_or_stream(
         source (AsyncIterator[bytes]): the open file.
     """
     stream = chunks(source)
-    held: list[bytes] = []
-    size = 0
+    held = BytesIO()
     long = False
 
     async def resumed() -> AsyncIterator[bytes]:
         try:
-            for data in held:
-                yield data
+            yield held.getvalue()
+            held.close()
             async for data in stream:
                 yield data
         finally:
@@ -127,13 +127,12 @@ async def whole_or_stream(
 
     try:
         async for data in stream:
-            held.append(bytes(data))
-            size += len(data)
-            check_memory(size)
-            if size > READ_BYTES:
+            held.write(data)
+            check_memory(held.tell())
+            if held.tell() > READ_BYTES:
                 long = True
                 return resumed()
-        return b"".join(held)
+        return held.getvalue()
     finally:
         if not long:
             await stream.aclose()

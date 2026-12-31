@@ -163,3 +163,22 @@ it.each([READ_BYTES, READ_BYTES + 1, 3 * READ_BYTES])(
     expect(closed).toBe(1)
   },
 )
+
+it('asks for fewer lines when the first one just fits', async () => {
+  const source = (async function* () {
+    yield await Promise.resolve(new Uint8Array(READ_BYTES - 1))
+    yield enc('\nmore')
+  })()
+  await expect(heldLines(source, 0, 2)).rejects.toThrow('read fewer with limit')
+})
+
+it('keeps its own copy of what a source reuses', async () => {
+  async function* reused(): AsyncIterable<Uint8Array> {
+    const buffer = enc('a\n')
+    yield await Promise.resolve(buffer)
+    buffer.set(enc('b\n'))
+    yield buffer
+  }
+  expect(decode(await heldLines(reused(), 0, 2))).toBe('a\nb\n')
+  expect(await wholeOrStream(reused())).toEqual(enc('a\nb\n'))
+})

@@ -1197,6 +1197,17 @@ describe.each([MountMode.READ, MountMode.WRITE])('a long file on a %s mount', (m
     expect(file.pulled).toBeLessThanOrEqual(READ_BYTES + 2 * 65536)
   })
 
+  it('stays within the memory the workspace has', async () => {
+    const own = new Workspace({ '/d': [new Long(MIB), mode] }, { maxMemory: '256KB' })
+    try {
+      const result = await own.tools.read('/d/f', 0, 1_000_000)
+      expect(result.isError).toBe(true)
+      expect(textOf(result)).toContain('memory exhausted')
+    } finally {
+      await own.close()
+    }
+  })
+
   it('names a line whose newline is the byte past the limit', async () => {
     const result = await readOf(new Long(2 * (READ_BYTES + 1), READ_BYTES + 1), 1, 1)
     expect(textOf(result)).toContain('line 2 is over 8 MiB')

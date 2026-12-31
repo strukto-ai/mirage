@@ -12,12 +12,13 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { fsError } from '../../errors/fs.ts'
+import { fsError, isAborting } from '../../errors/fs.ts'
 import { posixPhrase } from '../../errors/posix.ts'
 import { type Files, readerOf } from '../files.ts'
 import { posixNormpath, resolvePath } from '../../utils/path.ts'
 import { encodeBase64 } from '../../utils/base64.ts'
 import { getLogger } from '../../utils/log.ts'
+import { runWithMemory } from '../../io/memory.ts'
 import { READ_BYTES } from './constants.ts'
 import { ReadTooLongError } from './errors.ts'
 import { heldLines, wholeOrStream } from './io_text.ts'
@@ -46,7 +47,7 @@ async function readBytes(vfs: Files, path: string): Promise<Uint8Array> {
 interface Fetched {
   data: Uint8Array
   whole: boolean
-  refused?: ReadTooLongError
+  refused?: string
 }
 
 export class FileVersionTracker {
@@ -171,18 +172,23 @@ export class FileVersionTracker {
     skip: number,
     limit: number,
   ): Promise<Fetched & { markSeen: () => void }> {
-    return this.record(path, async () => {
-      const long = await this.knownLong(path)
+    const fetch = async (): Promise<Fetched> => {
+      const long = !this.enabled || (await this.knownLong(path))
       const source = await this.vfs.read(path, { raw: true, stream: true })
       const found = long ? source : await wholeOrStream(source)
       if (found instanceof Uint8Array) return { data: found, whole: true }
       try {
-        return { data: await heldLines(found, skip, limit), whole: false }
+        const data = await heldLines(found, skip, limit)
+        // Fewer lines than asked for, from the first: that was the whole file,
+        // whatever size it was said to have.
+        const ends = data.reduce((count, byte) => count + (byte === 10 ? 1 : 0), 0)
+        return { data, whole: skip === 0 && ends < limit }
       } catch (err) {
         if (!(err instanceof ReadTooLongError)) throw err
-        return { data: new Uint8Array(), whole: false, refused: err }
+        return { data: new Uint8Array(), whole: false, refused: err.message }
       }
-    })
+    }
+    return this.record(path, () => runWithMemory(readerOf(this.vfs).memory, fetch))
   }
 
   // A size the mount can't tell, or tells too late, is found by reading.
@@ -191,6 +197,7 @@ export class FileVersionTracker {
       const { size } = await this.vfs.stat(path)
       return size !== null && size > READ_BYTES
     } catch (err) {
+      if (isAborting(err)) throw err
       logger.debug?.(`sizing ${path} before its read failed: ${String(err)}`)
       return false
     }
@@ -225,7 +232,7 @@ export class FileVersionTracker {
         this.tooLong.delete(key)
       }
     }
-    if (found.refused !== undefined) throw found.refused
+    if (found.refused !== undefined) throw new ReadTooLongError(found.refused)
     const markSeen = (): void => {
       if (version !== undefined && this.readVersions.get(key) === version) {
         this.fullVersions.set(key, version)

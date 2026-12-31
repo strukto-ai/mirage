@@ -727,6 +727,7 @@ export class Namespace {
         () => this.registry.mountRows(),
         sessionId,
         () => visibility(sessionId),
+        this.memory,
       )
   }
 

@@ -19,7 +19,8 @@ import posixpath
 from collections.abc import Awaitable, Callable
 from typing import NamedTuple
 
-from mirage.errors.fs import stale_write
+from mirage.errors.fs import is_aborting, stale_write
+from mirage.io.memory import run_with_memory
 from mirage.utils.path import resolve_path
 from mirage.workspace.agent.constants import READ_BYTES
 from mirage.workspace.agent.errors import ReadTooLongError
@@ -53,7 +54,7 @@ class Fetched(NamedTuple):
 
     data: bytes
     whole: bool
-    refused: ReadTooLongError | None = None
+    refused: str | None = None
 
 
 class FileVersionTracker:
@@ -209,23 +210,31 @@ class FileVersionTracker:
         """
 
         async def fetch() -> Fetched:
-            long = await self._known_long(path)
+            long = not self._enabled or await self._known_long(path)
             source = await self.vfs.read(path, raw=True, stream=True)
             found = source if long else await whole_or_stream(source)
             if isinstance(found, bytes):
                 return Fetched(found, True)
             try:
-                return Fetched(await held_lines(found, skip, limit), False)
+                data = await held_lines(found, skip, limit)
             except ReadTooLongError as exc:
-                return Fetched(b"", False, exc)
+                return Fetched(b"", False, str(exc))
+            # Fewer lines than asked for, from the first: that was the whole
+            # file, whatever size it was said to have.
+            return Fetched(data, skip == 0 and data.count(b"\n") < limit)
 
-        return await self._record(path, fetch)
+        memory = reader_of(self.vfs).memory
+        return await self._record(
+            path, lambda: run_with_memory(memory, fetch())
+        )
 
     async def _known_long(self, path: str) -> bool:
         # A size the mount can't tell, or tells too late, is found by reading.
         try:
             size = (await self.vfs.stat(path)).size
         except Exception as exc:
+            if is_aborting(exc):
+                raise
             logger.debug("sizing %s before its read failed: %s", path, exc)
             return False
         return size is not None and size > READ_BYTES
@@ -261,7 +270,7 @@ class FileVersionTracker:
                 self._full_versions.pop(key, None)
                 self._too_long.add(key)
         if found.refused is not None:
-            raise found.refused
+            raise ReadTooLongError(found.refused)
 
         def mark_seen() -> None:
             if version is not None and self._read_versions.get(key) == version:

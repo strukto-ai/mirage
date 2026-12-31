@@ -1308,6 +1308,15 @@ async def test_a_line_too_long_to_show_is_named(mode, sized):
 
 @pytest.mark.asyncio
 @_MODES
+async def test_a_read_stays_within_the_memory_the_workspace_has(mode):
+    with Workspace({"/d": (_Long(_MIB), mode)}, max_memory="256KB") as ws:
+        result = await ws.tools.read("/d/f", limit=1_000_000)
+    assert result.is_error
+    assert "memory exhausted" in result.text
+
+
+@pytest.mark.asyncio
+@_MODES
 async def test_a_line_whose_newline_is_past_the_limit_is_named(mode):
     file = _Long(2 * (READ_BYTES + 1), READ_BYTES + 1)
     with Workspace({"/d": (file, mode)}) as ws:
