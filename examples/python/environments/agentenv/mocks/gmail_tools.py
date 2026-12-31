@@ -1290,7 +1290,9 @@ class GmailTools(Proxied, Service, Jobs):
         owner = await self.owner(user_email)
         mail = await self.message(owner, message_id)
         to, cc, bcc = wire.reply_to(mail, owner, reply_all)
-        asked = self.typed.get((wire.box_key(owner), message_id, body))
+        asked = self.typed.get(
+            (wire.box_key(owner), message_id, body, reply_all)
+        )
         if asked:
             to, cc, bcc = asked["to"], asked["cc"], asked["bcc"]
         raw = await self.write(
@@ -1332,7 +1334,7 @@ class GmailTools(Proxied, Service, Jobs):
         owner = await self.owner(user_email)
         mail = await self.message(owner, message_id)
         files = await self.carried(owner, mail) if include_attachments else []
-        asked = self.typed.get((wire.box_key(owner), message_id, body))
+        asked = self.typed.get((wire.box_key(owner), message_id, body, None))
         raw = await self.write(
             owner,
             to or (),

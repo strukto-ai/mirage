@@ -982,6 +982,7 @@ async def forwarded(
     body: str,
     files: tuple = SHEET,
     found: tuple[str, ...] = ("m1",),
+    more: bool = False,
     **headers: str,
 ) -> Upstream:
     """The mock's stand-in after Ana forwards ``held`` with the ``gws`` CLI.
@@ -991,10 +992,14 @@ async def forwarded(
         body (str): the email's text.
         files (tuple): the name and the bytes of each file it carries.
         found (tuple[str, ...]): the messages a search finds.
+        more (bool): whether it finds others it does not list.
         **headers (str): its headers besides the usual, ``_`` for ``-``.
     """
     upstream = Upstream(
-        messages={"messages": [{"id": i} for i in found]} if found else {},
+        messages={
+            **({"messages": [{"id": i} for i in found]} if found else {}),
+            **({"nextPageToken": "2"} if more else {}),
+        },
         m0=held(SHEET, From="eve@x.com"),
         m1=held(SHEET, From='"Lee, Ben" <ben@x.com>'),
         m2={**held(SHEET, To=f"{ANA}, dee@x.com"), "id": "m2"},
@@ -1052,6 +1057,7 @@ async def test_a_forward_is_the_benchmarks_own(note, found):
         (QUOTED, {"found": ()}),
         # Two messages say the same, to other people.
         (QUOTED, {"found": ("m1", "m2")}),
+        (QUOTED, {"more": True}),
         (QUOTED, {"Subject": "Café – rent"}),
         (QUOTED, {"Reply_To": "desk@x.com"}),
         (f"{QUOTED}!", {}),

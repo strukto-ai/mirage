@@ -873,3 +873,56 @@ async def test_what_the_cli_answers_or_forwards_arrives_as_it_was_written(
     assert {k: mail[k] for k in headers} == headers
     assert mail.get_payload(decode=True).decode() == body
     assert env.typed == {}
+
+
+async def test_a_reply_and_a_forward_at_once_are_not_mixed_up():
+    api = Api()
+    env = gmail(api)
+    forwarding, replied = asyncio.Event(), asyncio.Event()
+
+    async def call(user: str, tool: str, args: dict) -> dict:
+        if tool == "gmail_reply_to_message":
+            await forwarding.wait()
+            made = await env.gmail_reply_to_message(**args)
+            replied.set()
+            return made
+        forwarding.set()
+        await replied.wait()
+        return await env.gmail_forward_message(**args)
+
+    cli = httpx.AsyncClient(
+        base_url="http://gmail",
+        transport=httpx.ASGITransport(
+            app=Proxy(
+                env.mock.http,
+                writes=GmailWrites(env.admit, call, env.mock.http, env.typed),
+            )
+        ),
+    )
+    quoted = (
+        "x\n\n---------- Forwarded message ----------\n"
+        f"From: {SAM}\nDate: Wed, 01 Jul 2026 14:47:01 +0000\n"
+        "Subject: Turn 3C\n\nhello"
+    )
+    reply = {"To": SAM, "Subject": "Re: Turn 3C", "In-Reply-To": "<1@x>"}
+    forward = {"To": "cam@x.com", "Subject": "Fwd: Turn 3C"}
+    await asyncio.gather(
+        *(
+            cli.post(
+                "/gmail/v1/users/me/messages/send",
+                json={"raw": wire.composed(headers.items(), body), **more},
+                headers={"Authorization": f"Bearer default:{PAT}"},
+            )
+            for headers, body, more in (
+                (reply, "x", {"threadId": "t1"}),
+                (forward, quoted, {}),
+            )
+        )
+    )
+
+    sent = [parsed(b["raw"]) for _, p, b in api.calls if p == "messages/send"]
+    assert {
+        m["Subject"]: (m["To"], m.get_payload(decode=True).decode())
+        for m in sent
+    } == {"Re: Turn 3C": (SAM, "x"), "Fwd: Turn 3C": ("cam@x.com", quoted)}
+    assert env.typed == {}

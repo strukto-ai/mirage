@@ -15,6 +15,7 @@
 import base64
 import binascii
 import email
+import logging
 import re
 from collections.abc import Awaitable, Callable
 from email.errors import MessageError
@@ -45,6 +46,8 @@ from mocks.gmail_wire import (
 )
 from mocks.google_writes import GoogleWrites, Handler, Row, Write, bad, known
 
+logger = logging.getLogger(__name__)
+
 BOX = r"/gmail/v1/users/(?P<user>[^/]+)"
 ID = r"(?P<id>[^/]+)"
 # One address of a header's list, whose quoted name may hold a comma.
@@ -66,8 +69,10 @@ CHANGES = {
 }
 Shape = Callable[[Row], Row | None]
 # Each email being sent as a reply or a forward, as ``letter`` gives it, by
-# its sender's ``box_key``, the message it is of and the text of its own.
-Typed = dict[tuple[str, str, str], Row]
+# its sender's ``box_key``, the message it is of, the text of its own and the
+# reply's ``reply_all``, None for a forward: two of one key go to the same
+# people and say the same.
+Typed = dict[tuple[str, str, str, bool | None], Row]
 
 
 class GmailWrites(GoogleWrites):
@@ -271,7 +276,12 @@ class GmailWrites(GoogleWrites):
             return message_row(made)
         tool, args = found
         # The tool has no argument for how the names and the quote are put.
-        at = box_key(write.user), args["message_id"], args["body"]
+        at = (
+            box_key(write.user),
+            args["message_id"],
+            args["body"],
+            args.get("reply_all"),
+        )
         self.typed[at] = mail
         try:
             return message_row(await self.made(write, tool, args))
@@ -319,8 +329,9 @@ class GmailWrites(GoogleWrites):
         for everyone in (False, True):
             try:
                 to, cc, bcc = reply_to(mail, write.user, everyone)
-            except GmailError:
+            except GmailError as exc:
                 # The tool answers no note to oneself, and the CLI does.
+                logger.debug("%s is no reply of the tool's (%s)", at, exc)
                 return None
             if sent == (emails([*to, *cc]), emails(bcc)):
                 return "gmail_reply_to_message", {
@@ -350,8 +361,8 @@ class GmailWrites(GoogleWrites):
             return None
         try:
             second = int(mktime_tz(sent_at))
-        except (ValueError, OverflowError):
-            # No message has a date past the calendar's.
+        except (ValueError, OverflowError) as exc:
+            logger.debug("an email quotes a date no message has (%s)", exc)
             return None
         note = args["body"][: heading.start()].removesuffix("\n\n")
         files = [
@@ -374,8 +385,8 @@ class GmailWrites(GoogleWrites):
                 and files == await self.carried(write, at, mail)
             ):
                 same.append(mail["id"])
-        # The tool quotes who a message was to, so it must be the one.
-        if len(same) != 1:
+        # The gateway's call names one message, so it must be the one.
+        if len(same) != 1 or "nextPageToken" in found:
             return None
         return "gmail_forward_message", {
             "message_id": same[0],
