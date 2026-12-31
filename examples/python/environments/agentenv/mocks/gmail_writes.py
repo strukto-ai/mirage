@@ -314,17 +314,19 @@ class GmailWrites(GoogleWrites):
             args.get(name) for name in ("html_body", "headers", "thread_id")
         ):
             return None
-        above = args["body"][: heading.start()]
-        note = above.removesuffix("\n\n")
-        if above != (f"{note}\n\n" if note else ""):
+        try:
+            second = int(mktime_tz(sent_at))
+        except (ValueError, OverflowError):
+            # No message has a date past the calendar's.
             return None
+        note = args["body"][: heading.start()].removesuffix("\n\n")
         files = [
-            (f["filename"], f["mime_type"], len(decoded(f["data_b64"])))
+            (f["filename"], f["mime_type"], decoded(f["data_b64"]))
             for f in args["attachments"]
         ]
-        second = int(mktime_tz(sent_at))
         asked = quote(f"in:anywhere after:{second} before:{second + 1}")
         found = await self.held(write, f"messages?q={asked}")
+        same = []
         for row in found.get("messages", []):
             at = f"messages/{quote(row['id'], safe='')}"
             mail = await self.held(write, at)
@@ -332,19 +334,38 @@ class GmailWrites(GoogleWrites):
                 mail
                 and args["subject"].strip()
                 == forwarding(header(mail, "Subject"))
-                and args["body"] == above + quoted(mail)
-                and files
-                == [
-                    (f["filename"], f["mimeType"], f["size"])
-                    for f in files_of(mail)
-                ]
+                and args["body"]
+                == "\n\n".join(filter(None, (note, quoted(mail))))
+                and files == await self.carried(write, at, mail)
             ):
-                return "gmail_forward_message", {
-                    "message_id": mail["id"],
-                    **{name: args[name] for name in ("to", "cc", "bcc")},
-                    "body": note,
-                }
-        return None
+                same.append(mail["id"])
+        # The tool quotes who a message was to, so it must be the one.
+        if len(same) != 1:
+            return None
+        return "gmail_forward_message", {
+            "message_id": same[0],
+            **{name: args[name] for name in ("to", "cc", "bcc")},
+            "body": note,
+        }
+
+    async def carried(
+        self, write: Write, at: str, mail: Row
+    ) -> list[tuple[str, str, bytes]]:
+        """The name, type and bytes of each file a message carries.
+
+        Args:
+            write (Write): the write.
+            at (str): where the message is, in the mailbox.
+            mail (Row): the message.
+        """
+        files = []
+        for f in files_of(mail):
+            part = quote(f["attachmentId"], safe="")
+            held = await self.held(write, f"{at}/attachments/{part}")
+            files.append(
+                (f["filename"], f["mimeType"], decoded(held.get("data", "")))
+            )
+        return files
 
     async def drafted(self, write: Write) -> Row:
         """Save an email as a draft.

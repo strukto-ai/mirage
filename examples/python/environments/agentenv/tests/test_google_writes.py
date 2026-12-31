@@ -997,6 +997,8 @@ async def forwarded(
         messages={"messages": [{"id": i} for i in found]} if found else {},
         m0=held(SHEET, From="eve@x.com"),
         m1=held(SHEET, From='"Lee, Ben" <ben@x.com>'),
+        m2={**held(SHEET, To=f"{ANA}, dee@x.com"), "id": "m2"},
+        **{name: {"data": encoded(data)} for name, data in SHEET},
     )
     named = {
         "To": "cam@x.com, dee@x.com",
@@ -1046,13 +1048,18 @@ async def test_a_forward_is_the_benchmarks_own(note, found):
         (QUOTED, {"files": (*SHEET, ("b.pdf", b"\x02"))}),
         (QUOTED, {"files": NO_FILE}),
         (QUOTED, {"files": (("a.pdf", b"\x02"),)}),
+        (QUOTED, {"files": (("a.pdf", b"\x09\x09"),)}),
         (QUOTED, {"found": ()}),
+        # Two messages say the same, to other people.
+        (QUOTED, {"found": ("m1", "m2")}),
         (QUOTED, {"Subject": "Café – rent"}),
         (QUOTED, {"Reply_To": "desk@x.com"}),
         (f"{QUOTED}!", {}),
         (f"See {QUOTED}", {}),
         (f"See\n{QUOTED}", {}),
+        (f"\n\n{QUOTED}", {}),
         (QUOTED.replace(SENT_AT, "yesterday"), {}),
+        (QUOTED.replace("2026", "20260"), {}),
         ("---------- Forwarded message ----------", {}),
     ],
 )
