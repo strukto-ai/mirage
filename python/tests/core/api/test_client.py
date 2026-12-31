@@ -15,6 +15,7 @@
 import asyncio
 import gzip
 import json
+import logging
 from collections.abc import AsyncGenerator, Iterable
 from unittest.mock import AsyncMock, MagicMock
 
@@ -612,6 +613,49 @@ async def test_stream_retries_opening_the_response():
         ]
     assert parts == [b"done"]
     assert waits == [3.0, 2.0]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("stream", [False, True], ids=["request", "stream"])
+async def test_a_retry_is_logged_at_debug_without_its_address(caplog, stream):
+    # aiohttp's own timeout quotes the whole address, query included.
+    target = f"{TARGET}?token=k3y"
+    timed_out = aiohttp.ConnectionTimeoutError(
+        f"Connection timeout to host {target}"
+    )
+
+    async def _no_wait(seconds: float) -> None:
+        del seconds
+
+    retry = RetryPolicy(
+        statuses=frozenset({503}), max_retries=2, retry_transport=True
+    )
+    caplog.set_level(logging.DEBUG, logger="mirage.core.api.client")
+    with aioresponses() as mocked:
+        mocked.get(target, status=503, headers={"Retry-After": "3"})
+        mocked.get(target, exception=timed_out)
+        mocked.get(target, body=b"1")
+        if stream:
+            async for _ in api_stream(
+                target, error_of=_error_of, retry=retry, sleep=_no_wait
+            ):
+                pass
+        else:
+            await api_request(
+                "GET", target, error_of=_error_of, retry=retry, sleep=_no_wait
+            )
+    host = URL(TARGET).host
+    assert [
+        (record.levelno, record.getMessage())
+        for record in caplog.records
+        if record.name == "mirage.core.api.client"
+    ] == [
+        (logging.DEBUG, f"GET to {host} ended in HTTP 503, sent again in 3s"),
+        (
+            logging.DEBUG,
+            f"GET to {host} ended in ConnectionTimeoutError, sent again in 2s",
+        ),
+    ]
 
 
 async def _first_then_drop(size: int) -> AsyncGenerator[bytes, None]:

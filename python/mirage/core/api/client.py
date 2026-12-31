@@ -14,6 +14,7 @@
 
 import asyncio
 import json
+import logging
 import math
 from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping
 from contextlib import aclosing
@@ -39,6 +40,8 @@ from mirage.io.memory import body_limit, check_memory
 from mirage.shell.bytes import lossy_text
 from mirage.types import JsonValue
 from mirage.utils.ranges import ByteWindow, range_header
+
+logger = logging.getLogger(__name__)
 
 
 def lowered_headers(headers: CIMultiDictProxy[str]) -> dict[str, str]:
@@ -117,6 +120,7 @@ async def api_stream(
                         ):
                             raise error_of(response, text)
                         delay = _retry_delay(response, text, attempt, retry)
+                        why = f"HTTP {response.status}"
                     else:
                         async with aclosing(
                             chunks(response.content.iter_chunked(chunk_size))
@@ -131,10 +135,12 @@ async def api_stream(
                         if not yielded and on_response is not None:
                             on_response(lowered_headers(response.headers))
                         return
-            except _TRANSPORT:
+            except _TRANSPORT as exc:
                 if yielded or last or not retry.retry_transport:
                     raise
                 delay = min(2.0**attempt, retry.max_backoff)
+                why = type(exc).__name__
+            _log_retry(method, url, why, delay)
             await wait(delay)
     finally:
         if own:
@@ -150,6 +156,25 @@ _TRANSPORT = (
     aiohttp.ClientPayloadError,
     TimeoutError,
 )
+
+
+def _log_retry(method: str, url: str | URL, why: str, delay: float) -> None:
+    """Log that a request is about to be sent again. Its address, and an
+    error that quotes it, can carry a token, so only the host is named.
+
+    Args:
+        method (str): the request's method.
+        url (str | URL): the address it went to.
+        why (str): the status or the kind of error that ended the attempt.
+        delay (float): the wait before the next one, in seconds.
+    """
+    logger.debug(
+        "%s to %s ended in %s, sent again in %gs",
+        method,
+        URL(url).host,
+        why,
+        delay,
+    )
 
 
 def status_error(resp: aiohttp.ClientResponse, text: str) -> Exception:
@@ -570,12 +595,15 @@ async def api_request(
                         failure = error_of(resp, text)
                     else:
                         delay = _retry_delay(resp, text, attempt, retry)
-            except _TRANSPORT:
+                        why = f"HTTP {resp.status}"
+            except _TRANSPORT as exc:
                 if last or not retry.retry_transport:
                     raise
                 delay = min(2.0**attempt, retry.max_backoff)
+                why = type(exc).__name__
             if failure is not None:
                 raise failure
+            _log_retry(method, url, why, delay)
             await wait(delay)
     finally:
         if own:

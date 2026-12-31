@@ -33,6 +33,7 @@ import { EvaluationContext } from '../../workspace/evaluation.ts'
 import { SessionState } from '../../workspace/session/session.ts'
 import { ERROR_BODY_BYTES } from './constants.ts'
 import type { RetryPolicy } from './types.ts'
+import { captureLogs } from '../../test-utils.ts'
 
 const TARGET = 'https://api.test/v1/thing'
 
@@ -539,6 +540,37 @@ describe('apiStream', () => {
     expect(fakeFetch).toHaveBeenCalledTimes(2)
     await source.return()
     expect(cancel).toHaveBeenCalledOnce()
+  })
+
+  it.each([
+    ['request', { cause: { code: 'ECONNREFUSED' } }, 'ECONNREFUSED'],
+    ['stream', {}, 'TypeError'],
+  ])('logs a retried %s at debug, without its address', async (kind, cause, named) => {
+    const target = `${TARGET}?token=k3y`
+    const retry: RetryPolicy = {
+      ...NO_RETRY,
+      statuses: new Set([503]),
+      maxRetries: 2,
+      retryTransport: true,
+    }
+    const fetchFn = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(new Response('', { status: 503, headers: { 'Retry-After': '3' } }))
+      .mockRejectedValueOnce(new TypeError(`no answer from ${target}`, cause))
+      .mockResolvedValueOnce(jsonResponse(1))
+    const options = { errorOf, fetchFn, retry, sleep: noWait }
+    const logs = captureLogs()
+    try {
+      if (kind === 'request') await apiRequest('GET', target, options)
+      else for await (const part of apiStream(target, options)) expect(part).toHaveLength(1)
+    } finally {
+      logs.restore()
+    }
+    const host = new URL(TARGET).hostname
+    expect(logs.records.map(({ name, level, message }) => [name, level, message])).toEqual([
+      ['mirage.core.api.client', 'debug', `GET to ${host} ended in HTTP 503, sent again in 3s`],
+      ['mirage.core.api.client', 'debug', `GET to ${host} ended in ${named}, sent again in 2s`],
+    ])
   })
 
   it('retries opening the response, never a body already yielded', async () => {

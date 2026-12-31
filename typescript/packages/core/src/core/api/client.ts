@@ -25,6 +25,22 @@ import { CHUNK_SIZE } from '../../io/constants.ts'
 import type { ApiResponse, RetryPolicy, ErrorOf, ReadMode } from './types.ts'
 import { mergeSignals } from '../../stdlib/asyncio.ts'
 import { stallTimeout } from './timeout.ts'
+import { getLogger } from '../../utils/log.ts'
+
+const logger = getLogger('mirage.core.api.client')
+
+/**
+ * Log that a request is about to be sent again after `failed`, a status or an
+ * error. Its address, and an error that quotes it, can carry a token, so only
+ * the host is named. `fetch` reports every network failure as a TypeError, so
+ * the code behind one is named when there is one.
+ */
+function logRetry(method: string, url: string, failed: unknown, delay: number): void {
+  const { name, cause } = (failed ?? {}) as { name?: string; cause?: { code?: string } }
+  const why = typeof failed === 'number' ? `HTTP ${String(failed)}` : String(cause?.code ?? name)
+  const host = new URL(url).hostname
+  logger.debug?.(`${method} to ${host} ended in ${why}, sent again in ${String(delay)}s`)
+}
 
 /**
  * Pull a response in bounded chunks, cancelling its body on early exit. A
@@ -54,6 +70,10 @@ export async function* apiStream(
   const signal = mergeSignals(options.signal, callerSignal())
   const retry = options.retry ?? NO_RETRY
   const wait = options.sleep ?? ((seconds: number) => sleep(seconds * 1000, signal))
+  const again = async (failed: unknown, delay: number): Promise<void> => {
+    logRetry(options.method ?? 'GET', url, failed, delay)
+    await wait(delay)
+  }
   const doFetch = stallTimeout(options.timeout, options.fetchFn)
   for (let attempt = 0; ; attempt += 1) {
     const last = attempt >= retry.maxRetries
@@ -68,7 +88,7 @@ export async function* apiStream(
     } catch (err) {
       // a caller's abort is not a transport failure worth another attempt
       if (last || retry.retryTransport !== true || signal?.aborted === true) throw err
-      await wait(Math.min(2 ** attempt, retry.maxBackoff))
+      await again(err, Math.min(2 ** attempt, retry.maxBackoff))
       continue
     }
     let text = ''
@@ -84,14 +104,14 @@ export async function* apiStream(
       }
     } catch (err) {
       if (last || retry.retryTransport !== true || signal?.aborted === true) throw err
-      await wait(Math.min(2 ** attempt, retry.maxBackoff))
+      await again(err, Math.min(2 ** attempt, retry.maxBackoff))
       continue
     }
     if (response.status >= 400) {
       if (last || !worthRetrying(response.status, text, retry)) {
         throw options.errorOf(response, text)
       }
-      await wait(retryDelay(response, text, attempt, retry))
+      await again(response.status, retryDelay(response, text, attempt, retry))
       continue
     }
     options.onResponse?.(loweredHeaders(response.headers))
@@ -440,6 +460,7 @@ export async function apiRequest(
     if (options.json !== undefined) init.body = JSON.stringify(options.json)
     else if (options.body !== undefined) init.body = options.body
     let failure: Error | undefined
+    let failed: unknown
     let delay = Math.min(2 ** attempt, retry.maxBackoff)
     // A body that drops mid-read is a transport failure like one before the
     // answer: a policy with retryTransport resends on either, so a write that
@@ -452,7 +473,10 @@ export async function apiRequest(
       const text = await readPrefix(response, ERROR_BODY_BYTES)
       if (last || !worthRetrying(response.status, text, retry)) {
         failure = options.errorOf(response, text)
-      } else delay = retryDelay(response, text, attempt, retry)
+      } else {
+        failed = response.status
+        delay = retryDelay(response, text, attempt, retry)
+      }
     } catch (err) {
       const settled =
         err instanceof ResponseTooLargeError ||
@@ -462,8 +486,10 @@ export async function apiRequest(
         // a caller's abort is not a failure worth another attempt
         signal?.aborted === true
       if (settled || last || retry.retryTransport !== true) throw err
+      failed = err
     }
     if (failure !== undefined) throw failure
+    logRetry(method, url, failed, delay)
     await wait(delay)
   }
 }

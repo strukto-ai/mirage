@@ -97,7 +97,8 @@ export function blindCopies(raw: Uint8Array): { message: Uint8Array; blind: stri
     const end = newline === -1 ? raw.length : newline + 1
     const line = raw.subarray(at, end)
     const text = new TextDecoder().decode(line)
-    if (text.trim() === '') break
+    // Only an empty line ends the headers: one of blanks continues the last.
+    if (text === '\n' || text === '\r\n') break
     if (!/^[ \t]/.test(text)) {
       dropping = /^bcc[ \t]*:/i.test(text)
       if (dropping) headers.push('')
