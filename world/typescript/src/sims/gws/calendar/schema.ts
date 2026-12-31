@@ -108,9 +108,14 @@ export const CALENDAR_LIST: Schema = {
   nextSyncToken: null,
 }
 
+const COLOR_DEFINITION: Schema = {
+  background: null,
+  foreground: null,
+}
+
 export const COLORS: Schema = {
-  calendar: 'keys',
-  event: 'keys',
+  calendar: { '*': COLOR_DEFINITION },
+  event: { '*': COLOR_DEFINITION },
   kind: null,
   updated: null,
 }
@@ -294,9 +299,24 @@ export const EVENTS: Schema = {
   updated: null,
 }
 
+const ERROR: Schema = {
+  domain: null,
+  reason: null,
+}
+
+const FREE_BUSY_CALENDAR: Schema = {
+  busy: { end: null, start: null },
+  errors: ERROR,
+}
+
+const FREE_BUSY_GROUP: Schema = {
+  calendars: null,
+  errors: ERROR,
+}
+
 export const FREE_BUSY_RESPONSE: Schema = {
-  calendars: 'keys',
-  groups: 'keys',
+  calendars: { '*': FREE_BUSY_CALENDAR },
+  groups: { '*': FREE_BUSY_GROUP },
   kind: null,
   timeMax: null,
   timeMin: null,

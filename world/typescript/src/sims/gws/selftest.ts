@@ -3891,6 +3891,24 @@ async function calendarFieldsHttp(at: string): Promise<void> {
     [200, { calendars: { primary: { busy: [{ start: '2026-05-01T09:00:00Z' }] } } }],
   )
 
+  // A wildcard picks the fields that have what is under it, as Google's own do.
+  const shown = async (fields: string): Promise<Obj> =>
+    (await ask(`${events}/plain1?${picked(fields)}`))[1]
+  assert.deepEqual(await shown('start/*'), await shown('start'))
+  assert.deepEqual(await shown('id/*'), { id: 'plain1' })
+  const under = await shown('*/timeZone')
+  assert.deepEqual(under.end, { timeZone: 'UTC' })
+  assert.equal(under.id, undefined)
+  assert.deepEqual(await shown(''), await shown('*'))
+  const queries = ['nope', 'start/*/nope', 'id/nope', 'constructor', '*,nope']
+  for (const fields of queries)
+    assert.equal((await ask(`${events}/plain1?${picked(fields)}`))[0], 400, fields)
+  assert.equal((await ask(`${v3}/colors?${picked('calendar/1/nope')}`))[0], 400)
+  assert.deepEqual(
+    Object.keys(obj((await ask(`${v3}/colors?${picked('event/1/background')}`))[1].event)),
+    ['1'],
+  )
+
   // A field Calendar has none of is refused before anything is written.
   const [status, refused] = await ask(`${events}?${picked('id,nope')}`, 'POST', {
     ...meeting,
@@ -9860,6 +9878,11 @@ async function testDocsStyles(): Promise<void> {
         'a link over part of another',
         [bold, style([1, 7], { link: url }, 'link'), style([3, 6], { link: other }, 'link')],
         [['Rent', { ...B, ...relinked }], [' d', relinked], ['ue\n', {}], plain],
+      ],
+      [
+        'a link the mask leaves out',
+        [style([1, 5], { bold: true, link: { headingId: 'h.1' } }, 'bold')],
+        [['Rent', B], [' due\n', {}], plain],
       ],
     ]
     for (const [what, requests, want] of cases) {

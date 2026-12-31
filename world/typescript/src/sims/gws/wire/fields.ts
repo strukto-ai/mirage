@@ -22,9 +22,10 @@ export type Selection = Map<string, Selection | null>
 // What a field may hold, for checking a selection: a nested schema, null for
 // a value with nothing selectable inside (a scalar, or a map Google keeps
 // closed), or `keys` for a map whose keys the caller names, any of which a
-// selection may reach.
+// selection may reach. A map of messages is a schema of the one field `*`.
+type Held = Schema | null | 'keys'
 export interface Schema {
-  readonly [field: string]: Schema | null | 'keys'
+  readonly [field: string]: Held
 }
 
 // A field the resource does not have, which Google refuses by name.
@@ -96,19 +97,30 @@ export function parseFields(raw: string): Selection {
   return sel
 }
 
+// What `key` reaches in a value: nothing when the value has no such field.
+function reached(held: Held, key: string): Held[] {
+  if (held === 'keys') return [held]
+  if (held === null) return key === '*' ? [held] : []
+  if (key === '*') return Object.values(held)
+  const field = Object.hasOwn(held, key) ? key : '*'
+  return Object.hasOwn(held, field) ? [held[field] ?? null] : []
+}
+
+function check(sel: Selection, held: readonly Held[]): void {
+  for (const [key, sub] of sel) {
+    const inner = held.flatMap((one) => reached(one, key))
+    if (inner.length === 0) throw new FieldsError(key)
+    if (sub !== null) check(sub, inner)
+  }
+}
+
 /**
  * Refuses the first field of `sel` that `schema` does not have, a field
- * selected inside a scalar included, as Google names it.
+ * selected inside a scalar included, as Google names it. What is under a `*`
+ * has to be in one of the fields it stands for.
  */
 export function checkFields(sel: Selection, schema: Schema): void {
-  for (const [key, sub] of sel) {
-    if (key === '*') continue
-    if (!(key in schema)) throw new FieldsError(key)
-    const inner = schema[key]
-    if (sub === null || inner === 'keys') continue
-    if (inner === null || inner === undefined) throw new FieldsError(sub.keys().next().value ?? key)
-    checkFields(sub, inner)
-  }
+  check(sel, [schema])
 }
 
 /** Keeps of `value` what `sel` selects, in `value`'s own key order. */
@@ -116,11 +128,14 @@ export function selectFields(value: JsonValue, sel: Selection | null): JsonValue
   if (sel === null) return value
   if (Array.isArray(value)) return value.map((one) => selectFields(one, sel))
   if (value === null || typeof value !== 'object') return value
-  const all = sel.has('*') ? (sel.get('*') ?? null) : undefined
+  const all = sel.get('*') ?? null
+  // A plain value has nothing for a `*` to pick a field from.
+  const passes = (inner: JsonValue): boolean =>
+    all === null || all.has('*') || (inner !== null && typeof inner === 'object')
   const out: JsonObj = {}
   for (const [key, inner] of Object.entries(value)) {
     if (sel.has(key)) out[key] = selectFields(inner, sel.get(key) ?? null)
-    else if (all !== undefined) out[key] = selectFields(inner, all)
+    else if (sel.has('*') && passes(inner)) out[key] = selectFields(inner, all)
   }
   return out
 }

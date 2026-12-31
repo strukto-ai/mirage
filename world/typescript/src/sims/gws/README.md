@@ -14,7 +14,7 @@ A world is a folder of JSONL files, one file per table and one row per line:
 - A `binary` column takes base64 text.
 - A child row names its parent by the parent's key column, or sits in a list under its parent's row.
 
-Schema sha256: `0800dbcf4e767c75edeb5e9fedac557d0fad61e600c5af7f66416f6976b516d7`. A world that holds another digest in a
+Schema sha256: `372021dcb11936e115fd232dff221b79cc971fcca38c7bd1a433b67ef35d379e`. A world that holds another digest in a
 `schema.sha256` file beside its tables is refused.
 
 | File | Table | Key |
@@ -227,7 +227,7 @@ Table `DocTab`; key `documentId`, `tabId`.
 | `tabId` | string | yes |  |  |
 | `title` | string | yes |  |  |
 | `text` | string | no | `""` |  |
-| `styles` | string | no | `"[]"` | JSON `[{length, style}]`, from the start of `text` |
+| `styles` | string | no | `"[]"` |  |
 | `parentTabId` | string | no |  |  |
 | `seq` | int64 | no | `0` | its line number unless stated |
 
@@ -760,6 +760,8 @@ dataset_info:
       - name: title
         dtype: string
       - name: text
+        dtype: string
+      - name: styles
         dtype: string
       - name: parentTabId
         dtype: string

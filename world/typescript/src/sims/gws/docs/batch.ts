@@ -22,6 +22,7 @@ import type { JsonObj } from '../wire/json.ts'
 import { googleError, invalidArgument, isReply, NO_ENTITY, ok } from '../wire/reply.ts'
 import type { DocBody, DocTab, DriveItem } from '../store/types.ts'
 import { allDocTabs, copyDocTabs, findDocTab, firstTabOf, revisionIdOf } from './body.ts'
+import { isWhole } from '../sheets/mask.ts'
 import { maskOf } from '../sheets/request.ts'
 import { TEXT_STYLE } from './fields.ts'
 import { occurrencesOf } from './replace.ts'
@@ -266,7 +267,8 @@ export function docsBatchUpdate(st: GwsState, id: string, body: JsonObj): Reply 
       const [start, stop] = [Number(range.startIndex), Number(range.endIndex)]
       const style = asObj(r.textStyle)
       const { url: _, ...inside } = asObj(style.link)
-      if (Object.keys(inside).length > 0)
+      const names = isWhole(paths) || paths.some(([head]) => head === 'link')
+      if (names && Object.keys(inside).length > 0)
         return invalidArgument('Unsupported request: updateTextStyle with a link into a document')
       // Half an emoji is styled with its other half.
       const first = start - Number(splitsPair(tab.text, start)) - 1

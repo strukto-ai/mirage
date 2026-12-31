@@ -574,7 +574,7 @@ function served(
 ): Route {
   const answer = (ctx: GwsCtx): Reply => {
     try {
-      if (schema === null || !ctx.query.has('fields')) return handler(ctx)
+      if (schema === null || !ctx.query.get('fields')) return handler(ctx)
       const picked = selectionOf(ctx.query, schema, null)
       if (isReply(picked)) return picked
       const reply = handler(ctx)
