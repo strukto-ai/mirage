@@ -16,7 +16,7 @@ import type { JsonValue, Route, Reply } from '../../../engine/index.ts'
 import { route } from '../wire/route.ts'
 import type { RouteOpts } from '../wire/route.ts'
 import { parseMultipartRelated } from '../gmail/mime.ts'
-import { copyDocTabs, firstTabOf, initialDocTab } from '../docs/body.ts'
+import { copyDocTabs, uploadedDocTab } from '../docs/body.ts'
 import { CREATED_TEXT, UPLOADED_TEXT, textOfUpload } from '../docs/convert.ts'
 import type { GwsState } from '../store/state.ts'
 import type { DriveItem, Permission } from '../store/types.ts'
@@ -106,7 +106,6 @@ function myDrive(st: GwsState): DriveItem {
     createdTime: new Date(st.epochMs).toISOString(),
     modifiedTime: new Date(st.epochMs).toISOString(),
     version: 1,
-    description: '',
     originalFilename: '',
     content: Buffer.alloc(0),
     revisions: [],
@@ -214,8 +213,8 @@ function createUploaded(
     editor ? undefined : bytes,
   )
   const doc = ctx.db.docs.get(item.id)
-  if (doc !== undefined) firstTabOf(doc).text = text
-  item.description = asStr(meta.description) ?? ''
+  if (doc !== undefined) doc.tabs = [uploadedDocTab(text)]
+  item.description = asStr(meta.description)
   return driveReply(ctx.query, fileResource(ctx.db, item), FILE, DEFAULTS.file)
 }
 
@@ -263,7 +262,7 @@ function replaceContent(
   item.version += 2
   if (item.mimeType === DOC_MIME) {
     const revision = (ctx.db.docs.get(item.id)?.revision ?? 0) + 1
-    ctx.db.docs.set(item.id, { title: item.name, tabs: [initialDocTab(text)], revision })
+    ctx.db.docs.set(item.id, { title: item.name, tabs: [uploadedDocTab(text)], revision })
   }
   if (!editor) {
     item.content = bytes
@@ -409,7 +408,7 @@ function createFile(ctx: GwsCtx): Reply {
     Buffer.alloc(0),
     pinned,
   )
-  item.description = asStr(body.description) ?? ''
+  item.description = asStr(body.description)
   return driveReply(ctx.query, fileResource(ctx.db, item), FILE, DEFAULTS.file)
 }
 

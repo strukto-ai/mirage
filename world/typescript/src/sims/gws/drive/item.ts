@@ -125,7 +125,6 @@ export function createDriveItem(
     createdTime: st.now(),
     modifiedTime: '',
     version: mimeType === FORM_MIME ? 5 : editor ? 4 : 1,
-    description: '',
     originalFilename: blob ? name : '',
     content,
     revisions: [],

@@ -200,7 +200,7 @@ function tokenRoutes(issued: Set<string>, runTokenPattern: string): Route[] {
 //   - Drive makes a document only of text, and refuses the Markdown, HTML and Office
 //     files, and the CSV for a sheet, that live Drive converts
 //   - an export shows no text style, and a document made of an uploaded text does
-//     not spell out the default style of each stretch, as live Docs does
+//     not spell out the style of its paragraphs, as live Docs does
 //   - a document exports as text, Markdown and PDF, not as HTML or an Office file,
 //     and lists no revisions
 //   - documents.get answers no `documentStyle` or `namedStyles`, and a target

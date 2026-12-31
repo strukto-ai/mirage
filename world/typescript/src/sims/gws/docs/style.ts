@@ -24,9 +24,8 @@ import { TEXT_STYLE } from './fields.ts'
 
 const PLAIN: JsonObj = {}
 
-// What a new document's NORMAL_TEXT looks like, by the API guide's sample
-// document. Text set to one of these inherits it, so its style leaves it out.
-const INHERITED: JsonObj = {
+/** What a new document's NORMAL_TEXT looks like, which text of an upload spells out (live, 2026-12-31). */
+export const UPLOADED: JsonObj = {
   bold: false,
   italic: false,
   underline: false,
@@ -37,8 +36,10 @@ const INHERITED: JsonObj = {
   fontSize: { magnitude: 11, unit: 'PT' },
   weightedFontFamily: { fontFamily: 'Arial', weight: 400 },
   baselineOffset: 'NONE',
-  link: {},
 }
+
+// Text set to one of these inherits it, so its style leaves it out.
+const INHERITED: JsonObj = { ...UPLOADED, link: {} }
 
 /** The style of each unit of a tab's text, and of the newline that ends it. Units of one run share theirs. */
 // shortcut: each edit of styled text walks the whole tab, some 0.1 s for a million letters; splice the runs if that matters.
@@ -116,15 +117,18 @@ function color(value: JsonObj): JsonObj {
   }
 }
 
-// A style as Docs keeps it: bold is a weight of its own, and what is inherited is left out.
-function normal(style: JsonObj): JsonObj {
+// A style as Docs keeps it: bold is a weight of its own, and what was set to the inherited is left out.
+function normal(style: JsonObj, old: JsonObj): JsonObj {
   const out = ordered(style, TEXT_STYLE)
   for (const key of ['backgroundColor', 'foregroundColor'])
     if (isObj(out[key])) out[key] = color(out[key])
   if (out.bold === true && isObj(out.weightedFontFamily))
     out.weightedFontFamily = { ...out.weightedFontFamily, weight: 400 }
   return Object.fromEntries(
-    Object.entries(out).filter(([key, value]) => !isDeepStrictEqual(value, INHERITED[key])),
+    Object.entries(out).filter(
+      ([key, value]) =>
+        !isDeepStrictEqual(value, INHERITED[key]) || isDeepStrictEqual(value, old[key]),
+    ),
   )
 }
 
@@ -228,7 +232,7 @@ export function restyle(
             : old
       style = applyMask(base, bare, others, TEXT_STYLE)
       if (linked && !newline) style.link = link
-      style = normal(style)
+      style = normal(style, old)
       known.set(old, style)
     }
     styles[i] = style

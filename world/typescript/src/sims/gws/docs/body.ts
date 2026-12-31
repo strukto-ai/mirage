@@ -17,7 +17,7 @@ import { may } from '../drive/access.ts'
 import type { GwsState } from '../store/state.ts'
 import type { DocBody, DocTab, DriveItem } from '../store/types.ts'
 import type { JsonObj } from '../wire/json.ts'
-import { stylesOf } from './style.ts'
+import { UPLOADED, stylesOf } from './style.ts'
 
 // The flat text string is authoritative; the Document body JSON is rebuilt
 // from it on read with real index arithmetic (offset 1 sits right after the
@@ -71,6 +71,12 @@ function buildDocBody(tab: DocTab): { content: JsonValue[] } {
 // id; the sim's is positional so truth files stay stable across runs.
 export function initialDocTab(text = ''): DocTab {
   return { tabId: 't.0', title: 'Tab 1', text, childTabs: [] }
+}
+
+/** A document's only tab, of text from an upload. */
+export function uploadedDocTab(text: string): DocTab {
+  const tab = initialDocTab(text)
+  return text === '' ? tab : { ...tab, styles: [{ length: text.length + 1, style: UPLOADED }] }
 }
 
 // Pre-order, which is the order the API reports tabs in and therefore the

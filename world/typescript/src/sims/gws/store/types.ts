@@ -47,7 +47,7 @@ export interface DriveItem {
   version: number
   // The name the content arrived under, which a rename keeps and new content
   // takes the current name for; empty means the item's name.
-  description: string
+  description?: string | undefined
   originalFilename: string
   modifiedBy?: string
   content: Buffer

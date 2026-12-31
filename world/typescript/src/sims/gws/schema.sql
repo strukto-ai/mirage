@@ -90,7 +90,7 @@ CREATE TABLE "DriveFile" (
   -- originalFilename.
   "version" INTEGER NOT NULL DEFAULT 1,
   "originalFilename" TEXT NOT NULL DEFAULT '',
-  "description" TEXT NOT NULL DEFAULT '',
+  "description" TEXT,
   -- Who changed it last; null for the world's own account.
   "modifiedBy" TEXT,
   "content" BLOB NOT NULL DEFAULT X'',

@@ -1249,6 +1249,15 @@ async function driveLinksHttp(at: string): Promise<void> {
     bare.mimeType ?? null,
     'application/octet-stream',
   )
+  const blank = async (meta: JsonValue): Promise<JsonValue> => {
+    const made = await post(`${base}/drive/v3/files?fields=description`, 't1', meta)
+    return 'description' in obj(made.body)
+  }
+  eq(
+    'drive links: a description is there once it is said, if only to be empty',
+    [await blank({ name: 'a' }), await blank({ name: 'b', description: '' })],
+    [false, true],
+  )
   const said = await uploaded('signed.txt', 'text/plain', 'fields=id,description')
   eq('drive links: an upload keeps its description', said.description ?? null, 'signed copy')
   const copied = async (body: JsonValue): Promise<JsonValue> =>
@@ -9326,6 +9335,30 @@ async function testDocsConversions(): Promise<void> {
     const target = String(made.id)
     const before = await now(target)
     assert.equal(before.text, 'one\ntwo')
+    // Live Docs, of 2026-12-31, spells out what text of an upload looks like.
+    const looks = async (doc: string): Promise<unknown[]> => {
+      const read = await api(`${home.endpoint}/v1/documents/${doc}`, 'default')
+      const paragraphs = arr(obj(obj(read.body).body).content).slice(1)
+      return paragraphs.flatMap((p) =>
+        arr(obj(obj(p).paragraph).elements).map((e) => obj(e).textRun),
+      )
+    }
+    const spelled = {
+      bold: false,
+      italic: false,
+      underline: false,
+      strikethrough: false,
+      smallCaps: false,
+      backgroundColor: {},
+      foregroundColor: { color: { rgbColor: {} } },
+      fontSize: { magnitude: 11, unit: 'PT' },
+      weightedFontFamily: { fontFamily: 'Arial', weight: 400 },
+      baselineOffset: 'NONE',
+    }
+    assert.deepEqual(await looks(target), [
+      { content: 'one\n', textStyle: spelled },
+      { content: 'two\n', textStyle: spelled },
+    ])
     const patch = await multipart({ name: 'Renamed' }, 'text/plain', '# new\r\ntext', target)
     assert.deepEqual(patch, {
       status: 200,
@@ -9334,6 +9367,7 @@ async function testDocsConversions(): Promise<void> {
     const after = await now(target)
     assert.equal(after.title, 'Renamed')
     assert.equal(after.text, '# new\ntext')
+    assert.deepEqual((await looks(target))[1], { content: 'text\n', textStyle: spelled })
     assert.notEqual(after.revision, before.revision)
     assert.equal(await exported(target, 'text/x-markdown'), '\\# new  \ntext')
     const stamp = await dated(target)

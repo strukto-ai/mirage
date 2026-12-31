@@ -409,7 +409,7 @@ export interface Rows {
     createdTime: string
     modifiedTime: string
     version: number
-    description: string
+    description: string | null
     originalFilename: string
     modifiedBy: string | null
     content: Uint8Array<ArrayBuffer>
@@ -719,7 +719,7 @@ export function buildRows(
       createdTime: item.createdTime,
       modifiedTime: item.modifiedTime,
       version: item.version,
-      description: item.description,
+      description: orNull(item.description),
       originalFilename: item.originalFilename,
       modifiedBy: orNull(item.modifiedBy),
       content: blob(item.content),

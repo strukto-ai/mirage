@@ -583,7 +583,7 @@ export function fileResource(st: GwsState, item: DriveItem): JsonObj {
     id: item.id,
     name: item.name,
     mimeType: item.mimeType,
-    ...(item.description === '' ? {} : { description: item.description }),
+    ...(item.description === undefined ? {} : { description: item.description }),
     starred: item.starred,
     trashed: item.trashed,
     explicitlyTrashed: item.trashed,

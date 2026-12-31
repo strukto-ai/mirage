@@ -248,7 +248,7 @@ export async function loadState(db: Db, tenant: string, epochMs?: number): Promi
       createdTime: row.createdTime,
       modifiedTime: row.modifiedTime,
       version: row.version,
-      description: row.description,
+      ...(row.description === null ? {} : { description: row.description }),
       originalFilename: row.originalFilename,
       content: bytes(row.content),
       revisions: (revisionsOf.get(row.id) ?? []).map((r): Revision => ({
