@@ -13,6 +13,7 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import asyncio
+import inspect
 import io
 import json
 import zipfile
@@ -57,6 +58,7 @@ from mocks.gmail_tools import GmailTools
 from mocks.gsheets import GSheets
 from mocks.hubspot import HubSpot, Minter, kind_of, minted_ids, properties
 from mocks.linear import Linear, View, patched, words_held
+from mocks.main import SERVICES
 from mocks.mock import Mock
 from mocks.notice import Share
 from mocks.service import wire_time
@@ -1826,3 +1828,9 @@ async def test_a_doc_exports_as_text_and_not_as_a_pdf():
     assert (text.status_code, pdf.status_code) == (200, 400)
     assert "not supported" in pdf.json()["error"]["message"]
     assert seen == ["text/plain"]
+
+
+@pytest.mark.parametrize("name", SERVICES)
+def test_every_service_starts_as_main_starts_it(name: str):
+    service = SERVICES[name](Mock("http://mock", spawned=True))
+    inspect.signature(service.serve).bind()
