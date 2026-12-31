@@ -3194,6 +3194,65 @@ fn array_subtraction_pauses_with_the_budget() {
     assert_eq!(outputs("([] - [1]), ([1] - [])", "null"), vec!["[]", "[1]"]);
 }
 
+#[test]
+fn array_containment_takes_time_in_line_with_its_operands() {
+    let wide = "{a: 0, b: 0, c: 0, d: 0, e: 0, f: 0, g: 0, h: 0, i: 0, id: .}";
+    let numbers_first = "if . < 9900 then {id: .} else . end";
+    for (item, wanted) in [
+        (".", "."),
+        ("tostring", "tostring"),
+        ("{id: ., tags: [.]}", "{id: ., tags: [.]}"),
+        ("{id: ., n: 1}", "{id: .}"),
+        (wide, wide),
+        ("if . < 9900 then {id: ., n: 1} else . end", numbers_first),
+    ] {
+        let built = format!(
+            "[range(10000) | {item}] as $a | ([range(10000) | {wanted}] | reverse) as $b | $a"
+        );
+        let (base, _) = drains(&format!("{built} | length"), "null", 1 << 10);
+        let program = format!("{built} | contains($b)");
+        let (count, got) = drains(&program, "null", 1 << 10);
+        assert!(
+            (base + 10..base + 600).contains(&count),
+            "{program}: {count} drains, {base} without"
+        );
+        assert_eq!(got, vec![Frame::Out("true".into())], "{program}");
+    }
+    let (base, _) = drains("[range(100000)] | length", "null", 1 << 10);
+    let (count, _) = drains("[range(100000)] | contains([range(16)])", "null", 1 << 10);
+    assert!(count <= base + 2, "{count} drains, {base} without");
+}
+
+/// `$first` is wanted often enough for the items to be digested before the
+/// search for `$last`.
+#[test]
+fn array_containment_finds_what_trying_every_item_does() {
+    let program = r#"
+        [null, false, true, 1, 1.00000000000000000001, (1e10 * 1e10), 100000000000000000001,
+            100000000000000000002, nan, "ab", "b", "c"] as $parts
+        | ([range(64) | {key: tostring, value: null}] | from_entries) as $wide
+        | [$parts[] | ., [.], [null, .], {a: .}, {b: null, a: .}, $wide + {last: .}] as $values
+        | range($values | length) as $at
+        | ($values[:$at] + $values[$at + 1:]) as $items
+        | $values[$at] as $last
+        | (true, {a: null}) as $first
+        | def tried($wanted): any($items[]; try contains($wanted) catch false);
+        [($items | contains([range(64) | $first] + [$last])), (tried($first) and tried($last))]"#;
+    for steps in [1, 5, 1 << 16] {
+        let (_, got) = drains(program, "null", steps);
+        let count = |answer: &str| {
+            let answer = Frame::Out(answer.into());
+            got.iter().filter(|frame| **frame == answer).count()
+        };
+        let (found, missing) = (count("[true,true]"), count("[false,false]"));
+        assert_eq!(found + missing, 144, "{got:?}");
+        assert!(
+            found > 40 && missing > 40,
+            "{found} found, {missing} missing"
+        );
+    }
+}
+
 /// `split`, `/`, `explode`, both `indices` and `contains` work through
 /// their operands a piece at a time, so long operands pause with the
 /// budget rather than run in one step.

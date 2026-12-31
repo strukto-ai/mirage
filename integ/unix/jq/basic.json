@@ -685,7 +685,7 @@
         "redis",
         "opfs"
       ],
-      "command": "timeout 0.5 jq -n '[range(1e5)] as $a | $a | contains($a | reverse)'; echo code=$?",
+      "command": "timeout 0.5 jq -n '[range(1e5) | \"\\(.)x\"] | contains([range(1e5) | tostring] | reverse)'; echo code=$?",
       "expect": {
         "exit": 0,
         "stdout": "code=124\n",
@@ -864,6 +864,26 @@
         "stderr": ""
       },
       "flags": [
+        "n"
+      ]
+    },
+    {
+      "id": "jq_contains_of_long_arrays",
+      "seq": 701232,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs"
+      ],
+      "command": "timeout 5 jq -nc '[range(1e5)] as $a | [$a | contains($a | reverse), contains([range(1; 100002)])]'; echo code=$?",
+      "expect": {
+        "exit": 0,
+        "stdout": "[true,false]\ncode=0\n",
+        "stderr": ""
+      },
+      "flags": [
+        "c",
         "n"
       ]
     }
