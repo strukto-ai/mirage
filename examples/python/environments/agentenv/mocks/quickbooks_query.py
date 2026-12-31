@@ -871,9 +871,11 @@ def pattern(like: str) -> re.Pattern:
     Args:
         like (str): its text, with ``%`` for any and ``_`` for one letter.
     """
-    parts = {"%": ".*", "_": "."}
-    said = "".join(parts.get(one, re.escape(one)) for one in like)
-    return re.compile(said, re.IGNORECASE | re.DOTALL)
+    first, *rest = re.escape(like).replace("_", ".").split("%")
+    # Each part is taken where it first comes, so many of them stay quick.
+    between = "".join(f"(?>.*?{part})" for part in rest[:-1])
+    last = f".*{rest[-1]}" if rest else ""
+    return re.compile(first + between + last, re.IGNORECASE | re.DOTALL)
 
 
 def number(value: Any) -> float | None:

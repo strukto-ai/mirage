@@ -761,6 +761,8 @@ class Report:
         wanted = self.asked.get(party.lower())
         span = max(1, int(self.asked.get("days_per_aging_period", 30)))
         count = max(1, int(self.asked.get("num_periods", 4)))
+        if count > MOST_PERIODS:
+            raise QuickBooksError
         now = self.asked.get("aging_method") == "Current"
         to = self.today if now else self.end
         owed, left, credit = self.open()
@@ -828,7 +830,8 @@ class Report:
 
     def ledger(self) -> tuple[list[Row], list[Row]]:
         """The general ledger's columns and rows: each account's postings,
-        with its balance after each."""
+        with its balance after each. The benchmark's are the same on either
+        basis."""
         wanted = self.asked.get("account") or self.asked.get("source_account")
         accounts = self.books.of("Account")
         year, start = str(self.year(self.start)), str(self.start)

@@ -120,6 +120,7 @@ A few answers differ from the benchmark's:
 - A payment that names one invoice or bill twice shows one line, with both amounts added up. A line sent with no amount shows the amount it pays, and one that pays nothing isn't kept.
 - Lines written to a published invoice are numbered and followed by a subtotal, as a new invoice's are.
 - The fields of a record that was just written can come in another order, and so can the accounts of a balance sheet after a write.
+- An aging report of more than 400 periods is refused.
 - A zero that the benchmark's reports print as `-0.00` is `0.00`.
 - Data with records of a kind the mock doesn't take, such as credit memos or estimates, is refused when it is loaded. The published company has none.
 

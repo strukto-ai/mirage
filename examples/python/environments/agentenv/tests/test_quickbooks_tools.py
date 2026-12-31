@@ -25,6 +25,7 @@ from mocks.errors import Refused
 from mocks.mock import Mock
 from mocks.quickbooks import QuickBooks
 from mocks.quickbooks_books import cents, fixture
+from mocks.quickbooks_query import pattern
 from mocks.quickbooks_reports import shares
 from mocks.quickbooks_tools import TOOLS
 
@@ -1292,3 +1293,40 @@ def test_an_accounts_part_of_a_payment_is_whole_cents(
     legs, amount, total, parts
 ):
     assert shares(legs, amount, total) == parts
+
+
+async def test_two_lines_that_pay_one_bill_count_as_one():
+    env, _ = await company()
+    asked = settling("1000")
+    asked["billPayment"]["Line"] = [
+        {"Amount": 100, "LinkedTxn": [{"TxnId": "9", "TxnType": "Bill"}]},
+        {"Amount": 150, "LinkedTxn": [{"TxnType": "Bill", "TxnId": 9}]},
+    ]
+
+    made = await record(env, "create_bill_payment", **asked)
+
+    assert [line["Amount"] for line in made["Line"]] == [250]
+
+
+async def test_an_aging_report_has_a_limit_of_periods():
+    env, _ = await company()
+
+    [refused] = await texts(env, "get_aged_payables", num_periods=401)
+
+    assert refused.endswith(REFUSED)
+
+
+@pytest.mark.parametrize(
+    "like,text,matches",
+    [
+        ("%ana%", "Diana Ruiz", True),
+        ("a_a%", "Ana\nRuiz", True),
+        ("a%a", "a", False),
+        ("%a%b%", "ba", False),
+        ("%ab", "abab", True),
+        ("a.a", "ana", False),
+        ("%a" * 40 + "b", "a" * 80, False),
+    ],
+)
+def test_a_like_matches_its_parts_in_order(like, text, matches):
+    assert (pattern(like).fullmatch(text) is not None) == matches

@@ -556,7 +556,10 @@ class QuickBooks(Service):
         unsaid = [line for line in sent if line.get("Amount") is None]
         joined: dict[str, Row] = {}
         for at, line in enumerate(sent):
-            key = json.dumps(line.get("LinkedTxn") or at)
+            pays = [
+                (o.get("TxnType"), str(o.get("TxnId"))) for o in paid(line)
+            ]
+            key = json.dumps(pays or at)
             amount = spare if unsaid == [line] else cents(line.get("Amount"))
             amount += cents(joined.get(key, {}).get("Amount"))
             joined[key] = {**line, "Amount": amount / 100}
