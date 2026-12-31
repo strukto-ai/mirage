@@ -358,6 +358,7 @@ class GmailWrites(GoogleWrites):
             (f["filename"], f["mime_type"], decoded(f["data_b64"]))
             for f in args["attachments"]
         ]
+        # Mail arrives here at the second its Date says.
         asked = quote(f"in:anywhere after:{second} before:{second + 1}")
         found = await self.held(write, f"messages?q={asked}")
         same = []
