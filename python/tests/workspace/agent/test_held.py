@@ -43,7 +43,7 @@ async def test_a_file_is_held_whole_or_streamed_again_and_closed(size):
     if size <= READ_BYTES:
         assert isinstance(found, bytes) and len(found) == size
     else:
-        assert not isinstance(found, bytes) and not closed
+        assert not isinstance(found, bytes)
         assert await held_lines(found, 0, 1) == b"a\n"
     assert closed == [True]
 
@@ -62,14 +62,32 @@ async def test_what_a_source_reuses_is_copied():
 
 @pytest.mark.asyncio
 async def test_a_replayed_start_is_not_held_beside_its_lines():
+    if tracemalloc.is_tracing():
+        pytest.skip("the peak is only this read's when nothing else traces")
     tracemalloc.start()
     try:
         found = await whole_or_stream(_lines(2 * READ_BYTES))
         assert not isinstance(found, bytes)
-        lines = 2 * (READ_BYTES // CHUNK_SIZE) - 2
-        data = await held_lines(found, 0, lines)
+        count = READ_BYTES // CHUNK_SIZE - 1
+        data = await held_lines(found, 0, 2 * count)
         _, peak = tracemalloc.get_traced_memory()
     finally:
         tracemalloc.stop()
-    assert len(data) == READ_BYTES - CHUNK_SIZE
+    assert data == (b"line\n" + bytes(CHUNK_SIZE - 6) + b"\n") * count
     assert peak < 2.5 * READ_BYTES
+
+
+@pytest.mark.asyncio
+async def test_a_long_file_dropped_unread_is_closed():
+    closed = []
+
+    async def source():
+        try:
+            yield bytes(2 * READ_BYTES)
+        finally:
+            closed.append(True)
+
+    found = await whole_or_stream(source())
+    assert not isinstance(found, bytes) and not closed
+    await found.aclose()
+    assert closed == [True]

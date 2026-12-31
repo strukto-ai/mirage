@@ -12,12 +12,15 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+from collections import deque
 from collections.abc import AsyncIterator
 from contextlib import aclosing
 
+from mirage.io.constants import CHUNK_SIZE
 from mirage.io.cooperative import chunks
 from mirage.io.memory import check_memory
 from mirage.io.spool import ByteSpool
+from mirage.io.stream import OutputStream, rechunk
 from mirage.workspace.agent.constants import READ_BYTES
 from mirage.workspace.agent.errors import ReadTooLongError
 from mirage.workspace.agent.io_text import line_window
@@ -58,35 +61,35 @@ async def held_lines(
 
 async def whole_or_stream(
     source: AsyncIterator[bytes],
-) -> bytes | AsyncIterator[bytes]:
+) -> bytes | OutputStream:
     """A file held whole, or, once it proves longer than ``READ_BYTES``,
     its stream again from the start.
 
     Args:
         source (AsyncIterator[bytes]): the open file.
     """
-    stream = chunks(source)
-    held = ByteSpool(READ_BYTES)
+    stream = rechunk(chunks(source), CHUNK_SIZE)
+    start: deque[bytes] = deque()
+    size = 0
     long = False
 
-    async def resumed(crossing: bytes) -> AsyncIterator[bytes]:
-        try:
-            async for data in held.drain():
-                yield data
-            yield crossing
-            async for data in stream:
-                yield data
-        finally:
-            await stream.aclose()
+    async def resumed() -> AsyncIterator[bytes]:
+        # Each piece is let go of as it is handed on, so what a reader keeps
+        # of them is not held twice.
+        while start:
+            yield start.popleft()
+        async for data in stream:
+            yield data
 
     try:
         async for data in stream:
-            if held.size + len(data) > READ_BYTES:
+            start.append(data)
+            size += len(data)
+            if size > READ_BYTES:
                 long = True
-                return resumed(data)
-            check_memory(held.size + len(data))
-            await held.append(data)
-        return await held.read(0, held.size)
+                return OutputStream(resumed(), stream.aclose)
+            check_memory(size)
+        return b"".join(start)
     finally:
         if not long:
             await stream.aclose()

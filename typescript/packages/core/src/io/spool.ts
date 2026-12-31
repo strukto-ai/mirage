@@ -243,25 +243,6 @@ export class ByteSpool {
   }
 
   /**
-   * Every byte once, then close. Each piece in memory is let go of as it is
-   * handed on, so a reader that keeps them all never holds the spool's copy
-   * too. Nothing else may use the spool meanwhile. Mirrors Python's drain.
-   */
-  async *drain(): AsyncGenerator<Uint8Array> {
-    try {
-      this.usable()
-      if (this.store !== null) {
-        yield* this.stream()
-        return
-      }
-      this.memory.reverse()
-      for (let part = this.memory.pop(); part !== undefined; part = this.memory.pop()) yield part
-    } finally {
-      await this.close()
-    }
-  }
-
-  /**
    * Transfer the stored contents from `offset` (what comes before went out
    * already) to a reader that owns their lifetime, every write to scratch
    * storage done first, so one that fails fails here, with the spool closed.

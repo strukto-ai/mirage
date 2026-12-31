@@ -4,7 +4,7 @@ import { materialize } from './types.ts'
 import { MemoryExhausted } from './errors.ts'
 import { MemoryBudget, runWithMemory } from './memory.ts'
 import { concat } from '../utils/bytes.ts'
-import { CHUNK_SIZE, IO_BUFFER_SIZE } from './constants.ts'
+import { IO_BUFFER_SIZE } from './constants.ts'
 
 afterEach(() => {
   setSpoolFactory(null)
@@ -316,28 +316,5 @@ it.each([4, undefined])(
       await expect(spool.append(new Uint8Array(4))).rejects.toBeInstanceOf(MemoryExhausted)
     })
     await spool.close()
-  },
-)
-
-it.each([0, 4 * CHUNK_SIZE])(
-  'drains every byte once, letting go of each piece, and closes (limit %i)',
-  async (limit) => {
-    const data = Uint8Array.from({ length: 3 * CHUNK_SIZE + 3 }, (_, i) => i % 251)
-    let stored: Uint8Array = new Uint8Array()
-    setSpoolFactory(() =>
-      Promise.resolve({
-        write: (at, part) => {
-          stored = placed(stored, at, part)
-          return Promise.resolve()
-        },
-        read: (at, size) => Promise.resolve(stored.slice(at, at + size)),
-        close: () => Promise.resolve(),
-      }),
-    )
-    const spool = new ByteSpool(limit)
-    await spool.append(data)
-    expect(await materialize(spool.drain())).toEqual(data)
-    expect(stored.length).toBe(limit === 0 ? data.length : 0)
-    await expect(spool.read(0, 1)).rejects.toThrow('closed')
   },
 )

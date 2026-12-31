@@ -12,9 +12,12 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import { CHUNK_SIZE } from '../../io/constants.ts'
 import { chunks } from '../../io/cooperative.ts'
 import { checkMemory } from '../../io/memory.ts'
 import { ByteSpool } from '../../io/spool.ts'
+import { OutputStream, rechunk } from '../../io/stream.ts'
+import { concat } from '../../utils/bytes.ts'
 import { READ_BYTES } from './constants.ts'
 import { ReadTooLongError } from './errors.ts'
 import { lineWindow } from './io_text.ts'
@@ -51,30 +54,36 @@ export async function heldLines(
 export async function wholeOrStream(
   source: AsyncIterable<Uint8Array>,
 ): Promise<Uint8Array | AsyncIterable<Uint8Array>> {
-  const iterator = chunks(source)
-  const held = new ByteSpool(READ_BYTES)
+  // Each chunk its own: a source may write its next over the last.
+  async function* copies(): AsyncGenerator<Uint8Array> {
+    for await (const data of chunks(source)) yield data.slice()
+  }
+  const stream = rechunk(copies(), CHUNK_SIZE)
+  const start: Uint8Array[] = []
+  let size = 0
   let long = false
+  // Each piece is let go of as it is handed on, so what a reader keeps of them
+  // is not held twice.
+  async function* resumed(): AsyncGenerator<Uint8Array> {
+    start.reverse()
+    for (let data = start.pop(); data !== undefined; data = start.pop()) yield data
+    yield* stream
+  }
   try {
     for (;;) {
-      const next = await iterator.next()
-      if (next.done === true) return await held.read(0, held.size)
-      const data = next.value
-      if (held.size + data.byteLength > READ_BYTES) {
+      const next = await stream.next()
+      if (next.done === true) return concat(start)
+      start.push(next.value)
+      size += next.value.byteLength
+      if (size > READ_BYTES) {
         long = true
-        return (async function* () {
-          try {
-            yield* held.drain()
-            yield data
-            yield* iterator
-          } finally {
-            await iterator.return?.()
-          }
-        })()
+        return new OutputStream(resumed(), async () => {
+          await stream.return()
+        })
       }
-      checkMemory(held.size + data.byteLength)
-      await held.append(data)
+      checkMemory(size)
     }
   } finally {
-    if (!long) await iterator.return?.()
+    if (!long) await stream.return()
   }
 }

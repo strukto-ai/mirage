@@ -39,7 +39,6 @@ it.each([READ_BYTES, READ_BYTES + 1, 3 * READ_BYTES])(
       expect(found.byteLength).toBe(size)
     } else {
       if (found instanceof Uint8Array) throw new Error('expected a stream')
-      expect(closed).toBe(0)
       expect(decode(await heldLines(found, 0, 1))).toBe('a\n')
     }
     expect(closed).toBe(1)
@@ -63,4 +62,38 @@ it('keeps its own copy of what a source reuses', async () => {
   }
   expect(decode(await heldLines(reused(), 0, 2))).toBe('a\nb\n')
   expect(await wholeOrStream(reused())).toEqual(enc('a\nb\n'))
+})
+
+it('replays the start of a long file, however small its chunks, then the rest', async () => {
+  const line = enc('0123456789abcde\n')
+  const count = READ_BYTES / line.byteLength
+  async function* source(): AsyncIterable<Uint8Array> {
+    for (let i = 0; i < 2 * count; i++) yield await Promise.resolve(line)
+  }
+  const found = await wholeOrStream(source())
+  if (found instanceof Uint8Array) throw new Error('expected a stream')
+  let size = 0
+  for await (const data of found) {
+    for (let at = 0; at < data.byteLength; at++) {
+      if (data[at] !== line[(size + at) % line.byteLength]) throw new Error('out of order')
+    }
+    size += data.byteLength
+  }
+  expect(size).toBe(2 * READ_BYTES)
+})
+
+it('closes a long file dropped unread', async () => {
+  let closed = 0
+  const source = (async function* () {
+    try {
+      yield await Promise.resolve(new Uint8Array(2 * READ_BYTES))
+    } finally {
+      closed++
+    }
+  })()
+  const found = await wholeOrStream(source)
+  if (found instanceof Uint8Array) throw new Error('expected a stream')
+  expect(closed).toBe(0)
+  await found[Symbol.asyncIterator]().return?.()
+  expect(closed).toBe(1)
 })
