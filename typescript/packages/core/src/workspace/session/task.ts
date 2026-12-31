@@ -18,7 +18,6 @@ import { MemoryExhausted } from '../../io/errors.ts'
 import { YieldBudget } from '../../io/yield_budget.ts'
 import { PolicyDenied } from '../../policy/index.ts'
 import { StreamRefusal } from '../../rs/errors.ts'
-import type { Item, Shell, ShellTask, ShellTreeNode } from '../../rs/shell.ts'
 import { openStreamSync } from '../../rs/stream.ts'
 import {
   ArithError,
@@ -29,11 +28,14 @@ import {
   UnboundVariable,
 } from '../../shell/errors.ts'
 import type { FilterStream } from '../../types.ts'
-import { concat } from '../../utils/bytes.ts'
+import { concat } from '../../stdlib/bytes.ts'
 import { systemNow } from '../../utils/clock.ts'
 import type { EvaluationContext } from '../evaluation.ts'
 import type { SessionState } from './session.ts'
 import { getLogger } from '../../utils/log.ts'
+import type { Shell, ShellTask } from '../../rs/wasm/shell.ts'
+import type { ShellNode } from '../../rs/wasm/tree.ts'
+import type { Item } from '../../rs/wasm/codec.ts'
 
 const logger = getLogger('mirage.workspace.session.task')
 
@@ -56,12 +58,12 @@ export interface TaskHost {
   substitute(
     shell: Shell,
     body: string,
-    node: ShellTreeNode,
+    node: ShellNode,
     span: readonly [number, number] | null,
     read: readonly string[] | null,
   ): Promise<[Uint8Array, Uint8Array, number]>
   /** Start a process substitution in `shell` and name its pipe. */
-  process(shell: Shell, node: ShellTreeNode): Promise<string>
+  process(shell: Shell, node: ShellNode): Promise<string>
   /** Expand a subscript given as text, on the shell the task lent. */
   subscript(text: string): Promise<string>
   /**
@@ -88,7 +90,7 @@ export interface TaskHost {
     pending: readonly [number, readonly number[] | null] | null,
     framed: boolean,
     said: readonly (string | Uint8Array)[],
-    nodes: readonly ShellTreeNode[],
+    nodes: readonly ShellNode[],
     unread: Uint8Array,
   ): Promise<[number, string, number, boolean]>
   /**
@@ -99,11 +101,7 @@ export interface TaskHost {
    * admitted command none watches lets every command of its name run unasked
    * until the host runs something.
    */
-  admit(
-    name: string,
-    words: readonly string[],
-    node: ShellTreeNode | null,
-  ): Promise<[boolean, boolean]>
+  admit(name: string, words: readonly string[], node: ShellNode | null): Promise<[boolean, boolean]>
   /**
    * The definition a call the construct runs itself runs there, on the shell
    * the task lent: `name` is the function's name, `words` the call's words
@@ -117,7 +115,7 @@ export interface TaskHost {
   call(
     name: string,
     words: readonly string[],
-    node: ShellTreeNode | null,
+    node: ShellNode | null,
   ): Promise<[string | null, boolean, number]>
   /**
    * The stream a pipeline stage the construct runs itself runs as there, on
@@ -131,7 +129,7 @@ export interface TaskHost {
   stream(
     name: string,
     words: readonly string[],
-    node: ShellTreeNode | null,
+    node: ShellNode | null,
   ): Promise<[FilterStream | null, boolean]>
   /**
    * Read the next line of the construct's input when all of it has arrived,

@@ -44,7 +44,7 @@ import { replace as s3Replace, write as s3Write } from '../../core/s3/fs/write.t
 import { eisdir, exdev } from '../../errors/fs.ts'
 import type { ByteSource } from '../../io/types.ts'
 import type { DirListing, FileRead, FileStat, PathSpec } from '../../types.ts'
-import { stripSlash } from '../../utils/slash.ts'
+import { stripSlash } from '../../stdlib/str.ts'
 import { VFS } from '../base.ts'
 import type { S3Config } from './config.ts'
 import type { BatchStream, Handed } from '../types.ts'

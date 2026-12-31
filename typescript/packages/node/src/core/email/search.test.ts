@@ -33,8 +33,8 @@ import {
   filesContaining,
 } from '@struktoai/mirage-core/core/email/search'
 import { NAME_MAX_BYTES } from '@struktoai/mirage-core/utils/constants'
+import { parseSearchCriteria } from '@struktoai/mirage-core/core/email/imapflow'
 
-const { parseSearchCriteria } = client
 const uids = vi.mocked(client.listMessageUids)
 const named = vi.mocked(client.fetchHeaders)
 const folders = vi.mocked(client.listFolders)

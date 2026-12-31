@@ -29,8 +29,8 @@ import type { FlagView } from '../../../spec/flag_view.ts'
 import type { Context } from '../../../types.ts'
 import { enoent } from '../../../../errors/fs.ts'
 import { asObject, records, requireId, stringOf } from '../../../../utils/records.ts'
-import { rstripNewlines } from '../../../../utils/text.ts'
 import type { IssueFields } from '../../../../core/linear/types.ts'
+import { rstripNewlines } from '../../../../stdlib/str.ts'
 
 const ISSUE_KEY_RE = /^[A-Za-z][A-Za-z0-9]*-\d+$/
 const UUID_RE = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/

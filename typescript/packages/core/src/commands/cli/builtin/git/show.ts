@@ -40,7 +40,7 @@ import type {
 import git from 'isomorphic-git'
 
 import { IOResult, type ByteSource } from '../../../../io/types.ts'
-import { concat } from '../../../../utils/bytes.ts'
+import { concat } from '../../../../stdlib/bytes.ts'
 import type { PathSpec } from '../../../../types.ts'
 import type { CommandFnResult, Context } from '../../../types.ts'
 import { FlagView } from '../../../spec/flag_view.ts'

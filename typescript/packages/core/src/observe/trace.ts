@@ -23,7 +23,7 @@ import {
   type MeterProvider,
   type Span,
 } from '@opentelemetry/api'
-import { asyncContextIsolatesTasks, createAsyncContext } from '../utils/async_context.ts'
+import { asyncContextIsolatesTasks, createAsyncContext } from '../stdlib/contextvars.ts'
 import type { Clock } from '../utils/clock.ts'
 import { getLogger } from '../utils/log.ts'
 import { TRACER_NAME } from './constants.ts'

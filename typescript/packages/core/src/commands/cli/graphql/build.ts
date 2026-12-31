@@ -18,9 +18,10 @@ import { GraphQLSpecError } from '../../../core/graphql/errors.ts'
 import type { GraphQLSource } from '../../../core/graphql/types.ts'
 import { CommandSpec } from '../../spec/types.ts'
 import { flagLeaf, inputsNote } from '../source.ts'
-import { CLI, CLIHandler, type CLIVerbFn } from '../types.ts'
+import { CLI, CLIHandler } from '../types.ts'
 import { callOperation } from './call.ts'
 import { HELP_LIMIT, NAME } from './constants.ts'
+import { type CommandFn } from '../../types.ts'
 
 /** Build one subcommand per named query without contacting the endpoint. */
 export function buildCli(source: GraphQLSource): CLI {
@@ -35,7 +36,7 @@ export function buildCli(source: GraphQLSource): CLI {
     }
     const [spec, inputs] = leaf
     subcommands.push(spec)
-    const fn: CLIVerbFn<GraphQLClient> = (client, paths, texts, ctx) =>
+    const fn: CommandFn<GraphQLClient> = (client, paths, texts, ctx) =>
       callOperation(source.document, op, inputs, client, paths, texts, ctx)
     handlers[op.name] = new CLIHandler({ fn, write: false, outputSchema: op.outputSchema })
   }

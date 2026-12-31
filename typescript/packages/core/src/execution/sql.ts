@@ -21,13 +21,13 @@ import {
   type SqlValue,
 } from '../vfs/sql/types.ts'
 import { type Clock, SystemClock } from '../utils/clock.ts'
-import { compareCodePoints } from '../utils/sort.ts'
 import { generationOf, type RecordFields } from '../workspace/record/types.ts'
 import { BufferedExecutionStore, type HistoryRow, type RecordKind } from './buffered.ts'
 import { HISTORY_MAX_RECORDS, HISTORY_SECONDS } from './constants.ts'
 import { LEASE_SECONDS } from './job/constants.ts'
 import { consoleNames } from './serde.ts'
 import { getLogger } from '../utils/log.ts'
+import { compareCodePoints } from '../stdlib/str.ts'
 
 const logger = getLogger('mirage.execution.sql')
 

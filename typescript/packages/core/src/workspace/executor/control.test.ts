@@ -16,7 +16,6 @@ import { EvaluationContext } from '../evaluation.ts'
 import { describe, expect, it, vi } from 'vitest'
 import { command } from '../../commands/registry.ts'
 import { specOf } from '../../commands/spec/builtins.ts'
-import { type Ask, ShellTask } from '../../rs/shell.ts'
 import * as stream from '../../rs/stream.ts'
 import { IOResult, materialize } from '../../io/types.ts'
 import { ExitSignal } from '../../shell/errors.ts'
@@ -41,6 +40,7 @@ import {
 } from './control.ts'
 import type { ExecuteNodeFn } from './command/types.ts'
 import type { ExecuteNodeDeps } from './deps.ts'
+import { type Ask, ShellTask } from '../../rs/wasm/shell.ts'
 
 function node(text: string, nextSibling: TSNodeLike | null = null): TSNodeLike {
   return { type: 'command', text, children: [], namedChildren: [], isNamed: true, nextSibling }
@@ -233,8 +233,8 @@ describe('a pipeline the shell runs itself', () => {
     // A stream that throws even from its cleanup still gets the statement
     // an answer, which the host then runs.
     const real = stream.openStreamSync
-    const open = vi.spyOn(stream, 'openStreamSync').mockImplementation((kind, config, movable) => {
-      const opened = real(kind, config, movable)
+    const open = vi.spyOn(stream, 'openStreamSync').mockImplementation((kind, config) => {
+      const opened = real(kind, config)
       if (!('cwd' in config)) return opened
       const close = opened.close.bind(opened)
       opened.close = () => {
@@ -258,9 +258,9 @@ describe('a pipeline the shell runs itself', () => {
     // Whatever stops the stream, the host runs the statement. Only the
     // walker's filter, opened with sed's whole configuration, fails.
     const real = stream.openStreamSync
-    const open = vi.spyOn(stream, 'openStreamSync').mockImplementation((kind, config, movable) => {
+    const open = vi.spyOn(stream, 'openStreamSync').mockImplementation((kind, config) => {
       if ('cwd' in config) throw new Error('no streams module')
-      return real(kind, config, movable)
+      return real(kind, config)
     })
     const ws = new Workspace({})
     try {

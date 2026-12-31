@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { encodeBase64 } from '@struktoai/mirage-core/utils/base64'
+import { encodeBase64 } from '@struktoai/mirage-core/stdlib/base64'
 import type { Workspace } from '@struktoai/mirage-core/workspace/workspace/workspace'
 import { jsonSchema, tool, type ToolSet } from 'ai'
 import {

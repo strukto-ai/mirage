@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { IOResult } from '../../io/types.ts'
-import { concat, startsWith } from '../../utils/bytes.ts'
+import { concat, startsWith } from '../../stdlib/bytes.ts'
 import { EXIT_OUTCOME, KILLED_OUTCOME } from './constants.ts'
 import { Channel } from './types.ts'
 

@@ -16,7 +16,7 @@ import { specOf } from '../../spec/builtins.ts'
 import { FlagView } from '../../spec/flag_view.ts'
 import type { FlagValue } from '../../spec/types.ts'
 import { fsStrerror, isFsError } from '../../../errors/fs.ts'
-import { stripSlash } from '../../../utils/slash.ts'
+import { stripSlash } from '../../../stdlib/str.ts'
 import { IOResult, type CommandOutput, type ByteSource } from '../../../io/types.ts'
 import {
   LineFacts,

@@ -15,13 +15,13 @@
 import type { DeltaHook } from '../../events/base.ts'
 import { changesUnder, folderPath, justMade, movedBelow, settle } from '../../events/delta.ts'
 import { Delta, FileChangeKind, type PathSpec } from '../../types.ts'
-import { rstripSlash, stripSlash } from '../../utils/slash.ts'
-import { sortedJson } from '../../utils/sort.ts'
+import { rstripSlash, stripSlash } from '../../stdlib/str.ts'
 import { encodedPath, graphGet, idSegment } from './client.ts'
 import type { resolveMsGraphConfig } from './config.ts'
 import { parentId } from './drive.ts'
 import { getLogger } from '../../utils/log.ts'
 import { GraphError } from './errors.ts'
+import { sortedJson } from '../../stdlib/json.ts'
 
 const logger = getLogger('mirage.core.msgraph.events')
 

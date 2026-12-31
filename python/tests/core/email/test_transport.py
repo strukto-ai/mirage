@@ -19,6 +19,7 @@ import pytest
 
 from mirage.core.email.client import EmailClient
 from mirage.core.email.config import EmailConfig
+from mirage.core.email.imap import parse_folder_line, read_quoted
 from mirage.core.email.transport import (
     fetch_attachment,
     fetch_headers,
@@ -28,9 +29,7 @@ from mirage.core.email.transport import (
     list_folders,
     list_message_uids,
     lock_mailbox,
-    parse_folder_line,
     quote_string,
-    read_quoted,
 )
 
 MESSAGE = (

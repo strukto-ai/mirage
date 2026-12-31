@@ -1,21 +1,10 @@
 from typing import Annotated
 
-from pydantic import AfterValidator, ConfigDict, Field, SecretStr
+from pydantic import ConfigDict, Field, SecretStr, field_validator
 
 from mirage.core.api.config import TimeoutConfig
 
-
-def entity_name(value: str) -> str:
-    if value in (".", ".."):
-        raise ValueError("entity must be a filesystem name")
-    return value
-
-
-Name = Annotated[
-    str,
-    Field(pattern=r"^[^/\\\x00]+$", min_length=1),
-    AfterValidator(entity_name),
-]
+Name = Annotated[str, Field(pattern=r"^[^/\\\x00]+$", min_length=1)]
 
 
 class WandbConfig(TimeoutConfig):
@@ -36,3 +25,10 @@ class WandbConfig(TimeoutConfig):
     `page_size * max_pages` steps. A full read checks the last step
     before fetching rows. A short `head` preview fetches the last step
     and first rows together, then follows gaps within the step budget."""
+
+    @field_validator("entities")
+    @classmethod
+    def _entities_are_folders(cls, value: list[str]) -> list[str]:
+        if any(name in (".", "..") for name in value):
+            raise ValueError("entity must be a filesystem name")
+        return value

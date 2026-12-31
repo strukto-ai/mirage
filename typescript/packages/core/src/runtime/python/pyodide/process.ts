@@ -7,7 +7,7 @@ import { currentCaller } from '../../../context/session_context.ts'
 import { SIGKILL, SIGSTOP } from '../../../shell/constants.ts'
 import { PipeClosed } from '../../../io/errors.ts'
 import { PathSpec } from '../../../types.ts'
-import { decodeBase64, encodeBase64 } from '../../../utils/base64.ts'
+import { decodeBase64, encodeBase64 } from '../../../stdlib/base64.ts'
 
 interface Request {
   op:

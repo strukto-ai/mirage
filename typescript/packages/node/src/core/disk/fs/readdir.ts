@@ -22,13 +22,13 @@ import {
   type PathSpec,
 } from '@struktoai/mirage-core/types'
 import { enoent, enotdir } from '@struktoai/mirage-core/errors/fs'
-import { compareCodePoints } from '@struktoai/mirage-core/utils/sort'
 import { diskError } from '../errors.ts'
 import { wallNs } from '@struktoai/mirage-core/utils/dates'
 import { folderVersion } from './listing_version.ts'
 import { linkOf, statOf } from './stat.ts'
 import { readEntries, resolveInside, shownTarget } from '../utils.ts'
 import { getLogger } from '@struktoai/mirage-core/utils/log'
+import { compareCodePoints } from '@struktoai/mirage-core/stdlib/str'
 
 const logger = getLogger('mirage.core.disk.fs.readdir')
 

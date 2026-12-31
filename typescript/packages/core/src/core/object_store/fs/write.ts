@@ -37,7 +37,7 @@ import {
 import * as kp from '../../../utils/key_prefix.ts'
 import { contentTypeForPath } from '../../../utils/filetype.ts'
 import { ancestors, gnuBasename, norm, parent } from '../../../utils/path.ts'
-import { stripSlash } from '../../../utils/slash.ts'
+import { stripSlash } from '../../../stdlib/str.ts'
 import { isDir } from '../../../utils/stat_view.ts'
 import { refused, requireHook } from '../driver.ts'
 import { ConditionLostError } from '../errors.ts'

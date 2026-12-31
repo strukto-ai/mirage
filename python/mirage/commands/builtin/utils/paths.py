@@ -45,10 +45,6 @@ from mirage.workspace.files import Files
 
 logger = logging.getLogger(__name__)
 
-# What an existence probe reads as nothing there: every miss, and a link
-# loop, which the walk reaches nothing through.
-_ABSENT: tuple[type[Exception], ...] = (*MISS_ERRORS, DotWalkLoop)
-
 
 def resolve_target(o: str | PathSpec, cwd: PathSpec | str | None) -> PathSpec:
     """Resolve a file a transfer reads or writes (curl -o, wget -O).
@@ -97,10 +93,13 @@ async def resolve_path_stat(
         path (PathSpec): path to resolve.
         preserve_loop (bool): propagate ELOOP rather than treating it as absent.
     """
-    absent = MISS_ERRORS if preserve_loop else _ABSENT
     try:
         stat, _ = await dispatch("stat", path)
-    except absent:
+    except MISS_ERRORS:
+        return None
+    except DotWalkLoop:
+        if preserve_loop:
+            raise
         return None
     return cast(FileStat | None, stat)
 

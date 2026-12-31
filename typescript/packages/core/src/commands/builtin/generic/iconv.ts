@@ -21,7 +21,7 @@ import { IOResult, type CommandOutput, materialize, type ByteSource } from '../.
 import { ByteSpool } from '../../../io/spool.ts'
 import { StreamRefusal } from '../../../rs/errors.ts'
 import { closeStream, mergeOutput, openStream } from '../../../rs/stream.ts'
-import { concat } from '../../../utils/bytes.ts'
+import { concat } from '../../../stdlib/bytes.ts'
 import { byteView, encodeText, fromByteView } from '../../../shell/bytes.ts'
 import { LineFacts, type PathSpec } from '../../../types.ts'
 import type { Context } from '../../types.ts'

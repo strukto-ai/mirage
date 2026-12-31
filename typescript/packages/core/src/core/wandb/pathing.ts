@@ -2,7 +2,7 @@ import type { WandbClient } from './client.ts'
 import type { PathSpec } from '../../types.ts'
 import { enoent } from '../../errors/fs.ts'
 import type { RunVariables } from './types.ts'
-import { stripSlash } from '../../utils/slash.ts'
+import { stripSlash } from '../../stdlib/str.ts'
 
 export const LEAVES = ['run.json', 'config.json', 'summary.json', 'history.jsonl']
 export function safeName(name: string): boolean {

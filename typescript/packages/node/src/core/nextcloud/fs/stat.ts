@@ -4,7 +4,7 @@ import type { PathSpec } from '@struktoai/mirage-core/types'
 import { enoent } from '@struktoai/mirage-core/errors/fs'
 import { contentTypeForPath } from '@struktoai/mirage-core/utils/filetype'
 import { rawPathOf } from '@struktoai/mirage-core/utils/key_prefix'
-import { stripSlash } from '@struktoai/mirage-core/utils/slash'
+import { stripSlash } from '@struktoai/mirage-core/stdlib/str'
 import type { NextcloudClient } from '../client.ts'
 import { isNotFound } from '../util.ts'
 

@@ -1,6 +1,5 @@
 import { isAborting } from '../../errors/fs.ts'
 import type { MachineName, MachinePid } from '../types.ts'
-import { settledWithin, SignalStop } from '../../utils/abort.ts'
 import { SIGINT, SIGTERM } from '../../shell/constants.ts'
 import { NEVER_TAKEN } from './constants.ts'
 import {
@@ -10,6 +9,7 @@ import {
   type ProcessTraits,
   type ProcessUsage,
 } from './types.ts'
+import { settledWithin, SignalStop, Future } from '../../stdlib/asyncio.ts'
 
 /**
  * Runs a runner as the process it is, so what it records names it. The
@@ -17,21 +17,6 @@ import {
  * the session the caller carries, so it cannot import it.
  */
 export type ExecutionBind = <T>(run: () => Promise<T>, process: ProcessHandle) => Promise<T>
-
-/** A wait another caller ends. */
-export interface PauseGate {
-  readonly promise: Promise<void>
-  readonly resolve: () => void
-}
-
-/** A gate nothing has ended yet. */
-export function newPauseGate(): PauseGate {
-  let resolve: () => void = () => undefined
-  const promise = new Promise<void>((done) => {
-    resolve = done
-  })
-  return { promise, resolve }
-}
 
 /** Host-side runner lifecycle; cancellation and actual completion are separate.
  * A cancellation stands for a signal: a native program the runner started
@@ -66,7 +51,7 @@ export class ProcessHandle {
   spawned = false
   // What a `kill -STOP` holds, its table's, by pid: each entry is resolved
   // at the `kill -CONT`.
-  pauses = new Map<number, PauseGate>()
+  pauses = new Map<number, Future>()
   private readonly holds = new Map<(held: boolean) => void, boolean>()
   private taker: ((signal: number) => void) | null = null
   private expired: number | null = null
@@ -89,7 +74,7 @@ export class ProcessHandle {
   private readonly takes = new Map<AbortController, ReadonlySet<number> | null>()
   private completion!: Promise<Process>
   // Resolved once `$!` can name it: its program's pid is known, or it ended.
-  private readonly isPlaced = newPauseGate()
+  private readonly isPlaced = new Future()
   private readonly stopWaiters = new Set<() => void>()
   // It runs a pipeline (`cmd | cmd &`), whose stages are the job.
   pipeline = false
@@ -326,7 +311,7 @@ export class ProcessHandle {
     return this.heldBy() !== null
   }
 
-  private heldBy(): PauseGate | null {
+  private heldBy(): Future | null {
     if (this.pauses.size === 0) return null
     const { id, ancestors } = this.current
     for (const pid of [id.pid, ...ancestors]) {
@@ -427,7 +412,7 @@ export class ProcessHandle {
       await this.heldOrStopped(held)
   }
 
-  private heldOrStopped(held: PauseGate): Promise<void> {
+  private heldOrStopped(held: Future): Promise<void> {
     return new Promise((done) => {
       const finish = (): void => {
         this.stopWaiters.delete(finish)

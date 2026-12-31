@@ -61,8 +61,7 @@ import type { ProcessUsage } from '@struktoai/mirage-core/execution/process/type
 import type { MachineResources } from '@struktoai/mirage-core/execution/types'
 import type { MachineProcess } from '@struktoai/mirage-core/execution/machine/types'
 import type { MachinePid } from '@struktoai/mirage-core/execution/types'
-import { abortable, makeAbortError } from '@struktoai/mirage-core/utils/abort'
-import { rstripSlash } from '@struktoai/mirage-core/utils/slash'
+import { rstripSlash } from '@struktoai/mirage-core/stdlib/str'
 import { CANNOT_EXECUTE_STATUS, SIGNALS } from '@struktoai/mirage-core/shell/constants'
 import { boundSystemClock } from '@struktoai/mirage-core/utils/clock'
 import {
@@ -71,6 +70,7 @@ import {
   HOST_STATES,
 } from '@struktoai/mirage-core/machine/constants'
 import { getLogger } from '@struktoai/mirage-core/utils/log'
+import { abortable, makeAbortError } from '@struktoai/mirage-core/stdlib/asyncio'
 
 const logger = getLogger('mirage.machine.program')
 

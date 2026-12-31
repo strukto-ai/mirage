@@ -34,7 +34,7 @@ import { specOf } from '../../spec/builtins.ts'
 import { CHAR_DEVICE_MAX_BYTES } from '../utils/constants.ts'
 import { truncateStream } from '../utils/limit.ts'
 import { encodeText } from '../../../shell/bytes.ts'
-import { concat } from '../../../utils/bytes.ts'
+import { concat } from '../../../stdlib/bytes.ts'
 
 interface CatFlags {
   readonly numberLines: boolean

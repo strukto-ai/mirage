@@ -26,30 +26,16 @@
    "io/web": "The network gateway for hosts whose only way out is fetch (the browser and edge runtimes, which share it): it judges and counts each request at fetch and routes it by URL. Python's gateway (io/gateway, io/network) watches sockets in its one host, as node's io/gateway does.",
    "vfs/direct": "The backends core wires for a host that holds their credential and reaches the service with fetch (node and cloudflare), apart from core's own table because the browser builds the same backends through a proxy that holds the token. Python has one host, which always holds the credential, so each python vfs/x/x.py is already this class and there is no second wiring to mirror.",
    "remote": "The HTTP client for a Mirage server's workspace API (shell, sessions, VFS calls) that the npm-only agent harnesses (dsh, Pi Durable) use to run where nothing is mounted, such as a Cloudflare Worker. No Python harness runs against a remote workspace, so there is nothing to mirror.",
-   "clis": "The entries a host imports to install a CLI, one per built-in: each registers its CLI by name, so a bundle holds only the CLIs its host imported (a browser page's or a Worker's, under Workers' 64 MiB upload limit), and node's entry points import them all. Python bundles nothing, so its CLI table holds every built-in and has no entry to mirror."
+   "clis": "The entries a host imports to install a CLI, one per built-in: each registers its CLI by name, so a bundle holds only the CLIs its host imported (a browser page's or a Worker's, under Workers' 64 MiB upload limit), and node's entry points import them all. Python bundles nothing, so its CLI table holds every built-in and has no entry to mirror.",
+   "rs/wasm": "TypeScript's binding to mirage-rs: the wasm modules it compiles, instantiates and recycles, the byte layouts it writes and reads in their memory, and classes for what they hold (Shell, ShellTask, ShellTree, ShellNode, Namespace, RAMIndex, NFSServer). Python's is the compiled module mirage._rs, which PyO3 builds and mirage/_rs.pyi declares, so rs/*.py starts where rs/*.ts does.",
+   "stdlib": "What Python's standard library and built-in types do and JavaScript's do not, each module named after the Python one whose job it does (asyncio, base64, bytes, contextvars, hashlib, shlex, stat, str, zoneinfo), so a Python line that calls the library reads the same beside its TypeScript twin. It holds nothing of Mirage's own, and imports nothing of Mirage's but mirage-rs."
   }
  },
  "modules": {
-  "rs": {
-   "typescript_only": {
-    "module": "How a `#mirage-*-wasm` import becomes a compiled module: at once for the two synchronous code runs on, awaited on first use for the rest. Python imports mirage-rs as a native PyO3 module, so it has nothing to compile."
-   }
-  },
   "utils": {
    "typescript_only": {
-    "immutable_set": "Runtime-immutable ReadonlySet for spec data shapes; Python uses its builtin frozenset.",
-    "tz_abbrevs": "The tzdata abbreviation table `date` renders %Z from, generated from zoneinfo by scripts/gen_tz_abbrevs.py. Python reads zoneinfo itself and has nothing to mirror; Intl offers no tzdata names, so typescript ships the data.",
-    "async_context": "What Python's standard library already provides: AsyncLocalStorage, with a fallback for a runtime without it; Python has contextvars.",
-    "base64": "What Python's standard library already provides: Base64 over Uint8Array for every runtime; Python has the base64 module.",
-    "bytes": "concat for Uint8Array chunks, which commands and streams join in many places; Python joins bytes with b''.join.",
-    "hash": "What Python's standard library already provides: SHA digests over WebCrypto or node:crypto; Python has hashlib.",
-    "hex": "What Python's standard library already provides: Bytes to hex; Python has bytes.hex().",
     "normalize": "What Python's standard library already provides: Maps the snake_case keys a YAML block spells onto TypeScript's camelCase config fields; Python's config fields are snake_case already.",
-    "optional_peer": "What Python's standard library already provides: Loads an optional npm peer with an install hint; Python declares the same optional dependencies as extras and imports them where used.",
-    "shlex": "What Python's standard library already provides: POSIX word splitting; Python has the shlex module.",
-    "slash": "What Python's standard library already provides: Leading and trailing slash trimming; Python spells it str.strip('/').",
-    "sort": "What Python's standard library already provides: Code-point string order; Python's str comparison is code-point order, where JavaScript's default compares UTF-16 code units.",
-    "text": "What Python's standard library already provides: Trailing newline trimming; Python spells it str.rstrip('\\n')."
+    "optional_peer": "What Python's standard library already provides: Loads an optional npm peer with an install hint; Python declares the same optional dependencies as extras and imports them where used."
    }
   },
   "agents/openai_agents": {
@@ -173,12 +159,34 @@
   },
   "core/api": {
    "python_only": {
-    "pool": "One open client per event loop, keyed by the loop object. Only python has the hazard: an aiobotocore client binds to the loop that opened it, and a process runs many loops over its lifetime (every asyncio.run makes one), so a cached client outlives the loop it belongs to and has to be released against a loop that is already closed. Node has one loop and an AWS SDK v3 client that is not bound to it, so S3StorageClient there holds config and opens nothing -- there is no lifetime to manage and nothing to mirror."
+    "pool": "One open client per event loop, keyed by the loop object. Only python has the hazard: an aiobotocore client binds to the loop that opened it, and a process runs many loops over its lifetime (every asyncio.run makes one), so a cached client outlives the loop it belongs to and has to be released against a loop that is already closed. Node has one loop and an AWS SDK v3 client that is not bound to it, so S3StorageClient there holds config and opens nothing -- there is no lifetime to manage and nothing to mirror.",
+    "session": "aiohttp binds a session to its event loop and needs one kept to reuse connections, so Python's clients share a SessionPool; fetch pools its own."
+   },
+   "typescript_only": {
+    "proxy": "A page cannot hold a service's token or reach most APIs across CORS, so the browser transports call through the host's proxy, whose address and headers this module gives. Python has no browser runtime."
    }
   },
   "core/email": {
    "python_only": {
     "imap": "The asyncio IMAP4rev1 client behind core/email/client. Node's EmailClient drives imapflow (MIT); the asyncio IMAP client on PyPI (aioimaplib) is GPL-3.0, which an Apache-2.0 package cannot ship, so python carries its own minimal client and there is nothing on the node side to mirror."
+   },
+   "typescript_only": {
+    "imapflow": "Reads an IMAP search line into the query object imapflow takes; Python's own client sends the line as it is."
+   }
+  },
+  "auth": {
+   "typescript_only": {
+    "pkcs8": "WebCrypto imports only PKCS#8 keys and GitHub downloads App keys as PKCS#1, so TypeScript wraps the key itself for the browser and Workers; Python's cryptography reads PKCS#1 as it is."
+   }
+  },
+  "core/notion": {
+   "typescript_only": {
+    "client_browser": "The browser transport: a page reaches Notion through its MCP server, signed in over OAuth, since the REST API answers no CORS request. Python has no browser runtime."
+   }
+  },
+  "vfs/redis": {
+   "typescript_only": {
+    "upstash": "The redis keyspace over Upstash's REST API, for a page, which can open no socket. Python has no browser runtime."
    }
   }
  }

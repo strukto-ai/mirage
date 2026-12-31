@@ -18,7 +18,6 @@ from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from contextlib import AbstractAsyncContextManager
 from typing import Any, Literal, TypedDict, overload
 
-from mirage.bridge.sync import callers_own, serving
 from mirage.cache.staged.stage import Stage
 from mirage.cache.write_batch import WriteBatch
 from mirage.context import (
@@ -29,6 +28,7 @@ from mirage.context import (
     reset_caller,
     session_visibility,
 )
+from mirage.context.serving import callers_own, serving
 from mirage.context.session_context import calls_as, effective_path_mode
 from mirage.errors.constants import FS_ERRORS
 from mirage.errors.types import NoMountError
@@ -48,6 +48,7 @@ from mirage.utils.clock import Clock, SystemClock
 from mirage.utils.path import owner_prefix
 from mirage.view.types import FollowOperands, SessionBind
 from mirage.workspace.dispatcher.reader import NamespaceReader
+from mirage.workspace.types import MountRow
 
 logger = logging.getLogger(__name__)
 
@@ -1291,52 +1292,52 @@ class WorkspaceFiles(Files):
         path by and the newest of the rest (``OpLog``)."""
         return self._records.records
 
-    def unsized_mounts(self, root_prefix: str = "") -> list[tuple[str, str]]:
-        """Mounts the session sees whose files cannot be sized without
-        reading them.
+    def _mounts_under(self, root_prefix: str) -> list[MountRow]:
+        """The mounts the session sees, in mount resolution order.
 
         Args:
             root_prefix (str): when non-empty, only consider the mount
                 serving this prefix and anything nested under it, matching
                 how a scoped mount narrows the tree.
-
-        Returns:
-            list[tuple[str, str]]: (prefix, resource_type) pairs, in mount
-            resolution order.
         """
         root = root_prefix.rstrip("/")
-        found = []
-        for m in self._reader().shown():
-            if root and not (
-                m.prefix.rstrip("/") == root or m.prefix.startswith(root + "/")
-            ):
-                continue
-            if not m.sizes_always_known:
-                found.append((m.prefix, m.resource_type))
-        return found
+        return [
+            m
+            for m in self._reader().shown()
+            if not root
+            or m.prefix.rstrip("/") == root
+            or m.prefix.startswith(root + "/")
+        ]
 
-    def writable_mounts(self, root_prefix: str = "") -> list[tuple[str, str]]:
-        """Mounts the session sees that accept writes, in mount
-        resolution order.
+    def unsized_mounts(self, root_prefix: str = "") -> list[tuple[str, str]]:
+        """Those mounts whose files cannot be sized without reading them.
 
         Args:
-            root_prefix (str): when non-empty, only consider the mount
-                serving this prefix and anything nested under it, matching
-                how a scoped mount narrows the tree.
+            root_prefix (str): the mount root, see ``_mounts_under``.
 
         Returns:
             list[tuple[str, str]]: (prefix, resource_type) pairs.
         """
-        root = root_prefix.rstrip("/")
-        found = []
-        for m in self._reader().shown():
-            if root and not (
-                m.prefix.rstrip("/") == root or m.prefix.startswith(root + "/")
-            ):
-                continue
-            if m.mode is not MountMode.READ:
-                found.append((m.prefix, m.resource_type))
-        return found
+        return [
+            (m.prefix, m.resource_type)
+            for m in self._mounts_under(root_prefix)
+            if not m.sizes_always_known
+        ]
+
+    def writable_mounts(self, root_prefix: str = "") -> list[tuple[str, str]]:
+        """Those mounts that accept writes.
+
+        Args:
+            root_prefix (str): the mount root, see ``_mounts_under``.
+
+        Returns:
+            list[tuple[str, str]]: (prefix, resource_type) pairs.
+        """
+        return [
+            (m.prefix, m.resource_type)
+            for m in self._mounts_under(root_prefix)
+            if m.mode is not MountMode.READ
+        ]
 
     @property
     def network_bytes(self) -> int:

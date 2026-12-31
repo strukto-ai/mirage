@@ -18,7 +18,7 @@ import { singleQuote } from '../../utils/quote.ts'
 import { GREP } from './constants.ts'
 import type { RunFn } from './types.ts'
 import { joinRoot } from './utils.ts'
-import { rstripSlash } from '../../utils/slash.ts'
+import { rstripSlash } from '../../stdlib/str.ts'
 import { getLogger } from '../../utils/log.ts'
 
 const logger = getLogger('mirage.core.posix.search')

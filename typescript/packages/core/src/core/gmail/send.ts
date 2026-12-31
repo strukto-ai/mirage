@@ -12,20 +12,22 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { encodeBase64 } from '../../utils/base64.ts'
+import { encodeBase64, encodebytes } from '../../stdlib/base64.ts'
 import { type TokenManager, gmailBase, googleGet, googlePost } from '../google/client.ts'
 import {
   base64UrlDecodeToBytes,
   extractHeader,
   getAttachment,
   getMessageRaw,
+  mailboxes,
   parseAddress,
   processMessage,
 } from './messages.ts'
 import { mimeTypeFor } from '../../utils/filetype.ts'
-import { rstripChars } from '../../utils/text.ts'
 import { lossyText } from '../../shell/bytes.ts'
 import type { GmailAttachment, GmailExtras, GmailPayload } from './types.ts'
+import { rstripChars } from '../../stdlib/str.ts'
+import { headerParameter, textPart } from '../../stdlib/email.ts'
 
 const ENC = new TextEncoder()
 
@@ -35,43 +37,14 @@ function base64UrlEncode(bytes: Uint8Array): string {
 
 const NO_EXTRAS: GmailExtras = { to: '', cc: '', bcc: '', attachments: [] }
 
-// One address of a header's list, whose quoted name may hold a comma.
-const MAILBOX = /(?:"(?:\\.|[^"\\])*"|[^,"])+/gu
-
-function wrappedBase64(data: Uint8Array): string {
-  return (encodeBase64(data).match(/.{1,76}/gu) ?? []).join('\r\n')
-}
-
-function textPart(body: string): string[] {
-  const utf8 = /[^\t\r\n\x20-\x7e]/u.test(body)
-  const wireBody = body.replace(/\r\n|\r|\n/gu, '\r\n')
-  return [
-    'Content-Type: text/plain; charset="utf-8"',
-    `Content-Transfer-Encoding: ${utf8 ? 'base64' : '7bit'}`,
-    '',
-    utf8 ? wrappedBase64(ENC.encode(wireBody)) : wireBody,
-  ]
-}
-
-function filenameParameter(name: string): string {
-  if (/^[\x20-\x7e]*$/u.test(name)) {
-    return `filename="${name.replace(/(["\\])/gu, '\\$1')}"`
-  }
-  const escaped = encodeURIComponent(name).replace(
-    /['()*]/gu,
-    (char) => `%${char.charCodeAt(0).toString(16).toUpperCase()}`,
-  )
-  return `filename*=utf-8''${escaped}`
-}
-
 function attachmentPart(attachment: GmailAttachment): string[] {
   const name = lossyText(attachment.filename)
   return [
     `Content-Type: ${attachment.mimeType || mimeTypeFor(name)}`,
     'Content-Transfer-Encoding: base64',
-    `Content-Disposition: attachment; ${filenameParameter(name)}`,
+    `Content-Disposition: attachment; ${headerParameter('filename', name)}`,
     '',
-    wrappedBase64(attachment.data),
+    encodebytes(attachment.data),
   ]
 }
 
@@ -115,10 +88,6 @@ export async function sendMessage(
   const raw = base64UrlEncode(ENC.encode(mime))
   const url = `${gmailBase(tokenManager)}/users/me/messages/send`
   return googlePost(tokenManager, url, { raw })
-}
-
-function mailboxes(value: string): string[] {
-  return (value.match(MAILBOX) ?? []).map((m) => m.trim()).filter((m) => m !== '')
 }
 
 function email(mailbox: string): string {

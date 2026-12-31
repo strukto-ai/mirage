@@ -223,7 +223,7 @@ async def _verdict(
             vfs, location, known, posixpath.dirname(parent)
         )
         found = last_match(files, parent, True)
-        if found is not None and found[1].pattern.is_exclude:
+        if found is not None and not found[1].negated:
             return found
     files = await _files_of(vfs, location, known, posixpath.dirname(path))
     return last_match(files, path, is_dir)
@@ -319,7 +319,7 @@ async def check_ignore(
                     out += _row(word, NO_MATCH, zero, fully, verbose)
                 continue
             source, rule = found
-            if not verbose and not rule.pattern.is_exclude:
+            if not verbose and rule.negated:
                 continue
             covered = True
             if not quiet:

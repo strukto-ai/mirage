@@ -37,13 +37,12 @@ export const CORE_NARROW_ENTRIES = [
   'shell/constants.ts',
   'shell/parse/index.ts',
   'shell/voice.ts',
+  'stdlib/str.ts',
   'utils/encoding.ts',
   'utils/ids.ts',
+  'utils/json.ts',
   'utils/log.ts',
   'utils/records.ts',
-  'utils/slash.ts',
-  'utils/sort.ts',
-  'utils/text.ts',
   'utils/yaml.ts',
   'workspace/agent/io_text.ts',
   'workspace/record/types.ts',
@@ -58,15 +57,15 @@ export const CORE_DEFERRED_ENTRIES = ['workspace/mount/backends.ts']
 // (`useVoice`) in separate acyclic chunks.
 export const CORE_STRATA = [
   { tag: 'v', match: (_f, _specs, rel) => rel === 'context/session_context.ts' },
-  { tag: 'a', match: (_f, _specs, rel) => rel === 'utils/async_context.ts' },
+  { tag: 'a', match: (_f, _specs, rel) => rel === 'stdlib/contextvars.ts' },
   { tag: 'f', match: (_f, _specs, rel) => rel === 'workspace/snapshot/fs.ts' },
   {
     tag: 'r',
-    match: (_f, specs, rel) => rel === 'rs/module.ts' || specs.includes('#mirage-rs-wasm'),
+    match: (_f, specs, rel) => rel === 'rs/wasm/module.ts' || specs.includes('#mirage-rs-wasm'),
   },
   {
     tag: 's',
-    match: (_f, specs, rel) => rel === 'rs/shell.ts' || specs.includes('#mirage-shell-wasm'),
+    match: (_f, specs, _rel) => specs.includes('#mirage-shell-wasm'),
   },
   { tag: 'z', match: (_f, specs, rel) => rel === 'zod.ts' || specs.includes('zod') },
 ]

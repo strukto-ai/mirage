@@ -32,14 +32,14 @@ import { TIMEOUT_STATUS } from '../../shell/constants.ts'
 import { isTerminalCommand } from '../../shell/parse/names.ts'
 import type { TSNodeLike } from '../../shell/types.ts'
 import { type Limit, PathSpec } from '../../types.ts'
-import { hasAborted, makeAbortError } from '../../utils/abort.ts'
-import { concat } from '../../utils/bytes.ts'
+import { concat } from '../../stdlib/bytes.ts'
 import { pump } from '../executor/background.ts'
 import type { MountRegistry } from '../mount/registry.ts'
 import type { SessionState } from '../session/session.ts'
 import { envSnapshot } from '../session/state.ts'
 import { isControlFlowError } from './failure.ts'
 import { commandName } from './utils.ts'
+import { hasAborted, makeAbortError } from '../../stdlib/asyncio.ts'
 
 /**
  * Hand the raw line to one runtime instead of walking its tree.

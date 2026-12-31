@@ -19,7 +19,7 @@ import { materialize, type IOResult } from '../../../io/types.ts'
 import { FileStat, FileType, PathSpec } from '../../../types.ts'
 import type { Context } from '../../types.ts'
 import { grepGeneric } from './grep.ts'
-import { concat } from '../../../utils/bytes.ts'
+import { concat } from '../../../stdlib/bytes.ts'
 import { yieldBytes } from '../../../io/stream.ts'
 
 type GrepOut = Uint8Array | AsyncIterable<Uint8Array> | null

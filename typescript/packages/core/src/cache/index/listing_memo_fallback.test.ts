@@ -12,14 +12,14 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type * as AsyncContext from '../../utils/async_context.ts'
+import type * as AsyncContext from '../../stdlib/contextvars.ts'
 import { describe, expect, it, vi } from 'vitest'
 import type { ListResult } from './config.ts'
 import { SystemClock } from '../../utils/clock.ts'
 import { ListingMemo } from './listing_memo.ts'
 import { commandScope } from './scope.ts'
 
-vi.mock('../../utils/async_context.ts', async (importOriginal) => {
+vi.mock('../../stdlib/contextvars.ts', async (importOriginal) => {
   const actual = await importOriginal<typeof AsyncContext>()
   return {
     ...actual,

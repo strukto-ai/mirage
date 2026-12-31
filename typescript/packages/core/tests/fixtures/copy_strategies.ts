@@ -21,7 +21,7 @@ import {
   type StatFn,
   type PrimitiveCopy,
 } from '../../src/types.ts'
-import { rstripSlash } from '../../src/utils/slash.ts'
+import { rstripSlash } from '../../src/stdlib/str.ts'
 import { mountKey } from '../../src/utils/key_prefix.ts'
 import { enoent } from '../../src/errors/fs.ts'
 import { type CpFlags, cpFlags } from '../../src/commands/builtin/generic/cp/types.ts'

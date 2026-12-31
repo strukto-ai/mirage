@@ -30,11 +30,11 @@ import {
   type OpenStream,
 } from '../../../rs/stream.ts'
 import { LineFacts, PathSpec, type JsonValue } from '../../../types.ts'
-import { concat } from '../../../utils/bytes.ts'
+import { concat } from '../../../stdlib/bytes.ts'
 import { fsStrerror, isEisdir, isFsError, isUnopened } from '../../../errors/fs.ts'
 import { ZERO_LENGTH_NAME } from '../../../errors/constants.ts'
 import { posixPhrase } from '../../../errors/posix.ts'
-import { stripSlash } from '../../../utils/slash.ts'
+import { stripSlash } from '../../../stdlib/str.ts'
 import { type IdSource, SystemIdSource } from '../../../utils/ids.ts'
 import { shellQuote, shellQuoteAlways } from '../../../utils/quote.ts'
 import type { CommandFnResult, Context } from '../../types.ts'

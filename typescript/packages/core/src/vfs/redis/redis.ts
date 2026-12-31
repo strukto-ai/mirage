@@ -41,13 +41,13 @@ import { batchWrite as redisBatchWrite, write as redisWrite } from '../../core/r
 import type { ByteSource } from '../../io/types.ts'
 import type { CapacityResult, FileRead, FileStat, PathSpec, SetAttrFields } from '../../types.ts'
 import { VFSName } from '../../types.ts'
-import { compareCodePoints } from '../../utils/sort.ts'
 import { VFS } from '../base.ts'
 import { charge, chargeBatch, storageUsage, type Charge, type StorageUsage } from '../capacity.ts'
 import { REDACTED_SECRET } from '../secrets.ts'
 import type { BatchStream, Handed } from '../types.ts'
 import { type VFSStateBase } from '../types.ts'
 import type { RedisStoreLike } from './store.ts'
+import { compareCodePoints } from '../../stdlib/str.ts'
 
 export interface RedisVFSState {
   type: string

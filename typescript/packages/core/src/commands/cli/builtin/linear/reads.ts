@@ -130,7 +130,7 @@ export const teamMembers = dispatch(async (client, texts, fl) => {
 })
 
 async function scopeLinks(client: LinearClient, issues: Record<string, unknown>[]): Promise<void> {
-  if (!client.teamIds?.length) return
+  if (!client.config.teamIds?.length) return
   const keys = new Set((await filteredTeams(client)).map((team) => team.key))
   for (const issue of issues) {
     if (issue.parent && !keys.has(stringOf(asObject(issue.parent), 'identifier').split('-')[0]))

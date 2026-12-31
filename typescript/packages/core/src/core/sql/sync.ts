@@ -25,9 +25,8 @@ import {
   fitsLinkTarget,
 } from '../../io/sync_archive.ts'
 import { YieldBudget } from '../../io/yield_budget.ts'
-import { Digest } from '../../utils/hash.ts'
+import { Digest } from '../../stdlib/hashlib.ts'
 import { getLogger } from '../../utils/log.ts'
-import { compareCodePoints } from '../../utils/sort.ts'
 import type { SqlRow, SqlStatement, SqlValue, SyncSqlDriver } from '../../vfs/sql/types.ts'
 import { invalidateUsage } from './fs/capacity.ts'
 import {
@@ -45,6 +44,7 @@ import { dropInodes, type Inode } from './inode.ts'
 import { pathsBelow } from './path.ts'
 import { readInodeStream } from './fs/stream.ts'
 import { ARCHIVE_ENTRY_LIMIT, ARCHIVE_HEADER_BYTES } from '../../io/constants.ts'
+import { compareCodePoints } from '../../stdlib/str.ts'
 
 const logger = getLogger('mirage.core.sql.sync')
 

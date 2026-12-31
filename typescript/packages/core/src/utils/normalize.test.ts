@@ -65,9 +65,4 @@ describe('normalizeFields', () => {
     expect(normalizeFields({ developer_token: 't' }, spec)).toEqual({ accessToken: 't' })
     expect(normalizeFields({ access_token: 't' }, spec)).toEqual({ accessToken: 't' })
   })
-
-  it('drops listed keys', () => {
-    const out = normalizeFields({ bucket: 'b', proxy: 'http://p' }, { drop: ['proxy'] })
-    expect(out).toEqual({ bucket: 'b' })
-  })
 })

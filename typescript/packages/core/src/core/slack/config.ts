@@ -16,6 +16,7 @@ import * as z from 'zod'
 import type { ConfigOf } from '../../vfs/secrets.ts'
 import { secretStr } from '../../vfs/secrets.ts'
 import { TimeoutConfig } from '../api/config.ts'
+import { SLACK_API } from './constants.ts'
 
 export const SlackConfig = z.object({
   ...TimeoutConfig.shape,
@@ -29,7 +30,7 @@ export const SlackConfig = z.object({
     ),
   baseUrl: z.string().optional().meta({
     description: 'Slack Web API root; override to point at a fake or proxy.',
-    default: 'https://slack.com/api',
+    default: SLACK_API,
   }),
 })
 

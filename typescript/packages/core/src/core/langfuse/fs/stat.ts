@@ -15,7 +15,7 @@
 import type { LangfuseClient } from '../client.ts'
 import { ContentType, FileStat, FileType, type PathSpec } from '../../../types.ts'
 import { isRecord } from '../../../utils/records.ts'
-import { stripSlash } from '../../../utils/slash.ts'
+import { stripSlash } from '../../../stdlib/str.ts'
 import type { ScopeMatch } from '../../hierarchy/scope.ts'
 import { makeStat } from '../../hierarchy/fs/stat.ts'
 import { jsonBytes } from '../../render/json.ts'

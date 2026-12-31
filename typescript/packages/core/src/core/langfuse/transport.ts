@@ -16,10 +16,13 @@ import { enoent } from '../../errors/fs.ts'
 import type { PathSpec } from '../../types.ts'
 import { asArray, asObject } from '../../utils/records.ts'
 import type { LangfuseConfig } from '../../vfs/langfuse/config.ts'
-import { apiRequest, buildUrl } from '../api/client.ts'
+import { apiRequest } from '../api/client.ts'
 import { cursorPages } from '../api/paginate.ts'
 import { DEFAULT_HOST, PAGE_SIZE } from './constants.ts'
 import { LangfuseApiError } from './errors.ts'
+import { rstripSlash } from '../../stdlib/str.ts'
+import { errorBody } from '../api/errors.ts'
+import { rfc3339Of } from '../../utils/dates.ts'
 
 /**
  * Await a Langfuse fetch, translating a 404 into ENOENT.
@@ -36,49 +39,35 @@ export async function fetchOrEnoent<T>(pending: Promise<T>, path: PathSpec): Pro
   }
 }
 
-export interface LangfuseTransport {
-  request(path: string, query?: Record<string, string | number | undefined>): Promise<unknown>
-}
+type Query = Record<string, string | number | undefined>
 
-// The parse comes before the status check, so a non-JSON error body reports
-// as invalid JSON rather than a bare status. The status must land on the
-// error either way: fetchOrEnoent keys on it.
 function langfuseError(response: Response, text: string): LangfuseApiError {
-  let body: unknown
-  try {
-    body = JSON.parse(text)
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err)
-    return new LangfuseApiError(`Langfuse API: invalid JSON: ${msg}`, [], response.status)
-  }
-  const message =
-    body !== null && typeof body === 'object' && 'message' in body
-      ? String((body as Record<string, unknown>).message)
-      : `Langfuse API error: HTTP ${String(response.status)}`
-  return new LangfuseApiError(message, [], response.status)
+  const { message } = errorBody(text)
+  return new LangfuseApiError(
+    typeof message === 'string' ? message : `Langfuse API error: HTTP ${String(response.status)}`,
+    response.status,
+  )
 }
 
-export class HttpLangfuseTransport implements LangfuseTransport {
-  // Read on each call, so a client built before the host wraps fetch still
-  // sends through the wrapper that judges its network rule and policies.
-  protected readonly fetch: typeof fetch = (input, init) => globalThis.fetch(input, init)
+/** The project's public API, signed in with its key pair. */
+export class HttpLangfuseTransport {
   private readonly host: string
   private readonly auth: string
-  private readonly timeout: number | undefined
 
-  constructor(opts: Pick<LangfuseConfig, 'publicKey' | 'secretKey' | 'host' | 'timeout'>) {
-    this.host = opts.host ?? DEFAULT_HOST
-    this.auth = btoa(`${opts.publicKey}:${opts.secretKey}`)
-    this.timeout = opts.timeout
+  constructor(private readonly config: LangfuseConfig) {
+    this.host = rstripSlash(config.host ?? DEFAULT_HOST)
+    this.auth = btoa(`${config.publicKey}:${config.secretKey}`)
   }
 
-  async request(
-    path: string,
-    query: Record<string, string | number | undefined> = {},
-  ): Promise<unknown> {
-    const text = (await apiRequest('GET', buildUrl(this.host, path, query), {
-      fetchFn: this.fetch,
-      timeout: this.timeout,
+  async request(path: string, query: Query = {}): Promise<unknown> {
+    const params = Object.fromEntries(
+      Object.entries(query).flatMap(([name, value]) =>
+        value === undefined ? [] : [[name, value] as const],
+      ),
+    )
+    const text = (await apiRequest('GET', this.host + path, {
+      params,
+      timeout: this.config.timeout,
       headers: {
         Authorization: `Basic ${this.auth}`,
         Accept: 'application/json',
@@ -103,6 +92,7 @@ function getData(body: unknown): Record<string, unknown>[] {
 
 // A root observation stands for its trace: v4 keeps no trace entity, and the
 // root carries the trace's name, user, session and tags.
+const OBSERVATIONS = '/api/public/v2/observations'
 const TRACE_FIELDS = 'core,basic'
 const OBSERVATION_FIELDS = 'core,basic,time,io,metadata,model,usage,prompt,metrics,trace_context'
 const SCORE_FIELDS = 'details,subject'
@@ -111,9 +101,9 @@ const EXPERIMENT_FIELDS = 'core,metadata,scores'
 const EXPERIMENTS_FROM = '1970-01-01T00:00:00.000Z'
 
 async function collect(
-  transport: LangfuseTransport,
+  transport: HttpLangfuseTransport,
   path: string,
-  query: Record<string, string | number | undefined>,
+  query: Query,
   limit?: number,
   accept?: (row: Record<string, unknown>) => boolean,
   maxRows?: number,
@@ -163,26 +153,20 @@ export interface FetchTracesOptions {
 
 /** The root observations of the newest traces, one or more per trace. */
 export async function fetchTraces(
-  transport: LangfuseTransport,
+  transport: HttpLangfuseTransport,
   opts: FetchTracesOptions = {},
 ): Promise<Record<string, unknown>[]> {
-  const query: Record<string, string | number | undefined> = {
+  // The API takes a full RFC 3339 time and nothing shorter.
+  const from = rfc3339Of(opts.fromTimestamp) ?? opts.fromTimestamp
+  const query: Query = {
     fields: TRACE_FIELDS,
     isRootObservation: 'true',
-  }
-  if (opts.sessionId !== undefined && opts.sessionId !== null && opts.sessionId !== '') {
-    query.sessionId = opts.sessionId
-  }
-  if (
-    opts.fromTimestamp !== undefined &&
-    opts.fromTimestamp !== null &&
-    opts.fromTimestamp !== ''
-  ) {
-    query.fromStartTime = opts.fromTimestamp
+    ...(opts.sessionId ? { sessionId: opts.sessionId } : {}),
+    ...(from ? { fromStartTime: from } : {}),
   }
   const limit = opts.limit ?? PAGE_SIZE
   if (opts.maxNames === undefined || opts.maxNames >= limit)
-    return collect(transport, '/api/public/v2/observations', query, limit)
+    return collect(transport, OBSERVATIONS, query, limit)
   const seen = new Set<string>()
   function first(root: Record<string, unknown>): boolean {
     const name = root[opts.nameField ?? 'traceId']
@@ -190,7 +174,7 @@ export async function fetchTraces(
     seen.add(name)
     return true
   }
-  return collect(transport, '/api/public/v2/observations', query, opts.maxNames, first, limit)
+  return collect(transport, OBSERVATIONS, query, opts.maxNames, first, limit)
 }
 
 function startTime(observation: Record<string, unknown>): string {
@@ -199,10 +183,10 @@ function startTime(observation: Record<string, unknown>): string {
 
 /** One trace: its root observation with the rest and its scores added. */
 export async function fetchTrace(
-  transport: LangfuseTransport,
+  transport: HttpLangfuseTransport,
   traceId: string,
 ): Promise<Record<string, unknown>> {
-  const observations = await collect(transport, '/api/public/v2/observations', {
+  const observations = await collect(transport, OBSERVATIONS, {
     traceId,
     fields: OBSERVATION_FIELDS,
   })
@@ -213,7 +197,7 @@ export async function fetchTrace(
     undefined,
   )
   if (root === undefined) {
-    throw new LangfuseApiError(`trace ${traceId} not found`, [], 404)
+    throw new LangfuseApiError(`trace ${traceId} not found`, 404)
   }
   const scores = await collect(transport, '/api/public/v3/scores', {
     traceId,
@@ -224,7 +208,7 @@ export async function fetchTrace(
 
 /** The distinct sessions of the newest traces, newest first. */
 export async function fetchSessions(
-  transport: LangfuseTransport,
+  transport: HttpLangfuseTransport,
   opts: {
     limit?: number
     maxNames?: number | undefined
@@ -241,9 +225,9 @@ export async function fetchSessions(
 }
 
 async function* numberedPages(
-  transport: LangfuseTransport,
+  transport: HttpLangfuseTransport,
   path: string,
-  query: Record<string, string | undefined>,
+  query: Query,
   limit?: number,
 ): AsyncGenerator<Record<string, unknown>[]> {
   if (limit !== undefined && limit <= 0) return
@@ -273,7 +257,7 @@ async function* numberedPages(
 }
 
 export async function fetchPrompts(
-  transport: LangfuseTransport,
+  transport: HttpLangfuseTransport,
   name?: string,
   limit?: number,
 ): Promise<Record<string, unknown>[]> {
@@ -284,18 +268,18 @@ export async function fetchPrompts(
 }
 
 export async function fetchPrompt(
-  transport: LangfuseTransport,
+  transport: HttpLangfuseTransport,
   name: string,
   version?: number | null,
 ): Promise<Record<string, unknown>> {
-  const query: Record<string, string | number | undefined> = {}
+  const query: Query = {}
   if (version !== undefined && version !== null) query.version = version
   const body = await transport.request(`/api/public/v2/prompts/${encodeURIComponent(name)}`, query)
   return asObject(body)
 }
 
 export async function fetchDatasets(
-  transport: LangfuseTransport,
+  transport: HttpLangfuseTransport,
   limit?: number,
 ): Promise<Record<string, unknown>[]> {
   const rows: Record<string, unknown>[] = []
@@ -305,7 +289,7 @@ export async function fetchDatasets(
 }
 
 export function datasetItemPages(
-  transport: LangfuseTransport,
+  transport: HttpLangfuseTransport,
   datasetName: string,
   limit?: number,
 ): AsyncGenerator<Record<string, unknown>[]> {
@@ -313,7 +297,7 @@ export function datasetItemPages(
 }
 
 export async function fetchDatasetId(
-  transport: LangfuseTransport,
+  transport: HttpLangfuseTransport,
   datasetName: string,
 ): Promise<string> {
   const dataset = asObject(
@@ -326,7 +310,7 @@ export async function fetchDatasetId(
 
 /** The experiments run on a dataset, or only the one named `runName`. */
 export async function fetchDatasetRuns(
-  transport: LangfuseTransport,
+  transport: HttpLangfuseTransport,
   datasetName: string,
   {
     runName,
@@ -339,7 +323,7 @@ export async function fetchDatasetRuns(
   } = {},
 ): Promise<Record<string, unknown>[]> {
   const datasetId = await fetchDatasetId(transport, datasetName)
-  const query: Record<string, string | number | undefined> = {
+  const query: Query = {
     fromStartTime: EXPERIMENTS_FROM,
     datasetId,
     fields: EXPERIMENT_FIELDS,

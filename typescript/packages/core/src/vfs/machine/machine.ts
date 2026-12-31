@@ -80,7 +80,7 @@ import {
   type SetAttrFields,
 } from '../../types.ts'
 import { norm } from '../../utils/path.ts'
-import { rstripSlash } from '../../utils/slash.ts'
+import { rstripSlash } from '../../stdlib/str.ts'
 import { VFS } from '../base.ts'
 import { LOCAL_WALK_LIMIT } from '../constants.ts'
 import type { RedactedSchema } from '../secrets.ts'

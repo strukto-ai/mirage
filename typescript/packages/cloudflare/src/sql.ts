@@ -27,7 +27,7 @@ import {
   type SqlValue,
 } from '@struktoai/mirage-core/vfs/sql/types'
 
-/** What a Durable Object's `ctx.storage` offers the driver: its SQLite and a sync transaction. */
+/** What a Durable Object's `ctx.storage` offers a driver. */
 export interface DurableObjectStorageLike {
   readonly sql: {
     exec(
@@ -39,13 +39,7 @@ export interface DurableObjectStorageLike {
     }
   }
   transactionSync<T>(fn: () => T): T
-  /** Confirm prior committed storage writes are durable before returning. */
-  sync?(): Promise<void>
-}
-
-/** A Durable Object storage that guarantees outer durability confirmation via `sync()`. */
-export interface DurableObjectSyncStorageLike extends DurableObjectStorageLike {
-  /** Confirm prior committed storage writes are durable before returning. */
+  /** Resolves once every write made so far is durable. */
   sync(): Promise<void>
 }
 

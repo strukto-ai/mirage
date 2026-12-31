@@ -72,8 +72,7 @@ import type {
 import { readerOf, type Files } from '../../../../workspace/files.ts'
 import type { FlagView } from '../../../spec/flag_view.ts'
 import { scan } from './worktree.ts'
-import { compareCodePoints } from '../../../../utils/sort.ts'
-import { rstripSlash } from '../../../../utils/slash.ts'
+import { rstripSlash, compareCodePoints } from '../../../../stdlib/str.ts'
 import { getLogger } from '../../../../utils/log.ts'
 
 const logger = getLogger('mirage.commands.cli.builtin.git.changes')

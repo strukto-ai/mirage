@@ -29,7 +29,7 @@ import type { DispatchFn } from '../../../../runtime/types.ts'
 import type { FileStat } from '../../../../types.ts'
 import { FileType, Follow, PathSpec } from '../../../../types.ts'
 import { posixNormpath } from '../../../../utils/path.ts'
-import { rstripSlash } from '../../../../utils/slash.ts'
+import { rstripSlash } from '../../../../stdlib/str.ts'
 import type { FollowOperands, NamespaceLinks } from '../../../../view/types.ts'
 import { lineFacts, SLASH_KEEPS_LAST } from '../../../lookup/constants.ts'
 import { statOrNull } from '../../../mount/namespace/probe.ts'
@@ -38,15 +38,6 @@ import { getLogger } from '../../../../utils/log.ts'
 import { CycleError } from '../../../../utils/errors.ts'
 
 const logger = getLogger('mirage.workspace.executor.builtins.links.links')
-
-export function posixRelative(target: string, startDir: string): string {
-  const t = target.split('/').filter(Boolean)
-  const s = startDir.split('/').filter(Boolean)
-  let i = 0
-  while (i < t.length && i < s.length && t[i] === s[i]) i += 1
-  const parts = [...s.slice(i).map(() => '..'), ...t.slice(i)]
-  return parts.length > 0 ? parts.join('/') : '.'
-}
 
 // Resolve every component of a path but the last one. POSIX resolves a
 // path one component at a time, and only the last one is exempt for an

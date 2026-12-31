@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { stripSlash } from '../../utils/slash.ts'
+import { stripSlash } from '../../stdlib/str.ts'
 import { encodedPath, idSegment } from '../msgraph/client.ts'
 import type { resolveMsGraphConfig } from '../msgraph/config.ts'
 import { graphApi } from '../msgraph/config.ts'

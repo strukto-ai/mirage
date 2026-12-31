@@ -14,7 +14,7 @@
 
 import type { MachineName } from './execution/types.ts'
 import { dottedSpelling, resolvePath } from './utils/path.ts'
-import { rstripSlash, stripSlash } from './utils/slash.ts'
+import { rstripSlash, stripSlash } from './stdlib/str.ts'
 
 // Any value that survives a JSON round trip: what a decoded payload holds,
 // what jq evaluates over, what an API field hands back. The mirror of

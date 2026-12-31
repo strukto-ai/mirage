@@ -14,7 +14,7 @@
 
 import type { WriteKind } from '../../cache/types.ts'
 import { MountMode, WritePolicy } from '../../types.ts'
-import { asyncContextIsolatesTasks } from '../../utils/async_context.ts'
+import { asyncContextIsolatesTasks } from '../../stdlib/contextvars.ts'
 import type { VFS } from '../../vfs/base.ts'
 import { S3VFS } from '../../vfs/s3/s3.ts'
 import { WritePolicyError } from './errors.ts'

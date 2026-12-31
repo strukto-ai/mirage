@@ -32,7 +32,7 @@ import aiohttp
 import pytest
 from sse_starlette.sse import AppStatus
 
-from mirage.core.api.client import SessionPool
+from mirage.core.api.session import SessionPool
 from mirage.types import MountMode
 from mirage.vfs.ram import RAMVFS
 from mirage.workspace import Workspace

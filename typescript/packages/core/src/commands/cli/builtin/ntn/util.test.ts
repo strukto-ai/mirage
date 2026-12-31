@@ -20,12 +20,13 @@ import {
   contentOrStdin,
   firstText,
   notionTransport,
-  ntnClient,
   parseJsonText,
   propertyCell,
   rustDebug,
   uploadOutput,
+  type NtnClient,
 } from './util.ts'
+import { NTN } from './index.ts'
 
 const ENC = new TextEncoder()
 const DEC = new TextDecoder()
@@ -42,11 +43,11 @@ it('takes Markdown from the flag, then the pipe', async () => {
 })
 
 it('applies the line version to the install config, and refuses a client without one', () => {
-  const client = ntnClient({ apiKey: 'k' })
+  const client = NTN.client({ apiKey: 'k' }) as NtnClient
   expect(notionTransport(client, {})).toBe(client.transport)
   expect(notionTransport(client, { notion_version: '' })).toBe(client.transport)
   expect(notionTransport(client, { notion_version: API_VERSION })).toBe(client.transport)
-  const pinned = ntnClient({ apiKey: 'k', apiVersion: '2022-06-28' })
+  const pinned = NTN.client({ apiKey: 'k', apiVersion: '2022-06-28' }) as NtnClient
   expect(notionTransport(pinned, { notion_version: '2022-06-28' })).toBe(pinned.transport)
   expect(notionTransport(pinned, { notion_version: API_VERSION })).not.toBe(pinned.transport)
   expect(pinned.config?.apiVersion).toBe('2022-06-28')

@@ -182,6 +182,24 @@ async def test_extras_add_recipients_and_files(token_manager):
 
 
 @pytest.mark.asyncio
+async def test_an_attachment_name_starts_no_header(token_manager):
+    named = GmailAttachment("a\r\nX-Added: 1.txt", "text/plain", b"hi")
+    with patch(
+        "mirage.core.gmail.send.google_post", new_callable=AsyncMock
+    ) as post:
+        await send_message(
+            token_manager,
+            "bob@example.com",
+            "Hello",
+            "See attached",
+            GmailExtras(attachments=(named,)),
+        )
+    [part] = sent_message(post).iter_attachments()
+    assert "X-Added" not in part
+    assert part.get_filename() == "a\r\nX-Added: 1.txt"
+
+
+@pytest.mark.asyncio
 async def test_forward_carries_the_original_files_under_a_note(token_manager):
     image = {"attachmentId": "a1", "size": 3}
     original = {

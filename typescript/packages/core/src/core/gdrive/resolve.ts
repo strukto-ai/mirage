@@ -19,7 +19,7 @@ import { eacces, enoent, enotdir } from '../../errors/fs.ts'
 import { GoogleApiError } from '../google/errors.ts'
 import { MIME_TO_EXT } from '../google/constants.ts'
 import type { DriveFile } from '../google/types.ts'
-import { stripSlash } from '../../utils/slash.ts'
+import { stripSlash } from '../../stdlib/str.ts'
 
 // A resolved Drive item: enough identity to mutate it.
 export interface DriveNode {

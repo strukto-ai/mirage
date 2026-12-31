@@ -12,6 +12,8 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import { expandTabs, lstrip, splitWords, strip } from '../../../stdlib/str.ts'
+
 const PARAMETER_SECTIONS: ReadonlySet<string> = new Set([
   'args',
   'arguments',
@@ -26,11 +28,6 @@ const PARAMETER_SECTIONS: ReadonlySet<string> = new Set([
 ])
 const HEADER = /^([A-Za-z][A-Za-z -]*):$/
 const ENTRY = /^(\*{0,2}[^ \t:()]+)[ \t]*(?:\([^)]*\))?[ \t]*:[ \t]*([^\n]*)$/
-const SPACE =
-  '\\t\\n\\x0b\\x0c\\r\\x1c-\\x1f \\x85\\xa0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000'
-const LEADING = new RegExp(`^[${SPACE}]+`)
-const TRAILING = new RegExp(`[${SPACE}]+$`)
-const RUNS = new RegExp(`[${SPACE}]+`)
 
 /**
  * A docstring as `inspect.cleandoc` cleans it: tabs expanded, the first line's
@@ -74,7 +71,7 @@ export function described(doc: string): [string, Map<string, string>] {
     first = Math.min(first, at)
     const end = below.findIndex((one) => strip(one) !== '' && indent(one) <= indent(line))
     const block = end < 0 ? below : below.slice(0, end)
-    const title = header[0].slice(0, -1).toLowerCase().split(RUNS).filter(Boolean).join(' ')
+    const title = splitWords(header[0].slice(0, -1).toLowerCase()).join(' ')
     if (PARAMETER_SECTIONS.has(title)) entries(block, notes)
     resume = at + 1 + block.length
   }
@@ -108,28 +105,4 @@ function entries(block: readonly string[], notes: Map<string, string>): void {
 
 function indent(line: string): number {
   return line.length - lstrip(line).length
-}
-
-function lstrip(text: string): string {
-  return text.replace(LEADING, '')
-}
-
-function strip(text: string): string {
-  return lstrip(text).replace(TRAILING, '')
-}
-
-function expandTabs(text: string): string {
-  let out = ''
-  let column = 0
-  for (const char of text) {
-    if (char === '\t') {
-      const width = 8 - (column % 8)
-      out += ' '.repeat(width)
-      column += width
-    } else {
-      out += char
-      column = char === '\n' || char === '\r' ? 0 : column + 1
-    }
-  }
-  return out
 }

@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { stripSlash } from '../../../utils/slash.ts'
+import { stripSlash } from '../../../stdlib/str.ts'
 import type { DropboxClient } from '../client.ts'
 import { FileStat, FileType, type PathSpec } from '../../../types.ts'
 import { checkPath, spelledOtherwise } from '../paths.ts'

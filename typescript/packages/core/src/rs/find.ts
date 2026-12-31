@@ -19,10 +19,11 @@ import { textView, utf8Locale } from '../shell/bytes.ts'
 import type { JsonValue } from '../types.ts'
 import { systemNow } from '../utils/clock.ts'
 import { parseDateExpr } from '../utils/dates.ts'
-import { UTC_ZONE, zoneFromEnv, type Zone } from '../utils/timezone.ts'
+import { zoneFromEnv } from '../utils/timezone.ts'
 import { quoteArg } from '../utils/quote.ts'
 import { idNumber } from '../utils/stat_view.ts'
 import { scanned } from './scan.ts'
+import { UTC_ZONE, type Zone } from '../stdlib/zoneinfo.ts'
 
 export const OPERAND = ''
 // The option that says the line runs under a UTF-8 locale.
@@ -34,7 +35,6 @@ export const DAY = 86400
 export const MINUTE = 60
 
 type Bounds = readonly [number | null, number | null]
-type Obj = Readonly<Record<string, JsonValue>>
 
 /**
  * One parsed find expression: the predicate tree plus everything the flat
@@ -90,11 +90,11 @@ export interface FindLayout {
   readonly spans: readonly (readonly [number, number])[]
 }
 
-function object(value: JsonValue | undefined): Obj {
+function object(value: JsonValue | undefined): Readonly<Record<string, JsonValue>> {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) {
     throw new TypeError(`find: mirage-rs answered ${JSON.stringify(value)}, not an object`)
   }
-  return value as Obj
+  return value as Readonly<Record<string, JsonValue>>
 }
 
 function array(value: JsonValue | undefined): readonly JsonValue[] {
@@ -282,7 +282,7 @@ function actionKind(kind: string): ActionKind {
   return rowKind(kind)
 }
 
-function action(raw: Obj): FindAction {
+function action(raw: Readonly<Record<string, JsonValue>>): FindAction {
   const kind = str(raw.kind)
   if (kind === 'exec') {
     return {
@@ -326,7 +326,7 @@ interface Binding {
 }
 
 // Whether a parsed node holds an action. Mirrors Python's `_acts`.
-function acts(raw: Obj): boolean {
+function acts(raw: Readonly<Record<string, JsonValue>>): boolean {
   const op = str(raw.op)
   if (op === 'not') return acts(object(raw.kid))
   if (op === 'and' || op === 'or') return array(raw.kids).some((kid) => acts(object(kid)))
@@ -379,7 +379,7 @@ function dialect(name: string): 'emacs' | 'posix' {
   throw new TypeError(`find: mirage-rs answered the dialect ${JSON.stringify(name)}`)
 }
 
-function node(raw: Obj, binding: Binding, top = true): PredNode {
+function node(raw: Readonly<Record<string, JsonValue>>, binding: Binding, top = true): PredNode {
   const op = str(raw.op)
   switch (op) {
     case 'name':
@@ -483,7 +483,12 @@ function node(raw: Obj, binding: Binding, top = true): PredNode {
   }
 }
 
-function timeNode(op: string, raw: Obj, binding: Binding, top: boolean): PredNode {
+function timeNode(
+  op: string,
+  raw: Readonly<Record<string, JsonValue>>,
+  binding: Binding,
+  top: boolean,
+): PredNode {
   let bounds: Bounds
   let field: 'm' | 'a' | 'c' = 'm'
   if (op === 'age') {
@@ -511,10 +516,10 @@ function timeNode(op: string, raw: Obj, binding: Binding, top: boolean): PredNod
  * whether the line runs under a UTF-8 locale. Mirrors Python's `FindParse`.
  */
 export class FindParse {
-  readonly values: Obj
+  readonly values: Readonly<Record<string, JsonValue>>
   readonly utf8: boolean
 
-  constructor(values: Obj, utf8 = false) {
+  constructor(values: Readonly<Record<string, JsonValue>>, utf8 = false) {
     this.values = values
     this.utf8 = utf8
   }

@@ -14,7 +14,7 @@
 
 import { beforeEach, expect, it, vi } from 'vitest'
 import { GitHubClient } from '../../../../core/github/client.ts'
-import type { GitHubTransport } from '../../../../core/github/transport.ts'
+import type { HttpGitHubTransport } from '../../../../core/github/transport.ts'
 import type { GhConfig } from '../../../../core/github/config.ts'
 import { IOResult } from '../../../../io/types.ts'
 import { answeringFiles } from '../../../../test-utils.ts'
@@ -41,15 +41,12 @@ beforeEach(() => {
 
 function account(
   config: GhConfig & { token: string },
-  transport: Partial<GitHubTransport> = {},
+  answers: Partial<Pick<HttpGitHubTransport, 'get' | 'token'>> = {},
 ): GitHubClient {
-  const refuse = () => Promise.reject(new Error('unused'))
-  return new GitHubClient(config, {
-    get: refuse,
-    token: () => Promise.resolve(config.token),
-    requestRaw: refuse,
-    ...transport,
-  })
+  const client = new GitHubClient(config)
+  const requestRaw = () => Promise.reject(new Error('unused'))
+  Object.assign(client.transport, { requestRaw, ...answers })
+  return client
 }
 
 function ctx(argv: string[]): Context {

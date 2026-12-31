@@ -11,10 +11,10 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
-import { concat } from '../utils/bytes.ts'
-import { abortable, hasAborted, makeAbortError } from '../utils/abort.ts'
+import { concat } from '../stdlib/bytes.ts'
 import { YieldBudget } from './yield_budget.ts'
 import { CHUNK_SIZE } from './constants.ts'
+import { abortable, hasAborted, makeAbortError } from '../stdlib/asyncio.ts'
 
 /**
  * Buffers their producer never writes again, such as mirage-rs output copied

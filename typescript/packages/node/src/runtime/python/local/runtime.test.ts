@@ -327,7 +327,6 @@ describe('LocalRuntime', () => {
   })
 
   it('strips asserts under -O, with no notice', async () => {
-    // Mirrors Python's test_dash_o_strips_asserts_on_a_cpython_runtime.
     const ws = new Workspace(
       { '/': new RAMVFS() },
       { mode: MountMode.EXEC, machines: [new LocalRuntime()] },

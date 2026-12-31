@@ -6,7 +6,7 @@ import type {
   SetAttrFields,
 } from '@struktoai/mirage-core/types'
 import { VFSName } from '@struktoai/mirage-core/types'
-import { rstripSlash } from '@struktoai/mirage-core/utils/slash'
+import { rstripSlash } from '@struktoai/mirage-core/stdlib/str'
 import { VFS } from '@struktoai/mirage-core/vfs/base'
 import type { RedactedSchema } from '@struktoai/mirage-core/vfs/secrets'
 import type { ConfigState, Handed } from '@struktoai/mirage-core/vfs/types'

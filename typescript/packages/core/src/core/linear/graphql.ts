@@ -17,10 +17,7 @@ import { apiRequest } from '../api/client.ts'
 import { errorBody, maskError } from '../api/errors.ts'
 import type { LinearConfig } from './config.ts'
 import { LinearApiError } from './errors.ts'
-
-export interface LinearTransport {
-  graphql(query: string, variables?: Record<string, unknown>): Promise<Record<string, unknown>>
-}
+import { LINEAR_API } from './constants.ts'
 
 function errorOf(errors: unknown, key: string, status: number | null = null): LinearApiError {
   const safe = Array.isArray(errors) ? errors.map((item: unknown) => maskError(item, [key])) : []
@@ -50,31 +47,21 @@ function checked(answer: unknown, key: string): Record<string, unknown> {
   return answer.data
 }
 
-export class HttpLinearTransport implements LinearTransport {
-  // Read on each call, so a client built before the host wraps fetch still
-  // sends through the wrapper that judges its network rule and policies.
-  protected readonly fetch: typeof fetch = (input, init) => globalThis.fetch(input, init)
-  private readonly apiKey: string
-  private readonly baseUrl: string
-  private readonly timeout: number | undefined
-
-  constructor(opts: Pick<LinearConfig, 'apiKey' | 'baseUrl' | 'timeout'>) {
-    this.apiKey = opts.apiKey
-    this.baseUrl = opts.baseUrl ?? 'https://api.linear.app/graphql'
-    this.timeout = opts.timeout
-  }
+/** Send GraphQL requests for one Linear account. */
+export class HttpLinearTransport {
+  constructor(private readonly config: LinearConfig) {}
 
   async graphql(
     query: string,
     variables: Record<string, unknown> = {},
   ): Promise<Record<string, unknown>> {
-    const answer = await apiRequest('POST', this.baseUrl, {
-      fetchFn: this.fetch,
-      timeout: this.timeout,
-      headers: { Authorization: this.apiKey, 'Content-Type': 'application/json' },
+    const { apiKey, baseUrl, timeout } = this.config
+    const answer = await apiRequest('POST', baseUrl ?? LINEAR_API, {
+      timeout,
+      headers: { Authorization: apiKey, 'Content-Type': 'application/json' },
       json: { query, variables },
-      errorOf: (response, text) => errorOf(errorBody(text).errors, this.apiKey, response.status),
+      errorOf: (response, text) => errorOf(errorBody(text).errors, apiKey, response.status),
     })
-    return checked(answer, this.apiKey)
+    return checked(answer, apiKey)
   }
 }

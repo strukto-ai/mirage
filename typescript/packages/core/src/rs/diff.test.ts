@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { ByteSpool } from '../io/spool.ts'
 import type { ByteSource } from '../io/types.ts'
-import { concat } from '../utils/bytes.ts'
+import { concat } from '../stdlib/bytes.ts'
 import { comparePair } from './diff.ts'
 import type { DiffOptions, InputFactory } from './diff_types.ts'
 import { OpenStream } from './stream.ts'

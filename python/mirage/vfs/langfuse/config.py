@@ -41,9 +41,7 @@ class LangfuseConfig(TimeoutConfig):
     def _key_is_set(
         cls, value: str | SecretStr, info: ValidationInfo
     ) -> str | SecretStr:
-        """Refuse an empty key, which the Langfuse client would replace
-        with ``LANGFUSE_PUBLIC_KEY`` or ``LANGFUSE_SECRET_KEY`` from the
-        process environment."""
+        """Refuse an empty key, which signs in as nobody."""
         if not reveal_secret(value).strip():
             raise ValueError(f"Langfuse {info.field_name} cannot be empty")
         return value

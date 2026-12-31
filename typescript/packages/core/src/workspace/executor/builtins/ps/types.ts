@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { Identity } from '../../../../commands/builtin/utils/identity.ts'
-import { type Zone } from '../../../../utils/timezone.ts'
+import type { Zone } from '../../../../stdlib/zoneinfo.ts'
 
 /**
  * What a ps line selects and prints: the `-p` selection (a number under

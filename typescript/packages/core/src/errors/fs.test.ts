@@ -51,8 +51,8 @@ import {
 import { posixPhrase } from './posix.ts'
 import { fsErrorLine } from './render.ts'
 import { CommandTimeoutError, InvalidNameError, type FsCondition } from './types.ts'
-import { makeAbortError } from '../utils/abort.ts'
 import { PathSpec } from '../types.ts'
+import { makeAbortError } from '../stdlib/asyncio.ts'
 
 describe('the constructors', () => {
   it.each([

@@ -15,7 +15,7 @@
 import { FileStat, FileType, type PathSpec } from '../types.ts'
 import { isEnotdir, isMissingPath } from '../errors/fs.ts'
 import { childSpec } from './key_prefix.ts'
-import { rstripSlash } from './slash.ts'
+import { rstripSlash } from '../stdlib/str.ts'
 
 export type Allowed = (virtual: string) => boolean
 

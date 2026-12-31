@@ -15,9 +15,8 @@
 import { Buffer } from 'buffer'
 import type { ConfigClient } from '../../../../core/api/base.ts'
 import { materialize } from '../../../../io/types.ts'
-import { concat } from '../../../../utils/bytes.ts'
+import { concat } from '../../../../stdlib/bytes.ts'
 import { FlagView } from '../../../spec/flag_view.ts'
-import type { CLIVerbFn } from '../../types.ts'
 import { discover, requireDirectory } from './discover.ts'
 import {
   GitError,
@@ -33,12 +32,13 @@ import type { FsCondition } from '../../../../errors/types.ts'
 import { FileType, PathSpec } from '../../../../types.ts'
 import { configValues, openRepo, type Repo } from './repo.ts'
 import type { ReadOnlyRefusal, RepoLocation } from './types.ts'
-import { rstripSlash } from '../../../../utils/slash.ts'
+import { rstripSlash } from '../../../../stdlib/str.ts'
 import { checkColor, commandLineConfig, fatal, gitBool, startPoint, requireVfs } from './util.ts'
 import { fsStrerror, isErofs } from '../../../../errors/fs.ts'
 import type { CommandFnResult, Context } from '../../../types.ts'
 import { encodeText } from '../../../../shell/bytes.ts'
 import type { Files } from '../../../../workspace/files.ts'
+import { type CommandFn } from '../../../types.ts'
 
 // The ambiguity warnings each invocation collects, keyed by the argv array
 // `verb` handed it, which is its own and which a context derived from it
@@ -142,7 +142,7 @@ async function writeOutput(ctx: Context, typed: string, data: Uint8Array): Promi
  * holds is what the session would have been shown, so it is written once the
  * command boundary has dropped the rows it hides. Mirrors Python's `diverting`.
  */
-export function diverting(fn: CLIVerbFn<ConfigClient>): CLIVerbFn<ConfigClient> {
+export function diverting(fn: CommandFn<ConfigClient>): CommandFn<ConfigClient> {
   return async (client, paths, texts, ctx) => {
     const result = await fn(client, paths, texts, ctx)
     const word = new FlagView(ctx.flags).asStr('output')
@@ -178,9 +178,9 @@ export function diverting(fn: CLIVerbFn<ConfigClient>): CLIVerbFn<ConfigClient> 
  * read-only mount is in git's words. Mirrors Python's `verb`.
  */
 export function verb(
-  fn: CLIVerbFn<ConfigClient>,
+  fn: CommandFn<ConfigClient>,
   refused: ReadOnlyRefusal | null = null,
-): CLIVerbFn<ConfigClient> {
+): CommandFn<ConfigClient> {
   return async (client, paths, texts, ctx) => {
     // isomorphic-git calls Node's global Buffer, which a page does not have.
     ;(globalThis as { Buffer?: unknown }).Buffer ??= Buffer

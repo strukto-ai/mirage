@@ -106,9 +106,9 @@ import type {
 import type { Files } from '../../../../workspace/files.ts'
 import { checkSwitches, splitMarked, startPoint as lineStart, requireVfs } from './util.ts'
 import { scan } from './worktree.ts'
-import { compareCodePoints } from '../../../../utils/sort.ts'
 import { systemNow } from '../../../../utils/clock.ts'
 import { encodeText } from '../../../../shell/bytes.ts'
+import { compareCodePoints } from '../../../../stdlib/str.ts'
 
 /**
  * Which uncommitted changes the switch would overwrite.

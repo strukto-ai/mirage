@@ -21,12 +21,12 @@ import {
   UPLOAD_CHUNK,
 } from './constants.ts'
 import { callerSignal } from '../../context/session_context.ts'
-import { apiRequest, bodyChunks, loweredHeaders, stallTimeout } from '../api/client.ts'
+import { apiRequest, bodyChunks, loweredHeaders } from '../api/client.ts'
 import { TokenManager as OAuthTokenManager } from '../../auth/oauth/refresh.ts'
 import { chunks } from '../../io/cooperative.ts'
 import type { ByteSource } from '../../io/types.ts'
-import { concat } from '../../utils/bytes.ts'
-import { rstripSlash } from '../../utils/slash.ts'
+import { concat } from '../../stdlib/bytes.ts'
+import { rstripSlash } from '../../stdlib/str.ts'
 import { type ByteWindow } from '../../utils/ranges.ts'
 import { stringOf } from '../../utils/records.ts'
 import type { JsonValue } from '../../types.ts'
@@ -35,19 +35,10 @@ import type { DropboxConfig } from '../../vfs/dropbox/config.ts'
 import { getLogger } from '../../utils/log.ts'
 import { DropboxApiError } from './errors.ts'
 import type { ApiResponse, ReadMode } from '../api/types.ts'
+import { stallTimeout } from '../api/timeout.ts'
+import { asciiJson } from '../../stdlib/json.ts'
 
 const logger = getLogger('mirage.core.dropbox.transport')
-
-// The Dropbox-API-Arg header carries JSON, and a header is a ByteString:
-// a path with a character past U+00FF makes fetch refuse the request.
-// Dropbox reads JSON escapes there, so every non-ASCII character goes as
-// \uXXXX, which is what python's json.dumps sends by default.
-function headerJson(arg: Record<string, JsonValue>): string {
-  return JSON.stringify(arg).replace(
-    /[\u007f-\uffff]/g,
-    (ch) => `\\u${ch.charCodeAt(0).toString(16).padStart(4, '0')}`,
-  )
-}
 
 /** An error body's `error_summary`, or '' when it carries no string. */
 function summaryOf(text: string): string {
@@ -209,7 +200,7 @@ export async function dropboxUpload(
     errorOf: errorOf(`upload ${path}`),
     headers: {
       ...(await dropboxAuthHeaders(tm)),
-      'Dropbox-API-Arg': headerJson(commit),
+      'Dropbox-API-Arg': asciiJson(commit),
       'Content-Type': 'application/octet-stream',
     },
     body: rest as unknown as BodyInit,
@@ -232,7 +223,7 @@ export async function dropboxDownload(
   const resp = (await apiRequest('POST', `${tm.contentBase}/files/download`, {
     timeout: tm.timeout,
     errorOf: errorOf(`download ${path}`),
-    headers: { ...headers, 'Dropbox-API-Arg': headerJson({ path }) },
+    headers: { ...headers, 'Dropbox-API-Arg': asciiJson({ path }) },
     read: 'bytes_response',
     window,
   })) as ApiResponse
@@ -252,7 +243,7 @@ export async function* dropboxDownloadStream(
   const url = `${tm.contentBase}/files/download`
   const r = await stallTimeout(tm.timeout)(url, {
     method: 'POST',
-    headers: { ...headers, 'Dropbox-API-Arg': headerJson({ path }) },
+    headers: { ...headers, 'Dropbox-API-Arg': asciiJson({ path }) },
   })
   if (!r.ok) {
     const text = await r.text().catch(() => '')
@@ -288,7 +279,7 @@ async function sessionRequest(
     headers: {
       ...(await dropboxAuthHeaders(tm)),
       'Content-Type': 'application/octet-stream',
-      'Dropbox-API-Arg': headerJson(arg),
+      'Dropbox-API-Arg': asciiJson(arg),
     },
     body: data as unknown as BodyInit,
     read,

@@ -16,7 +16,7 @@ import { type CommandOutput, IOResult } from '../../../../io/types.ts'
 import { encodeText } from '../../../../shell/bytes.ts'
 import { isRecord } from '../../../../utils/records.ts'
 import { FormattedCommandRoot } from '../../types.ts'
-import { compareCodePoints } from '../../../../utils/sort.ts'
+import { compareCodePoints } from '../../../../stdlib/str.ts'
 
 function compact(value: unknown, pretty = false): string {
   return JSON.stringify(

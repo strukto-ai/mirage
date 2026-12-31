@@ -31,21 +31,23 @@ ShellSlot: TypeAlias = tuple[list[ShellNode], ShellNode | None]
 PrintMode = Literal["command", "loop_head", "case_head"]
 
 
-def _alias_pairs(aliases: Mapping[str, str]) -> list[tuple[bytes, bytes]]:
-    return [
-        (key.encode("utf-8"), encode_text(value))
-        for key, value in aliases.items()
-    ]
-
-
 def print_shell_function(
     name: str, source: str, aliases: Mapping[str, str]
 ) -> str:
-    """Send shell bytes and alias pairs to the native function printer."""
+    """Print a function's definition, its aliases expanded.
+
+    Args:
+        name (str): the function.
+        source (str): its body as the session holds it.
+        aliases (Mapping[str, str]): the aliases in force. A name crosses
+            as strict UTF-8, a value as the shell bytes it stands for.
+    """
+    pairs = [
+        (key.encode("utf-8"), encode_text(value))
+        for key, value in aliases.items()
+    ]
     return decode_text(
-        _print_shell_function(
-            encode_text(name), encode_text(source), _alias_pairs(aliases)
-        )
+        _print_shell_function(encode_text(name), encode_text(source), pairs)
     )
 
 

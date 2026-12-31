@@ -17,7 +17,7 @@ import { FileType } from '../../types.ts'
 import type { Clock } from '../../utils/clock.ts'
 import { SystemIdSource, type IdSource } from '../../utils/ids.ts'
 import { loadOptionalPeer } from '../../utils/optional_peer.ts'
-import { rstripSlash } from '../../utils/slash.ts'
+import { rstripSlash } from '../../stdlib/str.ts'
 import { globEscape } from '../file/utils.ts'
 import { KeyLock } from '../lock.ts'
 import {

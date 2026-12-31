@@ -21,7 +21,8 @@ import {
   type ShellVar,
 } from '../shell/variable.ts'
 import { SystemIdSource } from '../utils/ids.ts'
-import { type RawValue, Shell, type ShellRecord } from './shell.ts'
+import { type RawValue, type ShellRecord } from './shell.ts'
+import { Shell } from './wasm/shell.ts'
 
 /** The record mirage-rs holds as a `ShellVar`. Mirrors Python's var_of. */
 export function varOf(record: ShellRecord): ShellVar {

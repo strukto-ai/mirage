@@ -30,7 +30,7 @@ import {
   splitReadable,
 } from './operands.ts'
 import { mountParentReaddir, mountParentStat } from './wrap.ts'
-import { rstripSlash } from '../../../utils/slash.ts'
+import { rstripSlash } from '../../../stdlib/str.ts'
 import { bindCaller, currentCaller, type Caller } from '../../../context/session_context.ts'
 import { encodeText } from '../../../shell/bytes.ts'
 

@@ -21,7 +21,7 @@ import { KEPT_KEY } from '@struktoai/mirage-core/cache/staged/constants'
 import type { PathSpec } from '@struktoai/mirage-core/types'
 import { underPath } from '@struktoai/mirage-core/utils/key_prefix'
 import { parseLimit } from '@struktoai/mirage-core/utils/size'
-import { rstripSlash } from '@struktoai/mirage-core/utils/slash'
+import { rstripSlash } from '@struktoai/mirage-core/stdlib/str'
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import type { RedisClientType } from 'redis'
@@ -58,7 +58,7 @@ export const KEY_BATCH = 1000
 // Seconds a version kept without its bytes lives (raise-only over bytes).
 export const VERSION_TTL = 86_400
 
-export interface RedisFileCacheOptions extends RedisVFSOptions {
+export interface RedisFileCacheStoreOptions extends RedisVFSOptions {
   cacheLimit?: string | number
   maxDrainBytes?: number | null
 }
@@ -79,7 +79,7 @@ export class RedisFileCacheStore extends RedisVFS implements FileCacheMixin {
   private readonly deletions = new Set<Promise<void>>()
   private closing: Promise<void> | null = null
 
-  constructor(options: RedisFileCacheOptions = {}) {
+  constructor(options: RedisFileCacheStoreOptions = {}) {
     super({
       url: options.url ?? 'redis://localhost:6379/0',
       keyPrefix: options.keyPrefix ?? DEFAULT_KEY_PREFIX,

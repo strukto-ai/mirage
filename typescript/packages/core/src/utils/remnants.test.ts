@@ -15,7 +15,7 @@
 import { describe, expect, it } from 'vitest'
 import { ContentType, FileStat, FileType, PathSpec } from '../types.ts'
 import { VisibleRemnant, entryName, removeRemnants, visibleBelow } from './remnants.ts'
-import { rstripSlash } from './slash.ts'
+import { rstripSlash } from '../stdlib/str.ts'
 
 function spec(virtual: string): PathSpec {
   return new PathSpec({

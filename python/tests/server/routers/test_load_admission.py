@@ -213,18 +213,13 @@ async def test_the_server_policies_judge_what_a_snapshot_rebuilds(edit):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(
-    "edit",
-    [lambda manifest: None, lambda manifest: manifest.pop("code_mode_limits")],
-    ids=["as-saved", "saved-before-a-setting"],
-)
-async def test_a_snapshot_of_an_admitted_workspace_loads(edit):
+async def test_a_snapshot_of_an_admitted_workspace_loads():
     policy = OnlyRam()
     app = build_app(idle_grace_seconds=10.0, policies=[policy])
     async with AsyncClient(
         transport=ASGITransport(app=app), base_url="http://test"
     ) as client:
-        r = await _load(client, edit)
+        r = await _load(client, lambda manifest: None)
         assert r.status_code == 201, r.text
         assert policy.seen[-1]["mounts"]["/data"] == {
             "vfs": "ram",

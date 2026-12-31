@@ -17,7 +17,7 @@ import type { OneDriveClient } from '../client.ts'
 import type { PathSpec } from '../../../types.ts'
 import { enotdir, isEexist, isEnoent } from '../../../errors/fs.ts'
 import { mountPrefixOf } from '../../../utils/key_prefix.ts'
-import { rstripSlash } from '../../../utils/slash.ts'
+import { rstripSlash } from '../../../stdlib/str.ts'
 import { baseName, createChildFolder, parentPath } from '../../msgraph/drive.ts'
 import { driveLoc, fullItemUrl, itemUrl } from '../transport.ts'
 

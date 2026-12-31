@@ -18,7 +18,7 @@
 
 import { compileSpec, positionalName, positionalRequired } from '../spec/compile.ts'
 import { type Argument, CommandSpec, type CommandSpecInit } from '../spec/types.ts'
-import { compareCodePoints } from '../../utils/sort.ts'
+import { compareCodePoints } from '../../stdlib/str.ts'
 
 const MAX_DISTANCE = 3
 const MIN_SIMILARITY = 0.4

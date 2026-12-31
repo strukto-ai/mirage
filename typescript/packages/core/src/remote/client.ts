@@ -16,7 +16,7 @@ import { fsError } from '../errors/fs.ts'
 import type { ShellExplanation } from '../policy/types.ts'
 import { FileStat } from '../types.ts'
 import type { FileType, JsonValue, PolicyDecision, PolicyDecisionKind } from '../types.ts'
-import { decodeBase64, encodeBase64 } from '../utils/base64.ts'
+import { decodeBase64, encodeBase64 } from '../stdlib/base64.ts'
 import { snakeToCamel } from '../utils/normalize.ts'
 import { ExecuteResult } from '../workspace/workspace/types.ts'
 

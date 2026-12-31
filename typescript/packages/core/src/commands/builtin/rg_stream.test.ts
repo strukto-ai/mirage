@@ -16,7 +16,7 @@ import { expect, it, vi } from 'vitest'
 
 import { materialize } from '../../io/types.ts'
 import { YieldBudget } from '../../io/yield_budget.ts'
-import { concat } from '../../utils/bytes.ts'
+import { concat } from '../../stdlib/bytes.ts'
 import { UsageError } from '../errors.ts'
 import { specOf } from '../spec/builtins.ts'
 import { FlagView } from '../spec/flag_view.ts'

@@ -20,6 +20,7 @@ import type { HfAccountClient } from '../../../../core/hf_hub/client.ts'
 import { API_SEGMENTS, EMPTY_COMMIT_WARNING } from '../../../../core/hf_hub/constants.ts'
 import { HfHubError } from '../../../../core/hf_hub/errors.ts'
 import { encodeText } from '../../../../shell/bytes.ts'
+import { asciiJson } from '../../../../stdlib/json.ts'
 
 const DEFAULT_REPO_TYPE = 'model'
 
@@ -38,11 +39,8 @@ export function outputFormat(fl: FlagView): string {
 
 /** Match json.dumps spacing and ASCII escaping for a flat CLI result. */
 export function jsonRow(fields: Record<string, string>): string {
-  const parts = Object.entries(fields).map(([k, v]) => `${JSON.stringify(k)}: ${JSON.stringify(v)}`)
-  return `{${parts.join(', ')}}`.replace(
-    /[\x7f-\uffff]/g,
-    (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`,
-  )
+  const parts = Object.entries(fields).map(([k, v]) => `${asciiJson(k)}: ${asciiJson(v)}`)
+  return `{${parts.join(', ')}}`
 }
 
 export function resultText(mode: string, label: string, fields: Record<string, string>): string {

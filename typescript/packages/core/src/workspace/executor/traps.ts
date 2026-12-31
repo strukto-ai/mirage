@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { concat } from '../../utils/bytes.ts'
+import { concat } from '../../stdlib/bytes.ts'
 import { LineEnded, PipeClosed } from '../../io/errors.ts'
 import { asyncChain } from '../../io/stream.ts'
 import { IOResult, materialize, type ByteSource } from '../../io/types.ts'
@@ -24,7 +24,7 @@ import { NodeKind, nodeKind } from '../../shell/node_kind.ts'
 import { currentCaller, isProgramInvocation, voiceName } from '../../context/session_context.ts'
 import { IGNORED_SIGNALS } from '../../execution/job/constants.ts'
 import type { ProcessHandle } from '../../execution/process/handle.ts'
-import { asyncContextIsolatesTasks } from '../../utils/async_context.ts'
+import { asyncContextIsolatesTasks } from '../../stdlib/contextvars.ts'
 import type { ExecuteFn } from '../expand/types.ts'
 import type { SessionState } from '../session/session.ts'
 import type { ExecutionNode } from '../types.ts'

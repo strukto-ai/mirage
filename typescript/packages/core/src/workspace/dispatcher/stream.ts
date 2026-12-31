@@ -17,7 +17,7 @@ import { ensureStream, OutputStream } from '../../io/stream.ts'
 import { type MemoryBudget, runWithMemory } from '../../io/memory.ts'
 import { type ByteSource, type OpReport, PipeStream } from '../../io/types.ts'
 import { VFSName } from '../../types.ts'
-import { concat } from '../../utils/bytes.ts'
+import { concat } from '../../stdlib/bytes.ts'
 
 /**
  * Stamp the caller's report: memory answered, no backend ran.

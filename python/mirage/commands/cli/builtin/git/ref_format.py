@@ -35,6 +35,7 @@ from mirage.commands.cli.builtin.git.types import (
 )
 from mirage.commands.cli.builtin.git.util import columns
 from mirage.shell.bytes import byte_char
+from mirage.utils.ascii import lower_ascii
 from mirage.utils.strverscmp import strverscmp
 
 HEX_DIGITS = "0123456789abcdefABCDEF"
@@ -350,10 +351,6 @@ class ValueTable:
         return field_value(field, item, self.ctx)
 
 
-def _ascii_folded(text: str) -> str:
-    return "".join(chr(ord(c) + 32) if "A" <= c <= "Z" else c for c in text)
-
-
 def _order(a: str, b: str) -> int:
     return (a > b) - (a < b)
 
@@ -370,7 +367,7 @@ def _compare(
     if a.number is not None and b.number is not None:
         return (a.number > b.number) - (a.number < b.number)
     if icase:
-        return _order(_ascii_folded(a.text), _ascii_folded(b.text))
+        return _order(lower_ascii(a.text), lower_ascii(b.text))
     return _order(a.text, b.text)
 
 
@@ -454,9 +451,9 @@ def sort_refs(
             if found:
                 return -found if key.reverse else found
         if icase:
-            return _order(
-                _ascii_folded(a.name), _ascii_folded(b.name)
-            ) or _order(a.name, b.name)
+            return _order(lower_ascii(a.name), lower_ascii(b.name)) or _order(
+                a.name, b.name
+            )
         return _order(a.name, b.name)
 
     return _merge_sort(list(items), compare)

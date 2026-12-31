@@ -14,7 +14,6 @@
 
 import asyncio
 import json
-import logging
 import math
 from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping
 from contextlib import aclosing
@@ -23,23 +22,15 @@ from typing import Any
 import aiohttp
 from aiohttp.payload import JsonPayload
 from multidict import CIMultiDictProxy
-from tenacity import (
-    AsyncRetrying,
-    RetryCallState,
-    before_sleep_log,
-    retry_if_exception_type,
-    stop_after_attempt,
-)
 from yarl import URL
 
-from mirage.bridge.sync import BLOCKED, soon
-from mirage.concurrency.limiter import on_loop
 from mirage.core.api.constants import DEFAULT_TIMEOUT, ERROR_BODY_BYTES
 from mirage.core.api.errors import (
     ApiError,
     ResponseTooLargeError,
     error_body,
 )
+from mirage.core.api.session import SessionArg, resolve_session
 from mirage.core.api.types import ApiResponse, ErrorOf, ReadMode, RetryPolicy
 from mirage.io.constants import CHUNK_SIZE
 from mirage.io.constants import MAX_BODY_BYTES as MAX_BODY_BYTES
@@ -48,8 +39,6 @@ from mirage.io.memory import body_limit, check_memory
 from mirage.shell.bytes import lossy_text
 from mirage.types import JsonValue
 from mirage.utils.ranges import ByteWindow, range_header
-
-logger = logging.getLogger(__name__)
 
 
 def lowered_headers(headers: CIMultiDictProxy[str]) -> dict[str, str]:
@@ -65,110 +54,6 @@ def lowered_headers(headers: CIMultiDictProxy[str]) -> dict[str, str]:
 
 
 NO_RETRY = RetryPolicy()
-
-
-def stall_timeout(seconds: float) -> aiohttp.ClientTimeout:
-    """How long a request may go without progress.
-
-    The clock runs while connecting and waiting for the answer, and
-    restarts on every chunk of the body, so a download that keeps flowing
-    is never cut off.
-
-    Args:
-        seconds (float): the configured timeout.
-
-    Returns:
-        aiohttp.ClientTimeout: the bound, for a session.
-    """
-    return aiohttp.ClientTimeout(
-        total=None, sock_connect=seconds, sock_read=seconds
-    )
-
-
-class SessionPool:
-    """One lazily created keep-alive session, recreated after close.
-
-    A session per request is a TCP connect per request, and the closing
-    side parks each socket in TIME_WAIT, which exhausts the ephemeral
-    port range under load. Whatever object a backend already threads
-    into every call owns one of these instead: ``TokenManager`` for the
-    OAuth backends, ``SessionClient`` for the rest.
-
-    Args:
-        timeout (float): seconds a request on the session may go without
-            progress (``stall_timeout``).
-        retry_connection (bool): allow aiohttp's automatic replay after
-            a connection failure, independently of the API retry policy.
-    """
-
-    def __init__(
-        self,
-        timeout: float = DEFAULT_TIMEOUT,
-        *,
-        retry_connection: bool = True,
-    ) -> None:
-        self._timeout = stall_timeout(timeout)
-        self._retry_connection = retry_connection
-        self._session: aiohttp.ClientSession | None = None
-        self._loop: asyncio.AbstractEventLoop | None = None
-        self._holders = 1
-
-    def share(self) -> "SessionPool":
-        """Count one more holder; the last one's ``close`` drains."""
-        self._holders += 1
-        return self
-
-    def get(self) -> aiohttp.ClientSession:
-        """The shared session, created on first use.
-
-        A session is bound to the loop it was created on, so an owner
-        that outlives one ``asyncio.run`` and is asked again under the
-        next gets a fresh session. The superseded one is handed to its
-        own loop to close when that loop still runs, and dropped when
-        that loop is gone, because its transports died with it.
-
-        Returns:
-            aiohttp.ClientSession: one keep-alive pool for every call
-            routed through this owner; recreated if it was closed or its
-            loop was replaced.
-        """
-        loop = asyncio.get_running_loop()
-        stale = self._session
-        if stale is not None and (stale.closed or self._loop is not loop):
-            if (
-                not stale.closed
-                and self._loop is not None
-                and not self._loop.is_closed()
-            ):
-                soon(self._loop, stale.close())
-            self._session = None
-        if self._session is None:
-            self._session = aiohttp.ClientSession(timeout=self._timeout)
-            # aiohttp exposes no public switch for its automatic replay
-            # after disconnect, which can repeat an already committed write.
-            self._session._retry_connection = self._retry_connection
-            self._loop = loop
-        return self._session
-
-    async def close(self) -> None:
-        """Release one holder, draining the pool on the last. Idempotent
-        for a sole holder, and safe before first use."""
-        if self._holders > 1:
-            self._holders -= 1
-            return
-        session, self._session = self._session, None
-        loop, self._loop = self._loop, None
-        if session is None or session.closed:
-            return
-        if loop is None or loop.is_closed():
-            await session.close()
-        elif loop in BLOCKED or not loop.is_running():
-            soon(loop, session.close())
-        else:
-            await on_loop(session.close(), loop)
-
-
-SessionArg = aiohttp.ClientSession | SessionPool | None
 
 
 async def api_stream(
@@ -254,49 +139,6 @@ async def api_stream(
     finally:
         if own:
             await sess.close()
-
-
-def resolve_session(
-    session: SessionArg, timeout: float = DEFAULT_TIMEOUT
-) -> tuple[aiohttp.ClientSession, bool]:
-    """The live session for one request, plus whether the caller owns it.
-
-    Callers thread the inert ``SessionPool`` and the session materializes
-    here, at the moment a request actually sends. Threading a live
-    session instead would open one wherever the kwargs are built, which
-    is exactly where a mocked request function never gets to close it.
-
-    Args:
-        session (SessionArg): a pool to draw from, a live session to
-            borrow, or None to own one for this request.
-        timeout (float): seconds a request on an owned session may go
-            without progress; a pooled or borrowed one already carries
-            its own.
-
-    Returns:
-        tuple[aiohttp.ClientSession, bool]: the session to send on, and
-        True when the caller must close it afterwards.
-    """
-    if isinstance(session, SessionPool):
-        return session.get(), False
-    if session is not None:
-        return session, False
-    return aiohttp.ClientSession(timeout=stall_timeout(timeout)), True
-
-
-class _RetryableStatus(Exception):
-    """A response whose status the policy retries, carried to tenacity.
-
-    The body is read inside the attempt because the wait callback is
-    synchronous and cannot await it; the response object stays readable
-    for headers, status and request info after its connection returns to
-    the pool.
-    """
-
-    def __init__(self, resp: aiohttp.ClientResponse, text: str) -> None:
-        super().__init__(f"retryable HTTP {resp.status}")
-        self.resp = resp
-        self.text = text
 
 
 # What a dropped connection, a body cut short and a timeout raise. A
@@ -492,6 +334,47 @@ async def _read_prefix(resp: aiohttp.ClientResponse, limit: int) -> str:
     return data.decode("utf-8-sig", errors="replace")
 
 
+async def _read_answer(
+    resp: aiohttp.ClientResponse,
+    read: ReadMode,
+    window: ByteWindow | None,
+    max_body_bytes: int,
+    method: str,
+) -> Any:
+    """A successful response as ``read`` asks for it (see ``api_request``).
+
+    Args:
+        resp (aiohttp.ClientResponse): the response to read.
+        read (ReadMode): what of it the caller wants.
+        window (ByteWindow | None): the byte range requested.
+        max_body_bytes (int): maximum retained bytes.
+        method (str): request method; HEAD lengths describe metadata.
+    """
+    if read == "none":
+        return None
+    if read == "location":
+        return resp.headers.get("Location")
+    if read in ("bytes", "bytes_response"):
+        data = await _read_bytes(resp, window, max_body_bytes)
+        if read == "bytes":
+            return data
+        return ApiResponse(data, resp.status, lowered_headers(resp.headers))
+    text = await _read_text(resp, max_body_bytes, method)
+    if read == "text":
+        return text
+    if read == "json":
+        # 204 and an empty 2xx have nothing to decode; the caller gets None
+        # rather than a parse error on a call that worked.
+        return json.loads(text) if text else None
+    decoded: Any = None
+    if text:
+        try:
+            decoded = json.loads(text)
+        except ValueError:
+            decoded = text
+    return ApiResponse(decoded, resp.status, lowered_headers(resp.headers))
+
+
 async def _read_text(
     resp: aiohttp.ClientResponse, max_body_bytes: int, method: str
 ) -> str:
@@ -515,95 +398,6 @@ async def _read_text(
         raise ResponseTooLargeError(limit)
     data = await _read_buffer(resp, None, limit)
     return data.decode("utf-8-sig", errors="replace")
-
-
-async def _attempt(
-    session: aiohttp.ClientSession,
-    method: str,
-    url: str | URL,
-    error_of: ErrorOf,
-    headers: Mapping[str, str] | None,
-    params: Mapping[str, Any] | None,
-    json_body: JsonValue,
-    json_body_present: bool,
-    data: Any,
-    retry: RetryPolicy,
-    read: ReadMode,
-    window: ByteWindow | None,
-    max_body_bytes: int,
-    allow_redirects: bool,
-    skip_auto_headers: tuple[str, ...],
-) -> Any:
-    if json_body_present and json_body is None:
-        request = session.request(
-            method,
-            url,
-            headers=headers,
-            params=params,
-            data=JsonPayload(None),
-            allow_redirects=allow_redirects,
-            skip_auto_headers=skip_auto_headers,
-        )
-    elif json_body_present:
-        request = session.request(
-            method,
-            url,
-            headers=headers,
-            params=params,
-            json=json_body,
-            data=data,
-            allow_redirects=allow_redirects,
-            skip_auto_headers=skip_auto_headers,
-        )
-    else:
-        request = session.request(
-            method,
-            url,
-            headers=headers,
-            params=params,
-            data=data,
-            allow_redirects=allow_redirects,
-            skip_auto_headers=skip_auto_headers,
-        )
-    async with request as resp:
-        if resp.status in retry.statuses:
-            text = await _read_prefix(resp, ERROR_BODY_BYTES)
-            if _worth_retrying(resp.status, text, retry):
-                raise _RetryableStatus(resp, text)
-            raise error_of(resp, text)
-        if resp.status >= 400:
-            raise error_of(resp, await _read_prefix(resp, ERROR_BODY_BYTES))
-        if read == "none":
-            return None
-        if read == "bytes":
-            return await _read_bytes(resp, window, max_body_bytes)
-        if read == "bytes_response":
-            return ApiResponse(
-                await _read_bytes(resp, window, max_body_bytes),
-                resp.status,
-                lowered_headers(resp.headers),
-            )
-        if read == "text":
-            return await _read_text(resp, max_body_bytes, method)
-        if read == "location":
-            return resp.headers.get("Location")
-        text = await _read_text(resp, max_body_bytes, method)
-        if not text:
-            # 204 and an empty 2xx have nothing to decode; the caller gets
-            # None rather than a parse error on a call that worked
-            data = None
-        elif read == "response":
-            try:
-                data = json.loads(text)
-            except ValueError:
-                data = text
-        else:
-            data = json.loads(text)
-        if read == "response":
-            return ApiResponse(
-                data, resp.status, lowered_headers(resp.headers)
-            )
-        return data
 
 
 def merge_headers(
@@ -728,33 +522,7 @@ async def api_request(
     ):
         raise ValueError("max_body_bytes must be a non-negative safe integer")
 
-    def wait(state: RetryCallState) -> float:
-        outcome = state.outcome
-        error = outcome.exception() if outcome is not None else None
-        if not isinstance(error, _RetryableStatus):
-            # a transport failure carries no response to read a delay from
-            return min(2.0 ** (state.attempt_number - 1), retry.max_backoff)
-        return _retry_delay(
-            error.resp, error.text, state.attempt_number - 1, retry
-        )
-
-    # With retry_transport, connection failures, a body cut short and
-    # timeouts only (a total timeout raises TimeoutError, not a
-    # ClientConnectionError): response-mapped errors raised by error_of must
-    # never come back for another attempt
-    retried = (
-        (_RetryableStatus, *_TRANSPORT)
-        if retry.retry_transport
-        else (_RetryableStatus,)
-    )
-    retrying = AsyncRetrying(
-        sleep=asyncio.sleep if sleep is None else sleep,
-        stop=stop_after_attempt(retry.max_retries + 1),
-        wait=wait,
-        retry=retry_if_exception_type(retried),
-        before_sleep=before_sleep_log(logger, logging.WARNING),
-        reraise=True,
-    )
+    wait = asyncio.sleep if sleep is None else sleep
     # A service takes text: a byte that is not UTF-8 goes over as U+FFFD.
     if isinstance(url, str):
         url = lossy_text(url)
@@ -766,36 +534,49 @@ async def api_request(
         header = range_header(window.offset, window.size)
         if header is not None:
             headers = {**(headers or {}), "Range": header}
+    if json_body_present is None:
+        json_body_present = json_body is not None
+    body: dict[str, Any] = {"data": data}
+    if json_body_present:
+        # aiohttp reads a json of None as no body at all.
+        body = (
+            {"data": JsonPayload(None)}
+            if json_body is None
+            else {"json": json_body, "data": data}
+        )
     sess, own = resolve_session(session, timeout=timeout)
     try:
-        try:
-            present = (
-                json_body is not None
-                if json_body_present is None
-                else json_body_present
-            )
-            return await retrying(
-                _attempt,
-                sess,
-                method,
-                url,
-                error_of,
-                headers,
-                params,
-                json_body,
-                present,
-                data,
-                retry,
-                read,
-                window,
-                max_body_bytes,
-                allow_redirects,
-                skip_auto_headers,
-            )
-        except _RetryableStatus as exhausted:
-            # retries ran dry: the final retryable response maps through
-            # the same hook a plain error status does
-            raise error_of(exhausted.resp, exhausted.text) from None
+        for attempt in range(retry.max_retries + 1):
+            last = attempt == retry.max_retries
+            # Raised past the except below, so an error the backend maps a
+            # status to never comes back for another attempt.
+            failure: Exception | None = None
+            try:
+                async with sess.request(
+                    method,
+                    url,
+                    headers=headers,
+                    params=params,
+                    allow_redirects=allow_redirects,
+                    skip_auto_headers=skip_auto_headers,
+                    **body,
+                ) as resp:
+                    if resp.status < 400 and resp.status not in retry.statuses:
+                        return await _read_answer(
+                            resp, read, window, max_body_bytes, method
+                        )
+                    text = await _read_prefix(resp, ERROR_BODY_BYTES)
+                    if last or not _worth_retrying(resp.status, text, retry):
+                        failure = error_of(resp, text)
+                    else:
+                        delay = _retry_delay(resp, text, attempt, retry)
+            except _TRANSPORT:
+                if last or not retry.retry_transport:
+                    raise
+                delay = min(2.0**attempt, retry.max_backoff)
+            if failure is not None:
+                raise failure
+            await wait(delay)
     finally:
         if own:
             await sess.close()

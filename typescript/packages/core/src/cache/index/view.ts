@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { FileStat } from '../../types.ts'
-import { rstripSlash } from '../../utils/slash.ts'
+import { rstripSlash } from '../../stdlib/str.ts'
 import { mutationLock } from '../file/io.ts'
 import type { FileCacheMixin } from '../file/mixin.ts'
 import {
@@ -22,10 +22,9 @@ import {
   type IndexSnapshot,
   type ListResult,
   type LookupResult,
-  type SetDirOptions,
 } from './config.ts'
 import { RAMIndexCacheStore, statRow } from './ram.ts'
-import { IndexCacheStore } from './store.ts'
+import { IndexCacheStore, type SetDirOptions } from './store.ts'
 import { Stored, type Served, type StoredRow, type Terms } from '../../rs/ram_index.ts'
 
 /** A mount-owned index view; delayed backend writes retain their original owner. */

@@ -20,9 +20,9 @@ import { OpLog, type OpRecord, type Recorder } from '../observe/record.ts'
 import { finishRecord, freshRecorder, OpTimer, record } from '../observe/context.ts'
 import { SystemClock, type Clock } from '../utils/clock.ts'
 import { getLogger } from '../utils/log.ts'
-import { asyncContextIsolatesTasks, callersOwn, serving } from '../utils/async_context.ts'
+import { asyncContextIsolatesTasks } from '../stdlib/contextvars.ts'
 import type { FileStat, SetAttrFields } from '../types.ts'
-import { FileType, type MountMode, PathSpec } from '../types.ts'
+import { FileType, MountMode, PathSpec } from '../types.ts'
 import { isEnotdir, isFsError, isMissingPath } from '../errors/fs.ts'
 import {
   type Caller,
@@ -36,6 +36,9 @@ import {
 } from '../context/session_context.ts'
 import type { FollowOperands, OpKwargs, SessionAccess, SessionBind } from '../view/types.ts'
 import { NamespaceReader } from './dispatcher/reader.ts'
+import { callersOwn, serving } from '../context/serving.ts'
+import { rstripSlash } from '../stdlib/str.ts'
+import { type MountRow } from './types.ts'
 
 const logger = getLogger('mirage.workspace.files')
 
@@ -345,7 +348,7 @@ export class Files {
    * else, for files outside one, no link and no mount under the bound
    * session's hides. Mirrors Python's `Files._reader`.
    */
-  private reader(): NamespaceReader {
+  protected reader(): NamespaceReader {
     if (this.namespace === null) {
       return new NamespaceReader(
         null,
@@ -948,12 +951,11 @@ export class Files {
  * `ws.vfs`: the files the host holds, with what only the host asks of them.
  *
  * The op log every facade that logs its ops appends to (`records`, with the
- * network/cache split derived from it). The `Files` a handler, a CLI leaf, a
+ * network/cache split derived from it), and the mount questions a kernel mount
+ * asks (`unsizedMounts`, `writableMounts`). The `Files` a handler, a CLI leaf, a
  * runtime or `session.vfs` gets is a facade of its own, on which the op log
  * would report only that facade, so it is a plain `Files`. Mirrors Python's
- * `WorkspaceFiles`, which also answers the mount questions FUSE and the
- * runtime's `open()` interception ask; here the workspace's registry answers
- * those.
+ * `WorkspaceFiles`.
  */
 export class WorkspaceFiles extends Files {
   /**
@@ -964,6 +966,34 @@ export class WorkspaceFiles extends Files {
    */
   get records(): OpRecord[] {
     return this.recorded.records
+  }
+
+  /**
+   * The mounts the session sees, or only the one serving `rootPrefix` and
+   * those nested under it, which is how a scoped mount narrows the tree.
+   */
+  private mountsUnder(rootPrefix: string): MountRow[] {
+    const root = rstripSlash(rootPrefix)
+    return this.reader()
+      .shown()
+      .filter(
+        ({ prefix }) =>
+          root === '' || rstripSlash(prefix) === root || prefix.startsWith(`${root}/`),
+      )
+  }
+
+  /** Those mounts whose files cannot be sized without reading them, each its prefix and kind. */
+  unsizedMounts(rootPrefix = ''): [string, string][] {
+    return this.mountsUnder(rootPrefix)
+      .filter((mount) => !mount.sizesAlwaysKnown)
+      .map((mount) => [mount.prefix, mount.kind])
+  }
+
+  /** Those mounts that accept writes, each its prefix and kind. */
+  writableMounts(rootPrefix = ''): [string, string][] {
+    return this.mountsUnder(rootPrefix)
+      .filter((mount) => mount.mode !== MountMode.READ)
+      .map((mount) => [mount.prefix, mount.kind])
   }
 
   /** Total bytes transferred over the network. */

@@ -15,7 +15,7 @@
 import type { ByteSource } from '@struktoai/mirage-core/io/types'
 import type { DirListing, FileStat, PathSpec } from '@struktoai/mirage-core/types'
 import { VFSName } from '@struktoai/mirage-core/types'
-import { rstripSlash, stripSlash } from '@struktoai/mirage-core/utils/slash'
+import { rstripSlash, stripSlash } from '@struktoai/mirage-core/stdlib/str'
 import { VFS } from '@struktoai/mirage-core/vfs/base'
 import type { ConfigState, Handed } from '@struktoai/mirage-core/vfs/types'
 import { HfBucketsClient } from '../../core/hf_buckets/client.ts'

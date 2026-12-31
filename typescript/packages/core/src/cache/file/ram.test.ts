@@ -16,10 +16,10 @@ import { describe, expect, it, vi } from 'vitest'
 
 import { YieldBudget } from '../../io/yield_budget.ts'
 import { ManualClock } from '../../utils/clock.ts'
-import { md5Hex } from '../../utils/hash.ts'
 import type { KeyLock } from '../lock.ts'
 import { CacheEntry } from './entry.ts'
 import { RAMFileCacheStore } from './ram.ts'
+import { md5Of } from '../../test-utils.ts'
 
 function encode(s: string): Uint8Array {
   return new TextEncoder().encode(s)
@@ -275,7 +275,7 @@ describe('a fill that carries no token', () => {
     const cache = new RAMFileCacheStore()
     await cache.set('/a', encode('data'))
     expect(await cache.getVersioned('/a')).toEqual([encode('data'), null])
-    for (const remote of ['etag-1', '', null, md5Hex(encode('data'))]) {
+    for (const remote of ['etag-1', '', null, md5Of(encode('data'))]) {
       expect(await cache.isFresh('/a', remote as unknown as string)).toBe(false)
     }
   })

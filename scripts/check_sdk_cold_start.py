@@ -40,7 +40,7 @@ SINGLE_VERSION_PACKAGES = (
 # Optional third-party packages that must stay out of `@struktoai/mirage-node`
 # cold import, RAM workspace construction, and `echo ok`. Matched as an exact
 # `/node_modules/<pkg>/` path segment so Mirage modules (`core/graphql/config`)
-# and sibling packages (`@octokit/graphql`) never false-match.
+# and sibling packages (`@acme/graphql`) never false-match.
 NODE_EXCLUDED_PACKAGES = (
     "@modelcontextprotocol/client",
     "graphql",
@@ -60,7 +60,6 @@ PYTHON_EXCLUDED_MODULES = (
     "jsonschema",
     "referencing",
     "yaml",
-    "tenacity",
     "yarl",
     "mcp",
     "mirage.config",
@@ -458,7 +457,7 @@ def selftest() -> int:
     """
     sample = [
         "file:///repo/typescript/packages/core/dist/core/graphql/config.js",
-        "file:///repo/node_modules/.pnpm/@octokit+graphql@9.0.0/node_modules/@octokit/graphql/index.js",
+        "file:///repo/node_modules/.pnpm/@acme+graphql@9.0.0/node_modules/@acme/graphql/index.js",
         "file:///repo/node_modules/.pnpm/graphql@16.11.0/node_modules/graphql/language/ast.js",
         "file:///repo/node_modules/.pnpm/bson@7.3.4/node_modules/bson/lib/bson.node.mjs",
         "file:///repo/node_modules/.pnpm/@modelcontextprotocol+client@2.3.0/node_modules/@modelcontextprotocol/client/dist/index.mjs",

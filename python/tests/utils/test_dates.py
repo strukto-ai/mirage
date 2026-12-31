@@ -20,7 +20,6 @@ from mirage.utils.dates import (
     settled,
     stamp_after,
     stamp_iso,
-    timestamp_iso,
     to_iso_z,
     utc_date_folder,
 )
@@ -176,24 +175,12 @@ def test_number_attached_to_unit():
     assert parse_date_expr("2days", now=NOW) == _utc(2026, 8, 18, 13, 45, 30)
 
 
-def test_timestamp_iso_round_trips_through_iso_timestamp():
-    assert iso_timestamp(timestamp_iso(1_700_000_123.5)) == 1_700_000_123.5
-
-
 def test_iso_timestamp_keeps_microseconds_across_the_epoch():
     assert iso_timestamp("1969-12-31T23:59:59.999999Z") == -0.000001
     assert (
         iso_timestamp("2001-02-03T05:05:07.123456789+01:00")
         == 981173107.123456
     )
-
-
-def test_timestamp_iso_spells_utc():
-    assert timestamp_iso(0) == "1970-01-01T00:00:00+00:00"
-
-
-def test_timestamp_iso_passes_none_through():
-    assert timestamp_iso(None) is None
 
 
 @pytest.mark.parametrize(

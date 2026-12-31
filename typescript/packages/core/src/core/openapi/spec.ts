@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { JsonObject, JsonValue } from '../../types.ts'
-import { asArray, isRecord, pickString } from '../../utils/records.ts'
+import { asArray, isRecord, pickString, asObject } from '../../utils/records.ts'
 import { slug } from '../../utils/naming.ts'
 import {
   COOKIE_NAME,
@@ -33,13 +33,10 @@ import { isForm } from './form.ts'
 import { baseOf, bodyKind } from './media.ts'
 import type { Location, OpenAPIOperation, OpenAPISource } from './types.ts'
 import { getLogger } from '../../utils/log.ts'
+import { codePointCount } from '../../stdlib/str.ts'
 
 type Found = readonly [string, string, JsonObject, JsonObject]
 type Entry = [string, Location, string, JsonValue, boolean]
-
-function docOf(value: unknown): JsonObject {
-  return isRecord(value) ? value : {}
-}
 
 /** A string as it is, a number or boolean printed, anything else empty. */
 function textOf(value: unknown): string {
@@ -181,7 +178,7 @@ export function buildSource(
     throw new OpenAPISpecError(`operations that cannot become commands: ${problems}`)
   }
   for (const [skip, reason] of skipped) logger.debug?.(`skipping operation '${skip}': ${reason}`)
-  return { title: textOf(docOf(document.info).title), operations: built }
+  return { title: textOf(asObject(document.info).title), operations: built }
 }
 
 /** Read one unambiguous JSON success schema without requiring it for CLI use. */
@@ -190,21 +187,21 @@ function responseSchema(
   op: JsonObject,
   budget: { left: number },
 ): Record<string, JsonValue> | null {
-  const replies = Object.entries(docOf(op.responses)).filter(([key]) =>
+  const replies = Object.entries(asObject(op.responses)).filter(([key]) =>
     /^2(?:[0-9]{2}|XX)$/.test(key),
   )
   if (replies.length !== 1) return null
   let reply: JsonObject
   try {
-    reply = docOf(expand(document, replies[0]?.[1], [], budget))
+    reply = asObject(expand(document, replies[0]?.[1], [], budget))
   } catch (error) {
     if (!(error instanceof OpenAPISpecError || error instanceof TooLarge)) throw error
     logger.debug?.('skipping unsupported OpenAPI response schema')
     return null
   }
-  const content = Object.entries(docOf(reply.content))
+  const content = Object.entries(asObject(reply.content))
   if (content.length !== 1 || !content[0] || bodyKind(content[0][0]) !== 'json') return null
-  const { schema } = docOf(content[0][1])
+  const { schema } = asObject(content[0][1])
   if (!isRecord(schema)) return null
   if (textOf(document.openapi).startsWith('3.0.')) normalizeV30(schema, false)
   return schema as Record<string, JsonValue>
@@ -234,7 +231,7 @@ function normalizeV30(schema: unknown, jsonBody: boolean): void {
       Reflect.deleteProperty(schema, exclusive)
     }
   }
-  for (const child of Object.values(docOf(schema.properties))) normalizeV30(child, jsonBody)
+  for (const child of Object.values(asObject(schema.properties))) normalizeV30(child, jsonBody)
   for (const key of ['items', 'additionalProperties', 'not']) {
     if (key in schema) normalizeV30(schema[key], jsonBody)
   }
@@ -263,7 +260,7 @@ function commandOf(
   let body: JsonObject
   try {
     params = paramsOf(document, item, op, budget)
-    body = docOf(expand(document, op.requestBody ?? {}, [], budget))
+    body = asObject(expand(document, op.requestBody ?? {}, [], budget))
   } catch (error) {
     if (!(error instanceof TooLarge)) throw error
     return error.message
@@ -273,9 +270,9 @@ function commandOf(
   const content =
     (verb === 'GET' || verb === 'HEAD') &&
     body.required !== true &&
-    !Object.values(docOf(body.content)).some((media) => isRecord(media) && 'schema' in media)
+    !Object.values(asObject(body.content)).some((media) => isRecord(media) && 'schema' in media)
       ? {}
-      : docOf(body.content)
+      : asObject(body.content)
   const reason = unsendable(method, path, params, content)
   if (reason !== null) return reason
   const made = operation(
@@ -312,7 +309,7 @@ function ownServers(
   op: JsonObject,
   baseUrl: string | null,
 ): boolean {
-  const shared = new Set(asArray(document.servers).map((server) => textOf(docOf(server).url)))
+  const shared = new Set(asArray(document.servers).map((server) => textOf(asObject(server).url)))
   const servers = asArray(op.servers).length > 0 ? asArray(op.servers) : asArray(item.servers)
   const base = baseUrl?.replace(/\/+$/, '')
   if (
@@ -346,7 +343,7 @@ function pathItem(
 
 function found(document: JsonObject): Found[] {
   const out: Found[] = []
-  for (const [path, item] of Object.entries(docOf(document.paths))) {
+  for (const [path, item] of Object.entries(asObject(document.paths))) {
     if (path.startsWith('x-')) continue
     if (!isRecord(item)) throw new OpenAPISpecError(`path '${path}' is not a mapping`)
     const resolved = '$ref' in item ? pathItem(document, item) : item
@@ -399,7 +396,7 @@ function paramsOf(
 ): JsonObject[] {
   const merged = new Map<string, JsonObject>()
   for (const raw of [...asArray(item.parameters), ...asArray(op.parameters)]) {
-    const param = docOf(expand(document, raw, [], budget))
+    const param = asObject(expand(document, raw, [], budget))
     merged.set(JSON.stringify([textOf(param.in), textOf(param.name)]), param)
   }
   return [...merged.values()].filter(
@@ -434,7 +431,7 @@ function undeclared(path: string, params: JsonObject[]): JsonObject[] {
 function mediaOf(content: JsonObject): [string, JsonObject] | null {
   for (const wanted of [['json', 'form'], ['multipart'], ['raw']]) {
     for (const [media, value] of Object.entries(content)) {
-      if (wanted.includes(bodyKind(media) ?? '')) return [media, docOf(value)]
+      if (wanted.includes(bodyKind(media) ?? '')) return [media, asObject(value)]
     }
   }
   return null
@@ -447,7 +444,7 @@ function paramContent(param: JsonObject): [string, JsonObject] | null {
   const entry = entries[0]
   if (entries.length !== 1 || entry === undefined) return null
   const [media, value] = entry
-  return [media, docOf(value)]
+  return [media, asObject(value)]
 }
 
 /**
@@ -455,7 +452,7 @@ function paramContent(param: JsonObject): [string, JsonObject] | null {
  * (`contentType` may list several, or a range such as `image/*`), if any.
  */
 function partType(encoding: unknown): string | null {
-  const listed = docOf(encoding).contentType
+  const listed = asObject(encoding).contentType
   for (const media of (typeof listed === 'string' ? listed : '').split(',')) {
     const type = media.trim()
     if (type !== '' && !type.includes('*')) return type
@@ -524,26 +521,30 @@ function unsendable(
   }
   const media = mediaOf(content)
   if (media !== null && (verb === 'GET' || verb === 'HEAD')) {
-    const schema = docOf(media[1].schema)
+    const schema = asObject(media[1].schema)
     const empty =
-      Object.keys(docOf(schema.properties)).length === 0 && schema.additionalProperties === false
+      Object.keys(asObject(schema.properties)).length === 0 && schema.additionalProperties === false
     if (!(isForm(media[0]) && flattens(schema) && empty)) return `body on ${verb}`
   }
-  if (media !== null && bodyKind(media[0]) === 'multipart' && !flattens(docOf(media[1].schema))) {
+  if (
+    media !== null &&
+    bodyKind(media[0]) === 'multipart' &&
+    !flattens(asObject(media[1].schema))
+  ) {
     return 'multipart body that is not an object of named fields'
   }
   if (
     media !== null &&
     isForm(media[0]) &&
-    (docOf(media[1].schema).type ?? 'object') !== 'object'
+    (asObject(media[1].schema).type ?? 'object') !== 'object'
   ) {
     return 'form body that is not an object'
   }
   if (media !== null && isForm(media[0])) {
-    for (const [prop, encoding] of Object.entries(docOf(media[1].encoding))) {
-      const [style, explode] = styleOf({ in: 'query', ...docOf(encoding) })
+    for (const [prop, encoding] of Object.entries(asObject(media[1].encoding))) {
+      const [style, explode] = styleOf({ in: 'query', ...asObject(encoding) })
       if (STYLES.query?.has(style) !== true) return `form field '${prop}' uses style '${style}'`
-      if ((style !== 'form' || !explode) && !flattens(docOf(media[1].schema))) {
+      if ((style !== 'form' || !explode) && !flattens(asObject(media[1].schema))) {
         return `form field '${prop}' sets an encoding on a body taken whole`
       }
     }
@@ -563,7 +564,7 @@ function flattens(schema: JsonObject): boolean {
     (schema.type ?? 'object') === 'object' &&
     closed(schema.additionalProperties) &&
     closed(schema.unevaluatedProperties) &&
-    Object.keys(docOf(schema.patternProperties)).length === 0 &&
+    Object.keys(asObject(schema.patternProperties)).length === 0 &&
     schema.nullable !== true &&
     !['allOf', 'oneOf', 'anyOf'].some((key) => key in schema)
   )
@@ -594,7 +595,7 @@ function operation(
   )
   let entries: Entry[] = params.map((param) => {
     const written = paramContent(param)
-    let schema: JsonObject = { ...docOf(written === null ? param.schema : written[1].schema) }
+    let schema: JsonObject = { ...asObject(written === null ? param.schema : written[1].schema) }
     if (written !== null && bodyKind(written[0]) !== 'json') schema = { type: 'string' }
     if (textOf(param.description) !== '') schema.description = param.description
     return [
@@ -607,25 +608,25 @@ function operation(
   })
   const media = mediaOf(content)
   if (media !== null && isForm(media[0])) {
-    for (const [prop, encoding] of Object.entries(docOf(media[1].encoding))) {
-      styles.set(`body ${prop}`, styleOf({ in: 'query', ...docOf(encoding) }))
+    for (const [prop, encoding] of Object.entries(asObject(media[1].encoding))) {
+      styles.set(`body ${prop}`, styleOf({ in: 'query', ...asObject(encoding) }))
     }
   }
   const partTypes = new Map<string, string>()
   if (media !== null && bodyKind(media[0]) === 'multipart') {
-    const encodings = docOf(media[1].encoding)
-    for (const [prop, value] of Object.entries(docOf(docOf(media[1].schema).properties))) {
+    const encodings = asObject(media[1].encoding)
+    for (const [prop, value] of Object.entries(asObject(asObject(media[1].schema).properties))) {
       if (isFile(value)) styles.set(`body ${prop}`, ['file', false])
       const type = partType(encodings[prop])
       if (type !== null) partTypes.set(prop, type)
     }
   }
   if (media !== null && bodyKind(media[0]) !== 'raw') {
-    const schema = docOf(media[1].schema)
+    const schema = asObject(media[1].schema)
     const needed = body.required === true
     if (flattens(schema)) {
       const wanted = new Set(needed ? asArray(schema.required).map(textOf) : [])
-      for (const [prop, value] of Object.entries(docOf(schema.properties))) {
+      for (const [prop, value] of Object.entries(asObject(schema.properties))) {
         entries.push([prop, 'body', prop, value as JsonValue, wanted.has(prop)])
       }
     } else {
@@ -695,27 +696,13 @@ class TooLarge extends Error {}
  * once the budget is spent.
  */
 function spend(budget: { left: number }, node: unknown): void {
-  if (typeof node === 'string') budget.left -= 1 + Math.floor(codePoints(node) / NODE_CHARS)
+  if (typeof node === 'string') budget.left -= 1 + Math.floor(codePointCount(node) / NODE_CHARS)
   else if (isRecord(node)) {
-    const chars = Object.keys(node).reduce((sum, key) => sum + codePoints(key), 0)
+    const chars = Object.keys(node).reduce((sum, key) => sum + codePointCount(key), 0)
     budget.left -= 1 + Math.floor(chars / NODE_CHARS)
   } else budget.left -= 1
   if (budget.left < 0)
     throw new TooLarge(`its schemas expand past ${String(MAX_SCHEMA_NODES)} nodes`)
-}
-
-/** A string's length in code points, as python measures it; a lone surrogate counts one. */
-function codePoints(text: string): number {
-  let count = text.length
-  for (let i = 0; i < text.length - 1; i++) {
-    const unit = text.charCodeAt(i)
-    const next = text.charCodeAt(i + 1)
-    if (unit >= 0xd800 && unit <= 0xdbff && next >= 0xdc00 && next <= 0xdfff) {
-      count -= 1
-      i += 1
-    }
-  }
-  return count
 }
 
 /** Charge every node of instance data kept as written. Throws TooLarge once the budget is spent. */

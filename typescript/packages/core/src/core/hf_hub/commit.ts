@@ -12,14 +12,14 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { encodeBase64 } from '../../utils/base64.ts'
-import { compareCodePoints } from '../../utils/sort.ts'
-import { Digest } from '../../utils/hash.ts'
+import { encodeBase64 } from '../../stdlib/base64.ts'
+import { Digest } from '../../stdlib/hashlib.ts'
 import { asObject } from '../../utils/records.ts'
 import type { HfHubClient } from './client.ts'
 import { apiUrl, hubPost, hubPostNdjson, revSegment } from './transport.ts'
 import { COMMIT_CHUNK, DEFAULT_COMMIT_MESSAGE, PREUPLOAD_SAMPLE_BYTES } from './constants.ts'
 import { HfHubError } from './errors.ts'
+import { compareCodePoints } from '../../stdlib/str.ts'
 
 // The upload modes the Hub's preupload endpoint answers with. "regular" is a
 // git blob and rides inline in the commit; the other two are out-of-band

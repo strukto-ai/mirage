@@ -12,16 +12,46 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { createAppAuth } from '@octokit/auth-app'
-import type { Octokit } from '@octokit/core'
 import type { GitHubAppAuth } from './github_config.ts'
+import { pkcs8Key } from './pkcs8.ts'
+import { urlsafeEncode } from '../stdlib/base64.ts'
 
+// GitHub refuses an App JWT that lives longer than ten minutes, and checks
+// `iat` against its own clock, so the JWT is backdated a minute and expires
+// in nine: a host clock a little off either way still mints.
+const JWT_BACKDATE = 60
+const JWT_LIFETIME = 540
 // An installation token lasts an hour. It is replaced five minutes before
 // it expires, so a call that starts on an old token still finishes on it.
 export const REFRESH_MARGIN = 300
 
 /** A token and its expiry, in epoch seconds. */
 export type MintedToken = [token: string, expires: number]
+
+/**
+ * The JWT an App signs to mint installation tokens: RS256, issued by the App.
+ *
+ * Args:
+ *   app (GitHubAppAuth): the App, its ID and private key.
+ *   now (number): the clock, in epoch seconds.
+ */
+export async function appJwt(app: GitHubAppAuth, now: number = Date.now() / 1000): Promise<string> {
+  const issued = Math.floor(now)
+  const claims = {
+    iat: issued - JWT_BACKDATE,
+    exp: issued + JWT_LIFETIME,
+    iss: String(app.appId),
+  }
+  const encoder = new TextEncoder()
+  const signed = [{ alg: 'RS256', typ: 'JWT' }, claims]
+    .map((part) => urlsafeEncode(encoder.encode(JSON.stringify(part))))
+    .join('.')
+  const rs256 = { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' }
+  const pem = pkcs8Key(app.privateKey)
+  const key = await crypto.subtle.importKey('pkcs8', pem, rs256, false, ['sign'])
+  const signature = await crypto.subtle.sign(rs256.name, key, encoder.encode(signed))
+  return `${signed}.${urlsafeEncode(new Uint8Array(signature))}`
+}
 
 /**
  * The current installation token of one App installation, shared by every
@@ -56,93 +86,5 @@ export class AppTokens {
         this.pending = null
       })
     return this.pending
-  }
-}
-
-const PKCS1_HEADER = '-----BEGIN RSA PRIVATE KEY-----'
-const PKCS1_FOOTER = '-----END RSA PRIVATE KEY-----'
-// AlgorithmIdentifier { rsaEncryption (1.2.840.113549.1.1.1), NULL }.
-const RSA_ALGORITHM = [
-  0x30, 0x0d, 0x06, 0x09, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x01, 0x05, 0x00,
-]
-
-/** A DER length: short form under 128, long form above. */
-function derLength(length: number): number[] {
-  if (length < 0x80) return [length]
-  const bytes: number[] = []
-  for (let rest = length; rest > 0; rest = Math.floor(rest / 256)) bytes.unshift(rest % 256)
-  return [0x80 | bytes.length, ...bytes]
-}
-
-/** A DER element: its tag, its length, then its content. */
-function derElement(tag: number, content: ArrayLike<number>): number[] {
-  return [tag, ...derLength(content.length), ...Array.from(content)]
-}
-
-/**
- * An App private key in the PKCS#8 form WebCrypto imports.
- *
- * GitHub downloads App keys as PKCS#1 (`BEGIN RSA PRIVATE KEY`). Octokit
- * converts one through `node:crypto`, which the browser and Cloudflare
- * Workers do not have, so the key is wrapped here instead: a PKCS#8
- * PrivateKeyInfo is version 0, the RSA algorithm, and the PKCS#1 key as an
- * octet string. Any other PEM is returned as it is.
- *
- * Args:
- *   pem (string): the key as configured; literal `\n` read as newlines.
- */
-export function pkcs8Key(pem: string): string {
-  const text = pem.replace(/\\n/g, '\n').trim()
-  if (!text.startsWith(PKCS1_HEADER)) return text
-  const body = text.slice(PKCS1_HEADER.length, text.indexOf(PKCS1_FOOTER)).replace(/\s+/g, '')
-  const pkcs1 = Uint8Array.from(atob(body), (char) => char.charCodeAt(0))
-  const info = derElement(0x30, [
-    ...derElement(0x02, [0x00]),
-    ...RSA_ALGORITHM,
-    ...derElement(0x04, pkcs1),
-  ])
-  let binary = ''
-  for (const byte of info) binary += String.fromCharCode(byte)
-  const lines = btoa(binary).match(/.{1,64}/g) ?? []
-  return ['-----BEGIN PRIVATE KEY-----', ...lines, '-----END PRIVATE KEY-----'].join('\n')
-}
-
-/**
- * The function that mints an installation token for `app`, narrowed to its
- * repositories and permissions when it names them, over `request`.
- *
- * Args:
- *   app (GitHubAppAuth): the App, its key and installation.
- *   request (() => Promise<Octokit['request']>): loads an unauthenticated
- *     client request function on the API base on first mint.
- */
-export function appMinter(
-  app: GitHubAppAuth,
-  request: () => Promise<Octokit['request']>,
-): () => Promise<MintedToken> {
-  const privateKey = pkcs8Key(app.privateKey)
-  let auth: ReturnType<typeof createAppAuth> | undefined
-  return async () => {
-    if (auth === undefined) {
-      const [{ createAppAuth }, resolvedRequest] = await Promise.all([
-        import('@octokit/auth-app'),
-        request(),
-      ])
-      auth ??= createAppAuth({
-        appId: app.appId,
-        privateKey,
-        installationId: app.installationId,
-        request: resolvedRequest,
-      })
-    }
-    // `refresh` skips octokit's own cache, which keeps a token 59 minutes:
-    // AppTokens decides when a token is stale.
-    const minted = await auth({
-      type: 'installation',
-      refresh: true,
-      ...(app.repositories === undefined ? {} : { repositoryNames: app.repositories }),
-      ...(app.permissions === undefined ? {} : { permissions: app.permissions }),
-    })
-    return [minted.token, Date.parse(minted.expiresAt) / 1000]
   }
 }

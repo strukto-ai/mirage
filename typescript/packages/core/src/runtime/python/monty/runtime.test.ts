@@ -16,7 +16,6 @@ import { afterAll, describe, expect, it, vi } from 'vitest'
 import type { Context } from '../../../commands/types.ts'
 import type { BridgeDispatchFn, FunctionCall, Program, RunAnswer } from '../../types.ts'
 import { answerOf } from '../../binding.ts'
-import { abortable } from '../../../utils/abort.ts'
 import { MontyRuntime } from './index.ts'
 import { MontyUnavailableError } from './errors.ts'
 import { called } from './runtime.ts'
@@ -35,6 +34,7 @@ import { buildEntry, buildRuntime } from '../../table.ts'
 import type * as MontyModule from '@pydantic/monty'
 import { remoteUrl, type MontyConfig } from './config.ts'
 import { REMOTE_REQUEST_TIMEOUT } from './constants.ts'
+import { abortable } from '../../../stdlib/asyncio.ts'
 
 // Each remote pool Mirage asks for, and what it asked for; each runs on a
 // local pool, so the run is real.

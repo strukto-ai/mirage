@@ -30,7 +30,7 @@ import { eacces, isEnoent } from '../../errors/fs.ts'
 import { CommandTimeoutError } from '../../errors/types.ts'
 import { parseFindExpression } from '../../rs/find.ts'
 import { collected } from '../../test-utils.ts'
-import { stripSlash } from '../../utils/slash.ts'
+import { stripSlash } from '../../stdlib/str.ts'
 
 const walk = async (
   path: PathSpec,

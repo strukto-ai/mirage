@@ -25,8 +25,7 @@ import {
   type PathSpec,
 } from '../types.ts'
 import { mountedPath } from '../utils/key_prefix.ts'
-import { compareCodePoints } from '../utils/sort.ts'
-import { rstripSlash, stripSlash } from '../utils/slash.ts'
+import { rstripSlash, stripSlash, compareCodePoints } from '../stdlib/str.ts'
 import { VFS } from '../vfs/base.ts'
 import { RAMVFS } from '../vfs/ram/ram.ts'
 import type { FileSearchControls, Handed } from '../vfs/types.ts'

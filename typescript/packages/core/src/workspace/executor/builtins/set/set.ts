@@ -19,14 +19,14 @@ import { encodeText } from '../../../../shell/bytes.ts'
 import type { CallStack } from '../../../../shell/call_stack.ts'
 import { SET_OPTION_DEFAULTS, SET_OPTION_NAMES } from '../../../../shell/constants.ts'
 import { parseOptionWord } from '../../../../shell/options.ts'
-import { concat } from '../../../../utils/bytes.ts'
-import { compareCodePoints } from '../../../../utils/sort.ts'
+import { concat } from '../../../../stdlib/bytes.ts'
 import type { SessionState } from '../../../session/session.ts'
 import { prefixTemporaries, setPositionalParams } from '../../../session/state.ts'
 import { ExecutionNode } from '../../../types.ts'
 import { functionLines } from '../declare/declare.ts'
 import { builtinError, builtinUsage } from '../shared.ts'
 import type { BuiltinCall } from '../types.ts'
+import { compareCodePoints } from '../../../../stdlib/str.ts'
 
 /**
  * What a bare `set` prints: every visible variable by name, an array's value

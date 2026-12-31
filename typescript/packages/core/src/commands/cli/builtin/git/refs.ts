@@ -13,7 +13,6 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { PathSpec } from '../../../../types.ts'
-import { compareCodePoints } from '../../../../utils/sort.ts'
 import {
   GITDIR_FILE,
   HEAD,
@@ -25,6 +24,7 @@ import {
   REMOTE_PREFIX,
   ALL_REFS,
   MAX_SYMREF_DEPTH,
+  HEX_ID,
 } from './constants.ts'
 import { BadRefNameUpdateError } from './errors.ts'
 import { isDirectory, readFile, readNames, readOptional, removeFile, writeFile } from './io.ts'
@@ -35,10 +35,10 @@ import { entryName } from '../../../../utils/remnants.ts'
 import type { HeadRef, Refspec, RepoLocation, SymbolicEnd } from './types.ts'
 import type { Files } from '../../../../workspace/files.ts'
 import { decodeText, encodeText } from '../../../../shell/bytes.ts'
+import { compareCodePoints } from '../../../../stdlib/str.ts'
 
 const PACKED_REFS = 'packed-refs'
 const SAFE_ONE_LEVEL = /^[A-Z_]+$/
-const HEX_ID = /^[0-9a-f]{40}$/
 const GLOB_OPTION = '--glob'
 const REF_NAMESPACES = new Map([
   ['--branches', BRANCH_PREFIX],

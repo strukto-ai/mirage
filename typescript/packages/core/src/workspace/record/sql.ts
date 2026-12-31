@@ -13,9 +13,9 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { isRecord } from '../../utils/records.ts'
-import { compareCodePoints } from '../../utils/sort.ts'
 import type { SqlDriver, SqlRow } from '../../vfs/sql/types.ts'
 import { generationOf, type RecordClient, type RecordEntry, type RecordFields } from './types.ts'
+import { compareCodePoints } from '../../stdlib/str.ts'
 
 const SCHEMA = `CREATE TABLE IF NOT EXISTS mirage_records (
   scope TEXT NOT NULL, name TEXT NOT NULL, fields TEXT NOT NULL, generation BIGINT NOT NULL,

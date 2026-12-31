@@ -179,13 +179,6 @@ it.each<
   expect(found.sort()).toEqual([...kept].sort())
 })
 
-it('a setting an older snapshot never saved is not shown', async () => {
-  const state = await saved({ codeModeLimits: { maxCalls: 8 } })
-  expect((await view(state)).code_mode_limits).toMatchObject({ max_calls: 8 })
-  delete state.code_mode_limits
-  expect(await view(state)).not.toHaveProperty('code_mode_limits')
-})
-
 it("a cap shows where it is not the server's default", async () => {
   const ceilings = { maxMemory: 1 << 20, maxEnv: 1 << 10 }
   const state = await saved({ ceilings })

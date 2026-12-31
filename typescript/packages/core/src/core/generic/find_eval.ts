@@ -18,7 +18,7 @@ import { FileType, LINK_TARGET_KEY, MetadataFields, type FileStat } from '../../
 import { inMtimeWindow, isoTimestamp } from '../../utils/dates.ts'
 import { fnmatch } from '../../utils/fnmatch.ts'
 import { respellOne } from '../../utils/path.ts'
-import { rstripSlash, stripSlash } from '../../utils/slash.ts'
+import { rstripSlash, stripSlash } from '../../stdlib/str.ts'
 import {
   type PrintfKind,
   TYPE_CHARS,

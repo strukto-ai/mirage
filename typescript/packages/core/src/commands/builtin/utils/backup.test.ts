@@ -16,7 +16,7 @@ import { describe, expect, it } from 'vitest'
 import { PathSpec, type ReaddirFn } from '../../../types.ts'
 import type { UsageError } from '../../errors.ts'
 import { backupControl, backupTarget, parentPath, siblingPath } from './backup.ts'
-import { stripSlash } from '../../../utils/slash.ts'
+import { stripSlash } from '../../../stdlib/str.ts'
 
 function spec(path: string): PathSpec {
   return new PathSpec({

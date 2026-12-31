@@ -14,12 +14,13 @@
 
 import { CommandSpec } from '../../spec/types.ts'
 import { flagLeaf, inputsNote } from '../source.ts'
-import { CLI, CLIHandler, type CLIVerbFn, type FlagInput } from '../types.ts'
+import { CLI, CLIHandler, type FlagInput } from '../types.ts'
 import { callFunction } from './call.ts'
 import { NAME } from './constants.ts'
 import { FunctionsError } from './errors.ts'
 import { scan } from './scan.ts'
 import type { FunctionsSource, ScriptFunction } from './types.ts'
+import { type CommandFn } from '../../types.ts'
 
 /**
  * One function's subcommand, taking one option per argument: its name with
@@ -51,7 +52,7 @@ export function buildCli(source: FunctionsSource): CLI {
     }),
     handlers: Object.fromEntries(
       leaves.map(([one, spec, inputs]) => {
-        const fn: CLIVerbFn = (client, paths, texts, ctx) =>
+        const fn: CommandFn = (client, paths, texts, ctx) =>
           callFunction(source.source, one, inputs, client, paths, texts, ctx)
         return [spec.name, new CLIHandler({ fn, write: true })]
       }),

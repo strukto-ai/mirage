@@ -14,10 +14,9 @@
 
 import { API_VERSION } from '../../../../core/notion/constants.ts'
 import { plainTextOf } from '../../../../core/notion/normalize.ts'
-import { concat } from '../../../../utils/bytes.ts'
-import { NotionClient } from '../../../../core/notion/client.ts'
+import { concat } from '../../../../stdlib/bytes.ts'
+import type { NotionClient } from '../../../../core/notion/client.ts'
 import { HttpNotionTransport } from '../../../../core/notion/transport.ts'
-import type { NotionConfig } from '../../../../core/notion/config.ts'
 import { valueText } from '../../../../core/render/json.ts'
 import { MemoryExhausted } from '../../../../io/errors.ts'
 import { IOResult, type ByteSource } from '../../../../io/types.ts'
@@ -25,33 +24,13 @@ import { FlagView } from '../../../spec/flag_view.ts'
 import type { FlagValue } from '../../../spec/types.ts'
 import type { CommandFnResult } from '../../../types.ts'
 import { asObject, stringOf } from '../../../../utils/records.ts'
-import { sortedJson } from '../../../../utils/sort.ts'
 import { encodeText } from '../../../../shell/bytes.ts'
+import { sortedJson } from '../../../../stdlib/json.ts'
 
 const CHECKED = '✓'
 
 // An ntn install's client; `ntn api` sends raw REST, so it holds the HTTP transport.
 export type NtnClient = NotionClient<HttpNotionTransport>
-
-function httpTransport({
-  apiKey,
-  baseUrl,
-  apiVersion,
-  timeout,
-}: NotionConfig): HttpNotionTransport {
-  return new HttpNotionTransport({
-    apiKey,
-    ...(baseUrl !== undefined && baseUrl !== '' ? { baseUrl } : {}),
-    ...(apiVersion !== undefined && apiVersion !== '' ? { apiVersion } : {}),
-    ...(timeout !== undefined ? { timeout } : {}),
-  })
-}
-
-// The install's client, built once from its validated config.
-export function ntnClient(config: unknown): NtnClient {
-  const cfg = config as NotionConfig
-  return new NotionClient(httpTransport(cfg), cfg)
-}
 
 // The transport for this line; every verb comes through here so the version
 // override reaches all of them.
@@ -64,7 +43,7 @@ export function notionTransport(
   if (client.config === undefined) throw new Error('ntn: the client carries no account config')
   const { apiVersion } = client.config
   if (version === apiVersion || (!apiVersion && version === API_VERSION)) return client.transport
-  return httpTransport({ ...client.config, apiVersion: version })
+  return new HttpNotionTransport({ ...client.config, apiVersion: version })
 }
 
 // Two spaces of indent and keys in sorted order, matching the upstream

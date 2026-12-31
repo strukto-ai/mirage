@@ -15,8 +15,7 @@
 import { VERSION } from '../../../../version.ts'
 import type { util } from 'zod'
 import { IOResult } from '../../../../io/types.ts'
-import { loadModule } from '../../../../rs/module.ts'
-import { StreamModule, openOnDemand, type OpenStream } from '../../../../rs/stream.ts'
+import { OnDemandModule } from '../../../../rs/wasm/on_demand.ts'
 import { byteView } from '../../../../shell/bytes.ts'
 import type { PathSpec } from '../../../../types.ts'
 import { commandFiles } from '../../../builtin/generic_bind/files.ts'
@@ -77,24 +76,12 @@ export function streamHost(ctx: Context, document: PathSpec): StreamHost {
   return new StreamHost(operands, files.read, ctx)
 }
 
-let pdfModule: StreamModule | undefined
-
 /**
- * Open a stream on the PDF Wasm module, loaded on first use: Python's native
- * module has it built in. A run holds its document whole, so each starts on
- * a fresh instance rather than on one an earlier run grew.
+ * The PDF Wasm module, loaded on first use: Python's native module has it
+ * built in. A run holds its document whole, so each starts on a fresh
+ * instance rather than on one an earlier run grew.
  */
-export async function openPdfStream(
-  kind: string,
-  config: Readonly<Record<string, util.JSONType>>,
-  signal?: AbortSignal,
-): Promise<OpenStream> {
-  if (pdfModule === undefined) {
-    const module = await loadModule(() => import('#mirage-pdf-wasm'), signal)
-    pdfModule ??= new StreamModule(module, 0)
-  }
-  return openOnDemand(pdfModule, kind, config, signal)
-}
+export const MODULE = new OnDemandModule(() => import('#mirage-pdf-wasm'), 0)
 
 /** Write a PDF file's text, as mirage-rs lays it out, to a text file or standard output. */
 export function runPdftotext(
@@ -138,10 +125,7 @@ export function runPdftotext(
   }
   const io = new IOResult()
   const host = streamHost(ctx, document)
-  return Promise.resolve([
-    hostedStream('pdftotext', config, host, io, ctx.signal, openPdfStream),
-    io,
-  ])
+  return Promise.resolve([hostedStream('pdftotext', config, host, io, ctx.signal, MODULE), io])
 }
 
 /** Print a PDF file's document information, as mirage-rs reads it. */
@@ -180,5 +164,5 @@ export function runPdfinfo(
   }
   const io = new IOResult()
   const host = streamHost(ctx, document)
-  return Promise.resolve([hostedStream('pdfinfo', config, host, io, ctx.signal, openPdfStream), io])
+  return Promise.resolve([hostedStream('pdfinfo', config, host, io, ctx.signal, MODULE), io])
 }

@@ -16,6 +16,7 @@ import * as z from 'zod'
 import type { ConfigOf } from '../../vfs/secrets.ts'
 import { secretStr } from '../../vfs/secrets.ts'
 import { TimeoutConfig } from '../api/config.ts'
+import { LINEAR_API } from './constants.ts'
 
 export const LinearConfig = z.object({
   ...TimeoutConfig.shape,
@@ -27,7 +28,7 @@ export const LinearConfig = z.object({
     .describe('Only these teams are listed or readable. Unset shows every team the key can reach.'),
   baseUrl: z.string().optional().meta({
     description: 'Linear GraphQL endpoint; override to point at a fake or proxy.',
-    default: 'https://api.linear.app/graphql',
+    default: LINEAR_API,
   }),
 })
 

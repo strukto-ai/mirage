@@ -19,8 +19,7 @@ import { BackendClient } from '../../../src/core/api/base.ts'
 import { FoundPaths } from '../../../src/core/api/responses.ts'
 import { unnamedFsError } from '../../../src/errors/fs.ts'
 import { PathSpec, ReadPolicy } from '../../../src/types.ts'
-import { rstripSlash, stripSlash } from '../../../src/utils/slash.ts'
-import { compareCodePoints } from '../../../src/utils/sort.ts'
+import { rstripSlash, stripSlash, compareCodePoints } from '../../../src/stdlib/str.ts'
 import type {
   ChildEntry,
   ObjectStoreConnection,

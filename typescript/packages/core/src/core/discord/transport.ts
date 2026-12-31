@@ -22,6 +22,7 @@ import { DISCORD_API, GONE_STATUS, MAX_RETRIES, REFUSED_STATUSES } from './const
 import { ApiError, errorBody, headerSecrets, maskError } from '../api/errors.ts'
 import { DiscordApiError } from './errors.ts'
 import type { ReadMode, RetryPolicy } from '../api/types.ts'
+import { type DiscordConfig } from './config.ts'
 
 const RATE_LIMIT_RETRY: RetryPolicy = {
   ...NO_RETRY,
@@ -77,31 +78,19 @@ export interface DiscordFile {
   data: Uint8Array
 }
 
-export interface DiscordTransport {
-  call(
-    method: DiscordMethod,
-    endpoint: string,
-    params?: Record<string, string | number>,
-    body?: Record<string, unknown>,
-  ): Promise<unknown>
-  postFiles?(
-    endpoint: string,
-    body: Record<string, unknown>,
-    files: readonly DiscordFile[],
-  ): Promise<unknown>
-  /** What the running command has already asked, for a mount's client. */
-  readonly answers?: CommandAnswers
-}
-
-export abstract class HttpDiscordTransport implements DiscordTransport {
+/** HTTP calls and per-command responses for one Discord account. */
+export class HttpDiscordTransport {
   readonly answers = new CommandAnswers()
-  // Read on each call, so a client built before the host wraps fetch still
-  // sends through the wrapper that judges its network rule and policies.
-  protected readonly fetch: typeof fetch = (input, init) => globalThis.fetch(input, init)
 
-  constructor(protected readonly timeout?: number) {}
-  protected abstract baseUrl(): string
-  protected abstract authHeaders(): Promise<Record<string, string>> | Record<string, string>
+  constructor(protected readonly config: DiscordConfig) {}
+
+  protected baseUrl(): string {
+    return this.config.baseUrl ?? DISCORD_API
+  }
+
+  protected authHeaders(): Promise<Record<string, string>> | Record<string, string> {
+    return { Authorization: `Bot ${this.config.token}` }
+  }
 
   async call(
     method: DiscordMethod,
@@ -116,8 +105,7 @@ export abstract class HttpDiscordTransport implements DiscordTransport {
     if (json !== undefined) headers['content-type'] = 'application/json'
     const send = (read: ReadMode) =>
       apiRequest(method, base + endpoint, {
-        fetchFn: this.fetch,
-        timeout: this.timeout,
+        timeout: this.config.timeout,
         headers,
         ...(params !== undefined ? { params } : {}),
         ...(json === undefined ? {} : { json }),
@@ -156,30 +144,11 @@ export abstract class HttpDiscordTransport implements DiscordTransport {
     const headers = await this.authHeaders()
     return this.answers.change(() =>
       apiRequest('POST', base + endpoint, {
-        fetchFn: this.fetch,
-        timeout: this.timeout,
+        timeout: this.config.timeout,
         headers,
         body: form,
         errorOf: (response, text) => discordError(endpoint, response, text, headers, false),
       }),
     )
-  }
-}
-
-export class NodeDiscordTransport extends HttpDiscordTransport {
-  constructor(
-    private readonly token: string,
-    private readonly base?: string,
-    timeout?: number,
-  ) {
-    super(timeout)
-  }
-  // base exists so the integ fake can stand in for discord.com; every
-  // request must go through it, not the module constant.
-  protected baseUrl(): string {
-    return this.base ?? DISCORD_API
-  }
-  protected authHeaders(): Record<string, string> {
-    return { Authorization: `Bot ${this.token}` }
   }
 }

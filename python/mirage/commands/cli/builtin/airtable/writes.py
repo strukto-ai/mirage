@@ -33,8 +33,6 @@ from mirage.commands.types import Context
 from mirage.core.airtable.client import AirtableClient
 from mirage.core.airtable.constants import COMPUTED_TYPES, LINE_KEYS
 from mirage.core.airtable.normalize import (
-    as_row,
-    as_rows,
     deletions_jsonl,
     normalize_comment,
     records_jsonl,
@@ -49,6 +47,7 @@ from mirage.core.airtable.transport import (
 from mirage.core.render.json import compact_json_text, json_bytes
 from mirage.io.types import CommandOutput, IOResult
 from mirage.shell.bytes import encode_text
+from mirage.utils.records import as_object, records
 
 Rows = list[dict[str, Any]]
 
@@ -72,10 +71,7 @@ def record_lines(text: str, *, need_id: bool, need_fields: bool) -> Rows:
         if not line.strip(" \t\r"):
             continue
         where = f"stdin line {number}"
-        try:
-            row = parse_json(line)
-        except ValueError as exc:
-            raise UsageError(f"{where}: not valid JSON") from exc
+        row = parse_json(line, f"{where}: not valid JSON")
         if not isinstance(row, dict):
             raise UsageError(f"{where}: not a JSON object")
         unknown = sorted(set(row) - LINE_KEYS)
@@ -136,7 +132,7 @@ async def writable(
     found = find_table(await list_tables(client, base_id), table)
     computed = {
         f.get("name")
-        for f in as_rows(as_row(found).get("fields"))
+        for f in records(as_object(found).get("fields"))
         if f.get("type") in COMPUTED_TYPES
     }
     return [{k: v for k, v in c.items() if k not in computed} for c in cells]

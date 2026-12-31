@@ -15,7 +15,7 @@
 import { describe, expect, it } from 'vitest'
 import { RAMState } from '../client.ts'
 import { PathSpec } from '../../../types.ts'
-import { stripSlash } from '../../../utils/slash.ts'
+import { stripSlash } from '../../../stdlib/str.ts'
 import { RAMFiles, RAMStore } from '../../../vfs/ram/store.ts'
 import { MemoryBudget, runWithMemory } from '../../../io/memory.ts'
 import { write } from './write.ts'

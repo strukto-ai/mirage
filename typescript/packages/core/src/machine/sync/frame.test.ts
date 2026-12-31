@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { describe, expect, it } from 'vitest'
-import { concat } from '../../utils/bytes.ts'
+import { concat } from '../../stdlib/bytes.ts'
 import { SYNC_FRAME_LIMIT } from './constants.ts'
 import { GuestProtocolError } from './errors.ts'
 import { parseSyncFrame, runSyncMark, SyncFrameFilter } from './frame.ts'

@@ -14,9 +14,9 @@
 
 import { compileSpec } from './compile.ts'
 import { OPERAND, REFUSED, SPELLED } from './constants.ts'
-import { compareCodePoints } from '../../utils/sort.ts'
 import { PathSpec } from '../../types.ts'
 import type { CommandSpec, FlagValue, ParsedFlagValue } from './types.ts'
+import { compareCodePoints } from '../../stdlib/str.ts'
 
 // The tape records what the parser scanned, so its values are the parser's
 // own; a PATH value recovered as a PathSpec replaces the bag entry only. It

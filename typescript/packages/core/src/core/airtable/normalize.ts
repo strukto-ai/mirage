@@ -13,18 +13,8 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { JsonObject } from '../../types.ts'
-import { isRecord } from '../../utils/records.ts'
 import { jsonlBytes } from '../render/json.ts'
-
-/** A decoded JSON object, or an empty one for anything else. */
-export function asRow(value: unknown): JsonObject {
-  return isRecord(value) ? value : {}
-}
-
-/** The objects of a decoded JSON array; anything else holds none. */
-export function asRows(value: unknown): JsonObject[] {
-  return Array.isArray(value) ? value.filter(isRecord) : []
-}
+import { asObject, records } from '../../utils/records.ts'
 
 /** One base as the listing names it: id, name and permission level. */
 export function normalizeBaseSummary(base: JsonObject): JsonObject {
@@ -75,8 +65,8 @@ export function normalizeTable(table: JsonObject, baseId: string): JsonObject {
     base_id: baseId,
     description: table.description ?? null,
     primary_field_id: table.primaryFieldId ?? null,
-    fields: asRows(table.fields).map(normalizeField),
-    views: asRows(table.views).map(normalizeView),
+    fields: records(table.fields).map(normalizeField),
+    views: records(table.views).map(normalizeView),
   }
 }
 
@@ -90,13 +80,13 @@ export function normalizeRecord(record: JsonObject): JsonObject {
   return {
     record_id: record.id ?? null,
     created_time: record.createdTime ?? null,
-    fields: asRow(record.fields),
+    fields: asObject(record.fields),
   }
 }
 
 /** One comment on a record, with its author flattened. */
 export function normalizeComment(comment: JsonObject): JsonObject {
-  const who = asRow(comment.author)
+  const who = asObject(comment.author)
   return {
     comment_id: comment.id ?? null,
     author_id: who.id ?? null,

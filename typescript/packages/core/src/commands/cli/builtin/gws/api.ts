@@ -21,8 +21,7 @@ import type { GoogleConfig } from '../../../../core/google/config.ts'
 import { openStreamSync } from '../../../../rs/stream.ts'
 import { checkMemory } from '../../../../io/memory.ts'
 import { IOResult } from '../../../../io/types.ts'
-import { compareCodePoints } from '../../../../utils/sort.ts'
-import { concat } from '../../../../utils/bytes.ts'
+import { concat } from '../../../../stdlib/bytes.ts'
 import type { CommandFnResult, Context } from '../../../types.ts'
 import type { PathSpec } from '../../../../types.ts'
 
@@ -36,6 +35,7 @@ import type { GwsMethod } from './methods.ts'
 import { GWS_METHODS, SERVICE_BASES, gwsMethodDescription } from './methods.ts'
 import { encodeText, lossyText } from '../../../../shell/bytes.ts'
 import { GoogleApiError } from '../../../../core/google/errors.ts'
+import { compareCodePoints } from '../../../../stdlib/str.ts'
 
 const ENC = new TextEncoder()
 const DEC = new TextDecoder()

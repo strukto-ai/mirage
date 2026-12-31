@@ -80,9 +80,9 @@ import type {
 import type { Files } from '../../../../workspace/files.ts'
 import { checkSwitches, gitBool, startPoint, requireVfs } from './util.ts'
 import { scan } from './worktree.ts'
-import { compareCodePoints } from '../../../../utils/sort.ts'
 import { mountView } from '../../../builtin/utils/links.ts'
 import { encodeText } from '../../../../shell/bytes.ts'
+import { compareCodePoints } from '../../../../stdlib/str.ts'
 
 /** The parsed shape of a `git add` invocation. */
 interface AddFlags {

@@ -15,7 +15,7 @@
 import { describe, expect, it } from 'vitest'
 import { BackendClient } from '../../api/base.ts'
 import { ContentType, FileStat, FileType, PathSpec } from '../../../types.ts'
-import { stripSlash } from '../../../utils/slash.ts'
+import { stripSlash } from '../../../stdlib/str.ts'
 import { Codec, DATE, JSON_NAME } from '../codec.ts'
 import {
   makeRead,

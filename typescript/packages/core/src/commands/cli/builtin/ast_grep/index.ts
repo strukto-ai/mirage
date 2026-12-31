@@ -21,7 +21,7 @@ import { checkMemory, memoryRoom } from '../../../../io/memory.ts'
 import { readPrefix } from '../../../../io/cooperative.ts'
 import { IOResult, type ByteSource } from '../../../../io/types.ts'
 import { FileType, PathSpec, type FileStat } from '../../../../types.ts'
-import { concat } from '../../../../utils/bytes.ts'
+import { concat } from '../../../../stdlib/bytes.ts'
 import type { MountView } from '../../../../view/types.ts'
 import type { Files } from '../../../../workspace/files.ts'
 import {
@@ -60,7 +60,7 @@ import {
   type Run,
   type Values,
 } from './engine.ts'
-import { rstripSlash } from '../../../../utils/slash.ts'
+import { rstripSlash } from '../../../../stdlib/str.ts'
 import { getLogger } from '../../../../utils/log.ts'
 import { encodeText } from '../../../../shell/bytes.ts'
 import type { WalkCall } from '../../../../workspace/planner/types.ts'

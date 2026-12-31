@@ -16,11 +16,11 @@ import { enoent } from '@struktoai/mirage-core/errors/fs'
 import { record, revisionFor, startOp } from '@struktoai/mirage-core/observe/context'
 import type { PathSpec, ReadRange } from '@struktoai/mirage-core/types'
 import { VFSName } from '@struktoai/mirage-core/types'
-import { concat } from '@struktoai/mirage-core/utils/bytes'
+import { concat } from '@struktoai/mirage-core/stdlib/bytes'
 import { rawPathOf } from '@struktoai/mirage-core/utils/key_prefix'
 import type { ObjectId } from 'mongodb'
 import type { GridFSClient } from '../client.ts'
-import { bucket, fileById, gridfsKey, latestFile, loadGridFSModule } from '../transport.ts'
+import { bucket, fileById, gridfsKey, latestFile } from '../transport.ts'
 import { isNotFound } from '../driver.ts'
 
 export async function resolveFileId(
@@ -30,9 +30,8 @@ export async function resolveFileId(
 ): Promise<ObjectId> {
   const pinnedRevision = revisionFor(path.virtual)
   if (pinnedRevision !== null) {
-    const mod = await loadGridFSModule()
-    const objectIdCtor = (mod as unknown as { ObjectId: new (id: string) => ObjectId }).ObjectId
-    return new objectIdCtor(pinnedRevision)
+    const { ObjectId } = await client.mongodb()
+    return new ObjectId(pinnedRevision)
   }
   const doc = await latestFile(client, key)
   if (doc === null) throw enoent(path)

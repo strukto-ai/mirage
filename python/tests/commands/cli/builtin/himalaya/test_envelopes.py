@@ -146,6 +146,13 @@ def test_an_envelope_uses_upstreams_field_forms():
     ]
 
 
+def test_keywords_sort_by_code_point():
+    message = dict(FULL, flags=["b", "éa", "_x", "Z-1", "zz", "a"])
+    [row] = envelope_documents([message])
+    raws = [flag["raw"] for flag in row["flags"]]
+    assert raws == ["_x", "a", "b", "Z-1", "zz", "éa"]
+
+
 def test_utc_dates_use_z():
     message = dict(FULL, date="Tue, 06 Jan 2026 08:45:00 GMT")
     [row] = envelope_documents([message])

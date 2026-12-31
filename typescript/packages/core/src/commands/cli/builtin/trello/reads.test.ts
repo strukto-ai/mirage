@@ -19,8 +19,8 @@ import { materialize } from '../../../../io/types.ts'
 import { BOARDS, TrelloAccount } from '../../../../../tests/core/trello/account.ts'
 import { serve } from '../../../../../tests/fixtures/simworld_server.ts'
 import { context } from '../../../../../tests/workspace/fixtures/context.ts'
-import type { CLIVerbFn } from '../../types.ts'
 import { TRELLO } from './index.ts'
+import { type CommandFn } from '../../../types.ts'
 
 const DEC = new TextDecoder()
 
@@ -42,7 +42,7 @@ afterEach(async () => {
   await trello.close()
 })
 
-function leaf(path: string): CLIVerbFn {
+function leaf(path: string): CommandFn {
   const fn = TRELLO.handlers[path]?.fn
   if (fn === null || fn === undefined) throw new Error(`trello ${path} has no handler`)
   return fn

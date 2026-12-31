@@ -29,7 +29,7 @@ import { StreamHost, tellErrors } from '../utils/stream_host.ts'
 import { fsStrerror, isEnotdir, isMissingPath } from '../../../errors/fs.ts'
 import { posixPhrase } from '../../../errors/posix.ts'
 import { mountsOf, mountRoot } from '../utils/links.ts'
-import { rstripSlash } from '../../../utils/slash.ts'
+import { rstripSlash } from '../../../stdlib/str.ts'
 
 const ENC = new TextEncoder()
 

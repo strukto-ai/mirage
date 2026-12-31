@@ -25,7 +25,7 @@ import {
   type PathSpec,
   WritePolicy,
 } from '@struktoai/mirage-core/types'
-import { rstripSlash, stripSlash } from '@struktoai/mirage-core/utils/slash'
+import { rstripSlash, stripSlash } from '@struktoai/mirage-core/stdlib/str'
 import { VFS } from '@struktoai/mirage-core/vfs/base'
 import { RAMVFS, type RAMVFSState } from '@struktoai/mirage-core/vfs/ram/ram'
 import { type VFSStateBase } from '@struktoai/mirage-core/vfs/types'

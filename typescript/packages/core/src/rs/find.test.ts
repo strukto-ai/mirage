@@ -16,7 +16,7 @@ import { describe, expect, it } from 'vitest'
 import { evaluate, treeHasAction } from '../core/generic/find_eval.ts'
 import { UsageError } from '../commands/errors.ts'
 import { ageBounds, mtimeBounds, nextMidnight, parseFind, parseFindExpression } from './find.ts'
-import { UTC_ZONE } from '../utils/timezone.ts'
+import { UTC_ZONE } from '../stdlib/zoneinfo.ts'
 
 describe('parseFindExpression', () => {
   it('negation', () => {

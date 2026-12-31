@@ -21,14 +21,10 @@ from urllib.parse import urlencode
 
 import aiohttp
 
-from mirage.core.api.client import (
-    SessionPool,
-    api_request,
-    api_stream,
-    status_error,
-)
+from mirage.core.api.client import api_request, api_stream, status_error
 from mirage.core.api.errors import error_body, mask_error
 from mirage.core.api.responses import CommandAnswers
+from mirage.core.api.session import SessionPool
 from mirage.core.api.types import ReadMode
 from mirage.core.slack.config import SlackConfig
 from mirage.core.slack.errors import SlackApiError, format_slack_error_message

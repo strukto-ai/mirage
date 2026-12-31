@@ -14,7 +14,6 @@
 
 import { join } from 'node:path'
 import { Duplex } from 'node:stream'
-import { debuglog } from 'node:util'
 import { INTERRUPTED_STATUS } from '@struktoai/mirage-core/shell/constants'
 import { decisionLine } from '@struktoai/mirage-core/workspace/agent/io_text'
 import {
@@ -29,8 +28,9 @@ import ssh2, { type Connection, type ServerChannel } from 'ssh2'
 import { type DaemonClient, requestFailed } from './client.ts'
 import { errorMessage, exitCodeFromResponse, fail } from './output.ts'
 import { consumeStream, decisionOf } from './stream.ts'
+import { getLogger } from '@struktoai/mirage-core/utils/log'
 
-const logger = { debug: debuglog('mirage') }
+const logger = getLogger('mirage.cli.ssh_http')
 const encoder = new TextEncoder()
 const decoder = new TextDecoder()
 
@@ -96,7 +96,7 @@ function unlessStopped(write: Promise<boolean>, signal: AbortSignal): Promise<bo
         resolve(written)
       },
       (error: unknown) => {
-        logger.debug('a write to the channel failed: %s', error)
+        logger.debug?.('a write to the channel failed', error)
         signal.removeEventListener('abort', stopped)
         resolve(false)
       },
@@ -111,7 +111,7 @@ function reasonOf(status: number, text: string): string {
     if (typeof detail === 'string') return detail
   } catch (error) {
     // Not JSON: Mirage's own wording, or the text as it came.
-    logger.debug('error body is not JSON: %s', error)
+    logger.debug?.('error body is not JSON', error)
   }
   return `error ${String(status)}: ${errorMessage(text)}`
 }

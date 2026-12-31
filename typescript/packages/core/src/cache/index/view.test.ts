@@ -15,7 +15,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   type Evicted,
-  type SetDirOptions,
   IndexType,
   LookupStatus,
   type IndexConfig,
@@ -26,7 +25,7 @@ import { RAMFileCacheStore } from '../file/ram.ts'
 import { ListingCheckStore, RAMIndexCacheStore } from './ram.ts'
 import { RedisIndexCacheStore } from './redis.ts'
 import { ManualClock } from '../../utils/clock.ts'
-import { IndexCacheStore } from './store.ts'
+import { IndexCacheStore, type SetDirOptions } from './store.ts'
 import { IndexView } from './view.ts'
 import type { VFS } from '../../vfs/base.ts'
 import type { Handed } from '../../vfs/types.ts'

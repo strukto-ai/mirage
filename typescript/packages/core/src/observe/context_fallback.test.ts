@@ -21,11 +21,11 @@ import { MountMode } from '../types.ts'
 import { RAMVFS } from '../vfs/ram/ram.ts'
 import { Workspace } from '../workspace/workspace/workspace.ts'
 import { record, revisionFor, recordingScope, startOp } from './context.ts'
-import type * as asyncContextModule from '../utils/async_context.ts'
+import type * as asyncContextModule from '../stdlib/contextvars.ts'
 
 // The browser-runtime branch under node's test runner: the real
 // FallbackStorage, no task isolation.
-vi.mock('../utils/async_context.ts', async (importOriginal) => {
+vi.mock('../stdlib/contextvars.ts', async (importOriginal) => {
   const real = await importOriginal<typeof asyncContextModule>()
   return {
     ...real,

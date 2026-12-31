@@ -69,8 +69,7 @@ import { pathVisible } from '../../utils/hidden.ts'
 import { type IdSource, SystemIdSource } from '../../utils/ids.ts'
 import { mountKey } from '../../utils/key_prefix.ts'
 import { normDir } from '../../utils/path.ts'
-import { rstripSlash, stripSlash } from '../../utils/slash.ts'
-import { compareCodePoints } from '../../utils/sort.ts'
+import { rstripSlash, stripSlash, compareCodePoints } from '../../stdlib/str.ts'
 import type { VFS } from '../../vfs/base.ts'
 import { BinViewVFS } from '../../vfs/bin/bin.ts'
 import { DevIndex, DevVFS } from '../../vfs/dev/dev.ts'
@@ -87,7 +86,7 @@ import { RecentChanges, SERVED_BY } from '../../mount/changes.ts'
 import { KERNEL_CACHE_SECONDS } from '../../mount/constants.ts'
 import { backendCommands } from './backends.ts'
 import { MountCommandAmbiguous, SharedStorageError, MountCommandUnsupported } from './errors.ts'
-import { MountEntry, type MountInit } from './mount.ts'
+import { MountEntry, type MountEntryInit } from './mount.ts'
 import { keepsVersions } from './write_policy.ts'
 import { getLogger } from '../../utils/log.ts'
 import { DEV_PREFIX } from './constants.ts'
@@ -566,7 +565,7 @@ export class MountRegistry {
    * built it. Mirrors the Python registry, whose constructor mounts
    * through `mount()` as well.
    */
-  private static place(init: MountInit): MountEntry {
+  private static place(init: MountEntryInit): MountEntry {
     const m = new MountEntry(init)
     for (const cmd of [...GENERIC_COMMANDS, ...GENERAL_COMMANDS]) {
       m.registerGeneral(cmd)

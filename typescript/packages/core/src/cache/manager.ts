@@ -20,15 +20,14 @@ import {
   liveCallers,
   callerIterator,
 } from '../context/session_context.ts'
-import { abortable } from '../utils/abort.ts'
-import { asyncContextIsolatesTasks } from '../utils/async_context.ts'
+import { asyncContextIsolatesTasks } from '../stdlib/contextvars.ts'
 import { enotsup, isAborting } from '../errors/fs.ts'
 import { activeLost, activeRecords, lineVersion } from '../observe/context.ts'
 import type { OpRecord } from '../observe/record.ts'
 import { DEFAULT_READ_TTL, FileChangeKind, type FileStat, PathSpec } from '../types.ts'
 import { type Clock, SystemClock } from '../utils/clock.ts'
 import { mountKey } from '../utils/key_prefix.ts'
-import { rstripSlash } from '../utils/slash.ts'
+import { rstripSlash } from '../stdlib/str.ts'
 import { captureRead, publishRead } from './context.ts'
 import { latestFingerprint, mutationLock } from './file/io.ts'
 import { drainBudget, type FileCacheMixin } from './file/mixin.ts'
@@ -43,6 +42,7 @@ import { type Measured, OwnRead } from './types.ts'
 import { type VersionHistory, VersionScope } from './versions.ts'
 import { getLogger } from '../utils/log.ts'
 import type { ListingRead } from '../context/types.ts'
+import { abortable } from '../stdlib/asyncio.ts'
 
 const logger = getLogger('mirage.cache.manager')
 

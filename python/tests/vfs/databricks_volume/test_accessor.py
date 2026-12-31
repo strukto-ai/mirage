@@ -1,7 +1,7 @@
 import pytest
 from pydantic import ValidationError
 
-from mirage.core.api.client import stall_timeout
+from mirage.core.api.timeout import stall_timeout
 from mirage.core.databricks_volume.client import DatabricksVolumeClient
 from mirage.vfs.databricks_volume import DatabricksVolumeConfig
 

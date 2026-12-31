@@ -24,7 +24,7 @@ import { MemoryExhausted } from '../../../io/errors.ts'
 import { flagKwargName } from '../../spec/constants.ts'
 import { Argument, CommandSpec } from '../../spec/types.ts'
 import { commandClash, flagLeaf, inputsNote } from '../source.ts'
-import { CLI, CLIHandler, type CLIVerbFn, type FlagInput } from '../types.ts'
+import { CLI, CLIHandler, type FlagInput } from '../types.ts'
 import { callOperation } from './call.ts'
 import {
   HELP_LIMIT,
@@ -34,6 +34,7 @@ import {
   MAX_PAGES_OPTION,
   READ_METHODS,
 } from './constants.ts'
+import { type CommandFn } from '../../types.ts'
 
 /** Why an operation's inputs cannot each become an option, or null. */
 function noOptionName(operation: OpenAPIOperation): string | null {
@@ -140,7 +141,7 @@ export function buildCli(source: OpenAPISource, shell = true): CLI {
       operations.map((op, index) => {
         const inputs = leaves[index]?.[1] ?? []
         const pages = leaves[index]?.[2] ?? false
-        const fn: CLIVerbFn<OpenAPIClient> = (client, paths, texts, ctx) =>
+        const fn: CommandFn<OpenAPIClient> = (client, paths, texts, ctx) =>
           callOperation(op, inputs, pages, client, paths, texts, ctx)
         return [
           op.name,

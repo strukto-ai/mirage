@@ -14,7 +14,7 @@
 
 import { rechunk } from '../../io/stream.ts'
 import type { ByteSource } from '../../io/types.ts'
-import { Digest } from '../../utils/hash.ts'
+import { Digest } from '../../stdlib/hashlib.ts'
 import { getLogger } from '../../utils/log.ts'
 import {
   CONTROL_ATTEMPTS,

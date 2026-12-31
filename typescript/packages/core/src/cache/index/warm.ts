@@ -17,7 +17,7 @@ import { isEnoent } from '../../errors/fs.ts'
 import { LookupStatus } from './config.ts'
 import type { IndexCacheStore } from './store.ts'
 import { indexLock } from './lock.ts'
-import { rstripSlash } from '../../utils/slash.ts'
+import { rstripSlash } from '../../stdlib/str.ts'
 
 /**
  * Resolve an index entry, listing the parent directory once when its listing

@@ -14,13 +14,14 @@
 
 import { beforeEach, expect, it, vi } from 'vitest'
 import { EmailClient } from '../../../../core/email/client.ts'
-import { buildEmailConfig } from '../../../../core/email/config.ts'
+import { EmailConfig } from '../../../../core/email/config.ts'
 import { materialize, type IOResult } from '../../../../io/types.ts'
 import { PathSpec } from '../../../../types.ts'
 import type { FlagValue } from '../../../spec/types.ts'
 import type { Context } from '../../../types.ts'
 import { HIMALAYA } from './index.ts'
 import { leafVerb } from '../../../../../tests/fixtures/cli_leaf.ts'
+import { parseConfigWithSchema } from '../../../../vfs/secrets.ts'
 
 const messageDelete = leafVerb(HIMALAYA, 'message delete')
 
@@ -36,7 +37,7 @@ vi.mock('../../../../core/email/transport.ts', async (importOriginal) => ({
 }))
 
 const CONFIG = { imapHost: 'h', smtpHost: 'h', username: 'u', password: 'p' }
-const EMAIL = new EmailClient(buildEmailConfig(CONFIG))
+const EMAIL = new EmailClient(parseConfigWithSchema(EmailConfig, CONFIG))
 const DEC = new TextDecoder()
 
 function context(flags: Record<string, FlagValue> = {}): Context {
@@ -88,7 +89,9 @@ it('only flags the messages when the server cannot expunge them', async () => {
 })
 
 it('takes the trash the account names over the folder list', async () => {
-  const named = new EmailClient(buildEmailConfig({ ...CONFIG, trashFolder: 'Deleted' }))
+  const named = new EmailClient(
+    parseConfigWithSchema(EmailConfig, { ...CONFIG, trashFolder: 'Deleted' }),
+  )
   await messageDelete(named, [], ['3'], context())
   expect(client.listFolderEntries).not.toHaveBeenCalled()
   expect(client.moveMessages.mock.calls[0]?.slice(1)).toEqual(['INBOX', 'Deleted', ['3']])

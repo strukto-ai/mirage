@@ -16,7 +16,8 @@ import { IOResult } from '../../io/types.ts'
 import { parseShell } from '../../rs/shell.ts'
 import { encodeText } from '../bytes.ts'
 import { ParsedProgram } from './program.ts'
-import type { ShellNode, TSNodeLike } from '../types.ts'
+import type { TSNodeLike } from '../types.ts'
+import type { ShellNode } from '../../rs/wasm/tree.ts'
 
 /**
  * Parse a line as bash reads it. The parser folds each heredoc body into its

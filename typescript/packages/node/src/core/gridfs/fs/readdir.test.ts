@@ -26,7 +26,7 @@ import type { GridFSConfig } from '../../../vfs/gridfs/config.ts'
 import type { GridFSFileDoc } from '../transport.ts'
 import * as clientMod from '../transport.ts'
 import { readdir } from './readdir.ts'
-import { stripSlash } from '@struktoai/mirage-core/utils/slash'
+import { stripSlash } from '@struktoai/mirage-core/stdlib/str'
 
 const TREE = ['a.txt', 'dir/f.txt', 'dir/sub/g.txt', 'empty/']
 

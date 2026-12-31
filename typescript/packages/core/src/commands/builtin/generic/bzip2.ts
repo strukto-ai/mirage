@@ -14,7 +14,7 @@
 
 import { IOResult } from '../../../io/types.ts'
 import type { PathSpec } from '../../../types.ts'
-import { concat } from '../../../utils/bytes.ts'
+import { concat } from '../../../stdlib/bytes.ts'
 import type { GzipDataError } from '../../../utils/errors.ts'
 import type { CommandFnResult, Context } from '../../types.ts'
 import { specOf } from '../../spec/builtins.ts'

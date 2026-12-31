@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { compareComponents } from '../../../utils/sort.ts'
+import { compareComponents } from '../../../stdlib/str.ts'
 
 /**
  * A listing's entries as the guest's paths, sorted as pathlib sorts: by

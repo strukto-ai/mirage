@@ -21,8 +21,8 @@ import type { PathSpec } from '../types.ts'
  * kernel adapters, preview1 for a WASI guest, CPython errnos for a
  * monty guest) keeps only a table from these names to its own numbers,
  * and nothing else. The POSIX table is the shared base and lives here;
- * each runtime dialect lives beside its boundary (`runtime/js/wasi.ts`,
- * `runtime/python/monty/errors.ts`). Every table stays total over this
+ * each runtime dialect lives beside its boundary
+ * (`runtime/python/monty/errors.ts`). Every table stays total over this
  * union, and each table's own test fails a half-added member. The
  * spellings are the uppercase POSIX names because that is what `.code`
  * already carries throughout the TypeScript tree (python's enum uses

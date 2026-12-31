@@ -598,6 +598,46 @@ fn names_by_prefix() {
 }
 
 #[test]
+fn a_quote_reaches_into_a_bracket_expression() {
+    let mut sh = shell();
+    sh.vars.seed("s", Value::Scalar(b"a-b]c".to_vec()));
+    assert_eq!(
+        ok(
+            &mut sh,
+            r#"echo ${s//[\-\]]/_} ${s%%["-"]*} ${s//[a"-"b]/}"#
+        ),
+        ["a_b_c", "a", "]c"]
+    );
+    let at = |live: &str, quoted: &str| {
+        marked(&[
+            (live.as_bytes().to_vec(), false),
+            (quoted.as_bytes().to_vec(), true),
+        ])
+    };
+    assert_eq!(at("a", "2026-12]^"), b"a2026-12]^");
+    assert_eq!(
+        String::from_utf8(at("[a", "]-^")).unwrap(),
+        "[a\u{fdd9}\u{fdda}\u{fddb}"
+    );
+}
+
+#[test]
+fn a_backslash_in_an_expansion_quotes_in_its_pattern() {
+    let mut sh = shell();
+    sh.vars.seed("s", Value::Scalar(b"*a*b".to_vec()));
+    sh.vars.seed("p", Value::Scalar(br"\*".to_vec()));
+    sh.vars.seed("e", Value::Scalar(br"a\".to_vec()));
+    sh.vars.seed("w", Value::Scalar(br"a\b".to_vec()));
+    assert_eq!(
+        ok(
+            &mut sh,
+            r#"echo ${s#$p} ${s//$p/-} ${s#"$p"} ${w#$e} ${w%$p}"#
+        ),
+        ["a*b", "-a-b", "*a*b", "b", r"a\b"]
+    );
+}
+
+#[test]
 fn assignments_patterns_and_regexes() {
     let mut sh = shell();
     let tree = crate::shell::parse::parse(

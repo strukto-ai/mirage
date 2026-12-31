@@ -22,7 +22,6 @@ import { asyncChain } from '../../../../io/stream.ts'
 import type { ByteSource } from '../../../../io/types.ts'
 import { IOResult, materialize } from '../../../../io/types.ts'
 import { parseShell } from '../../../../rs/shell.ts'
-import type { ShellTree } from '../../../../rs/shell.ts'
 import type { DispatchFn } from '../../../../runtime/types.ts'
 import { decodeText, encodeText } from '../../../../shell/bytes.ts'
 import { endsEscaped } from '../../../../shell/escapes.ts'
@@ -34,12 +33,13 @@ import {
 import { NodeType as NT } from '../../../../shell/types.ts'
 import { FileType, PathSpec } from '../../../../types.ts'
 import type { PolicyDecision } from '../../../../types.ts'
-import { concat } from '../../../../utils/bytes.ts'
+import { concat } from '../../../../stdlib/bytes.ts'
 import { resolvePath } from '../../../../utils/path.ts'
 import type { SessionState } from '../../../session/session.ts'
 import { ExecutionNode } from '../../../types.ts'
 import { restoreStatus, snapshotStatus } from '../../statement.ts'
 import { expandingAliases } from '../alias/alias.ts'
+import type { ShellTree } from '../../../../rs/wasm/tree.ts'
 
 /**
  * A diagnostic from a shell that never got as far as running.

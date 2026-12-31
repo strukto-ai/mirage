@@ -14,9 +14,9 @@
 
 import type { z } from 'zod'
 
-import { compareCodePoints } from '../utils/sort.ts'
 import { SecretsError } from './errors.ts'
 import type { ResolvedSecret, ResolvedSource, SecretFetchFn } from './types.ts'
+import { compareCodePoints } from '../stdlib/str.ts'
 
 /** One resolvable source: its config model and its fetch function. */
 export interface SourceEntry {

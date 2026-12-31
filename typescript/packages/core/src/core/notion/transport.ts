@@ -12,11 +12,9 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { Client, OAuthClientProvider } from '@modelcontextprotocol/client'
 import type { JsonObject } from '../../types.ts'
 import { maskValues } from '../../secrets/summary.ts'
-import { getLogger } from '../../utils/log.ts'
-import { asObject, isRecord, pickString, stringOf } from '../../utils/records.ts'
+import { asObject, pickString, stringOf } from '../../utils/records.ts'
 import { CommandAnswers } from '../api/responses.ts'
 import { apiRequest, mergeHeaders } from '../api/client.ts'
 import { errorBody, headerSecrets } from '../api/errors.ts'
@@ -24,8 +22,6 @@ import type { NotionConfig } from './config.ts'
 import { API_VERSION, DEFAULT_API_BASE_URL } from './constants.ts'
 import { NotionAPIError } from './errors.ts'
 import type { RetryPolicy } from '../api/types.ts'
-
-const logger = getLogger('mirage.core.notion.transport')
 
 const RATE_LIMIT_RETRY: RetryPolicy = {
   statuses: new Set([429, 529]),
@@ -38,104 +34,6 @@ export interface NotionTransport {
   callTool(name: string, args: Record<string, unknown>): Promise<Record<string, unknown>>
   /** What the running command has already asked, for a mount's client. */
   readonly answers?: CommandAnswers
-}
-
-export class NotionMCPError extends Error {
-  readonly code: string | null
-  readonly raw: unknown
-  constructor(message: string, opts?: { code?: string | null; raw?: unknown }) {
-    super(message)
-    this.name = 'NotionMCPError'
-    this.code = opts?.code ?? null
-    this.raw = opts?.raw
-  }
-}
-
-export interface MCPNotionTransportOptions {
-  authProvider: OAuthClientProvider
-  serverUrl?: string
-}
-
-function firstTextContent(content: unknown): string | null {
-  if (!Array.isArray(content) || content.length === 0) return null
-  const first: unknown = content[0]
-  if (!isRecord(first)) return null
-  if (first.type !== 'text') return null
-  const text = first.text
-  return typeof text === 'string' ? text : null
-}
-
-export class MCPNotionTransport implements NotionTransport {
-  protected client: Client | null = null
-  private connectPromise: Promise<void> | null = null
-  private readonly authProvider: OAuthClientProvider
-  private readonly serverUrl: string
-
-  constructor(opts: MCPNotionTransportOptions) {
-    this.authProvider = opts.authProvider
-    this.serverUrl = opts.serverUrl ?? 'https://mcp.notion.com/mcp'
-  }
-
-  private async connect(): Promise<void> {
-    const { Client, StreamableHTTPClientTransport } = await import('@modelcontextprotocol/client')
-    const client = this.client ?? new Client({ name: 'mirage-notion', version: '0.0.0' })
-    this.client = client
-    const transport = new StreamableHTTPClientTransport(new URL(this.serverUrl), {
-      authProvider: this.authProvider,
-    })
-    try {
-      await client.connect(transport)
-    } catch (error) {
-      try {
-        await (client as unknown as { close?: () => Promise<void> }).close?.()
-      } catch (closeError) {
-        logger.debug?.(`MCP client close failed: ${String(closeError)}`)
-      } finally {
-        this.client = null
-      }
-      throw error
-    }
-  }
-
-  async callTool(name: string, args: Record<string, unknown>): Promise<Record<string, unknown>> {
-    this.connectPromise ??= this.connect().catch((error: unknown) => {
-      this.connectPromise = null
-      throw error
-    })
-    await this.connectPromise
-    if (this.client === null) {
-      throw new NotionMCPError('client was not initialized')
-    }
-    const callable = this.client as unknown as {
-      callTool(p: {
-        name: string
-        arguments: Record<string, unknown>
-      }): Promise<{ content?: unknown; isError?: boolean; structuredContent?: unknown }>
-    }
-    const result = await callable.callTool({ name, arguments: args })
-    if (result.isError === true) {
-      const text = firstTextContent(result.content) ?? 'tool returned error'
-      throw new NotionMCPError(`Notion MCP tool error: ${text}`, { raw: result })
-    }
-    if (isRecord(result.structuredContent)) return result.structuredContent
-    if (!Array.isArray(result.content) || result.content.length === 0) {
-      throw new NotionMCPError('empty tool result', { raw: result })
-    }
-    const text = firstTextContent(result.content)
-    if (text === null) {
-      throw new NotionMCPError('empty tool result', { raw: result })
-    }
-    let parsed: unknown
-    try {
-      parsed = JSON.parse(text)
-    } catch {
-      throw new NotionMCPError('failed to parse tool result', { raw: text })
-    }
-    if (!isRecord(parsed)) {
-      throw new NotionMCPError('failed to parse tool result', { raw: text })
-    }
-    return parsed
-  }
 }
 
 function errorOf(response: Response, body: string, secrets: string[]): NotionAPIError {
@@ -233,25 +131,14 @@ function restCallFor(name: string, args: Record<string, unknown>): RestCall {
 
 export class HttpNotionTransport implements NotionTransport {
   readonly answers = new CommandAnswers()
-  // Read on each call, so a client built before the host wraps fetch still
-  // sends through the wrapper that judges its network rule and policies.
-  protected readonly fetch: typeof fetch = (input, init) => globalThis.fetch(input, init)
-  private readonly apiKey: string
-  private readonly baseUrl: string
-  private readonly apiVersion: string
-  private readonly timeout: number | undefined
 
-  constructor(opts: NotionConfig) {
-    this.apiKey = opts.apiKey
-    this.baseUrl = opts.baseUrl ?? DEFAULT_API_BASE_URL
-    this.apiVersion = opts.apiVersion ?? API_VERSION
-    this.timeout = opts.timeout
-  }
+  constructor(private readonly config: NotionConfig) {}
 
   // The one place a request is actually made. `ntn api` is a typed path
   // through the same entry point rather than a second client, so a header or an
   // error shape can never differ between a named verb and a raw call.
   async request(call: RestCall): Promise<Record<string, unknown>> {
+    const { apiKey, timeout } = this.config
     const params: Record<string, string | number | boolean> = {}
     for (const [key, value] of Object.entries(call.query ?? {})) {
       if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') {
@@ -262,13 +149,12 @@ export class HttpNotionTransport implements NotionTransport {
     // /v1/blocks/{id}, whose whole payload is the id in the path.
     const withBody = call.method !== 'GET' && call.method !== 'DELETE'
     const send = (read: 'json' | 'text') =>
-      apiRequest(call.method, `${this.baseUrl}${call.path}`, {
-        fetchFn: this.fetch,
-        timeout: this.timeout,
+      apiRequest(call.method, `${this.config.baseUrl ?? DEFAULT_API_BASE_URL}${call.path}`, {
+        timeout,
         headers: mergeHeaders(
           {
-            Authorization: `Bearer ${this.apiKey}`,
-            'Notion-Version': this.apiVersion,
+            Authorization: `Bearer ${apiKey}`,
+            'Notion-Version': this.config.apiVersion ?? API_VERSION,
             ...(call.form === undefined ? { 'Content-Type': 'application/json' } : {}),
           },
           call.headers,
@@ -281,7 +167,7 @@ export class HttpNotionTransport implements NotionTransport {
             : {}),
         read,
         errorOf: (response, text) =>
-          errorOf(response, text, [this.apiKey, ...headerSecrets(call.headers ?? {})]),
+          errorOf(response, text, [apiKey, ...headerSecrets(call.headers ?? {})]),
         retry: RATE_LIMIT_RETRY,
       })
     // A search and a data source's query are reads sent as a POST.

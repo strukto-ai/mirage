@@ -40,9 +40,8 @@ import {
 } from '../../shell/node_kind.ts'
 import type { TSNodeLike } from '../../shell/types.ts'
 import { NodeType as NT } from '../../shell/types.ts'
-import { abortable, makeAbortError, mergeSignals } from '../../utils/abort.ts'
-import { asyncContextIsolatesTasks } from '../../utils/async_context.ts'
-import { concat } from '../../utils/bytes.ts'
+import { asyncContextIsolatesTasks } from '../../stdlib/contextvars.ts'
+import { concat } from '../../stdlib/bytes.ts'
 import { childContext, type EvaluationContext } from '../evaluation.ts'
 import type { ExecuteFn } from '../expand/types.ts'
 import type { ExecuteNodeDeps } from './deps.ts'
@@ -99,6 +98,7 @@ import {
   startJobTraps,
 } from './traps.ts'
 import { getLogger } from '../../utils/log.ts'
+import { abortable, makeAbortError, mergeSignals } from '../../stdlib/asyncio.ts'
 
 const logger = getLogger('mirage.workspace.executor.pipes')
 

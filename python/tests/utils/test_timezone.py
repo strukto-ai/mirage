@@ -13,6 +13,7 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import re
+import runpy
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from zoneinfo import available_timezones
@@ -23,11 +24,9 @@ from mirage.commands.builtin.utils.strftime import gnu_strftime
 from mirage.utils.timezone import (
     PosixZone,
     TransitionRule,
-    numeric_abbreviation,
     posix_zone,
     resolve_tz,
     transition_at,
-    zone_abbreviations,
     zone_from_env,
 )
 
@@ -38,9 +37,12 @@ TZ_ABBREVS_TS = (
     / "packages"
     / "core"
     / "src"
-    / "utils"
+    / "stdlib"
     / "tz_abbrevs.ts"
 )
+GENERATOR = runpy.run_path(str(ROOT / "scripts" / "gen_tz_abbrevs.py"))
+numeric_abbreviation = GENERATOR["numeric_abbreviation"]
+zone_abbreviations = GENERATOR["zone_abbreviations"]
 
 # Pinned against GNU date 9.7 (glibc 2.41) on debian:stable-slim with
 # tzdata installed: `TZ=<spec> date -d @<epoch> '+%Y-%m-%d %H:%M:%S %z %Z'`.

@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { GlobError } from './errors.ts'
-import { rstripSlash } from '../../utils/slash.ts'
+import { rstripSlash } from '../../stdlib/str.ts'
 
 // globset's own words for a glob it cannot compile (ripgrep 14.1.1).
 export const UNCLOSED_CLASS = "unclosed character class; missing ']'"

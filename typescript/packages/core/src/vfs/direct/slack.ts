@@ -15,7 +15,7 @@
 import { resolvedVfsInput } from '../../auth/input.ts'
 import type { Auth } from '../../auth/types.ts'
 import { SlackClient } from '../../core/slack/client.ts'
-import { NodeSlackTransport } from '../../core/slack/transport.ts'
+import { HttpSlackTransport } from '../../core/slack/transport.ts'
 import { VFSName } from '../../types.ts'
 import { parseConfigWithSchema, type RedactedSchema } from '../secrets.ts'
 import { SlackConfig } from '../slack/config.ts'
@@ -38,10 +38,7 @@ export class SlackVFS extends CoreSlackVFS {
     super()
     const config = parseConfigWithSchema(SlackConfig, resolvedVfsInput('slack', input))
     this.config = config
-    this.client = new SlackClient(
-      new NodeSlackTransport(config.token, config.searchToken, config.baseUrl, config.timeout),
-      config,
-    )
+    this.client = new SlackClient(new HttpSlackTransport(config), config)
     this.vfsMd = VFS_MD + this.client.timeRange.vfsMd()
   }
 

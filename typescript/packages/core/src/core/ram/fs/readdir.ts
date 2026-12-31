@@ -13,13 +13,12 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { RAMDirs, RAMFiles, type RAMStore } from '../../../vfs/ram/store.ts'
-import { rstripSlash } from '../../../utils/slash.ts'
+import { rstripSlash, compareCodePoints } from '../../../stdlib/str.ts'
 import type { RAMState } from '../client.ts'
 import { FileStat, FileType, type PathSpec } from '../../../types.ts'
 import { keyStat } from './stat.ts'
 import { readdirError } from '../../../errors/fs.ts'
 import { gnuBasename, norm } from '../../../utils/path.ts'
-import { compareCodePoints } from '../../../utils/sort.ts'
 
 function* keysUnder(store: RAMStore, prefix: string): IterableIterator<string> {
   for (const table of [store.files, store.dirs]) {

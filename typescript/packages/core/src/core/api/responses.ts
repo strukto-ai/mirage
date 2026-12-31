@@ -18,10 +18,10 @@ import { callerSignal, type CommandKey, liveCallers } from '../../context/sessio
 import { isAborting } from '../../errors/fs.ts'
 import { memoryRoom } from '../../io/memory.ts'
 import { FileChangeKind, type PathSpec, ReadPolicy, type ReadSpec } from '../../types.ts'
-import { abortable } from '../../utils/abort.ts'
 import { parent } from '../../utils/path.ts'
-import { stripSlash } from '../../utils/slash.ts'
+import { stripSlash } from '../../stdlib/str.ts'
 import type { ListingRead } from '../../context/types.ts'
+import { abortable } from '../../stdlib/asyncio.ts'
 
 const ENC = new TextEncoder()
 const DEC = new TextDecoder()

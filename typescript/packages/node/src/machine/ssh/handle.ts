@@ -30,11 +30,11 @@ import type { SshSdk } from './sdk.ts'
 import { SSHMachineConfig } from './config.ts'
 import { pipeWriter } from '../program.ts'
 import { isRun, pipeLine, stopSignal, wrapLine } from '@struktoai/mirage-core/machine/constants'
-import { makeAbortError } from '@struktoai/mirage-core/utils/abort'
 import { feed } from '@struktoai/mirage-core/io/stream'
 import type { ByteSource } from '@struktoai/mirage-core/io/types'
 import type { Client, ClientChannel } from 'ssh2'
 import { getLogger } from '@struktoai/mirage-core/utils/log'
+import { makeAbortError } from '@struktoai/mirage-core/stdlib/asyncio'
 
 const logger = getLogger('mirage.machine.ssh.handle')
 

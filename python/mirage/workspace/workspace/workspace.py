@@ -40,13 +40,7 @@ from pydantic import BaseModel
 
 from mirage.auth.registry import ConnectionRegistry
 from mirage.auth.types import Connection
-from mirage.bridge.sync import (
-    SyncBridge,
-    blocking,
-    callers_own,
-    handed,
-    serving,
-)
+from mirage.bridge.sync import SyncBridge, blocking, handed
 from mirage.cache.file.config import CacheConfig
 from mirage.cache.file.mixin import FileCacheMixin
 from mirage.cache.index import NULL_INDEX, IndexConfig
@@ -72,6 +66,7 @@ from mirage.context import (
     set_explaining,
     set_program_invocation,
 )
+from mirage.context.serving import callers_own, serving
 from mirage.context.session_context import run_as_process, session_access
 from mirage.core.history.constants import HISTFILESIZE, HISTORY_PREFIX
 from mirage.core.mcp.config import MCPConfig
@@ -324,7 +319,6 @@ from mirage.workspace.tools.input import ToolInput
 from mirage.workspace.tools.registry import (
     check_interfaces,
     check_source_name,
-    source_of,
 )
 from mirage.workspace.tools.types import (
     CLIInstall,
@@ -749,8 +743,8 @@ class Workspace:
         )
         self._registry.set_reconciler(self._dispatcher.reconciler)
         self._registry.set_dispatch(self._dispatcher.dispatch)
-        self._registry.set_write_out(self._dispatcher.write_out)
-        self._dispatcher.set_landings(self._meta)
+        self._registry.set_write_out(self._dispatcher.held_writes.write_out)
+        self._dispatcher.held_writes.set_landings(self._meta)
         self._events = EventManager(self._registry)
 
         # The machines come first: a workspace with machines mounts their
@@ -1968,19 +1962,6 @@ class Workspace:
         install = self._registry.tools.by_source(name)
         assert install is not None
         return install
-
-    async def unregister_mcp(self, name: str) -> None:
-        """Disconnect an MCP server and close its client.
-
-        Args:
-            name (str): the original MCP server name.
-        """
-        install = self._registry.tools.by_source(name)
-        if install is None or not isinstance(
-            source_of(install), mcp_tools.MCPSource
-        ):
-            raise KeyError(f"MCP server {name!r} is not registered")
-        await self.unregister_cli(install.name)
 
     async def unregister_cli(self, name: str) -> None:
         """Remove an installed CLI and close its client; its head word
@@ -4104,7 +4085,7 @@ class Workspace:
         """
         if not await self._meta.claim_landing(landing.unit):
             return
-        unfinished = await self._dispatcher.finish_landing(
+        unfinished = await self._dispatcher.held_writes.finish_landing(
             landing, current_caller()
         )
         if unfinished:

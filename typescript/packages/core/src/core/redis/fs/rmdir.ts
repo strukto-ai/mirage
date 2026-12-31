@@ -15,7 +15,7 @@
 import type { PathSpec } from '../../../types.ts'
 import { enotempty } from '../../../errors/fs.ts'
 import { keepLeft, lookupError } from './dest.ts'
-import { rstripSlash } from '../../../utils/slash.ts'
+import { rstripSlash } from '../../../stdlib/str.ts'
 import type { RedisClient } from '../client.ts'
 import { norm } from '../../../utils/path.ts'
 

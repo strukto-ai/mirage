@@ -897,6 +897,9 @@ def _literals(
         ('\\rm a"b"c "a\\"b"', ["rm", "abc", 'a"b']),
         ("$'x\\ty' $\"hi\" 3", ["x\ty", "hi", "3"]),
         ("echo $ /a*", ["echo", "$", "/a*"]),
+        # A backslash takes one character as it is and nothing else goes: a
+        # script with CRLF line ends keeps its carriage return.
+        ("rm a\\ b\\\\ \\$c\r", ["rm", "a b\\", "$c\r"]),
         # A word only the runtime can expand reads as None, wherever it
         # sits and however it is quoted or joined.
         ("$cmd /x", [None, "/x"]),

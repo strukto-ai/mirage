@@ -31,8 +31,7 @@ import { Argument, CommandSpec } from '../../../commands/spec/types.ts'
 import { IOResult } from '../../../io/types.ts'
 import { privateOperation } from '../../../observe/trace.ts'
 import { MountMode, type PathSpec } from '../../../types.ts'
-import { abortable } from '../../../utils/abort.ts'
-import { createAsyncContext } from '../../../utils/async_context.ts'
+import { createAsyncContext } from '../../../stdlib/contextvars.ts'
 import { RAMVFS } from '../../../vfs/ram/ram.ts'
 import { Workspace } from '../../../workspace/workspace/workspace.ts'
 import { FunctionError } from '../../errors.ts'
@@ -42,6 +41,7 @@ import { StoredValues } from '../../stored.ts'
 import type { CodeMode, FunctionCall } from '../../types.ts'
 import { FunctionCalls, FUNCTIONS_SHIM } from './functions.ts'
 import { QuickJsRuntime } from './runtime.ts'
+import { abortable } from '../../../stdlib/asyncio.ts'
 
 const ENC = new TextEncoder()
 const DEC = new TextDecoder()

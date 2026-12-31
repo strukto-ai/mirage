@@ -32,17 +32,17 @@ vi.mock('../../../observe/context.ts', async (importOriginal) => {
 
 import { recordingScope } from '../../../observe/context.ts'
 import { PathSpec } from '../../../types.ts'
-import { md5Hex } from '../../../utils/hash.ts'
 import { handedAt } from '../../../../tests/workspace/fixtures/handed.ts'
 import { serve } from '../../../../tests/fixtures/simworld_server.ts'
 import { GoogleAccount, UPLOAD, UPLOAD_FILE } from '../../../../tests/core/google/account.ts'
 import { readdir } from './readdir.ts'
 import { write } from './write.ts'
+import { md5Of } from '../../../test-utils.ts'
 
 const ENC = new TextEncoder()
 const MIB = 1024 * 1024
 const DOC_MIME = 'application/vnd.google-apps.document'
-const HELLO_MD5 = md5Hex(ENC.encode('hello'))
+const HELLO_MD5 = md5Of(ENC.encode('hello'))
 
 let origin: string
 let account: GoogleAccount

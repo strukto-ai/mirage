@@ -24,9 +24,9 @@ import {
 } from '@struktoai/mirage-core/vfs/redis/constants'
 import { escapeGlob } from '@struktoai/mirage-core/vfs/redis/store'
 import type { RedisRestore, RedisStoreLike } from '@struktoai/mirage-core/vfs/redis/store'
-import { compareCodePoints } from '@struktoai/mirage-core/utils/sort'
 import type { RedisClientType } from 'redis'
 import { connectRedis } from '../../optional_peer.ts'
+import { compareCodePoints } from '@struktoai/mirage-core/stdlib/str'
 
 export interface RedisStoreOptions {
   url?: string

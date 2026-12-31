@@ -14,7 +14,7 @@
 """Mount-root protection tests.
 
 Covers two related behaviors enforced by the command dispatcher
-(`mirage/workspace/executor/command.py`):
+(`mirage/workspace/executor/command/command.py`):
 
 1. **Write rule** — destructive/conflicting commands targeting a mount
    root (`rm /r2`, `mv /r2 /x`, `mkdir /r2`, `touch /r2`, `ln s /r2`)

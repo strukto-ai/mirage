@@ -14,13 +14,13 @@
 
 import { RAMConsoleStore, type ConsoleStore } from '../shell/console/index.ts'
 import { generationOf, type RecordFields } from '../workspace/record/types.ts'
-import { compareCodePoints } from '../utils/sort.ts'
 import { ExecutionStore } from './base.ts'
 import { HISTORY_MAX_RECORDS, HISTORY_SECONDS } from './constants.ts'
 import { consoleNames } from './serde.ts'
 import type { Line } from './line/types.ts'
 import type { Process } from './process/types.ts'
 import { type LineId, ProcessId } from './types.ts'
+import { compareCodePoints } from '../stdlib/str.ts'
 
 /**
  * Put a record in place of the one before, and drop the ended ones past the

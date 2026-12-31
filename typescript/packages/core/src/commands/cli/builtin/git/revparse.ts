@@ -29,6 +29,7 @@ import {
   BRANCH_PREFIX,
   SYMREF_PREFIX,
   TAG_PREFIX,
+  CHECKOUT_MOVE,
 } from './constants.ts'
 
 import {
@@ -89,7 +90,6 @@ const CURRENT = '@'
 const SELECTOR_CLOSE = '}'
 const UPSTREAM_WORDS = new Set(['u', 'upstream'])
 const PUSH_WORD = 'push'
-const MOVED_FROM = 'checkout: moving from '
 const MOVED_TO = ' to '
 
 /**
@@ -395,10 +395,10 @@ async function previousBranch(repo: Repo, count: number, revision: string): Prom
   let seen = 0
   for (const row of ((await logRows(repo, HEAD)) ?? []).reverse()) {
     const message = row.slice(row.indexOf('\t') + 1)
-    if (!message.startsWith(MOVED_FROM)) continue
+    if (!message.startsWith(CHECKOUT_MOVE)) continue
     seen += 1
     if (seen === count) {
-      const rest = message.slice(MOVED_FROM.length)
+      const rest = message.slice(CHECKOUT_MOVE.length)
       return rest.slice(0, rest.indexOf(MOVED_TO))
     }
   }

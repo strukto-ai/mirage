@@ -27,7 +27,7 @@ import {
   type ReadStreamFn,
   type StatFn,
 } from '../../../types.ts'
-import { rstripSlash, stripSlash } from '../../../utils/slash.ts'
+import { rstripSlash, stripSlash, rstripChars, compareCodePoints } from '../../../stdlib/str.ts'
 import { eisdir, enoent, isFsError, isMissError, isWalkError } from '../../../errors/fs.ts'
 import { StoreError } from '../../../errors/types.ts'
 import type { Context } from '../../types.ts'
@@ -38,7 +38,6 @@ import { groupLabel, identityOf, ownerLabel, type Identity } from '../utils/iden
 import { fnmatch } from '../../../utils/fnmatch.ts'
 import { parent, posixNormpath } from '../../../utils/path.ts'
 import { formatRecords } from '../utils/output.ts'
-import { compareCodePoints } from '../../../utils/sort.ts'
 import { linksOf, mountsOf } from '../utils/links.ts'
 import { absentDestError, entryKind, vfsReaddirPath, vfsStatPath } from '../utils/paths.ts'
 import { depthFirst } from '../utils/tree.ts'
@@ -50,7 +49,6 @@ import { lsModeString, styledTime } from '../utils/formatting.ts'
 import { sortByVersion } from './ls.ts'
 import { isoTimestamp } from '../../../utils/dates.ts'
 import { contentSize, posixMode } from '../../../utils/stat_view.ts'
-import { rstripChars } from '../../../utils/text.ts'
 import { getLogger } from '../../../utils/log.ts'
 import type { Nested } from '../utils/types.ts'
 

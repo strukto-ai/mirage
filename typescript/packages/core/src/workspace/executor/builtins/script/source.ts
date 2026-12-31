@@ -34,7 +34,7 @@ import { builtinUsage } from '../shared.ts'
 import type { BuiltinCall } from '../types.ts'
 import type { ExecuteFn } from '../../../expand/types.ts'
 import { namesStdin, readScriptText, scriptError } from './script.ts'
-import { rstripSlash } from '../../../../utils/slash.ts'
+import { rstripSlash } from '../../../../stdlib/str.ts'
 
 // A file's text, or null where the file is the shell's own input
 // (`/dev/stdin`, `/dev/fd/0`), which the caller reads instead. Mirrors

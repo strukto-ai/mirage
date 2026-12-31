@@ -15,8 +15,7 @@
 import type { ByteSource } from '@struktoai/mirage-core/io/types'
 import type { CapacityResult, FileStat, PathSpec } from '@struktoai/mirage-core/types'
 import { VFSName } from '@struktoai/mirage-core/types'
-import { lstripSlash } from '@struktoai/mirage-core/utils/slash'
-import { compareCodePoints } from '@struktoai/mirage-core/utils/sort'
+import { lstripSlash, compareCodePoints } from '@struktoai/mirage-core/stdlib/str'
 import { VFS } from '@struktoai/mirage-core/vfs/base'
 import {
   type Charge,

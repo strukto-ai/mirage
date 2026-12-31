@@ -15,7 +15,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { DirListing, type FileStat, FileType } from '../../../types.ts'
 import { onLog } from '../../../test-utils.ts'
-import { compareCodePoints } from '../../../utils/sort.ts'
 import {
   codeOf,
   FakeClient,
@@ -24,6 +23,7 @@ import {
   spec,
 } from '../../../../tests/core/object_store/fakes.ts'
 import { makeReaddir, makeReadTree, makeWalkTree, walkKey } from './readdir.ts'
+import { compareCodePoints } from '../../../stdlib/str.ts'
 
 const client = new FakeClient()
 

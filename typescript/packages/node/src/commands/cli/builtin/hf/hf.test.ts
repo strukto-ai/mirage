@@ -21,7 +21,6 @@ import { Files } from '@struktoai/mirage-core/workspace/files'
 import { Workspace } from '@struktoai/mirage-core/workspace/workspace/workspace'
 import { materialize } from '@struktoai/mirage-core/io/types'
 import { yieldBytes } from '@struktoai/mirage-core/io/stream'
-import type { CLIVerbFn } from '@struktoai/mirage-core/commands/cli/types'
 import type { CommandFnResult, Context } from '@struktoai/mirage-core/commands/types'
 import type { CommandSpec, FlagValue } from '@struktoai/mirage-core/commands/spec/types'
 import { HfAccountClient } from '@struktoai/mirage-core/core/hf_hub/client'
@@ -37,9 +36,10 @@ import { FlagView } from '@struktoai/mirage-core/commands/spec/flag_view'
 import { refuseVariadic, selected } from '@struktoai/mirage-core/commands/cli/builtin/hf/download'
 import { inRepoBase } from '@struktoai/mirage-core/commands/cli/builtin/hf/upload'
 import { parseEntry } from '@struktoai/mirage-core/core/hf_hub/tree_entry'
+import { type CommandFn } from '@struktoai/mirage-core/commands/types'
 
 // The verb hf registers for a leaf, whose module loads on the first call.
-function leaf(path: string): (...args: Parameters<CLIVerbFn>) => Promise<CommandFnResult> {
+function leaf(path: string): (...args: Parameters<CommandFn>) => Promise<CommandFnResult> {
   const fn = HF.handlers[path]?.fn
   if (fn === null || fn === undefined) throw new Error(`hf ${path} has no handler`)
   return async (...args) => fn(...args)

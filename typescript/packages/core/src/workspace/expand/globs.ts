@@ -36,7 +36,6 @@ import {
   globLevel,
   globNameMatches,
   globParts,
-  globPattern,
   hasGlob as hasGlobChars,
   literalWord,
   makeResolveGlob,
@@ -45,8 +44,7 @@ import {
   unmarkGlobs,
 } from '../../utils/glob_walk.ts'
 import { parent } from '../../utils/path.ts'
-import { rstripSlash, stripSlash } from '../../utils/slash.ts'
-import { compareCodePoints } from '../../utils/sort.ts'
+import { rstripSlash, stripSlash, compareCodePoints } from '../../stdlib/str.ts'
 import { DiscardSignal, ExitSignal, TooManyMatches } from '../../shell/errors.ts'
 import { SHOPT_DEFAULTS } from '../../shell/constants.ts'
 import type { SessionState } from '../session/session.ts'
@@ -175,9 +173,8 @@ function namespaceChildren(
   access?: SessionAccess,
 ): string[] {
   const base = rstripSlash(directory)
-  const matcher = globPattern(pattern)
   return namespaceNames(sessionVisibility(access), registry.mountPrefixes(), links, directory)
-    .filter((name) => globNameMatches(name, matcher, access))
+    .filter((name) => globNameMatches(name, pattern, access))
     .map((name) => `${base}/${name}`)
 }
 

@@ -23,9 +23,9 @@ import {
   type Grammar,
   type OptionRule,
 } from '../../policy/types.ts'
-import { compareCodePoints } from '../../utils/sort.ts'
 import { NOT_INSTALLABLE } from '../lookup/constants.ts'
 import { SPECS } from '../../commands/spec/index.ts'
+import { compareCodePoints } from '../../stdlib/str.ts'
 
 const RESERVED_WORDS: ReadonlySet<string> = new Set([
   'decision',

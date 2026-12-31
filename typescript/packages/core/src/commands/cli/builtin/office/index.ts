@@ -535,11 +535,11 @@ async function runHelp(
     const child = findChild(root, word.toLowerCase())
     if (child && child.name !== 'help') commands[child.name] = commandHelp(name, child)
   }
-  const { officeCatalog, officeStream } = await import('./run.ts')
+  const { CATALOG, officeStream } = await import('./run.ts')
   const config = { name, topics: texts, json, jsonl, commands, catalog_input: true }
   return officeStream('office-help', config, [], {
     ...ctx,
-    stdin: await officeCatalog(ctx.signal),
+    stdin: await CATALOG.bytes(ctx.signal),
   })
 }
 

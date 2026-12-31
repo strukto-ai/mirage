@@ -80,7 +80,6 @@ import {
 } from '../../types.ts'
 import { normDir } from '../../utils/path.ts'
 import { isPlainObject } from '../../utils/records.ts'
-import { compareCodePoints } from '../../utils/sort.ts'
 import { VERSION } from '../../version.ts'
 import { VFS } from '../../vfs/base.ts'
 import { HISTORY_PREFIX } from '../../core/history/constants.ts'
@@ -128,6 +127,7 @@ import type {
 } from './types.ts'
 import { getLogger } from '../../utils/log.ts'
 import { TOOL_SOURCES, FORMAT_VERSION } from './constants.ts'
+import { compareCodePoints } from '../../stdlib/str.ts'
 
 const logger = getLogger('mirage.workspace.snapshot.state')
 

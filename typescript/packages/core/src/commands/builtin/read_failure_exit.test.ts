@@ -20,7 +20,7 @@ import { command } from '../registry.ts'
 import { CommandSpec } from '../spec/types.ts'
 import { IOResult, type ByteSource } from '../../io/types.ts'
 import { FileStat, MountMode, type PathSpec } from '../../types.ts'
-import { rstripSlash } from '../../utils/slash.ts'
+import { rstripSlash } from '../../stdlib/str.ts'
 import { Workspace } from '../../workspace/workspace/workspace.ts'
 
 // The twin of python's tests/commands/builtin/test_read_failure_exit.py.

@@ -16,7 +16,7 @@ import type { BackendClient } from '../../api/base.ts'
 import type { FileStat, PathSpec } from '../../../types.ts'
 import { eisdir, enoent } from '../../../errors/fs.ts'
 import { sliceWindow } from '../../../utils/ranges.ts'
-import { stripSlash } from '../../../utils/slash.ts'
+import { stripSlash } from '../../../stdlib/str.ts'
 import { ROOT, type DetectFn, type ScopeMatch } from '../scope.ts'
 
 export type Reader<A extends BackendClient> = (

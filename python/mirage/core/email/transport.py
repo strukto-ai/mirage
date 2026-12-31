@@ -13,7 +13,6 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import logging
-import re
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Any, Literal, cast
@@ -21,14 +20,20 @@ from typing import Any, Literal, cast
 from mirage.core.email._parse import parse_rfc822, parse_with_payloads
 from mirage.core.email.client import EmailClient
 from mirage.core.email.errors import MailboxNotFound
-from mirage.core.email.imap import IMAPClient, IMAPResponse
+from mirage.core.email.imap import (
+    FETCH_ITEMS,
+    IMAPClient,
+    IMAPResponse,
+    extract_body,
+    flags_of_line,
+    internal_date_of_line,
+    parse_folder_line,
+    parse_multi_fetch,
+    text_lines,
+)
 
 logger = logging.getLogger(__name__)
 
-# Metadata is asked for ahead of the body: a server may answer the items
-# in the order they were requested, and anything after BODY[] lands on
-# the line *behind* the literal, where the parsers below never look.
-FETCH_ITEMS = "(UID FLAGS INTERNALDATE BODY.PEEK[])"
 FlagOp = Literal["add", "set", "remove"]
 
 
@@ -56,71 +61,6 @@ def quote_string(value: str) -> str:
         raise ValueError("an IMAP quoted string cannot hold a line break")
     escaped = value.replace("\\", "\\\\").replace('"', '\\"')
     return f'"{escaped}"'
-
-
-def read_quoted(text: str) -> tuple[str, str]:
-    """Read one RFC 3501 quoted string off the front of ``text``.
-
-    Args:
-        text (str): a fragment whose first character is the opening
-            quote.
-
-    Returns:
-        tuple[str, str]: the unescaped contents, and whatever follows
-            the closing quote with leading spaces dropped.
-    """
-    chars: list[str] = []
-    index = 1
-    while index < len(text):
-        char = text[index]
-        if char == "\\" and index + 1 < len(text):
-            chars.append(text[index + 1])
-            index += 2
-            continue
-        if char == '"':
-            return "".join(chars), text[index + 1 :].lstrip()
-        chars.append(char)
-        index += 1
-    return "".join(chars), ""
-
-
-def parse_folder_line(
-    line: bytes | bytearray,
-) -> tuple[str, tuple[str, ...]] | None:
-    """Read one LIST response line as a name and its attributes.
-
-    The grammar is ``(attrs) delimiter mailbox``, and the mailbox is an
-    astring: a quoted string on most servers but a bare atom whenever
-    the name needs no quoting, which is legal and which some servers
-    emit. Splitting on quotes reads the delimiter as the name for the
-    atom form, so the three tokens are walked in order instead.
-
-    Args:
-        line (bytes | bytearray): one line of the LIST response.
-
-    Returns:
-        tuple[str, tuple[str, ...]] | None: the mailbox name and its
-            attributes, or None for a line that is not a mailbox (the
-            trailing "LIST completed" among them).
-    """
-    text = bytes(line).decode(errors="replace").strip()
-    # An untagged LIST line always opens with its attribute list, which
-    # is what tells it apart from the completion line.
-    if not text.startswith("("):
-        return None
-    end = text.find(")")
-    if end == -1:
-        return None
-    attributes = tuple(text[1:end].split())
-    rest = text[end + 1 :].lstrip()
-    if rest.startswith('"'):
-        _, rest = read_quoted(rest)
-    elif rest[:3].upper() == "NIL":
-        rest = rest[3:].lstrip()
-    if not rest:
-        return None
-    name = read_quoted(rest)[0] if rest.startswith('"') else rest.split()[0]
-    return (name, attributes) if name else None
 
 
 async def list_folder_entries(
@@ -219,7 +159,7 @@ async def fetch_raw_message(
     _check_uid(uid)
     async with lock_mailbox(client, folder) as imap:
         response = await imap.uid("fetch", uid, "(BODY.PEEK[])")
-    return _extract_body(response)
+    return extract_body(response)
 
 
 async def fetch_message(
@@ -233,11 +173,11 @@ async def fetch_message(
         # flip \Seen on the mailbox, matching the imapflow client in the TS
         # backend.
         response = await imap.uid("fetch", uid, FETCH_ITEMS)
-    raw_bytes = _extract_body(response)
+    raw_bytes = extract_body(response)
     flags = next(
         (
-            _extract_flags_from_line(line)
-            for line in _text_lines(response)
+            flags_of_line(line)
+            for line in text_lines(response)
             if "FLAGS" in line
         ),
         [],
@@ -287,7 +227,7 @@ async def fetch_headers(
             # attachment dirs without flipping \Seen (the gmail backend
             # fetches full messages on readdir the same way).
             response = await imap.uid("fetch", uid_set, items)
-            results.extend(_parse_multi_fetch(response, batch))
+            results.extend(parse_multi_fetch(response, batch))
     return results
 
 
@@ -300,7 +240,7 @@ async def fetch_attachment(
     _check_uid(uid)
     async with lock_mailbox(client, folder) as imap:
         response = await imap.uid("fetch", uid, "(BODY.PEEK[])")
-    raw_bytes = _extract_body(response)
+    raw_bytes = extract_body(response)
     attachments = parse_with_payloads(raw_bytes)
     for att in attachments:
         if att["filename"] == filename:
@@ -323,7 +263,7 @@ async def mailbox_counts(client: EmailClient, folder: str) -> tuple[int, int]:
     if response.result != "OK":
         raise FileNotFoundError(f"no such mailbox {folder!r}")
     values: dict[str, str] = {}
-    for line in _text_lines(response):
+    for line in text_lines(response):
         if "(" in line:
             tokens = line[line.rindex("(") + 1 :].rstrip(") ").split()
             values = dict(zip(tokens[::2], tokens[1::2]))
@@ -467,7 +407,7 @@ def _fetched_uids(response: IMAPResponse) -> list[str]:
         response (IMAPResponse): the answer.
     """
     uids: list[str] = []
-    for line in _text_lines(response):
+    for line in text_lines(response):
         if "UID" in line:
             try:
                 uid_idx = line.index("UID") + 4
@@ -479,102 +419,17 @@ def _fetched_uids(response: IMAPResponse) -> list[str]:
     return uids
 
 
-def _text_lines(response: IMAPResponse) -> list[str]:
-    """An answer's text lines, decoded, its literals left out: a message
-    whose own text names FLAGS or INTERNALDATE must not be read as the
-    mailbox's.
-
-    Args:
-        response (IMAPResponse): the answer.
-    """
-    return [
-        item.decode(errors="replace")
-        for item in response.lines
-        if not isinstance(item, bytearray)
-    ]
-
-
-def _extract_body(response: IMAPResponse) -> bytes:
-    """The message a FETCH answer carries: its literal.
-
-    Args:
-        response (IMAPResponse): the answer to a BODY.PEEK[] fetch.
-    """
-    for item in response.lines:
-        if isinstance(item, bytearray):
-            return bytes(item)
-    return b""
-
-
-def _parse_multi_fetch(
-    response: IMAPResponse, uids: list[str]
-) -> list[dict[str, Any]]:
-    results: list[dict[str, Any]] = []
-    current_uid = None
-    current_flags: list[str] = []
-    current_internal = ""
-
-    for item in response.lines:
-        if isinstance(item, bytearray):
-            # Full parse (not headers_only): listings need the MIME
-            # structure to surface attachment dirs.
-            msg_dict = parse_rfc822(bytes(item))
-            msg_dict["uid"] = current_uid or (
-                uids[len(results)] if len(results) < len(uids) else ""
-            )
-            msg_dict["flags"] = current_flags
-            msg_dict["internal_date"] = current_internal
-            msg_dict["raw_size"] = len(item)
-            results.append(msg_dict)
-            current_uid = None
-            current_flags = []
-            current_internal = ""
-            continue
-        line = item.decode(errors="replace")
-        if "FETCH" in line and "UID" in line:
-            try:
-                uid_idx = line.index("UID") + 4
-                uid_end = (
-                    line.index(" ", uid_idx)
-                    if " " in line[uid_idx:]
-                    else len(line)
-                )
-                current_uid = line[uid_idx:uid_end].strip(")")
-            except (ValueError, IndexError) as exc:
-                # tolerant IMAP parse: skip lines that do not match the shape
-                logger.debug("no UID value in FETCH line %r: %s", line, exc)
-            if "FLAGS" in line:
-                current_flags = _extract_flags_from_line(line)
-            current_internal = _internal_date_from_line(line)
-
-    return results
-
-
-def _internal_date_from_line(line: str) -> str:
-    match = re.search(r'INTERNALDATE "([^"]*)"', line)
-    return match.group(1) if match else ""
-
-
 def _internal_date_of(response: IMAPResponse) -> str:
     """The INTERNALDATE a FETCH answer reports.
 
     Args:
         response (IMAPResponse): the answer.
     """
-    for line in _text_lines(response):
-        found = _internal_date_from_line(line)
+    for line in text_lines(response):
+        found = internal_date_of_line(line)
         if found:
             return found
     return ""
-
-
-def _extract_flags_from_line(line: str) -> list[str]:
-    try:
-        start = line.index("(", line.index("FLAGS")) + 1
-        end = line.index(")", start)
-        return line[start:end].split()
-    except ValueError:
-        return []
 
 
 def _check_uid(uid: str) -> None:

@@ -172,14 +172,6 @@ async def test_policy_sees_every_setting_a_snapshot_saves(
 
 
 @pytest.mark.asyncio
-async def test_a_setting_an_older_snapshot_never_saved_is_not_shown():
-    state = await _saved(code_mode_limits={"max_calls": 8})
-    assert _view(state)["code_mode_limits"]["max_calls"] == 8
-    del state[StateKey.CODE_MODE_LIMITS]
-    assert "code_mode_limits" not in _view(state)
-
-
-@pytest.mark.asyncio
 async def test_a_cap_shows_where_it_is_not_the_server_s_default():
     ceilings = Ceilings(max_memory=1 << 20, max_env=1 << 10)
     state = await _saved(ceilings=ceilings)

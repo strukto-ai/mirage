@@ -49,7 +49,7 @@ import * as wc from '../../../commands/builtin/generic/wc.ts'
 import { decodeText } from '../../../shell/bytes.ts'
 import { PathSpec } from '../../../types.ts'
 import { dottedSpelling, resolvePath } from '../../../utils/path.ts'
-import { rstripSlash } from '../../../utils/slash.ts'
+import { rstripSlash } from '../../../stdlib/str.ts'
 
 // Expands one path operand as the line's glob rules do: a glob into its
 // matches, an unmatched one into itself, like bash. Mirrors Python's

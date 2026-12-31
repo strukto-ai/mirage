@@ -12,10 +12,10 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { compareCodePoints } from '../../../../utils/sort.ts'
 import { HELP_EXIT, USAGE_EXIT } from '../../constants.ts'
 import { posixPhrase } from '../../../../errors/posix.ts'
 import type { FsCondition } from '../../../../errors/types.ts'
+import { compareCodePoints } from '../../../../stdlib/str.ts'
 
 // git exits 128 for every fatal, which is neither the argparse usage exit (2)
 // nor the generic command failure (1) the CLI dispatcher applies to a thrown

@@ -24,12 +24,12 @@ import {
   PathSpec,
   ReadPolicy,
 } from '../../../../types.ts'
-import { compareCodePoints } from '../../../../utils/sort.ts'
 import { WALK_ROWS } from '../../../../workspace/planner/constants.ts'
 import { VFS } from '../../../../vfs/base.ts'
 import { RAMVFS } from '../../../../vfs/ram/ram.ts'
 import type { Handed } from '../../../../vfs/types.ts'
 import { Workspace } from '../../../../workspace/workspace/workspace.ts'
+import { compareCodePoints } from '../../../../stdlib/str.ts'
 
 const ENC = new TextEncoder()
 const DEC = new TextDecoder()

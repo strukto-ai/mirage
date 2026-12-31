@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { promisify } from 'node:util'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { compiledModule } from './stream.ts'
+import { compiledModule } from './wasm/stream_module.ts'
 
 afterEach(() => {
   vi.doUnmock('#mirage-rs-wasm')
@@ -15,6 +15,7 @@ it('defers a lazy module source and shares it across synchronous and asynchronou
   vi.doMock('#mirage-rs-wasm', () => ({ default: load, AHEAD: false }))
   vi.resetModules()
   const streams = await import('./stream.ts')
+  const binding = await import('./wasm/stream_module.ts')
   expect(load).not.toHaveBeenCalled()
   const synchronous = streams.openStreamSync('digest', { algorithm: 'md5' })
   try {
@@ -28,7 +29,7 @@ it('defers a lazy module source and shares it across synchronous and asynchronou
     expect(new TextDecoder().decode(asynchronous.finish())).toBe(
       'a9993e364706816aba3e25717850c26c9cd0d89d',
     )
-    expect(streams.compiledModule()).toBe(module)
+    expect(binding.compiledModule()).toBe(module)
   } finally {
     asynchronous.close()
   }
@@ -54,34 +55,35 @@ it('instantiates nothing synchronously where the loader compiled asynchronously,
   vi.resetModules()
   try {
     const { SessionProfile } = await import('../policy/profile.ts')
-    const { StreamModule } = await import('./stream.ts')
+    const { OpenStream } = await import('./stream.ts')
+    const { StreamModule } = await import('./wasm/stream_module.ts')
     SessionProfile({ paths: { hide: ['/secret'] } })
     const streams = new StreamModule(module)
     await streams.ready()
     const md5 = { algorithm: 'md5' }
     const used = (): unknown => {
-      const stream = streams.openSync('digest', md5, false)
+      const stream = new OpenStream('digest', md5, false, streams)
       const exports = instance(stream)
       stream.close()
       return exports
     }
     const deferred = new StreamModule(module)
     await deferred.ready()
-    const initial = deferred.openSync('digest', md5, false)
+    const initial = new OpenStream('digest', md5, false, deferred)
     const original = instance(initial)
     initial.close()
     deferred.retire(original as never, false)
-    const next = deferred.openSync('digest', md5, false)
+    const next = new OpenStream('digest', md5, false, deferred)
     const grown = instance(next) as { memory: WebAssembly.Memory }
     grown.memory.grow(513)
     next.close()
-    const pin = deferred.openSync('digest', md5, false)
+    const pin = new OpenStream('digest', md5, false, deferred)
     await deferred.ready()
-    const concurrent = deferred.openSync('digest', md5, false)
+    const concurrent = new OpenStream('digest', md5, false, deferred)
     expect(instance(concurrent)).toBe(grown)
     concurrent.close()
     pin.close()
-    const fresh = await deferred.open('digest', md5)
+    const fresh = new OpenStream('digest', md5, false, deferred)
     expect(instance(fresh)).not.toBe(grown)
     fresh.close()
     const first = used()
@@ -369,7 +371,7 @@ describe('the Node loader', () => {
       import { Worker } from 'node:worker_threads'
       import { once } from 'node:events'
       const { workerWasm } = await import(${loader})
-      const streams = await import(${source('./stream.ts')})
+      const streams = await import(${source('./wasm/stream_module.ts')})
       const initial = workerWasm('server')
       const adopted = new WebAssembly.Module(Uint8Array.of(0,97,115,109,1,0,0,0))
       streams.adoptModule(adopted)
@@ -414,7 +416,7 @@ describe('the Node loader', () => {
   it('runs on a module adopted after the import and before the first use', async () => {
     const report = await observed(`
       import { readFile } from 'node:fs/promises'
-      const streams = await import(${source('./stream.ts')})
+      const streams = await import(${source('./wasm/stream_module.ts')})
       const bytes = await readFile(new URL(${JSON.stringify(new URL('mirage_rs.wasm', GENERATED).href)}))
       const adopted = await WebAssembly.compile(bytes)
       streams.adoptModule(adopted)

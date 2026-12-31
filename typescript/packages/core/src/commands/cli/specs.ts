@@ -14,10 +14,10 @@
 
 import type { CLI } from './types.ts'
 import { CLI_ALIASES } from './constants.ts'
-import { compareCodePoints } from '../../utils/sort.ts'
 import { NAME as GRAPHQL_CLI } from './graphql/constants.ts'
 import { NAME as MCP_CLI } from './mcp/constants.ts'
 import { NAME as OPENAPI_CLI } from './openapi/constants.ts'
+import { compareCodePoints } from '../../stdlib/str.ts'
 
 // Named CLI trees the YAML `tools:` section resolves against
 // (`source: {cli: slack}` looks up "slack" here). A CLI is

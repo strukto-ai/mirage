@@ -26,8 +26,7 @@ import { gunzipStream, readGzipFacts, type GzipFacts } from '../../../utils/comp
 import { systemNow } from '../../../utils/clock.ts'
 import { epochToIso, isoTimestamp } from '../../../utils/dates.ts'
 import { respelled } from '../../../utils/key_prefix.ts'
-import { compareCodePoints } from '../../../utils/sort.ts'
-import { rstripSlash, stripSlash } from '../../../utils/slash.ts'
+import { rstripSlash, stripSlash, rstripChars, compareCodePoints } from '../../../stdlib/str.ts'
 import {
   GZIP_KNOWN_SUFFIXES,
   GZIP_LIST_HEAD,
@@ -44,18 +43,14 @@ import type { LinkResolver } from '../utils/links.ts'
 import { descendantPath } from '../utils/paths.ts'
 import { stdinStream } from '../utils/stream.ts'
 import { beforeFullWalk, depthFirst } from '../utils/tree.ts'
-import { rstripChars } from '../../../utils/text.ts'
 import { getLogger } from '../../../utils/log.ts'
 import { GzipDataError } from '../../../utils/errors.ts'
 import type { Nested } from '../utils/types.ts'
+import { lowerAscii } from '../../../utils/ascii.ts'
 
 const logger = getLogger('mirage.commands.builtin.generic.decompress')
 
 export type SetAttrsFn = (path: PathSpec, fields: SetAttrFields) => Promise<unknown>
-
-function asciiLower(text: string): string {
-  return text.replace(/[A-Z]/g, (c) => c.toLowerCase())
-}
 
 /**
  * The compression suffix gzip reads off `name`, as spelled there.
@@ -69,9 +64,9 @@ function asciiLower(text: string): string {
  */
 export function gzipSuffix(name: string, suffix: string): string | null {
   const inner = GZIP_KNOWN_SUFFIXES.some((k) => suffix.length < k.length && k.endsWith(suffix))
-  const own = asciiLower(suffix)
+  const own = lowerAscii(suffix)
   const order = inner ? [...GZIP_KNOWN_SUFFIXES, own] : [own, ...GZIP_KNOWN_SUFFIXES]
-  const lowered = asciiLower(name)
+  const lowered = lowerAscii(name)
   for (const known of order) {
     const cut = lowered.length - known.length
     if (cut > 0 && lowered.endsWith(known) && lowered[cut - 1] !== '/') return name.slice(cut)
@@ -95,7 +90,7 @@ export function suffixRefusal(suffix: string): IOResult | null {
 function decompressed(path: PathSpec, suffix: string): [string, PathSpec] | null {
   const found = gzipSuffix(path.rawPath, suffix)
   if (found === null) return null
-  const tar = (GZIP_TAR_SUFFIXES as readonly string[]).includes(asciiLower(found)) ? '.tar' : ''
+  const tar = (GZIP_TAR_SUFFIXES as readonly string[]).includes(lowerAscii(found)) ? '.tar' : ''
   const cut = found.length
   const here = `/${stripSlash(path.virtual)}`
   return [path.rawPath.slice(0, -cut) + tar, PathSpec.fromStrPath(here.slice(0, -cut) + tar)]

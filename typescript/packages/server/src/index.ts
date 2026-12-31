@@ -28,7 +28,7 @@ export {
 export {
   buildWorkspaceFromConfig,
   resolveWorkspaceConfig,
-  type WorkspaceConfigResolutionOptions,
+  type ResolveWorkspaceConfigOptions,
 } from './workspace_config.ts'
 export { WORKSPACE_CONFIG_CANDIDATES } from './constants.ts'
 export {

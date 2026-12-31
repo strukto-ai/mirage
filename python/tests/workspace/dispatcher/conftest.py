@@ -29,3 +29,20 @@ def secret_hidden():
     token = set_current_session(session)
     yield session
     reset_caller(token)
+
+
+@pytest.fixture
+def scoped_session():
+    """Bind a session whose profile hides the parent mount's own content,
+    leaving the mount nested below it reachable."""
+    session = SessionState(
+        session_id="agent",
+        visibility=Visibility(
+            paths=HiddenPaths(
+                paths=("/data/locked/other", "/data/locked/f.txt")
+            )
+        ),
+    )
+    token = set_current_session(session)
+    yield session
+    reset_caller(token)

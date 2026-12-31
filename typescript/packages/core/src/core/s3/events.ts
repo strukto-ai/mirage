@@ -15,7 +15,7 @@
 import type { S3StorageClient } from './client.ts'
 import { FileChangeKind, type FileEvent, type JsonValue, type PathSpec } from '../../types.ts'
 import { normalize } from '../../utils/key_prefix.ts'
-import { rstripSlash } from '../../utils/slash.ts'
+import { rstripSlash } from '../../stdlib/str.ts'
 import { eventAt, field, textField } from '../../events/payload.ts'
 
 // The eventName families a record carries: a write (Put, Post, Copy,

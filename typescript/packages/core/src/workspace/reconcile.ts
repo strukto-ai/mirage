@@ -28,7 +28,7 @@ import {
 } from '../types.ts'
 import { mountKey } from '../utils/key_prefix.ts'
 import { ancestors } from '../utils/path.ts'
-import { rstripSlash } from '../utils/slash.ts'
+import { rstripSlash } from '../stdlib/str.ts'
 import { VFS } from '../vfs/base.ts'
 import { callNames, declaredCalls } from '../vfs/call.ts'
 import type { MountEntry } from './mount/mount.ts'

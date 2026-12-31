@@ -23,7 +23,7 @@ import {
 import { liftLost, lostCount, record, startOp } from '../../../observe/context.ts'
 import { eisdir, enoent, enotempty } from '../../../errors/fs.ts'
 import * as kp from '../../../utils/key_prefix.ts'
-import { rstripSlash } from '../../../utils/slash.ts'
+import { rstripSlash } from '../../../stdlib/str.ts'
 import { isDir } from '../../../utils/stat_view.ts'
 import { holdsChild, keepWalk, refused, requireHook } from '../driver.ts'
 import { ConditionLostError } from '../errors.ts'

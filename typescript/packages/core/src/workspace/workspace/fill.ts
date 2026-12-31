@@ -37,9 +37,7 @@ import {
 import { walkNamedOutsideDefs } from '../../shell/parse/names.ts'
 import { type ManagedRef, type ShellVar, VarAttr, withValue } from '../../shell/variable.ts'
 import type { TSNodeLike } from '../../shell/types.ts'
-import { compareCodePoints } from '../../utils/sort.ts'
 import { varHidden } from '../../utils/hidden.ts'
-import { abortable, makeAbortError } from '../../utils/abort.ts'
 import { lookup } from '../lookup/lookup.ts'
 import { Consumer } from '../lookup/types.ts'
 import type { MountRegistry } from '../mount/registry.ts'
@@ -48,6 +46,8 @@ import { type SessionState, sessionEntry } from '../session/session.ts'
 import { deref } from '../session/state.ts'
 import type { CLIInstall } from '../tools/types.ts'
 import { parse } from '../../shell/parse/parse.ts'
+import { compareCodePoints } from '../../stdlib/str.ts'
+import { abortable, makeAbortError } from '../../stdlib/asyncio.ts'
 
 // Appended to an alias value before parsing it for the read walk: the
 // rest of the invoking line lands there at dispatch, so the trailing

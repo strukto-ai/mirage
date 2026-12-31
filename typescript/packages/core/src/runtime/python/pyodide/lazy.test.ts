@@ -31,11 +31,11 @@ import { RAMVFS } from '../../../vfs/ram/ram.ts'
 import { getCurrentSession, setCurrentSession } from '../../../context/session_context.ts'
 import { record, recordingScope, startOp } from '../../../observe/context.ts'
 import { SessionState } from '../../../workspace/session/session.ts'
-import type * as asyncContextModule from '../../../utils/async_context.ts'
+import type * as asyncContextModule from '../../../stdlib/contextvars.ts'
 import { bindOver, runContext } from '../../../../tests/runtime/fixtures/bridge.ts'
 import { answerOf } from '../../binding.ts'
 
-vi.mock('../../../utils/async_context.ts', async (importOriginal) => {
+vi.mock('../../../stdlib/contextvars.ts', async (importOriginal) => {
   const real = await importOriginal<typeof asyncContextModule>()
   return {
     ...real,

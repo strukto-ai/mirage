@@ -24,7 +24,7 @@ import { Channel, JobConsole } from '../../shell/console/index.ts'
 import { retainPrograms } from '../../shell/parse/program.ts'
 import { getProcessSubBody, getProcessSubDirection } from '../../shell/helpers.ts'
 import { ProcessSubDirection, type TSNodeLike } from '../../shell/types.ts'
-import { runCancellable, mergeSignals } from '../../utils/abort.ts'
+import { runCancellable } from '../../utils/abort.ts'
 import { DevVFS } from '../../vfs/dev/dev.ts'
 import type { EvaluationContext } from '../evaluation.ts'
 import { captureHold, handedStreams, JobCopy } from '../executor/background.ts'
@@ -34,6 +34,7 @@ import type { MountRegistry } from '../mount/registry.ts'
 import { closeReaders, type SessionState } from '../session/session.ts'
 import type { Substitution } from './types.ts'
 import { getLogger } from '../../utils/log.ts'
+import { mergeSignals } from '../../stdlib/asyncio.ts'
 
 const logger = getLogger('mirage.workspace.node.process_sub')
 

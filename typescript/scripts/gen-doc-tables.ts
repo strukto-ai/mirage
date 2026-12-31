@@ -19,7 +19,6 @@ import { fileURLToPath } from 'node:url'
 
 import ts from 'typescript'
 
-import { compareCodePoints } from '@struktoai/mirage-core/utils/sort'
 import { cliSpecFor, knownCliNames } from '@struktoai/mirage-core/commands/cli/specs'
 import { LOCAL_PREFIXES } from '@struktoai/mirage-core/vfs/machine/constants'
 import { INTRO } from '@struktoai/mirage-core/workspace/documentation/constants'
@@ -34,6 +33,7 @@ import {
   moduleFile,
   parse,
 } from './vfs_facts.ts'
+import { compareCodePoints } from '@struktoai/mirage-core/stdlib/str'
 
 const ROOT = resolve(fileURLToPath(import.meta.url), '..', '..', '..')
 const PACKAGES = resolve(ROOT, 'typescript', 'packages')

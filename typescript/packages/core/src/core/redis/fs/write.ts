@@ -23,7 +23,7 @@ import { checkDestParents, checkWriteTarget } from './dest.ts'
 import { nowIso } from '../../../utils/dates.ts'
 import { getLogger } from '../../../utils/log.ts'
 import { norm } from '../../../utils/path.ts'
-import { concat } from '../../../utils/bytes.ts'
+import { concat } from '../../../stdlib/bytes.ts'
 import { STAGE_BYTES } from '../../../vfs/redis/constants.ts'
 
 const logger = getLogger('mirage.core.redis.fs.write')

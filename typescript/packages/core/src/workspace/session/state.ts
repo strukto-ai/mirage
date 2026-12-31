@@ -17,7 +17,6 @@ import { memoryRoom } from '../../io/memory.ts'
 import { PolicyDenied } from '../../policy/index.ts'
 import { DryRun } from '../../policy/types.ts'
 import { rawValue, varOf } from '../../rs/session.ts'
-import type { Item, Outcome, Shell } from '../../rs/shell.ts'
 import { arrayGet, ShellArray } from '../../shell/array.ts'
 import { joinBytes } from '../../shell/bytes.ts'
 import type { CallStack } from '../../shell/call_stack.ts'
@@ -45,6 +44,8 @@ import {
 } from './budget.ts'
 import type { SessionState } from './session.ts'
 import { faultError } from './task.ts'
+import type { Outcome, Shell } from '../../rs/wasm/shell.ts'
+import type { Item } from '../../rs/wasm/codec.ts'
 
 // Microseconds in a second, the unit of the clock the shell reads.
 export const MICROS = 1_000_000

@@ -15,7 +15,6 @@
 import type { PathPattern, DiffLine } from './types.ts'
 import type { ConfigClient } from '../../../../core/api/base.ts'
 import { IOResult } from '../../../../io/types.ts'
-import { compareCodePoints } from '../../../../utils/sort.ts'
 import type { PathSpec } from '../../../../types.ts'
 import type { CommandFnResult, Context } from '../../../types.ts'
 import { FlagView } from '../../../spec/flag_view.ts'
@@ -71,6 +70,8 @@ import { listedTree, resolveTree } from './tree.ts'
 import { checkSwitches, renderFormat, requireVfs, startPoint, verbUsage } from './util.ts'
 import { scan } from './worktree.ts'
 import { encodeText } from '../../../../shell/bytes.ts'
+import { compareCodePoints } from '../../../../stdlib/str.ts'
+import { dirname } from '../../../../stdlib/posixpath.ts'
 
 const TAG_CACHED = 'H'
 const TAG_SKIPPED = 'S'
@@ -125,7 +126,7 @@ async function trackedIgnored(
   const rulesOf = async (directory: string): Promise<[IgnoreStack, boolean]> => {
     const known = stacks.get(directory)
     if (known !== undefined) return known
-    let [rules, covered] = await rulesOf(parentOf(directory))
+    let [rules, covered] = await rulesOf(dirname(directory))
     // git reads no rule below a directory one already covers.
     covered ||= rules.isIgnored(directory, true)
     if (perDirectory !== null && !covered) {
@@ -140,7 +141,7 @@ async function trackedIgnored(
   }
   const ignored = new Set<string>()
   for (const name of names) {
-    const [rules, covered] = await rulesOf(parentOf(name))
+    const [rules, covered] = await rulesOf(dirname(name))
     if (covered || rules.isIgnored(name)) ignored.add(name)
   }
   return ignored
@@ -156,11 +157,6 @@ async function blobSizes(
     if (mode !== TREE_MODE && mode !== GITLINK_MODE && !sizes.has(oid))
       sizes.set(oid, String((await readBlobBytes(repo, oid)).length))
   return sizes
-}
-
-export function parentOf(path: string): string {
-  const at = path.lastIndexOf('/')
-  return at === -1 ? '' : path.slice(0, at)
 }
 
 /**

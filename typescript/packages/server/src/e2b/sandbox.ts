@@ -1,11 +1,11 @@
 import type { BytePipe } from '@struktoai/mirage-core/io/pipe'
-import { abortable, settledWithin } from '@struktoai/mirage-core/utils/abort'
 import type { ShellExecution } from '@struktoai/mirage-core/workspace/shell_execution'
 import type { Workspace } from '@struktoai/mirage-core/workspace/workspace/workspace'
 import { SandboxNotRunning } from './errors.ts'
 import type { StartCommand } from './connect.ts'
 import { getLogger } from '@struktoai/mirage-core/utils/log'
 import { ABORT_JOIN_MS } from '@struktoai/mirage-core/utils/constants'
+import { abortable, settledWithin } from '@struktoai/mirage-core/stdlib/asyncio'
 
 const logger = getLogger('mirage.server.e2b.sandbox')
 

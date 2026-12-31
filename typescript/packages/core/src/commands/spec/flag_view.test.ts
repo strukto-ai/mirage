@@ -20,7 +20,7 @@ import { CommandSpec, Argument } from './types.ts'
 import { flagBag, flagOccurrences, FlagView, specFlagNames, typedValues } from './flag_view.ts'
 import { parseCommand, parseToKwargs } from './parser.ts'
 
-// Mirrors python/tests/commands/spec/test_types.py.
+// Mirrors python/tests/commands/spec/test_flag_view.py.
 
 describe('FlagView', () => {
   it('copies the scan order independently', () => {

@@ -19,7 +19,7 @@
 
 import { isRecord } from '../../utils/records.ts'
 import { LinearApiError } from './errors.ts'
-import type { LinearTransport } from './graphql.ts'
+import type { HttpLinearTransport } from './graphql.ts'
 
 /** Return a fresh cursor or null at the end of a connection. */
 export function nextCursor(info: unknown, seen: Set<string>, subject: string): string | null {
@@ -34,7 +34,7 @@ export function nextCursor(info: unknown, seen: Set<string>, subject: string): s
 }
 
 export async function* connectionPages(
-  transport: LinearTransport,
+  transport: HttpLinearTransport,
   query: string,
   variables: Record<string, unknown>,
   path: readonly string[],
@@ -67,7 +67,7 @@ export async function* connectionPages(
 }
 
 export async function paginateConnection(
-  transport: LinearTransport,
+  transport: HttpLinearTransport,
   query: string,
   variables: Record<string, unknown>,
   path: readonly string[],

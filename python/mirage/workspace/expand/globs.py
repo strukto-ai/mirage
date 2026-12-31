@@ -33,7 +33,6 @@ from mirage.utils.glob_walk import (
     glob_level,
     glob_name_matches,
     glob_parts,
-    glob_pattern,
     has_glob,
     literal_word,
     make_resolve_glob,
@@ -204,7 +203,6 @@ def _namespace_children(
         pattern (str): the glob segment matched against child names.
     """
     base = directory.rstrip("/")
-    matcher = glob_pattern(pattern)
     return [
         f"{base}/{name}"
         for name in namespace_names(
@@ -213,7 +211,7 @@ def _namespace_children(
             links,
             directory,
         )
-        if glob_name_matches(name, matcher)
+        if glob_name_matches(name, pattern)
     ]
 
 

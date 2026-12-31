@@ -209,18 +209,18 @@ describe('the PDF module on its first use', () => {
     vi.doMock('#mirage-pdf-wasm', () => ({ default: load, AHEAD: false }))
     vi.resetModules()
     try {
-      const { openPdfStream } = await import('./run.ts')
+      const { MODULE } = await import('./run.ts')
       const instance = (stream: unknown): unknown => (stream as { exports: unknown }).exports
-      await expect(openPdfStream('pdfinfo', config)).rejects.toThrow('read refused')
+      await expect(MODULE.open('pdfinfo', config)).rejects.toThrow('read refused')
       const [first, second] = await Promise.all([
-        openPdfStream('pdfinfo', config),
-        openPdfStream('pdfinfo', config),
+        MODULE.open('pdfinfo', config),
+        MODULE.open('pdfinfo', config),
       ])
       const used = instance(first)
       expect(instance(second)).toBe(used)
       first.close()
       second.close()
-      const next = await openPdfStream('pdfinfo', config)
+      const next = await MODULE.open('pdfinfo', config)
       expect(instance(next)).not.toBe(used)
       next.close()
     } finally {
@@ -234,7 +234,7 @@ describe('the PDF module on its first use', () => {
     vi.doMock('#mirage-pdf-wasm', () => ({ default: load, AHEAD: false }))
     vi.resetModules()
     try {
-      const { openPdfStream } = await import('./run.ts')
+      const { MODULE } = await import('./run.ts')
       const controller = new AbortController()
       const host = new StreamHost([], () => chunks(new Uint8Array()), context())
       const output = hostedStream(
@@ -243,7 +243,7 @@ describe('the PDF module on its first use', () => {
         host,
         new IOResult(),
         controller.signal,
-        openPdfStream,
+        MODULE,
       )
       const reading = materialize(output)
       await vi.waitFor(() => {

@@ -14,7 +14,7 @@
 
 import { describe, expect, it } from 'vitest'
 import { PathSpec } from '../../../types.ts'
-import { stripSlash } from '../../../utils/slash.ts'
+import { stripSlash } from '../../../stdlib/str.ts'
 import type { RedisStoreLike } from '../../../vfs/redis/store.ts'
 import { lookupError } from './dest.ts'
 

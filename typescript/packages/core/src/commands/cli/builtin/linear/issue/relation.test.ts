@@ -1,12 +1,10 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { LinearClient } from '../../../../../core/linear/client.ts'
 import {
   issueRelationCreate,
   issueRelationDelete,
   listIssueRelations,
 } from '../../../../../core/linear/transport.ts'
-import type { LinearTransport } from '../../../../../core/linear/graphql.ts'
 import { LinearApiError } from '../../../../../core/linear/errors.ts'
 import { RELATION_CREATE_MUTATION } from '../../../../../core/linear/queries.ts'
 import { enoent } from '../../../../../errors/fs.ts'
@@ -18,6 +16,7 @@ import { context } from '../../../../../../tests/workspace/fixtures/context.ts'
 import { CommandSpec } from '../../../../spec/types.ts'
 import { LINEAR } from '../index.ts'
 import { add, deleteRelation, listRelations, prepareReference } from './relation.ts'
+import { answering } from '../../../../../../tests/core/linear/fake.ts'
 
 const A = { id: 'iss_a', identifier: 'ENG-1', title: 'First' }
 const B = { id: 'iss_b', identifier: 'ENG-2', title: 'Second' }
@@ -41,15 +40,13 @@ function page(
 
 function recorder(responses: Record<string, unknown>[]) {
   const calls: { query: string; variables: Record<string, unknown> }[] = []
-  const transport: LinearTransport = {
-    graphql: (query, variables = {}) => {
-      calls.push({ query, variables })
-      const response = responses.shift()
-      if (response === undefined) throw new Error('unexpected request')
-      return Promise.resolve(response)
-    },
-  }
-  return { client: new LinearClient(transport), transport, calls }
+  const client = answering((query, variables) => {
+    calls.push({ query, variables: variables ?? {} })
+    const response = responses.shift()
+    if (response === undefined) throw new Error('unexpected request')
+    return Promise.resolve(response)
+  })
+  return { client, transport: client.transport, calls }
 }
 
 async function rendered(result: Awaited<ReturnType<typeof add>>) {
@@ -236,7 +233,7 @@ describe('issue relations over answered replies', () => {
     [new LinearApiError('Unavailable', [], 503), 5],
   ] as const)('reports the exit code for %s', async (failure, exitCode) => {
     const graphql = vi.fn().mockResolvedValueOnce({ issue: A }).mockRejectedValueOnce(failure)
-    const result = add(new LinearClient({ graphql }), [], ['ENG-1', 'blocks', 'ENG-2'], context())
+    const result = add(answering(graphql), [], ['ENG-1', 'blocks', 'ENG-2'], context())
     await expect(result).rejects.toMatchObject({ exitCode })
     await expect(result).rejects.toThrow(
       exitCode === 3 ? 'Issue not found: ENG-2' : failure.message,
@@ -262,7 +259,7 @@ describe('issue relations over answered replies', () => {
       const graphql = vi.fn()
       for (const answer of answers.slice(0, prior)) graphql.mockResolvedValueOnce(answer)
       graphql.mockRejectedValueOnce(new LinearApiError('scope lookup failed', [], status))
-      const scoped = new LinearClient({ graphql }, { teamIds: ['TEAM1'] })
+      const scoped = answering(graphql, { teamIds: ['TEAM1'] })
       const result = handler(scoped, [], texts, context())
       await expect(result).rejects.toMatchObject({ exitCode })
       await expect(result).rejects.toThrow('scope lookup failed')
@@ -298,7 +295,7 @@ describe('issue relations over answered replies', () => {
   it('preserves unrelated missing files', async () => {
     const failure = enoent('unrelated')
     const graphql = vi.fn().mockRejectedValueOnce(failure)
-    const result = listRelations(new LinearClient({ graphql }), [], ['ENG-1'], context())
+    const result = listRelations(answering(graphql), [], ['ENG-1'], context())
     await expect(result).rejects.toBe(failure)
   })
 
@@ -393,7 +390,7 @@ describe.each(['create', 'delete'])('relation %s request failures', (operation) 
     new CommandTimeoutError('linear', 1),
   ])('preserves caller cancellation or budget timeout %s', async (failure) => {
     const request = vi.fn().mockRejectedValue(failure)
-    const transport: LinearTransport = { graphql: request }
+    const { transport } = answering(request)
     const pending =
       operation === 'create'
         ? issueRelationCreate(transport, {})
@@ -409,7 +406,7 @@ describe.each(['create', 'delete'])('relation %s request failures', (operation) 
     new LinearApiError('upstream unavailable', [], 503),
   ])('reports an uncertain outcome and preserves %s without retry', async (failure) => {
     const request = vi.fn().mockRejectedValue(failure)
-    const transport: LinearTransport = { graphql: request }
+    const { transport } = answering(request)
     const pending =
       operation === 'create'
         ? issueRelationCreate(transport, {})
@@ -424,7 +421,7 @@ describe.each(['create', 'delete'])('relation %s request failures', (operation) 
     new LinearApiError('invalid relation', [{ message: 'invalid relation' }]),
   ])('preserves a confirmed refusal %s', async (failure) => {
     const request = vi.fn().mockRejectedValue(failure)
-    const transport: LinearTransport = { graphql: request }
+    const { transport } = answering(request)
     const pending =
       operation === 'create'
         ? issueRelationCreate(transport, {})

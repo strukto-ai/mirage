@@ -37,11 +37,9 @@ import {
   type FileSearchQuery,
   type SetAttrFields,
 } from '../../../types.ts'
-import { hasAborted, makeAbortError } from '../../../utils/abort.ts'
 import { makeResolveGlob, type ResolveGlobFn } from '../../../utils/glob_walk.ts'
 import { moveReveals } from '../../../utils/hidden.ts'
-import { rstripSlash } from '../../../utils/slash.ts'
-import { compareCodePoints } from '../../../utils/sort.ts'
+import { rstripSlash, compareCodePoints } from '../../../stdlib/str.ts'
 import { WALK_METADATA_FIELDS } from '../../../view/constants.ts'
 import type { SessionAccess, StatPath } from '../../../view/types.ts'
 import { resolvePathStat } from '../utils/paths.ts'
@@ -82,6 +80,7 @@ import { treeHas } from '../../../core/generic/find_eval.ts'
 import { callerStream } from './dispatch.ts'
 import { getLogger } from '../../../utils/log.ts'
 import type { ReadTree, WalkCall, WalkTree } from '../../../workspace/planner/types.ts'
+import { hasAborted, makeAbortError } from '../../../stdlib/asyncio.ts'
 
 const logger = getLogger('mirage.commands.builtin.generic_bind.files')
 

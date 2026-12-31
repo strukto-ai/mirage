@@ -14,8 +14,8 @@
 
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { compareCodePoints } from '@struktoai/mirage-core/utils/sort'
 import { DAEMON_CONFIG_KEYS, NUMERIC_CONFIG_KEYS } from './constants.ts'
+import { compareCodePoints } from '@struktoai/mirage-core/stdlib/str'
 
 export class DaemonConfigError extends Error {
   constructor(message: string) {

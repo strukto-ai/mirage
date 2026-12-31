@@ -16,7 +16,6 @@ import { context } from '@opentelemetry/api'
 import { recordStatus } from '@struktoai/mirage-core/workspace/executor/statement'
 import type { Workspace } from '@struktoai/mirage-core/workspace/workspace/workspace'
 import { INTERRUPTED_STATUS } from '@struktoai/mirage-core/shell/constants'
-import { rstripChars } from '@struktoai/mirage-core/utils/text'
 import type { ServerChannel } from 'ssh2'
 import { traceHeaders } from '../env.ts'
 import type { WorkspaceEntry, WorkspaceRegistry } from '../registry.ts'
@@ -33,6 +32,7 @@ import {
 } from './stream.ts'
 import type { ChannelRequest } from './types.ts'
 import { getLogger } from '@struktoai/mirage-core/utils/log'
+import { rstripChars } from '@struktoai/mirage-core/stdlib/str'
 
 const logger = getLogger('mirage.server.ssh.shell')
 

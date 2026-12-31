@@ -1,5 +1,5 @@
 import { expect, it, vi } from 'vitest'
-import { extractHeader, getAttachment, listMessages, parseAddress } from './messages.ts'
+import { extractHeader, getAttachment, listMessages, parseAddress, mailboxes } from './messages.ts'
 import { TokenManager } from '../google/client.ts'
 
 it.each([
@@ -68,4 +68,27 @@ it('reads the address of a name that holds brackets', () => {
     name: 'Al',
     email: 'al@example.com',
   })
+})
+
+// Outlook writes `"Last, First" <address>`, whose comma ends no mailbox.
+it.each([
+  [
+    '"Doe, Jane" <jane@example.com>, bob@example.com',
+    [
+      ['Doe, Jane', 'jane@example.com'],
+      ['', 'bob@example.com'],
+    ],
+  ],
+  ['"Al \\"Big\\" T" <al@example.com>', [['Al "Big" T', 'al@example.com']]],
+  [
+    '=?UTF-8?B?5byg5LiJ?= <z@example.com>, b@example.com',
+    [
+      ['张三', 'z@example.com'],
+      ['', 'b@example.com'],
+    ],
+  ],
+  ['Bad "quote <b@example.com>', [['Bad "quote', 'b@example.com']]],
+])('keeps each name of %s whole', (value, expected) => {
+  const read = mailboxes(value).map(parseAddress)
+  expect(read.map((entry) => [entry.name, entry.email])).toEqual(expected)
 })

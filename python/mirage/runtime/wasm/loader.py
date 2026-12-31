@@ -58,7 +58,7 @@ def engine_config() -> Any:
     Traps are POSIX signals, not Mach ports: the task-wide Mach exception
     ports wasmtime claims on macOS stop composing once another native
     runtime in the same process touches exception handling (seen with
-    pydantic-monty >= 0.0.20 worker pools), after which wasmtime's handler
+    pydantic-monty's worker pools), after which wasmtime's handler
     thread kills the process outright with `mach_msg failed with 268451845
     (10004005)`. Signal-based traps coexist; the flag is a no-op off macOS.
     The setting is the process's: an engine that differs aborts it.

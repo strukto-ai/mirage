@@ -15,10 +15,8 @@
 import { StreamRefusal } from '../../../../rs/errors.ts'
 import { openStreamSync } from '../../../../rs/stream.ts'
 import type { PathSpec } from '../../../../types.ts'
-import { sha1Hex } from '../../../../utils/hash.ts'
-import { fromHex, toHex } from '../../../../utils/hex.ts'
+import { sha1Hex } from '../../../../stdlib/hashlib.ts'
 import type { IdSource } from '../../../../utils/ids.ts'
-import { compareCodePoints } from '../../../../utils/sort.ts'
 import type { Files } from '../../../../workspace/files.ts'
 import { IDX_SUFFIX, PACK_CACHE_BYTES, PACK_DIR } from './constants.ts'
 import { GitError } from './errors.ts'
@@ -36,6 +34,8 @@ import {
 } from './objects.ts'
 import { ensureDir, exists, removeFile } from './io.ts'
 import { openBlocks, readBlocks } from './lazyfile.ts'
+import { fromHex, toHex } from '../../../../stdlib/bytes.ts'
+import { compareCodePoints } from '../../../../stdlib/str.ts'
 
 const DEC = new TextDecoder()
 

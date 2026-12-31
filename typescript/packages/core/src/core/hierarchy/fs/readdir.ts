@@ -15,8 +15,7 @@
 import type { BackendClient } from '../../api/base.ts'
 import { ContentType, DirListing, FileStat, FileType, type PathSpec } from '../../../types.ts'
 import { enoent, enotdir } from '../../../errors/fs.ts'
-import { rstripSlash, stripSlash } from '../../../utils/slash.ts'
-import { compareCodePoints } from '../../../utils/sort.ts'
+import { rstripSlash, stripSlash, compareCodePoints } from '../../../stdlib/str.ts'
 import type { ReaddirFn } from '../probe.ts'
 import { INVALID, ROOT, type DetectFn, type ScopeMatch } from '../scope.ts'
 

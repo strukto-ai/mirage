@@ -42,7 +42,7 @@ import { type JsonValue, MountMode, PathSpec } from '../types.ts'
 import type { Process } from '../execution/process/types.ts'
 import { LineId, MachineName, ProcessId } from '../execution/types.ts'
 import { ABORT_JOIN_MS } from '../utils/constants.ts'
-import { createAsyncContext } from '../utils/async_context.ts'
+import { createAsyncContext } from '../stdlib/contextvars.ts'
 import { ManualClock } from '../utils/clock.ts'
 import { LogEntry } from './log_entry.ts'
 import {

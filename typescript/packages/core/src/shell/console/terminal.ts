@@ -14,7 +14,7 @@
 
 import { LineEnded, PipeClosed } from '../../io/errors.ts'
 import type { BytePipe } from '../../io/pipe.ts'
-import { concat } from '../../utils/bytes.ts'
+import { concat } from '../../stdlib/bytes.ts'
 import { keptOutputBytes } from '../../observe/observer.ts'
 import { checkMemory, memoryRoom } from '../../io/memory.ts'
 import { JobConsole, type Outside } from './job_console.ts'

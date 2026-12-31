@@ -12,19 +12,18 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import type { LangfuseConfig } from '../../vfs/langfuse/config.ts'
 import { BackendClient } from '../api/base.ts'
 import { DEFAULT_TRACE_LIMIT } from './constants.ts'
-import type { LangfuseTransport } from './transport.ts'
-import type { LangfuseConfig } from '../../vfs/langfuse/config.ts'
+import { HttpLangfuseTransport } from './transport.ts'
 
 export class LangfuseClient extends BackendClient {
-  readonly config: Partial<LangfuseConfig> & { defaultTraceLimit: number }
+  readonly config: LangfuseConfig & { defaultTraceLimit: number }
+  readonly transport: HttpLangfuseTransport
 
-  constructor(
-    public readonly transport: LangfuseTransport,
-    config: Partial<LangfuseConfig> = {},
-  ) {
+  constructor(config: LangfuseConfig) {
     super()
     this.config = { ...config, defaultTraceLimit: config.defaultTraceLimit ?? DEFAULT_TRACE_LIMIT }
+    this.transport = new HttpLangfuseTransport(config)
   }
 }

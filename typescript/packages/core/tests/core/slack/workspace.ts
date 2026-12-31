@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { SlackClient } from '../../../src/core/slack/client.ts'
-import { NodeSlackTransport } from '../../../src/core/slack/transport.ts'
+import { HttpSlackTransport } from '../../../src/core/slack/transport.ts'
 import type { SlackConfig } from '../../../src/vfs/slack/config.ts'
 import {
   type SlackFields,
@@ -38,11 +38,9 @@ export class SlackWorkspace extends BaseWorkspace {
    */
   client(options: SlackOptions = {}, searchTimeout?: number): SlackClient {
     const config = this.config(options)
-    const client = (timeout?: number): NodeSlackTransport =>
-      new NodeSlackTransport(config.token, config.searchToken, config.baseUrl, timeout)
-    const transport = client(config.timeout)
+    const transport = new HttpSlackTransport(config)
     if (searchTimeout !== undefined) {
-      const search = client(searchTimeout)
+      const search = new HttpSlackTransport({ ...config, timeout: searchTimeout })
       const call = transport.call.bind(transport)
       transport.call = (endpoint, ...rest) =>
         endpoint.startsWith('search.') ? search.call(endpoint, ...rest) : call(endpoint, ...rest)

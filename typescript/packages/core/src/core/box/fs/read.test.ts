@@ -14,7 +14,7 @@
 
 import { createHash } from 'node:crypto'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
-import type * as HashModule from '../../../utils/hash.ts'
+import type * as HashModule from '../../../stdlib/hashlib.ts'
 import type * as ApiModule from '../api.ts'
 
 // The stream goes through to the fake; only the chunk-hash test, which needs
@@ -24,15 +24,15 @@ vi.mock('../api.ts', async () => {
   return { ...actual, downloadFileStream: vi.fn(actual.downloadFileStream) }
 })
 
-vi.mock('../../../utils/hash.ts', async () => {
-  const actual = await vi.importActual<typeof HashModule>('../../../utils/hash.ts')
+vi.mock('../../../stdlib/hashlib.ts', async () => {
+  const actual = await vi.importActual<typeof HashModule>('../../../stdlib/hashlib.ts')
   return { ...actual, sha1Hex: vi.fn(actual.sha1Hex) }
 })
 
 import { recordingScope } from '../../../observe/context.ts'
 import { PathSpec } from '../../../types.ts'
 import type { FileStat, JsonValue } from '../../../types.ts'
-import { Digest, sha1Hex } from '../../../utils/hash.ts'
+import { Digest, sha1Hex } from '../../../stdlib/hashlib.ts'
 import { BoxAccount } from '../../../../tests/core/box/account.ts'
 import { serve } from '../../../../tests/fixtures/simworld_server.ts'
 import { entryAt } from '../../../../tests/workspace/fixtures/handed.ts'

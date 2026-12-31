@@ -40,7 +40,7 @@ export type { MountAttrs } from '@struktoai/mirage-core/mount/types'
 export { SessionProfile } from '@struktoai/mirage-core/policy/profile'
 export { Mount, type MountSpecOptions } from '@struktoai/mirage-core/workspace/mount/spec'
 export { GridFSClient } from './core/gridfs/client.ts'
-export { RedisFileCacheStore, type RedisFileCacheOptions } from './cache/file/redis.ts'
+export { RedisFileCacheStore, type RedisFileCacheStoreOptions } from './cache/file/redis.ts'
 export {
   checkMountpoint,
   checkPlatform,
@@ -48,7 +48,6 @@ export {
   prepareBackend,
   requireKernelBackend,
   resolveBackend,
-  unsizedMounts,
 } from './fuse/backend.ts'
 export { FSKIT_MOUNT_ROOT } from './fuse/constants.ts'
 export { MirageFS, type MirageFSOptions } from './fuse/fs.ts'
@@ -57,7 +56,7 @@ export {
   type FuseHandle,
   type MountOptions as FuseMountOptions,
 } from './fuse/mount.ts'
-export { classifyErrno, classifyError } from './mount/errors.ts'
+export { classifyError } from './mount/errors.ts'
 export { DiskObserverStore } from './observe/disk_store.ts'
 export { patchNodeFs } from './runtime/js/host/fs.ts'
 export { RedisExecutionStore, type RedisExecutionStoreOptions } from './execution/redis.ts'
@@ -212,11 +211,7 @@ export { SSHMachine } from './machine/ssh/handle.ts'
 export { isModulePath, loadAttr, splitRef } from './utils/loader.ts'
 export type { DropboxConfig } from '@struktoai/mirage-core/vfs/direct/dropbox'
 export { EmailVFS } from '@struktoai/mirage-core/vfs/email/email'
-export {
-  buildEmailConfig,
-  type EmailConfig,
-  type EmailConfigInput,
-} from '@struktoai/mirage-core/vfs/email/index'
+export type { EmailConfig } from '@struktoai/mirage-core/core/email/config'
 export { MCPVFS } from '@struktoai/mirage-core/vfs/direct/mcp'
 export { buildVfs, knownVfsNames, registerVfs, type VFSFactory } from './vfs/registry.ts'
 

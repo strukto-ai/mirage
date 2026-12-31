@@ -16,7 +16,6 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { type FileEntry, FileStat, FileType, MountMode, type PathSpec } from '../../../types.ts'
 import { mountedPath } from '../../../utils/key_prefix.ts'
-import { compareComponents } from '../../../utils/sort.ts'
 import { RAMVFS } from '../../../vfs/ram/ram.ts'
 import type { Handed } from '../../../vfs/types.ts'
 import { type FileBatch, SearchCursor } from '../../../workspace/dispatcher/search_batch.ts'
@@ -25,6 +24,7 @@ import { Workspace } from '../../../workspace/workspace/workspace.ts'
 import type * as LookAhead from '../look_ahead.ts'
 import type { NextReads } from '../types.ts'
 import { ReadAhead } from './files.ts'
+import { compareComponents } from '../../../stdlib/str.ts'
 
 const known = vi.hoisted(() => ({ readsAhead: true, ended: (): void => undefined }))
 vi.mock('../look_ahead.ts', async (load) => {

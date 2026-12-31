@@ -12,12 +12,12 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { compareCodePoints } from '@struktoai/mirage-core/utils/sort'
 import { DaemonConfigError } from '@struktoai/mirage-server/daemon_config'
 import type { Command } from 'commander'
 import { emit, fail } from './output.ts'
 import { getConfig, listConfig, resolvedConfig, setConfig, unsetConfig } from './settings.ts'
 import { DAEMON_CONFIG_KEYS } from '@struktoai/mirage-server/constants'
+import { compareCodePoints } from '@struktoai/mirage-core/stdlib/str'
 
 function mask(key: string, value: string): string {
   if (key === 'auth_token' && value !== '') return '***'

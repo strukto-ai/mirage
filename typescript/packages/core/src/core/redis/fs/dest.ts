@@ -18,8 +18,7 @@ import { type FsError } from '../../../errors/types.ts'
 import { mountedPath } from '../../../utils/key_prefix.ts'
 import { nowIso } from '../../../utils/dates.ts'
 import { ancestors } from '../../../utils/path.ts'
-import { rstripSlash } from '../../../utils/slash.ts'
-import { compareCodePoints } from '../../../utils/sort.ts'
+import { rstripSlash, compareCodePoints } from '../../../stdlib/str.ts'
 import type { RedisStoreLike } from '../../../vfs/redis/store.ts'
 
 // Reject a destination whose parent chain is not all directories. Mirrors how

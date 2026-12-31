@@ -11,8 +11,8 @@ import { childSpec, mountPrefixOf } from '../utils/key_prefix.ts'
 import type { VFS } from './base.ts'
 import type { Handed } from './types.ts'
 import type { ByteSource } from '../io/types.ts'
-import { concat } from '../utils/bytes.ts'
-import { rstripSlash } from '../utils/slash.ts'
+import { concat } from '../stdlib/bytes.ts'
+import { rstripSlash } from '../stdlib/str.ts'
 import { getLogger } from '../utils/log.ts'
 
 const logger = getLogger('mirage.vfs.testing')

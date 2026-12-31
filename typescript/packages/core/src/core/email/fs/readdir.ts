@@ -17,13 +17,14 @@ import type { ScopeMatch } from '../../hierarchy/scope.ts'
 import { entryStat } from '../../hierarchy/fs/stat.ts'
 import { ContentType, DirListing, FileStat, FileType } from '../../../types.ts'
 import { byteLength, sanitizeLabel } from '../../../utils/sanitize.ts'
-import { compareCodePoints } from '../../../utils/sort.ts'
 import type { EmailClient } from '../client.ts'
 import type { fetchMessage } from '../transport.ts'
 import { fetchHeaders, listFolders, listMessageUids } from '../transport.ts'
 import { messageJsonBytes } from '../render.ts'
 import { detectScope } from '../scope.ts'
 import { NAME_MAX_BYTES } from '../../../utils/constants.ts'
+import { compareCodePoints } from '../../../stdlib/str.ts'
+import { parsedate } from '../../../stdlib/email.ts'
 
 const TITLE_MAX = 80
 const EPOCH_DATE = '1970-01-01'
@@ -48,48 +49,15 @@ export function msgFilename(subject: string, uid: string): string {
   return `${sanitize(subject, NAME_MAX_BYTES - fixed)}__${uid}${MSG_SUFFIX}`
 }
 
-// RFC 5322's obsolete zone names, the set `parsedate_to_datetime` knows.
-const NAMED_ZONES: Record<string, number> = {
-  UT: 0,
-  UTC: 0,
-  GMT: 0,
-  Z: 0,
-  EST: -300,
-  EDT: -240,
-  CST: -360,
-  CDT: -300,
-  MST: -420,
-  MDT: -360,
-  PST: -480,
-  PDT: -420,
-}
-
-function ymd(year: number, month: number, day: number): string {
-  return `${year.toString().padStart(4, '0')}-${month.toString().padStart(2, '0')}-${day.toString().padStart(2, '0')}`
-}
-
+// The calendar date as written, with no zone conversion. RFC 3501 defines
+// SENTON/SENTBEFORE/SENTSINCE (and ON/BEFORE/SINCE) as comparing the date
+// "disregarding time and timezone", so a message written 05 Jan 23:30 -0500
+// answers a search for the 5th and has to sit in the 5th's directory.
 function parseDate(value: string): string | null {
-  if (value.trim() === '') return null
-  const d = new Date(value)
-  if (Number.isNaN(d.getTime())) return null
-  // The calendar date as written, with no zone conversion. RFC 3501
-  // defines SENTON/SENTBEFORE/SENTSINCE (and ON/BEFORE/SINCE) as
-  // comparing the date "disregarding time and timezone", so a message
-  // written 05 Jan 23:30 -0500 answers a search for the 5th and has to
-  // sit in the 5th's directory. `Date` only keeps the instant, so the
-  // stated offset, in minutes east of UTC, is added back before reading the
-  // fields.
-  const numeric = /([+-])(\d{2}):?(\d{2})\s*$/.exec(value)
-  const named = /([A-Z]{1,3})\s*$/.exec(value.toUpperCase())
-  const offset =
-    numeric !== null
-      ? (numeric[1] === '-' ? -1 : 1) * (Number(numeric[2]) * 60 + Number(numeric[3]))
-      : (NAMED_ZONES[named?.[1] ?? ''] ?? null)
-  // No zone stated: `new Date` read the wall clock as host-local, so the
-  // local fields hand it back exactly as written.
-  if (offset === null) return ymd(d.getFullYear(), d.getMonth() + 1, d.getDate())
-  const shifted = new Date(d.getTime() + offset * 60_000)
-  return ymd(shifted.getUTCFullYear(), shifted.getUTCMonth() + 1, shifted.getUTCDate())
+  const date = parsedate(value)
+  if (date === null) return null
+  const [year, month, day] = [date.year, date.month, date.day].map(String)
+  return `${(year ?? '').padStart(4, '0')}-${(month ?? '').padStart(2, '0')}-${(day ?? '').padStart(2, '0')}`
 }
 
 /**

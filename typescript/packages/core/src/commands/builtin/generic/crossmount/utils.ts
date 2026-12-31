@@ -12,10 +12,9 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { abortable } from '../../../../utils/abort.ts'
 import { closeQuietly, discardStreams, OutputStream } from '../../../../io/stream.ts'
 import { chunks } from '../../../../io/cooperative.ts'
-import { concat as concatBytes } from '../../../../utils/bytes.ts'
+import { concat as concatBytes } from '../../../../stdlib/bytes.ts'
 import { isStdin } from '../../utils/stream.ts'
 import type { TransferLinks } from '../cp/types.ts'
 import type { LinkView } from '../../../../view/types.ts'
@@ -51,6 +50,7 @@ import { CycleError } from '../../../../utils/errors.ts'
 import type { NamespaceReader } from '../../../../workspace/dispatcher/reader.ts'
 import { endsCommand } from '../../../../workspace/dispatcher/search_batch.ts'
 import { getLogger } from '../../../../utils/log.ts'
+import { abortable } from '../../../../stdlib/asyncio.ts'
 
 const logger = getLogger('mirage.commands.builtin.generic.crossmount.utils')
 

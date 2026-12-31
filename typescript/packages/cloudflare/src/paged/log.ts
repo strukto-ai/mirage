@@ -12,8 +12,8 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { toHex } from '@struktoai/mirage-core/utils/hex'
 import type { DurableObjectStorageLike } from '../sql.ts'
+import { toHex } from '@struktoai/mirage-core/stdlib/bytes'
 
 /** The bytes one page of the database inside holds. */
 export const PAGE_BYTES = 4096
@@ -106,6 +106,9 @@ function bytesOf(value: unknown, table: string): Uint8Array {
   throw new Error(`${table} holds a value that is not a BLOB`)
 }
 
+/** The part of an object's storage its pages are kept in. */
+export type PageStorage = Pick<DurableObjectStorageLike, 'sql' | 'transactionSync'>
+
 /**
  * A SQLite database's pages, kept in a Durable Object's own SQLite as a log of
  * the pages each commit changed.
@@ -166,7 +169,7 @@ export class PageLog {
   private readonly runs: ReadRun[] = []
 
   constructor(
-    private readonly storage: DurableObjectStorageLike,
+    private readonly storage: PageStorage,
     options: PageLogOptions = {},
   ) {
     this.table = pageLogTableName(options.namespace)

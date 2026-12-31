@@ -14,7 +14,6 @@
 
 import copy
 import functools
-import json
 import logging
 import re
 from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
@@ -66,6 +65,7 @@ from mirage.shell.join import shell_join
 from mirage.types import JsonValue, Limit, Producer, under_ceiling
 from mirage.utils.activity import Activity
 from mirage.utils.ids import IdSource
+from mirage.utils.json import strict_json
 from mirage.utils.naming import command_word
 from mirage.utils.sanitize import byte_length
 from mirage.workspace.documentation.entry import entry_node, leaves
@@ -1255,7 +1255,7 @@ def _parsed(text: str, *, strict: bool = False) -> JsonValue:
     if not strict and text.lstrip(" \t\n\r")[:1] not in ("{", "["):
         return text
     try:
-        value: JsonValue = json.loads(text, parse_constant=_no_constant)
+        value: JsonValue = strict_json(text)
     except (ValueError, RecursionError) as error:
         if strict:
             raise ValueError("invalid JSON result") from error
@@ -1290,12 +1290,6 @@ def _deeper(value: JsonValue, limit: int) -> bool:
             return True
         stack.extend((child, level + 1) for child in children)
     return False
-
-
-def _no_constant(name: str) -> JsonValue:
-    # NaN and Infinity are Python's words, not JSON's: JSON.parse refuses
-    # them, so a text holding one stays text on both hosts.
-    raise ValueError(f"{name} is not JSON")
 
 
 async def call_function(

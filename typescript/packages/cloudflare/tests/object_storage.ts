@@ -85,4 +85,8 @@ export class ObjectStorage implements DurableObjectStorageLike {
       throw e
     }
   }
+
+  sync(): Promise<void> {
+    return Promise.resolve()
+  }
 }

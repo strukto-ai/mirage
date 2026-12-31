@@ -30,7 +30,7 @@ import { materialize } from '../../io/types.ts'
 import { YIELD_INTERVAL } from '../../io/yield_budget.ts'
 import { FileType, LINK_TARGET_KEY, PathSpec } from '../../types.ts'
 import { ManualClock, runWithSystemClock } from '../../utils/clock.ts'
-import { sha256Hex } from '../../utils/hash.ts'
+import { sha256Hex } from '../../stdlib/hashlib.ts'
 import { SqlVFS } from '../../vfs/sql/sql.ts'
 import {
   SqlDialect,

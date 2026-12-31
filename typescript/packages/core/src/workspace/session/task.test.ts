@@ -17,11 +17,11 @@ import { YieldBudget } from '../../io/yield_budget.ts'
 import type { Action } from '../../policy/index.ts'
 import { SESSION_SCOPED } from '../../policy/mixin.ts'
 import type { PolicyMethod } from '../../policy/types.ts'
-import { type Ask, Shell, ShellTask } from '../../rs/shell.ts'
 import { DEFAULT_VISIBILITY } from '../../types.ts'
 import { ManualClock } from '../../utils/clock.ts'
 import { Workspace } from '../workspace/workspace.ts'
 import { seedVar } from './state.ts'
+import { type Ask, Shell, ShellTask } from '../../rs/wasm/shell.ts'
 
 const DEC = new TextDecoder()
 

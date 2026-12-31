@@ -43,7 +43,7 @@ import type { ProcessHandle } from '../../execution/process/handle.ts'
 import type { ByteSource } from '../../io/types.ts'
 import { IOResult, materialize } from '../../io/types.ts'
 import { YieldBudget } from '../../io/yield_budget.ts'
-import { concat } from '../../utils/bytes.ts'
+import { concat } from '../../stdlib/bytes.ts'
 import { activeLost, activeRecords, freshRecorder } from '../../observe/context.ts'
 import { type Observer, underLineSpan } from '../../observe/observer.ts'
 import type { OpLog, Recorder } from '../../observe/record.ts'
@@ -51,7 +51,7 @@ import { Channel } from '../../shell/console/types.ts'
 import type { JobConsole } from '../../shell/console/job_console.ts'
 import { Capture, JobOutput, type Outside, Terminal } from '../../shell/console/index.ts'
 import { joined } from '../../shell/console/terminal.ts'
-import { asyncContextIsolatesTasks } from '../../utils/async_context.ts'
+import { asyncContextIsolatesTasks } from '../../stdlib/contextvars.ts'
 import {
   currentCaller,
   expireCaller,
@@ -73,19 +73,7 @@ import { syntaxRefusal } from '../../shell/parse/index.ts'
 import { DiscardSignal, ExitSignal, ReturnSignal } from '../../shell/errors.ts'
 import { formatFsError } from '../../errors/render.ts'
 import { isFsError } from '../../errors/fs.ts'
-import {
-  atDeadline,
-  runWithDeadline,
-  hasAborted,
-  makeAbortError,
-  mergeSignals,
-  abortable,
-  runCancellable,
-  SignalStop,
-  settledWithin,
-  sleep,
-  stopSignal,
-} from '../../utils/abort.ts'
+import { runCancellable, sleep } from '../../utils/abort.ts'
 import { lineStatusWriter, runAsInner, runWithLineAbort } from '../abort.ts'
 import { currentRequest } from '../../io/web/request.ts'
 import { judgedControl } from '../code_mode/execution.ts'
@@ -169,6 +157,17 @@ import { lineHeld } from '../node/verdict.ts'
 import { unrefusedNodes } from '../node/unrefused.ts'
 import type { Judged } from '../node/judgment.ts'
 import type { Walked } from '../node/walk.ts'
+import {
+  atDeadline,
+  runWithDeadline,
+  hasAborted,
+  makeAbortError,
+  mergeSignals,
+  abortable,
+  SignalStop,
+  settledWithin,
+  stopSignal,
+} from '../../stdlib/asyncio.ts'
 
 const logger = getLogger('mirage.workspace.workspace.execute')
 

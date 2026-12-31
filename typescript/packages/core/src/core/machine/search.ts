@@ -14,8 +14,7 @@
 
 import type { MachineClient } from './client.ts'
 import type { PathSpec } from '../../types.ts'
-import { rstripSlash } from '../../utils/slash.ts'
-import { compareCodePoints } from '../../utils/sort.ts'
+import { rstripSlash, compareCodePoints } from '../../stdlib/str.ts'
 import { filesContaining as posixFilesContaining } from '../posix/search.ts'
 import { readTree } from './fs/readdir.ts'
 

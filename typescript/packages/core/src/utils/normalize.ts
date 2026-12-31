@@ -17,8 +17,6 @@ export interface FieldNormalizer {
   rename?: Record<string, string>
   /** Second names a config may use, each with the field it stands for. */
   aliases?: Record<string, string>
-  /** Source keys to drop silently (e.g. unsupported fields). */
-  drop?: readonly string[]
 }
 
 export function snakeToCamel(snake: string): string {
@@ -34,18 +32,15 @@ export function normalizedKey(key: string, spec: FieldNormalizer = {}): string {
  * Translate a Python-style snake_case config blob to a TS camelCase one.
  *
  * Lookup order for each input key:
- *   1. `drop` — silently skipped.
- *   2. `rename`, then `aliases`: the field either names is the output key.
- *   3. Default — `snakeToCamel(key)`. Already-camelCase keys round-trip unchanged.
+ *   1. `rename`, then `aliases`: the field either names is the output key.
+ *   2. `snakeToCamel(key)`. Already-camelCase keys round-trip unchanged.
  */
 export function normalizeFields(
   input: Record<string, unknown>,
   spec: FieldNormalizer = {},
 ): Record<string, unknown> {
-  const drop = new Set(spec.drop ?? [])
   const out: Record<string, unknown> = {}
   for (const [key, value] of Object.entries(input)) {
-    if (drop.has(key)) continue
     out[normalizedKey(key, spec)] = value
   }
   return out

@@ -14,13 +14,14 @@
 
 import { beforeEach, expect, it, vi } from 'vitest'
 import { EmailClient } from '../../../../core/email/client.ts'
-import { buildEmailConfig } from '../../../../core/email/config.ts'
+import { EmailConfig } from '../../../../core/email/config.ts'
 import { materialize, type IOResult } from '../../../../io/types.ts'
 import { PathSpec } from '../../../../types.ts'
 import type { FlagValue } from '../../../spec/types.ts'
 import type { Context } from '../../../types.ts'
 import { HIMALAYA } from './index.ts'
 import { leafVerb } from '../../../../../tests/fixtures/cli_leaf.ts'
+import { parseConfigWithSchema } from '../../../../vfs/secrets.ts'
 
 const flagAdd = leafVerb(HIMALAYA, 'flag add')
 const flagRemove = leafVerb(HIMALAYA, 'flag remove')
@@ -34,7 +35,12 @@ vi.mock('../../../../core/email/transport.ts', async (importOriginal) => ({
 }))
 
 const EMAIL = new EmailClient(
-  buildEmailConfig({ imapHost: 'h', smtpHost: 'h', username: 'u', password: 'p' }),
+  parseConfigWithSchema(EmailConfig, {
+    imapHost: 'h',
+    smtpHost: 'h',
+    username: 'u',
+    password: 'p',
+  }),
 )
 
 function context(leaf: string, flags: Record<string, FlagValue>): Context {

@@ -22,13 +22,13 @@ import {
 } from '../../../io/stream.ts'
 import type { ByteSource } from '../../../io/types.ts'
 import { byteView } from '../../../shell/bytes.ts'
-import { makeAbortError, mergeSignals } from '../../../utils/abort.ts'
 import { percentEncoded } from '../../../utils/encoding.ts'
 import { HttpConnectError, HttpTimeoutError } from '../errors.ts'
 import { HTTP_TIMEOUT_SECONDS } from './constants.ts'
 import { type CookieJar, cookieValue, sameOrigin } from './cookie.ts'
 import { getLogger } from '../../../utils/log.ts'
 import type { HttpResponse } from './types.ts'
+import { makeAbortError, mergeSignals } from '../../../stdlib/asyncio.ts'
 
 const logger = getLogger('mirage.commands.builtin.utils.http')
 

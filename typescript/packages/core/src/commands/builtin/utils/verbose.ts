@@ -14,8 +14,7 @@
 
 import type { PathSpec } from '../../../types.ts'
 import { operandSpelling } from '../../../errors/render.ts'
-import { rstripSlash } from '../../../utils/slash.ts'
-import { compareCodePoints } from '../../../utils/sort.ts'
+import { rstripSlash, compareCodePoints } from '../../../stdlib/str.ts'
 
 // Render GNU `rm -v` lines for a removed tree, deepest entry first. GNU prints
 // one line per removed entry in a depth-first, children-first walk: `removed

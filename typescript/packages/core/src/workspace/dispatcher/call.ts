@@ -13,11 +13,15 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { landedBelow } from '../../utils/hidden.ts'
-import { eacces, enoent, einval } from '../../errors/fs.ts'
-import { rstripSlash } from '../../utils/slash.ts'
-import { FileStat, FileType, type PathSpec, type Visibility, VFSName } from '../../types.ts'
+import { eacces, enoent, einval, isEnotdir, isMissingPath } from '../../errors/fs.ts'
+import { rstripSlash } from '../../stdlib/str.ts'
+import { FileStat, FileType, PathSpec, type Visibility, VFSName } from '../../types.ts'
 import type { Stage } from '../../cache/staged/stage.ts'
-import { getCurrentSession, type Caller } from '../../context/session_context.ts'
+import {
+  getCurrentSession,
+  type Caller,
+  type CallerDispatchFn,
+} from '../../context/session_context.ts'
 import type { OpKwargs } from '../../view/types.ts'
 import type { Egress } from '../../io/gateway.ts'
 import type { OpRecord } from '../../observe/record.ts'
@@ -29,6 +33,13 @@ import { memoryAnswered } from './stream.ts'
 import { finishRecord, startOp } from '../../observe/context.ts'
 import type { MountEntry } from '../mount/mount.ts'
 import type { Namespace } from '../mount/namespace/namespace.ts'
+import { DESTINATION_OPS } from './constants.ts'
+import { getLogger } from '../../utils/log.ts'
+import { type SessionAccess } from '../../view/types.ts'
+import { type DryRun, type VfsExplanation } from '../../policy/types.ts'
+import { getExtension } from '../../utils/filetype.ts'
+
+const logger = getLogger('mirage.workspace.dispatcher.call')
 
 /**
  * Judge names in a folder a rename moves by both of their places, and return
@@ -137,6 +148,22 @@ export function wholeRead(kwargs: OpKwargs): OpKwargs {
 }
 
 /**
+ * A dispatcher bound to who makes its ops: the session a view of it bound, and
+ * the caller its entry point named, null reading the async context's. It takes
+ * the place of the `caller` Python hands on.
+ */
+export interface DispatcherView {
+  readonly access: SessionAccess | undefined
+  readonly caller: Caller | null
+  readonly dispatch: CallerDispatchFn
+  sessionId(): string
+  /** The dry run the op is part of: the caller's, else the async context's. */
+  explaining(): VfsExplanation[] | DryRun | null
+  /** The observation owner known before a call can suspend. */
+  readCaller(): Caller | undefined
+}
+
+/**
  * One op on its way through the dispatcher, as the stages hand it on. Mirrors
  * Python's `Call`.
  */
@@ -161,6 +188,8 @@ export interface Call {
   args: readonly unknown[] | undefined
   /** The op's arguments; `follow` consumes `nofollow`. */
   kwargs: Record<string, unknown> | undefined
+  /** The dispatcher the op came through, bound to who makes it. */
+  readonly view: DispatcherView
   /** The session's view, read once at the dispatcher. */
   readonly vis: Visibility | null
   readonly ruleGate: EntryGate | null
@@ -322,4 +351,48 @@ export interface SearchAnswer {
   readonly policyGeneration: number
   /** Stop counting the rows, once the command has dropped them. */
   readonly letGo: () => void
+}
+
+/**
+ * A custom function's other path arguments, by position or keyword; a
+ * rename's or a copy's destination is walked on its own. Mirrors Python's
+ * `operands`.
+ */
+export function operands(
+  name: string,
+  args: readonly unknown[] | undefined,
+  kwargs: Record<string, unknown> | undefined,
+): [number | string, PathSpec][] {
+  if (DESTINATION_OPS.has(name)) return []
+  const found: [number | string, PathSpec][] = []
+  ;(args ?? []).forEach((value, at) => {
+    if (value instanceof PathSpec) found.push([at, value])
+  })
+  for (const [key, value] of Object.entries(kwargs ?? {})) {
+    if (value instanceof PathSpec) found.push([key, value])
+  }
+  return found
+}
+
+/**
+ * Whether a walk guard's path is a directory: a file or a missing name has
+ * nothing below it to walk. Mirrors Python's `is_directory`.
+ */
+export async function isDirectory(mount: MountEntry, path: PathSpec): Promise<boolean> {
+  try {
+    const found = (await mount.call('stat', path.virtual)) as FileStat | null
+    return found?.type === FileType.DIRECTORY
+  } catch (err) {
+    if (!isMissingPath(err) && !isEnotdir(err)) throw err
+    logger.debug?.(`walk guard at ${path.virtual}: ${String(err)}`)
+    return false
+  }
+}
+
+/** Whether a filetype renderer answers this read on `vfs`; asked each
+ * time, since a renderer can land while the read runs. */
+export function rendersRead(call: Call, mount: MountEntry): boolean {
+  const requested = call.kwargs?.filetype
+  if (requested === undefined) return mount.renders(getExtension(call.path.virtual))
+  return mount.renders(typeof requested === 'string' ? requested : null)
 }

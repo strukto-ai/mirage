@@ -28,7 +28,7 @@ SRC = pathlib.Path(__file__).resolve().parents[2] / "mirage"
 #
 # The dispatcher is the one reader of the whole table: it decides what a
 # session sees, and refuses a write over a name it cannot see.
-WHOLE_TABLE = "mirage/workspace/dispatcher/dispatcher.py"
+WHOLE_TABLE = "mirage/workspace/dispatcher/"
 
 MEMBERS = frozenset(
     {
@@ -112,7 +112,7 @@ def _whole_table_reads() -> set[tuple[str, str, int]]:
     slots = _links_slots(trees)
     found: set[tuple[str, str, int]] = set()
     for rel, tree in trees.items():
-        if rel == WHOLE_TABLE:
+        if rel.startswith(WHOLE_TABLE):
             continue
         for node in ast.walk(tree):
             if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):

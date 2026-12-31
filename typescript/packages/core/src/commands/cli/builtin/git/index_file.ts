@@ -25,8 +25,7 @@ import {
 } from './index_codec.ts'
 import { exists, lstat, readOptional, rewriting, writeFile } from './io.ts'
 import { visiblePath } from './pathspec.ts'
-import { Digest } from '../../../../utils/hash.ts'
-import { compareCodePoints } from '../../../../utils/sort.ts'
+import { Digest } from '../../../../stdlib/hashlib.ts'
 
 import type { Repo } from './repo.ts'
 import type { ConflictedEntry, IndexEntry, IndexState, RepoLocation, StagedEntry } from './types.ts'
@@ -34,6 +33,7 @@ import type { FileStat, PathSpec } from '../../../../types.ts'
 import type { MountView } from '../../../../view/types.ts'
 import type { Files } from '../../../../workspace/files.ts'
 import { getLogger } from '../../../../utils/log.ts'
+import { compareCodePoints } from '../../../../stdlib/str.ts'
 
 const logger = getLogger('mirage.commands.cli.builtin.git.index_file')
 

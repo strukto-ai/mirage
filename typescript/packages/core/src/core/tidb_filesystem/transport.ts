@@ -18,9 +18,9 @@ import { boundedMap } from '../../concurrency/limiter.ts'
 import { DEFAULT_TIMEOUT } from '../api/constants.ts'
 import type { ByteSpool } from '../../io/spool.ts'
 import { sizeOf, sliceOf } from '../../io/spool.ts'
-import { encodeBase64 } from '../../utils/base64.ts'
+import { encodeBase64 } from '../../stdlib/base64.ts'
 import type { ByteWindow } from '../../utils/ranges.ts'
-import { rstripSlash } from '../../utils/slash.ts'
+import { rstripSlash } from '../../stdlib/str.ts'
 import { apiRequest, apiStream, NO_RETRY, type ApiRequestOptions } from '../api/client.ts'
 import {
   BATCH_STAT_LIMIT,
@@ -77,7 +77,6 @@ const PatchPlan = z.object({
 const AppendPlan = PatchPlan.extend({
   base_size: z.number().int().nonnegative(),
 })
-const BYTES = z.instanceof(Uint8Array)
 
 function url(client: TiDBFilesystemClient, remotePath: string): string {
   const encoded = remotePath
@@ -208,9 +207,10 @@ export async function download(
   remotePath: string,
   window?: ByteWindow,
 ): Promise<Uint8Array> {
-  return BYTES.parse(
-    await request(client, 'GET', url(client, remotePath), { read: 'bytes', window }),
-  )
+  return (await request(client, 'GET', url(client, remotePath), {
+    read: 'bytes',
+    window,
+  })) as Uint8Array
 }
 
 export async function* downloadStream(
@@ -247,16 +247,14 @@ async function readPart(
   part: z.infer<typeof AppendPart>,
 ): Promise<Uint8Array> {
   if (part.read_url == null) return new Uint8Array()
-  return BYTES.parse(
-    await apiRequest('GET', part.read_url, {
-      headers: part.read_headers,
-      errorOf,
-      retry: NO_RETRY,
-      read: 'bytes',
-      maxBodyBytes: part.size,
-      timeout: client.config.timeout,
-    }),
-  )
+  return (await apiRequest('GET', part.read_url, {
+    headers: part.read_headers,
+    errorOf,
+    retry: NO_RETRY,
+    read: 'bytes',
+    maxBodyBytes: part.size,
+    timeout: client.config.timeout,
+  })) as Uint8Array
 }
 
 async function abort(client: TiDBFilesystemClient, method: string, target: string): Promise<void> {

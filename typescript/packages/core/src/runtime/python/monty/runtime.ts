@@ -19,7 +19,7 @@ import { PythonRuntime } from '../base.ts'
 import { FunctionError } from '../../errors.ts'
 import type { FunctionCall, OutputFn, Program, RunResult } from '../../types.ts'
 import type { JsonValue } from '../../../types.ts'
-import { makeAbortError, runCancellable } from '../../../utils/abort.ts'
+import { runCancellable } from '../../../utils/abort.ts'
 import {
   memoryLimit,
   type ConfigField,
@@ -32,6 +32,7 @@ import { StoredValues } from '../../stored.ts'
 import { unhonoredNotice } from '../flags.ts'
 import { remoteUrl, type MontyConfig } from './config.ts'
 import { MontyExecution } from './execution.ts'
+import { makeAbortError } from '../../../stdlib/asyncio.ts'
 
 const ENC = new TextEncoder()
 
@@ -118,7 +119,7 @@ export async function called(
  * the same program). Command-line arguments are exposed as the
  * `argv` global (`argv[0]` is the script name) and piped input as the
  * `stdin` global (bytes, None when nothing was piped). The builtin
- * `open()` is bridged (@pydantic/monty 0.0.21 carries a
+ * `open()` is bridged (@pydantic/monty carries a
  * `MontyFileHandle` back from the `os` callback), and a path no mount
  * serves is refused, as on the python host: the guest sees the
  * workspace and nothing else. `Path.stat()` is bridged too, as a class instance carrying

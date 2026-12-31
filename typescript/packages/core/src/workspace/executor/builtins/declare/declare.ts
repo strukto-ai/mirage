@@ -14,13 +14,11 @@
 
 import { shellVoice } from '../../../../shell/voice.ts'
 import type { RedirectResult } from '../../../../context/types.ts'
-import type { Shell, ShellTask } from '../../../../rs/shell.ts'
 import { storedFunctionText } from '../../../../shell/printer.ts'
 import { encodeText } from '../../../../shell/bytes.ts'
 import type { CallStack } from '../../../../shell/call_stack.ts'
 import { shellJoin } from '../../../../shell/join.ts'
 import { VarAttr } from '../../../../shell/variable.ts'
-import { compareCodePoints } from '../../../../utils/sort.ts'
 import type { EvaluationContext } from '../../../evaluation.ts'
 import { runOnShell } from '../../../expand/node.ts'
 import type { ExecuteFn } from '../../../expand/types.ts'
@@ -32,6 +30,8 @@ import { builtinUsage, fail, ok, result, written } from '../shared.ts'
 import type { BuiltinCall } from '../types.ts'
 import { EXPORT_FLAGS, READONLY_FLAGS } from './constants.ts'
 import type { DeclarationOperand } from './types.ts'
+import type { Shell, ShellTask } from '../../../../rs/wasm/shell.ts'
+import { compareCodePoints } from '../../../../stdlib/str.ts'
 
 /**
  * Run a declaration on the session's shell and answer what it printed.

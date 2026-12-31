@@ -15,14 +15,14 @@
 import { BackendClient } from '../api/base.ts'
 import type { ResponseCache } from '../api/responses.ts'
 import { TimeRange } from '../time_range.ts'
-import { NodeDiscordTransport, type DiscordTransport } from './transport.ts'
+import { HttpDiscordTransport } from './transport.ts'
 import type { DiscordConfig } from './config.ts'
 
 export class DiscordClient extends BackendClient {
   readonly timeRange: TimeRange
   readonly timeout: number | undefined
   constructor(
-    public readonly transport: DiscordTransport,
+    public readonly transport: HttpDiscordTransport,
     config: { startTime?: string | null; endTime?: string | null; timeout?: number } = {},
   ) {
     super()
@@ -31,7 +31,7 @@ export class DiscordClient extends BackendClient {
   }
 
   override caches(): readonly ResponseCache<unknown, unknown>[] {
-    return this.transport.answers === undefined ? [] : [this.transport.answers]
+    return [this.transport.answers]
   }
 }
 
@@ -41,6 +41,5 @@ export class DiscordClient extends BackendClient {
  * transport. Python passes `DiscordClient` itself.
  */
 export function discordClient(config: unknown): DiscordClient {
-  const cfg = config as DiscordConfig
-  return new DiscordClient(new NodeDiscordTransport(cfg.token, cfg.baseUrl, cfg.timeout))
+  return new DiscordClient(new HttpDiscordTransport(config as DiscordConfig))
 }

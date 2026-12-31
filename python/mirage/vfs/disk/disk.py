@@ -12,17 +12,18 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import logging
 import os
 import shutil
 import stat
 import sys
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Iterator
 from contextlib import AbstractAsyncContextManager
 from functools import partial
 from pathlib import Path
 from typing import Any
 
-from mirage.bridge.sync import serving
+from mirage.context.serving import serving
 from mirage.core.disk.client import DiskState
 from mirage.core.disk.fs import stat as disk_stat
 from mirage.core.disk.fs.capacity import count as _count
@@ -47,8 +48,8 @@ from mirage.core.disk.fs.write import write as _write
 from mirage.core.disk.search import search_files as _search_files
 from mirage.core.disk.utils import (
     open_regular,
+    read_entries,
     resolve_inside_sync,
-    walk_entries,
 )
 from mirage.errors.types import QuotaExceededError
 from mirage.io.types import ByteSource
@@ -69,6 +70,30 @@ from mirage.vfs.capacity import Charge, charge, storage_usage
 from mirage.vfs.constants import LOCAL_WALK_LIMIT
 from mirage.vfs.errors import VFSConfigError
 from mirage.vfs.types import FileSearchControls, ReadDirOptions
+
+logger = logging.getLogger(__name__)
+
+
+def _walk_files(start: Path) -> Iterator[Path]:
+    """What is below a host folder and is not a folder itself.
+
+    Args:
+        start (Path): the host folder.
+    """
+    pending = [start]
+    while pending:
+        directory = pending.pop()
+        try:
+            entries = read_entries(directory)
+        except FileNotFoundError:
+            logger.debug("%s vanished during a walk", directory, exc_info=True)
+            continue
+        for entry in entries:
+            path = directory / entry.name
+            if entry.is_dir(follow_symlinks=False):
+                pending.append(path)
+            else:
+                yield path
 
 
 class DiskVFS(VFS):
@@ -326,14 +351,12 @@ class DiskVFS(VFS):
         """
         files: dict[str, Path] = {}
         modes: dict[str, int] = {}
-        for directory, _, names in walk_entries(self.root):
-            for name in names:
-                p = directory / name
-                info = p.lstat()
-                if stat.S_ISREG(info.st_mode):
-                    rel = p.relative_to(self.root).as_posix()
-                    files[rel] = p
-                    modes[rel] = info.st_mode & 0o7777
+        for p in _walk_files(self.root):
+            info = p.lstat()
+            if stat.S_ISREG(info.st_mode):
+                rel = p.relative_to(self.root).as_posix()
+                files[rel] = p
+                modes[rel] = info.st_mode & 0o7777
         return {
             "type": self.name,
             "config": {

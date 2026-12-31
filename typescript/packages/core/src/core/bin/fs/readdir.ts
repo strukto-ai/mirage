@@ -16,7 +16,7 @@ import type { BinClient } from '../client.ts'
 import { type FileStat, PathSpec } from '../../../types.ts'
 import { stat } from './stat.ts'
 import { enoent, enotdir } from '../../../errors/fs.ts'
-import { rstripSlash, stripSlash } from '../../../utils/slash.ts'
+import { rstripSlash, stripSlash } from '../../../stdlib/str.ts'
 
 /** List one file per program, each as its stat answers it. Mirrors Python's `readdir`. */
 export async function readdir(client: BinClient, path: PathSpec): Promise<FileStat[]> {

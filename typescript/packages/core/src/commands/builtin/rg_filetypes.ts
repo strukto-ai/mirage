@@ -14,9 +14,9 @@
 
 import { UsageError } from '../errors.ts'
 import { DEFAULT_TYPES } from '../../utils/generated/rg_types.ts'
-import { compareCodePoints } from '../../utils/sort.ts'
 import { Verdict, compileGlob } from './rg_glob.ts'
 import type { TypeChange, TypeSelection } from './types.ts'
+import { compareCodePoints } from '../../stdlib/str.ts'
 
 // ripgrep's refusal of a --type-add it cannot read, whatever is wrong with it
 // (a missing glob, a bad name, `all`, an unknown include), exit 2 (ripgrep

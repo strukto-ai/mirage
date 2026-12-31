@@ -16,7 +16,7 @@ import { currentCaller } from '../context/session_context.ts'
 import type { Policies } from '../policy/policies.ts'
 import { OutputStream } from './stream.ts'
 import type { NetworkContext } from '../policy/types.ts'
-import { createAsyncContext } from '../utils/async_context.ts'
+import { createAsyncContext } from '../stdlib/contextvars.ts'
 import { type NetworkRule, runWithNetwork } from './network.ts'
 
 /**

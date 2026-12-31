@@ -26,8 +26,8 @@ import {
   writeTar as writeFileTar,
 } from './tar_io.ts'
 import { BLOB_REF_KEY } from './constants.ts'
-import { concat } from '../../utils/bytes.ts'
-import { gzip } from '../../utils/compress.ts'
+import { concat } from '../../stdlib/bytes.ts'
+import { gzip } from '../../../tests/fixtures/gzip.ts'
 
 const ENC = new TextEncoder()
 const DEC = new TextDecoder('utf-8', { fatal: false })

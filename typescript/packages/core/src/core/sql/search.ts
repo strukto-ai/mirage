@@ -15,7 +15,7 @@
 import type { SqlClient } from './client.ts'
 import type { FileEntry, FileSearchQuery, PathSpec } from '../../types.ts'
 import { norm } from '../../utils/path.ts'
-import { rstripSlash } from '../../utils/slash.ts'
+import { rstripSlash } from '../../stdlib/str.ts'
 import { mountedPath } from '../../utils/key_prefix.ts'
 import { SqlDialect, type SqlRow, type SqlValue } from '../../vfs/sql/types.ts'
 import { candidateFiles, MAX_PARAMS, READ_RUN_BYTES } from './constants.ts'

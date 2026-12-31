@@ -24,7 +24,6 @@ import {
   settle,
 } from '../../events/delta.ts'
 import { virtualOf } from '../../events/payload.ts'
-import { compareCodePoints, sortedJson } from '../../utils/sort.ts'
 import { GoogleApiError } from '../google/errors.ts'
 import type { DriveFile } from '../google/types.ts'
 import type { DriveApi } from './api.ts'
@@ -32,6 +31,8 @@ import { itemsNaming, listedNames, uniqueSharedDriveName, vfsName } from './fs/r
 import { rootContext } from './resolve.ts'
 import { getLogger } from '../../utils/log.ts'
 import { FOLDER_MIME } from '../google/constants.ts'
+import { compareCodePoints } from '../../stdlib/str.ts'
+import { sortedJson } from '../../stdlib/json.ts'
 
 const logger = getLogger('mirage.core.gdrive.events')
 

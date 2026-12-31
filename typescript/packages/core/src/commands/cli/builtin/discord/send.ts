@@ -21,7 +21,7 @@ import type { PathSpec } from '../../../../types.ts'
 import type { DiscordClient } from '../../../../core/discord/client.ts'
 import { compactJsonBytes } from '../../../../core/render/json.ts'
 import type { DiscordFile } from '../../../../core/discord/transport.ts'
-import { rstripSlash } from '../../../../utils/slash.ts'
+import { rstripSlash } from '../../../../stdlib/str.ts'
 import type { Files } from '../../../../workspace/files.ts'
 
 async function attachment(

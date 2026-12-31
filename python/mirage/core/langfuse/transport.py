@@ -12,45 +12,30 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import base64
 import json
-from collections.abc import AsyncGenerator, Awaitable, Callable, Iterable
+from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping
 from contextlib import aclosing
-from datetime import UTC, datetime
-from typing import Any, TypeVar, cast
+from typing import Any, TypeVar
+from urllib.parse import quote
 
-from langfuse.api.client import AsyncLangfuseAPI
-from langfuse.api.core.api_error import ApiError as SdkError
-from langfuse.api.core.pydantic_utilities import UniversalBaseModel
+import aiohttp
 
+from mirage.core.api.client import api_request
+from mirage.core.api.errors import error_body
 from mirage.core.api.paginate import cursor_pages
+from mirage.core.api.session import SessionPool
 from mirage.core.langfuse.constants import PAGE_SIZE
 from mirage.core.langfuse.errors import LangfuseApiError
 from mirage.errors.fs import enoent
+from mirage.utils.dates import rfc3339_of
+from mirage.utils.records import as_object
+from mirage.vfs.langfuse.config import LangfuseConfig
+from mirage.vfs.secrets import reveal_secret
 
 T = TypeVar("T")
 
-
-async def _answer(pending: Awaitable[T]) -> T:
-    """Await a Langfuse SDK call, its HTTP failure as a ``LangfuseApiError``
-    worded with the API's own message.
-
-    Args:
-        pending (Awaitable[T]): the SDK call.
-    """
-    try:
-        return await pending
-    except SdkError as exc:
-        raise _langfuse_error(exc) from exc
-
-
-def _langfuse_error(exc: SdkError) -> LangfuseApiError:
-    body = exc.body
-    message = (
-        str(body["message"])
-        if isinstance(body, dict) and "message" in body
-        else f"Langfuse API error: HTTP {exc.status_code}"
-    )
-    return LangfuseApiError(message, exc.status_code)
+Query = dict[str, str | int | None]
 
 
 async def fetch_or_enoent(pending: Awaitable[T], virtual: str) -> T:
@@ -77,37 +62,68 @@ async def fetch_or_enoent(pending: Awaitable[T], virtual: str) -> T:
         raise
 
 
-# mode="json" is load-bearing: the SDK's models only apply their field
-# aliases (createdAt, userId, expectedOutput, ...) and datetime serialization
-# inside a json-mode serializer. A python-mode dump returns snake_case keys,
-# and by_alias does not restore them. The cost is that timestamps carry
-# microsecond precision where the API sent milliseconds, a rendering
-# divergence from TypeScript that is documented rather than papered over with
-# string rewriting that could alter trace content.
-def _to_dict(obj: UniversalBaseModel) -> dict[str, Any]:
-    if hasattr(obj, "model_dump"):
-        return cast(dict[str, Any], _wire_numbers(obj.model_dump(mode="json")))
-    if hasattr(obj, "dict"):
-        return cast(dict[str, Any], _wire_numbers(obj.dict()))
-    return vars(obj)
+def _langfuse_error(resp: aiohttp.ClientResponse, text: str) -> Exception:
+    message = error_body(text).get("message")
+    return LangfuseApiError(
+        message
+        if isinstance(message, str)
+        else f"Langfuse API error: HTTP {resp.status}",
+        resp.status,
+    )
 
 
-# The SDK's float fields (latency, totalCost, a score's value, ...) turn the
-# API's 1 into 1.0. Langfuse serves JSON from Node, whose JSON.stringify
-# never writes a fraction on an integral number below 1e21, so such a float
-# goes back to the integer the API sent.
-def _wire_numbers(value: Any) -> Any:
-    if isinstance(value, float) and value.is_integer() and abs(value) < 1e21:
-        return int(value)
-    if isinstance(value, dict):
-        return {key: _wire_numbers(item) for key, item in value.items()}
-    if isinstance(value, list):
-        return [_wire_numbers(item) for item in value]
-    return value
+class HttpLangfuseTransport:
+    """The project's public API, signed in with its key pair.
+
+    Args:
+        config (LangfuseConfig): the project's keys and host.
+        pool (SessionPool): the client's keep-alive sessions.
+    """
+
+    def __init__(self, config: LangfuseConfig, pool: SessionPool) -> None:
+        keys = f"{config.public_key}:{reveal_secret(config.secret_key)}"
+        self._headers = {
+            "Authorization": f"Basic {base64.b64encode(keys.encode()).decode()}",
+            "Accept": "application/json",
+        }
+        self._host = config.host.rstrip("/")
+        self._pool = pool
+
+    async def request(
+        self, path: str, query: Mapping[str, str | int | None] | None = None
+    ) -> Any:
+        """One GET, decoded.
+
+        Args:
+            path (str): the endpoint, from the host's root.
+            query (Mapping[str, str | int | None] | None): its parameters;
+                one that is None is left out.
+        """
+        text = await api_request(
+            "GET",
+            f"{self._host}{path}",
+            error_of=_langfuse_error,
+            headers=self._headers,
+            params={k: v for k, v in (query or {}).items() if v is not None},
+            read="text",
+            session=self._pool,
+        )
+        try:
+            return json.loads(text)
+        except ValueError as exc:
+            raise LangfuseApiError(
+                f"Langfuse API: invalid JSON: {exc}"
+            ) from exc
+
+
+def _get_data(body: Any) -> list[dict[str, Any]]:
+    rows = as_object(body).get("data")
+    return rows if isinstance(rows, list) else []
 
 
 # A root observation stands for its trace: v4 keeps no trace entity, and
 # the root carries the trace's name, user, session and tags.
+OBSERVATIONS = "/api/public/v2/observations"
 TRACE_FIELDS = "core,basic"
 OBSERVATION_FIELDS = (
     "core,basic,time,io,metadata,model,usage,prompt,metrics,trace_context"
@@ -115,21 +131,30 @@ OBSERVATION_FIELDS = (
 SCORE_FIELDS = "details,subject"
 EXPERIMENT_FIELDS = "core,metadata,scores"
 # The experiments endpoint requires a lower bound; the epoch asks for all.
-EXPERIMENTS_FROM = datetime(1970, 1, 1, tzinfo=UTC)
+EXPERIMENTS_FROM = "1970-01-01T00:00:00.000Z"
 
 
 async def _collect(
-    page: Callable[..., Awaitable[Any]],
+    transport: HttpLangfuseTransport,
+    path: str,
+    query: Query,
     limit: int | None = None,
     accept: Callable[[dict[str, Any]], bool] | None = None,
-    *,
     max_rows: int | None = None,
-    **kwargs: Any,
 ) -> list[dict[str, Any]]:
+    """The rows of a cursor-paged endpoint.
+
+    Args:
+        transport (HttpLangfuseTransport): the project's API.
+        path (str): the endpoint.
+        query (Query): its parameters, page size and cursor left out.
+        limit (int | None): the most accepted rows to return.
+        accept (Callable | None): keep rows passing this test.
+        max_rows (int | None): the most rows to look through.
+    """
     out: list[dict[str, Any]] = []
     if limit is not None and limit <= 0:
         return out
-
     scanned = 0
 
     async def fetch(cursor: str | None) -> dict[str, Any]:
@@ -138,31 +163,32 @@ async def _collect(
         if max_rows is not None:
             # After a short prefix, page through duplicate roots in bulk.
             size = min(PAGE_SIZE if scanned else size, max_rows - scanned)
-        result = await _answer(page(limit=size, cursor=cursor, **kwargs))
-        scanned += len(result.data)
+        body = await transport.request(
+            path, {**query, "limit": size, "cursor": cursor}
+        )
+        rows = _get_data(body)
+        scanned += len(rows)
         return {
-            "results": _get_data(result.data),
-            "next_cursor": result.meta.cursor,
-            "has_more": bool(result.data),
+            "results": rows,
+            "next_cursor": as_object(as_object(body).get("meta")).get(
+                "cursor"
+            ),
+            "has_more": bool(rows),
         }
 
     async with aclosing(cursor_pages(fetch, max_results=max_rows)) as pages:
         async for rows in pages:
-            if accept is not None:
-                rows = [row for row in rows if accept(row)]
-            if limit is not None and len(out) + len(rows) >= limit:
-                out.extend(rows[: limit - len(out)])
-                break
-            out.extend(rows)
+            for row in rows:
+                if accept is not None and not accept(row):
+                    continue
+                out.append(row)
+                if limit is not None and len(out) >= limit:
+                    return out
     return out
 
 
-def _get_data(rows: Iterable[UniversalBaseModel]) -> list[dict[str, Any]]:
-    return [_to_dict(row) for row in rows]
-
-
 async def fetch_traces(
-    api: AsyncLangfuseAPI,
+    transport: HttpLangfuseTransport,
     limit: int = 100,
     session_id: str | None = None,
     from_timestamp: str | None = None,
@@ -173,7 +199,7 @@ async def fetch_traces(
     """The root observations of the newest traces, one or more per trace.
 
     Args:
-        api (AsyncLangfuseAPI): the Langfuse API client.
+        transport (HttpLangfuseTransport): the project's API.
         limit (int): the most root observations to return.
         session_id (str | None): only this session's traces.
         from_timestamp (str | None): ISO 8601 lower bound on start time.
@@ -183,16 +209,15 @@ async def fetch_traces(
     Returns:
         list[dict[str, Any]]: root observations, newest first.
     """
-    kwargs: dict[str, Any] = {
+    query: Query = {
         "fields": TRACE_FIELDS,
-        "is_root_observation": True,
+        "isRootObservation": "true",
+        "sessionId": session_id or None,
+        # The API takes a full RFC 3339 time and nothing shorter.
+        "fromStartTime": rfc3339_of(from_timestamp) or from_timestamp or None,
     }
-    if session_id:
-        kwargs["session_id"] = session_id
-    if from_timestamp:
-        kwargs["from_start_time"] = datetime.fromisoformat(from_timestamp)
     if max_names is None or max_names >= limit:
-        return await _collect(api.observations.get_many, limit, **kwargs)
+        return await _collect(transport, OBSERVATIONS, query, limit)
     seen: set[str] = set()
 
     def first(root: dict[str, Any]) -> bool:
@@ -208,7 +233,7 @@ async def fetch_traces(
         return True
 
     return await _collect(
-        api.observations.get_many, max_names, first, max_rows=limit, **kwargs
+        transport, OBSERVATIONS, query, max_names, first, max_rows=limit
     )
 
 
@@ -216,11 +241,13 @@ def _start_time(observation: dict[str, Any]) -> str:
     return observation.get("startTime") or ""
 
 
-async def fetch_trace(api: AsyncLangfuseAPI, trace_id: str) -> dict[str, Any]:
+async def fetch_trace(
+    transport: HttpLangfuseTransport, trace_id: str
+) -> dict[str, Any]:
     """One trace: its root observation, the rest and its scores.
 
     Args:
-        api (AsyncLangfuseAPI): the Langfuse API client.
+        transport (HttpLangfuseTransport): the project's API.
         trace_id (str): the trace id.
 
     Returns:
@@ -231,16 +258,18 @@ async def fetch_trace(api: AsyncLangfuseAPI, trace_id: str) -> dict[str, Any]:
         LangfuseApiError: 404 when the trace has no observations.
     """
     observations = await _collect(
-        api.observations.get_many,
-        trace_id=trace_id,
-        fields=OBSERVATION_FIELDS,
+        transport,
+        OBSERVATIONS,
+        {"traceId": trace_id, "fields": OBSERVATION_FIELDS},
     )
     if not observations:
         raise LangfuseApiError(f"trace {trace_id} not found", 404)
     roots = [o for o in observations if o.get("isRootObservation")]
     root = min(roots or observations, key=_start_time)
     scores = await _collect(
-        api.scores.get_many, trace_id=trace_id, fields=SCORE_FIELDS
+        transport,
+        "/api/public/v3/scores",
+        {"traceId": trace_id, "fields": SCORE_FIELDS},
     )
     return {
         **root,
@@ -250,7 +279,7 @@ async def fetch_trace(api: AsyncLangfuseAPI, trace_id: str) -> dict[str, Any]:
 
 
 async def fetch_sessions(
-    api: AsyncLangfuseAPI,
+    transport: HttpLangfuseTransport,
     limit: int = 100,
     from_timestamp: str | None = None,
     *,
@@ -259,7 +288,7 @@ async def fetch_sessions(
     """The sessions of the newest traces, newest first.
 
     Args:
-        api (AsyncLangfuseAPI): the Langfuse API client.
+        transport (HttpLangfuseTransport): the project's API.
         limit (int): the most traces to look through.
         from_timestamp (str | None): ISO 8601 lower bound on start time.
         max_names (int | None): stop at this many distinct visible names.
@@ -268,7 +297,7 @@ async def fetch_sessions(
         list[str]: distinct session ids.
     """
     roots = await fetch_traces(
-        api,
+        transport,
         limit=limit,
         from_timestamp=from_timestamp,
         max_names=max_names,
@@ -280,9 +309,10 @@ async def fetch_sessions(
 
 
 async def _numbered_pages(
-    request: Callable[..., Awaitable[Any]],
+    transport: HttpLangfuseTransport,
+    path: str,
+    query: Query,
     limit: int | None = None,
-    **kwargs: Any,
 ) -> AsyncGenerator[list[dict[str, Any]], None]:
     if limit is not None and limit <= 0:
         return
@@ -291,68 +321,84 @@ async def _numbered_pages(
     size = PAGE_SIZE if limit is None else min(limit, PAGE_SIZE)
     page = 1
     while True:
-        result = await _answer(request(page=page, limit=size, **kwargs))
-        total = result.meta.total_pages
-        if result.meta.page != page:
+        body = await transport.request(
+            path, {**query, "page": page, "limit": size}
+        )
+        rows = _get_data(body)
+        meta = as_object(as_object(body).get("meta"))
+        total = meta.get("totalPages")
+        if meta.get("page") != page or not isinstance(total, int):
             raise LangfuseApiError("invalid Langfuse pagination")
-        if not result.data and page == 1 and total in (0, 1):
+        if not rows and page == 1 and total in (0, 1):
             return
-        if total < page or not result.data:
+        if total < page or not rows:
             raise LangfuseApiError("invalid Langfuse pagination")
-        yield _get_data(result.data if limit is None else result.data[:limit])
+        yield rows if limit is None else rows[:limit]
         if page >= total:
             return
         if limit is not None:
-            limit -= len(result.data)
+            limit -= len(rows)
             if limit <= 0:
                 return
         page += 1
 
 
 async def fetch_prompts(
-    api: AsyncLangfuseAPI, name: str | None = None, limit: int | None = None
+    transport: HttpLangfuseTransport,
+    name: str | None = None,
+    limit: int | None = None,
 ) -> list[dict[str, Any]]:
-    pages = _numbered_pages(api.prompts.list, limit, name=name)
+    pages = _numbered_pages(
+        transport, "/api/public/v2/prompts", {"name": name}, limit
+    )
     return [row async for page in pages for row in page]
 
 
 async def fetch_prompt(
-    api: AsyncLangfuseAPI,
+    transport: HttpLangfuseTransport,
     name: str,
     version: int | None = None,
 ) -> dict[str, Any]:
-    kwargs: dict[str, Any] = {"prompt_name": name}
-    if version is not None:
-        kwargs["version"] = version
-    result = await _answer(api.prompts.get(**kwargs))
-    return _to_dict(result)
+    prompt: dict[str, Any] = await transport.request(
+        f"/api/public/v2/prompts/{quote(name, safe='')}", {"version": version}
+    )
+    return prompt
 
 
 async def fetch_datasets(
-    api: AsyncLangfuseAPI, limit: int | None = None
+    transport: HttpLangfuseTransport, limit: int | None = None
 ) -> list[dict[str, Any]]:
-    pages = _numbered_pages(api.datasets.list, limit)
+    pages = _numbered_pages(transport, "/api/public/v2/datasets", {}, limit)
     return [row async for page in pages for row in page]
 
 
 def dataset_item_pages(
-    api: AsyncLangfuseAPI, dataset_name: str, limit: int | None = None
+    transport: HttpLangfuseTransport,
+    dataset_name: str,
+    limit: int | None = None,
 ) -> AsyncGenerator[list[dict[str, Any]], None]:
     return _numbered_pages(
-        api.dataset_items.list, limit, dataset_name=dataset_name
+        transport,
+        "/api/public/dataset-items",
+        {"datasetName": dataset_name},
+        limit,
     )
 
 
-async def fetch_dataset_id(api: AsyncLangfuseAPI, dataset_name: str) -> str:
-    dataset = await _answer(api.datasets.get(dataset_name))
-    dataset_id = dataset.id
+async def fetch_dataset_id(
+    transport: HttpLangfuseTransport, dataset_name: str
+) -> str:
+    dataset = await transport.request(
+        f"/api/public/v2/datasets/{quote(dataset_name, safe='')}"
+    )
+    dataset_id = as_object(dataset).get("id")
     if not isinstance(dataset_id, str) or not dataset_id:
         raise LangfuseApiError("invalid Langfuse dataset")
     return dataset_id
 
 
 async def fetch_dataset_runs(
-    api: AsyncLangfuseAPI,
+    transport: HttpLangfuseTransport,
     dataset_name: str,
     run_name: str | None = None,
     *,
@@ -362,7 +408,7 @@ async def fetch_dataset_runs(
     """The experiments run on a dataset.
 
     Args:
-        api (AsyncLangfuseAPI): the Langfuse API client.
+        transport (HttpLangfuseTransport): the project's API.
         dataset_name (str): the dataset's name.
         run_name (str | None): only the experiment of this name.
         limit (int | None): maximum number of accepted experiments.
@@ -371,15 +417,14 @@ async def fetch_dataset_runs(
     Returns:
         list[dict[str, Any]]: experiments, latest activity first.
     """
-    dataset_id = await fetch_dataset_id(api, dataset_name)
-    kwargs: dict[str, Any] = {
-        "from_start_time": EXPERIMENTS_FROM,
-        "dataset_id": dataset_id,
+    query: Query = {
+        "fromStartTime": EXPERIMENTS_FROM,
+        "datasetId": await fetch_dataset_id(transport, dataset_name),
         "fields": EXPERIMENT_FIELDS,
     }
     # The name parameter splits on commas; the filter matches whole names.
     if run_name is not None:
-        kwargs["filter"] = json.dumps(
+        query["filter"] = json.dumps(
             [
                 {
                     "type": "string",
@@ -389,4 +434,6 @@ async def fetch_dataset_runs(
                 }
             ]
         )
-    return await _collect(api.experiments.list, limit, accept, **kwargs)
+    return await _collect(
+        transport, "/api/public/experiments", query, limit, accept
+    )

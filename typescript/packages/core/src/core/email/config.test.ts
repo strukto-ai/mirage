@@ -13,7 +13,8 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { describe, expect, it } from 'vitest'
-import { accessTokenOf, buildEmailConfig } from './config.ts'
+import { accessTokenOf, EmailConfig } from './config.ts'
+import { parseConfigWithSchema } from '../../vfs/secrets.ts'
 
 const ACCOUNT = { imapHost: 'h', smtpHost: 'h', username: 'u' }
 
@@ -23,31 +24,35 @@ describe('EmailConfig credentials', () => {
     [{}, 'neither'],
     [{ password: 'p', accessToken: 't' }, 'both'],
   ])('takes exactly one credential (%o)', (credentials, got) => {
-    expect(() => buildEmailConfig({ ...ACCOUNT, ...credentials })).toThrow(
+    expect(() => parseConfigWithSchema(EmailConfig, { ...ACCOUNT, ...credentials })).toThrow(
       `email auth takes exactly one of password or accessToken; got ${got}`,
     )
   })
 
   it('sends an access token as given', async () => {
-    const config = buildEmailConfig({ ...ACCOUNT, accessToken: 'tok' })
+    const config = parseConfigWithSchema(EmailConfig, { ...ACCOUNT, accessToken: 'tok' })
     expect(config.password ?? null).toBeNull()
     expect(await accessTokenOf(config)).toBe('tok')
   })
 
   it('asks a token function at each login, sync or async', async () => {
     const handed = ['first', 'second']
-    const config = buildEmailConfig({
+    const config = parseConfigWithSchema(EmailConfig, {
       ...ACCOUNT,
       accessToken: () => Promise.resolve(handed.shift() ?? ''),
     })
     expect(await accessTokenOf(config)).toBe('first')
     expect(await accessTokenOf(config)).toBe('second')
-    expect(await accessTokenOf(buildEmailConfig({ ...ACCOUNT, accessToken: () => 'sync' }))).toBe(
-      'sync',
-    )
+    expect(
+      await accessTokenOf(
+        parseConfigWithSchema(EmailConfig, { ...ACCOUNT, accessToken: () => 'sync' }),
+      ),
+    ).toBe('sync')
   })
 
   it('has no token for a password account', async () => {
-    expect(await accessTokenOf(buildEmailConfig({ ...ACCOUNT, password: 'p' }))).toBeNull()
+    expect(
+      await accessTokenOf(parseConfigWithSchema(EmailConfig, { ...ACCOUNT, password: 'p' })),
+    ).toBeNull()
   })
 })

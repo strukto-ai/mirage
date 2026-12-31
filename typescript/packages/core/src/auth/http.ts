@@ -15,7 +15,7 @@
 import * as z from 'zod'
 import { HEADER_NAME, HEADER_VALUE } from '../core/api/constants.ts'
 import { secretStr } from '../secrets/schema.ts'
-import { encodeBase64 } from '../utils/base64.ts'
+import { encodeBase64 } from '../stdlib/base64.ts'
 import { percentEncoded } from '../utils/encoding.ts'
 
 /** A validated HTTP(S) endpoint without embedded credentials. */

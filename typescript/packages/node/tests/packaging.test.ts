@@ -475,10 +475,10 @@ describe.skipIf(!HAS_BUILT_DIST && !REQUIRE_PACKAGED_DIST)('eager-bundle ESM pac
     expect(voiceIsolation.defaultVoice).toBe('bash: ')
     expect(voiceIsolation.badUrls).toEqual([])
 
-    // Verify pure core utilities (like utils/normalize and utils/base64) land in
+    // Verify pure core utilities (like utils/normalize and stdlib/base64) land in
     // the pure stratum chunk: never overwrite a configured voice, never load Wasm,
-    // zod, snapshot/fs, or utils/async_context (so a host can still install a custom
-    // globalThis.AsyncLocalStorage before importing utils/async_context).
+    // zod, snapshot/fs, or stdlib/contextvars (so a host can still install a custom
+    // globalThis.AsyncLocalStorage before importing stdlib/contextvars).
     const pureUtilIsolation = runNodeJson(`
       import { AsyncLocalStorage as NodeALS } from 'node:async_hooks'
       import { registerHooks } from 'node:module'
@@ -487,7 +487,7 @@ describe.skipIf(!HAS_BUILT_DIST && !REQUIRE_PACKAGED_DIST)('eager-bundle ESM pac
       const voiceMod = await import('@struktoai/mirage-core/shell/voice')
       voiceMod.useVoice(() => 'custom: ')
       await import('@struktoai/mirage-core/utils/normalize')
-      await import('@struktoai/mirage-core/utils/base64')
+      await import('@struktoai/mirage-core/stdlib/base64')
       const beforeAlsUrls = [...urls]
 
       let customCtorCalls = 0
@@ -498,7 +498,7 @@ describe.skipIf(!HAS_BUILT_DIST && !REQUIRE_PACKAGED_DIST)('eager-bundle ESM pac
         getStore() { return this.#inner.getStore() }
       }
       globalThis.AsyncLocalStorage = CustomALS
-      const acMod = await import('@struktoai/mirage-core/utils/async_context')
+      const acMod = await import('@struktoai/mirage-core/stdlib/contextvars')
       const storage = acMod.createAsyncContext()
       const readBack = storage.run('ok', () => storage.getStore())
       console.log(JSON.stringify({
@@ -508,7 +508,7 @@ describe.skipIf(!HAS_BUILT_DIST && !REQUIRE_PACKAGED_DIST)('eager-bundle ESM pac
           (u) =>
             u.includes('/generated/mirage_') ||
             u.includes('/node_modules/zod/') ||
-            u.endsWith('/utils/async_context.js') ||
+            u.endsWith('/stdlib/contextvars.js') ||
             u.endsWith('/workspace/snapshot/fs.js') ||
             (u.includes('/_chunks/') && !u.endsWith('/_chunks/eager-pure.js')),
         ),
@@ -544,7 +544,7 @@ describe.skipIf(!HAS_BUILT_DIST && !REQUIRE_PACKAGED_DIST)('eager-bundle ESM pac
         expectedChunk: '/_chunks/eager-z.js',
         forbid: [
           '/generated/mirage_',
-          '/utils/async_context.js',
+          '/stdlib/contextvars.js',
           '/workspace/snapshot/fs.js',
           '/_chunks/eager-a',
           '/_chunks/eager-v',

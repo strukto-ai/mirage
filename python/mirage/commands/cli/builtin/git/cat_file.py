@@ -22,6 +22,7 @@ from dulwich.repo import BaseRepo
 from mirage.commands.builtin.utils.stream import read_stdin_async
 from mirage.commands.cli.builtin.git.constants import (
     GITLINK,
+    HEX_ID,
     OBJECT_TYPES,
     TREE,
 )
@@ -62,7 +63,6 @@ QUERIES = ("t", "s", "e", "p")
 BATCH_FORMAT = "%(objectname) %(objecttype) %(objectsize)"
 FORMAT_ATOM = re.compile(r"%\(([^)]*)\)")
 BATCH_ATOMS = frozenset({"objectname", "objecttype", "objectsize", "rest"})
-HEX_ID = re.compile(r"[0-9a-f]{40}")
 
 
 def named_object(repo: BaseRepo, name: str) -> ShaFile:

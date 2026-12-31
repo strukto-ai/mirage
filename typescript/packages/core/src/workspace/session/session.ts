@@ -50,7 +50,6 @@ import { attrsFromLetters, makeVar, storedAttrs, VarAttr } from '../../shell/var
 import type { Limit, MountMode } from '../../types.ts'
 import { DEFAULT_VISIBILITY, type ShowEntry, type Visibility } from '../../types.ts'
 import { SystemIdSource, secureDraw, type IdSource } from '../../utils/ids.ts'
-import { compareCodePoints } from '../../utils/sort.ts'
 import type { StatusWriter } from '../types.ts'
 import { runCancellable } from '../../utils/abort.ts'
 import type { Substitution } from '../node/types.ts'
@@ -66,6 +65,7 @@ import {
 } from './serialize.ts'
 import { getLogger } from '../../utils/log.ts'
 import type { FunctionSite, DecisionJSON, ScriptJSON, TreeJSON } from './types.ts'
+import { compareCodePoints } from '../../stdlib/str.ts'
 
 const logger = getLogger('mirage.workspace.session.session')
 
@@ -164,7 +164,7 @@ function records<T>(
   })
 }
 
-export interface SessionInit {
+export interface SessionStateInit {
   sessionId: string
   cwd?: string
   logicalCwd?: string | undefined
@@ -776,7 +776,7 @@ export class SessionState {
   generation: number
   lastBgJobId: number | null
 
-  constructor(init: SessionInit) {
+  constructor(init: SessionStateInit) {
     this.sessionId = init.sessionId
     this.errexitImmune = false
     this.cwd = init.cwd ?? '/'
@@ -901,7 +901,7 @@ export class SessionState {
    * unset stays unset (`unset IFS; ( ... )`) and the shell's records carry
    * over whole; a fork given new variables starts them.
    */
-  fork(overrides: Partial<SessionInit> = {}): SessionState {
+  fork(overrides: Partial<SessionStateInit> = {}): SessionState {
     return this.forkWith(overrides, null)
   }
 
@@ -923,7 +923,7 @@ export class SessionState {
     return copy
   }
 
-  private forkWith(overrides: Partial<SessionInit>, given: ShellVars | null): SessionState {
+  private forkWith(overrides: Partial<SessionStateInit>, given: ShellVars | null): SessionState {
     const movedTo = 'logicalCwd' in overrides ? undefined : overrides.cwd
     const records = given ?? (overrides.vars === undefined ? this.vars.fork() : null)
     // $PWD names where the session is, so it follows the move even when

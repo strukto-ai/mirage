@@ -21,7 +21,6 @@ import { eacces, enoent, fsError } from '../errors/fs.ts'
 import {
   escapeGlob,
   expandPattern,
-  globPattern,
   globPrefix,
   globSpan,
   hasGlob,
@@ -34,7 +33,7 @@ import {
   unmarkGlobs,
 } from './glob_walk.ts'
 import { unescapeUnquoted } from '../shell/escapes.ts'
-import { rstripSlash, stripSlash } from './slash.ts'
+import { rstripSlash, stripSlash } from '../stdlib/str.ts'
 import { fnmatch } from './fnmatch.ts'
 
 const TREE: Record<string, string[]> = {
@@ -99,16 +98,21 @@ describe('glob marks', () => {
     const word = markGlobs('*') + '?.txt'
     expect(hasGlob(word)).toBe(true)
     expect(unmarkGlobs(word)).toBe('*?.txt')
-    expect(globPattern(word)).toBe('[*]?.txt')
+    expect(fnmatch('*a.txt', word)).toBe(true)
+    expect(fnmatch('ba.txt', word)).toBe(false)
   })
 
-  it('hands a marked character to fnmatch as its own class', () => {
-    expect(globPattern(markGlobs('*'))).toBe('[*]')
-    expect(globPattern(markGlobs('?'))).toBe('[?]')
-    expect(globPattern(markGlobs('['))).toBe('[[]')
-    // A live glob character is left alone, so the two mix in one segment.
-    expect(globPattern('*' + markGlobs('?'))).toBe('*[?]')
-    expect(globPattern('plain.txt')).toBe('plain.txt')
+  it.each([
+    ['[a', ']', 'b]', ']ab', '-c['],
+    ['[a', '-', 'c]', '-ac', 'b]'],
+    ['[', '^', 'a]', '^a', 'bc'],
+    ['[', '!', 'a]', '!a', 'bc'],
+    ['[', '[', 'a]', '[a', 'b]'],
+    ['[!', ']', 'a]', 'b-', ']a'],
+  ])('takes a quoted character as a member of %s"%s"%s', (live, quoted, rest, matches, misses) => {
+    const pattern = live + escapeGlob(quoted) + rest
+    expect(Array.from(matches).filter((c) => !fnmatch(c, pattern))).toEqual([])
+    expect(Array.from(misses).filter((c) => fnmatch(c, pattern))).toEqual([])
   })
 
   it('reads backslashes the way bash does', () => {
@@ -501,11 +505,10 @@ describe('resolveGlobWith trailing slash', () => {
   })
 })
 
-it.each(['!', 'a!b', '!(a|b)', '*?[@+!()|'])(
+it.each(['!', 'a!b', '!(a|b)', '[^a-c]', '*?[@+!()|]-^'])(
   'quoted operators match only their literal spelling: %s',
   (text) => {
     const pattern = escapeGlob(text)
-    expect(pattern).toBe(globPattern(markGlobs(text)))
     for (const extglob of [false, true]) {
       expect(fnmatch(text, pattern, extglob)).toBe(true)
       expect(fnmatch('different', pattern, extglob)).toBe(false)

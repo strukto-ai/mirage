@@ -25,8 +25,7 @@ import {
   type __MetadataBearer as MetadataBearer,
 } from '@aws-sdk/client-s3'
 import { createHash } from 'node:crypto'
-import { lstripSlash } from '@struktoai/mirage-core/utils/slash'
-import { compareCodePoints } from '@struktoai/mirage-core/utils/sort'
+import { lstripSlash, compareCodePoints } from '@struktoai/mirage-core/stdlib/str'
 
 const LAST_MODIFIED = new Date('2026-03-31T00:00:00Z')
 

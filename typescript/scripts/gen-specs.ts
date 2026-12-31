@@ -313,7 +313,7 @@ function cliSpecs(module: ModuleBag): Record<string, unknown> {
 // the two spec trees a human diffs carry ordering noise on top of real
 // drift. `localeCompare` with no locale argument also reads the runtime's
 // ICU data, which makes pre-commit's Spec drift step machine-dependent.
-// Inlined rather than imported from `@struktoai/mirage-core/utils/sort`
+// Inlined rather than imported from `@struktoai/mirage-core/stdlib/str`
 // because a script runs before any package is built.
 function compareCodePoints(a: string, b: string): number {
   if (a === b) return 0

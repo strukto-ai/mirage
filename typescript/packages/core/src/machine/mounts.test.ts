@@ -29,12 +29,7 @@ import { join } from 'node:path'
 import { beforeAll, describe, expect, it, vi } from 'vitest'
 import { configToWorkspaceArgs, loadWorkspaceConfig } from '../config.ts'
 import { FIND } from '../core/posix/constants.ts'
-import {
-  currentCaller,
-  getAdmission,
-  getCurrentSession,
-  lineRunning,
-} from '../context/session_context.ts'
+import { currentCaller, getAdmission, getCurrentSession } from '../context/session_context.ts'
 import { edquot, enoent } from '../errors/fs.ts'
 import { MachineVFS } from '../vfs/machine/machine.ts'
 import { RAMVFS } from '../vfs/ram/ram.ts'
@@ -2021,7 +2016,7 @@ describe('MachineMounts', () => {
     registerPipeServer('ssh', (files, session) => ({
       ...drain(files, session),
       serve: async (reader) => {
-        bound.push([getCurrentSession(), getAdmission(), lineRunning()])
+        bound.push([getCurrentSession(), getAdmission(), currentCaller().refusals !== null])
         const chunks = reader.getReader()
         while (!(await chunks.read()).done) continue
       },
@@ -2087,7 +2082,7 @@ describe('MachineMounts', () => {
           // It lands at its program's exit (held here), and again as it ends.
           if (landed.length < 2) await new Promise<void>((resolve) => holds.push(resolve))
           await files.write('/data/landed.txt', 'x')
-          landed.push([lineRunning(), await lentALine(run)])
+          landed.push([currentCaller().refusals !== null, await lentALine(run)])
           return []
         },
       }
@@ -2164,7 +2159,7 @@ describe('MachineMounts', () => {
     registerPipeServer('ssh', (files, session) => ({
       ...drain(files, session),
       sync: () => {
-        synced.push(lineRunning())
+        synced.push(currentCaller().refusals !== null)
         return Promise.resolve(
           synced.length > 1 ? [] : [['/data/a.bin', edquot('/data/a.bin')] as [string, unknown]],
         )
@@ -2224,7 +2219,7 @@ describe('MachineMounts', () => {
     registerPipeServer('ssh', (files, session) => ({
       ...drain(files, session),
       sync: async () => {
-        synced.push(lineRunning())
+        synced.push(currentCaller().refusals !== null)
         if (synced.length === 1) await new Promise((resolve) => setTimeout(resolve, 300))
         return []
       },

@@ -18,7 +18,6 @@ import type { StagedFile, StagedLanding } from '@struktoai/mirage-core/cache/sta
 import { currentCaller } from '@struktoai/mirage-core/context/session_context'
 import { MountMode, ReadPolicy, type ReadSpec, WritePolicy } from '@struktoai/mirage-core/types'
 import { RAMVFS } from '@struktoai/mirage-core/vfs/ram/ram'
-import { Dispatcher } from '@struktoai/mirage-core/workspace/dispatcher/dispatcher'
 import { Mount } from '@struktoai/mirage-core/workspace/mount/spec'
 import { SessionManager } from '@struktoai/mirage-core/workspace/session/manager'
 import { RAMWorkspaceStateStore } from '@struktoai/mirage-core/workspace/store/ram'
@@ -28,6 +27,8 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { installS3Mock, type S3Mock } from '../../../tests/vfs/s3/mock.ts'
 import { s3Vfs } from '../../../tests/test-utils.ts'
 import { Workspace } from '../../workspace.ts'
+import { HeldWrites } from '@struktoai/mirage-core/workspace/dispatcher/held_writes'
+import { SerialWrites } from '@struktoai/mirage-core/workspace/dispatcher/serial_writes'
 
 const STALE = 'changed since it was read; read it again before writing'
 const ENC = new TextEncoder()
@@ -41,14 +42,18 @@ async function run(ws: Workspace, line: string): Promise<[number, string, string
 
 interface Checks {
   unchanged: (this: unknown, files: unknown, mounts: unknown) => Promise<void>
-  callBackend: (
+  versionNow: (this: unknown, mount: unknown, path: unknown) => Promise<unknown>
+}
+const checks = HeldWrites.prototype as unknown as Checks
+
+interface Writes {
+  run: (
     this: unknown,
     call: { path: { virtual: string }; namesHeld?: boolean },
     ...rest: unknown[]
   ) => Promise<unknown>
-  versionNow: (this: unknown, mount: unknown, path: unknown) => Promise<unknown>
 }
-const checks = Dispatcher.prototype as unknown as Checks
+const writes = SerialWrites.prototype as unknown as Writes
 
 describe('staged writes on an S3 mount', () => {
   let mock: S3Mock
@@ -228,17 +233,17 @@ describe('staged writes on an S3 mount', () => {
     // no later write to them lands under one still running. /s3/b was
     // written, so only /s3/a reports the failure.
     const finished: string[] = []
-    const callBackend = checks.callBackend
-    const slow = vi.spyOn(checks, 'callBackend').mockImplementation(async function (
+    const runs = writes.run
+    const slow = vi.spyOn(writes, 'run').mockImplementation(async function (
       this: unknown,
       call,
       ...rest
     ) {
-      if (call.namesHeld !== true) return callBackend.call(this, call, ...rest)
+      if (call.namesHeld !== true) return runs.call(this, call, ...rest)
       if (call.path.virtual === '/s3/a')
         throw Object.assign(new Error('Permission denied'), { code: 'EACCES' })
       await new Promise((resolve) => setTimeout(resolve, 50))
-      const result = await callBackend.call(this, call, ...rest)
+      const result = await runs.call(this, call, ...rest)
       finished.push(call.path.virtual)
       return result
     })
@@ -313,15 +318,15 @@ describe('staged writes on an S3 mount', () => {
   it('fails only its own file for a change during the writes', async () => {
     // Both files pass the check; /s3/g changes while the writes run, so the
     // store refuses it alone. /s3/f was written, and its answer says so.
-    const backend = Dispatcher.prototype as unknown as {
-      callBackend: (
+    const backend = SerialWrites.prototype as unknown as {
+      run: (
         this: unknown,
         call: { namesHeld?: boolean; path: { virtual: string } },
         ...rest: unknown[]
       ) => Promise<unknown>
     }
-    const callBackend = backend.callBackend
-    const racing = vi.spyOn(backend, 'callBackend').mockImplementation(async function (
+    const runs = backend.run
+    const racing = vi.spyOn(backend, 'run').mockImplementation(async function (
       this: unknown,
       call,
       ...rest
@@ -330,7 +335,7 @@ describe('staged writes on an S3 mount', () => {
         await new Promise((resolve) => setTimeout(resolve, 50))
         theirs('g')
       }
-      return callBackend.call(this, call, ...rest)
+      return runs.call(this, call, ...rest)
     })
     try {
       const ws = workspace()
@@ -446,7 +451,7 @@ describe('staged writes on an S3 mount', () => {
       ) => Promise<void>
       uncommit: (landing: unknown) => Promise<void>
     }
-    const landing = Dispatcher.prototype as unknown as Landing
+    const landing = HeldWrites.prototype as unknown as Landing
     let shared: RAMFileCacheStore
     registerFileCacheStore('staged-crash' as CacheType, () => shared)
 
@@ -551,7 +556,7 @@ describe('staged writes on an S3 mount', () => {
       const store = new LastingStore()
       await crashAfterOneFile(store)
       const stopped = vi.spyOn(WorkspaceMeta.prototype, 'ownerRuns').mockResolvedValue(false)
-      const finishing = Dispatcher.prototype as unknown as {
+      const finishing = HeldWrites.prototype as unknown as {
         finishLanding: (this: unknown, landing: unknown, caller: unknown) => Promise<string[]>
       }
       const finish = finishing.finishLanding
@@ -611,7 +616,7 @@ describe('staged writes on an S3 mount', () => {
       const store = new LastingStore()
       await crashAfterOneFile(store)
       const stopped = vi.spyOn(WorkspaceMeta.prototype, 'ownerRuns').mockResolvedValue(false)
-      const finishing = Dispatcher.prototype as unknown as {
+      const finishing = HeldWrites.prototype as unknown as {
         finishLanding: (this: unknown, landing: unknown, caller: unknown) => Promise<string[]>
       }
       const counted = vi.spyOn(finishing, 'finishLanding').mockResolvedValue([])
@@ -640,7 +645,7 @@ describe('staged writes on an S3 mount', () => {
         await crashAfterOneFile(store)
         const stopped = vi.spyOn(WorkspaceMeta.prototype, 'ownerRuns').mockResolvedValue(false)
         const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
-        const finishing = Dispatcher.prototype as unknown as {
+        const finishing = HeldWrites.prototype as unknown as {
           finishLanding: (this: unknown, landing: unknown, caller: unknown) => Promise<string[]>
         }
         const broken =

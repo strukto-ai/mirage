@@ -15,7 +15,7 @@
 import type { DatabricksVolumeConfig } from '../../vfs/databricks_volume/config.ts'
 import { PathSpec } from '../../types.ts'
 import { posixNormpath } from '../../utils/path.ts'
-import { stripSlash, rstripSlash } from '../../utils/slash.ts'
+import { stripSlash, rstripSlash } from '../../stdlib/str.ts'
 
 export function volumeRoot(config: DatabricksVolumeConfig): string {
   return `/Volumes/${config.catalog}/${config.schema}/${config.volume}`

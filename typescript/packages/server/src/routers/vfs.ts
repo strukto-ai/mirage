@@ -17,21 +17,14 @@ import { classify } from '@struktoai/mirage-core/errors/classify'
 import type { JsonValue } from '@struktoai/mirage-core/types'
 import type { Workspace } from '@struktoai/mirage-core/workspace/workspace/workspace'
 import { Session } from '@struktoai/mirage-core/workspace/workspace/workspace'
-import { stderr } from 'node:process'
-import { format } from 'node:util'
 import { errorOf, errorResponse, fsError, HttpError, WorkspaceMissing } from '../errors.ts'
 import { answered, bodyOf, CallArgsError, checked, customAnswer } from '../io_serde.ts'
 import type { WorkspaceEntry, WorkspaceRegistry } from '../registry.ts'
 import { streamOf, type RouteApp, type RouteReply, type RouteRequest } from '../routes.ts'
 import { VFS_CALLS, type VfsCall } from '../vfs_calls.ts'
+import { getLogger } from '@struktoai/mirage-core/utils/log'
 
-// Diagnostics go to stderr, never stdout, which a stdio transport speaks on;
-// written whole, as a Worker's node:console cannot build a Console.
-const logger = {
-  debug: (...args: unknown[]): void => {
-    stderr.write(`${format(...args)}\n`)
-  },
-}
+const logger = getLogger('mirage.server.routers.vfs')
 
 interface CallQuery {
   session_id?: string
@@ -166,7 +159,7 @@ async function vfsRoute(
     }
     body = bodyOf(call, await answered(session, call, args, explain), explain)
   } catch (err) {
-    logger.debug('vfs/%s failed', call.name, err)
+    logger.debug?.(`vfs/${call.name} failed`, err)
     return failure(reply, err)
   }
   return reply.type('application/json; charset=utf-8').send(JSON.stringify(body))
@@ -185,7 +178,7 @@ async function customFunction(
       .type('application/json; charset=utf-8')
       .send(JSON.stringify(bodyOf(undefined, await customAnswer(session, req.params.name, params))))
   } catch (err) {
-    logger.debug('vfs/%s failed', req.params.name, err)
+    logger.debug?.(`vfs/${req.params.name} failed`, err)
     return failure(reply, err)
   }
 }

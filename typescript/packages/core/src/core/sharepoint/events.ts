@@ -15,7 +15,7 @@
 import type { SharePointClient } from './client.ts'
 import type { PathSpec } from '../../types.ts'
 import { mountPrefixOf } from '../../utils/key_prefix.ts'
-import { stripSlash } from '../../utils/slash.ts'
+import { stripSlash } from '../../stdlib/str.ts'
 import type { DeltaHook } from '../../events/base.ts'
 import { idSegment } from '../msgraph/client.ts'
 import { graphApi } from '../msgraph/config.ts'

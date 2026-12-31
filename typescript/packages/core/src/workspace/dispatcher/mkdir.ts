@@ -14,7 +14,7 @@
 
 import { PathSpec, type FileStat, MountMode, FileType } from '../../types.ts'
 import type { SessionAccess } from '../../view/types.ts'
-import { rstripSlash } from '../../utils/slash.ts'
+import { rstripSlash } from '../../stdlib/str.ts'
 import { erofs, isEnoent, enoent, eexist, enotdir } from '../../errors/fs.ts'
 import { effectivePathMode } from '../../context/session_context.ts'
 import { parent } from '../../utils/path.ts'

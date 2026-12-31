@@ -12,37 +12,33 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { rstripSlash } from '../../utils/slash.ts'
+import { ProxyEndpoint, type ProxyOptions } from '../api/proxy.ts'
+import { headerSecrets } from '../api/errors.ts'
 import { HttpSlackTransport } from './transport.ts'
 
+/** Slack through the host's own proxy, which holds the token. */
 export class BrowserSlackTransport extends HttpSlackTransport {
-  constructor(
-    private readonly opts: {
-      proxyUrl: string
-      getHeaders?: () => Promise<Record<string, string>> | Record<string, string>
-      timeout?: number
-    },
-  ) {
-    super(opts.timeout)
-    // Reject query strings and fragments — they would silently corrupt the
-    // resolved URL when the endpoint is appended.
-    const probe = new URL(opts.proxyUrl, 'http://localhost')
-    if (probe.search !== '' || probe.hash !== '') {
-      throw new Error(
-        `BrowserSlackTransport: proxyUrl must not contain a query string or fragment (got: ${opts.proxyUrl})`,
-      )
-    }
+  private readonly proxy: ProxyEndpoint
+
+  constructor(opts: ProxyOptions) {
+    super({ token: '', ...(opts.timeout === undefined ? {} : { timeout: opts.timeout }) })
+    this.proxy = new ProxyEndpoint('BrowserSlackTransport', opts)
   }
-  protected baseUrl(): string {
-    const trimmed = rstripSlash(this.opts.proxyUrl)
-    if (/^https?:\/\//i.test(trimmed)) return trimmed
-    const origin =
-      (globalThis as { location?: { origin?: string } }).location?.origin ?? 'http://localhost'
-    return `${origin}${trimmed.startsWith('/') ? trimmed : `/${trimmed}`}`
+
+  protected override baseUrl(): string {
+    return this.proxy.url()
   }
-  protected async authHeaders(_endpoint?: string): Promise<Record<string, string>> {
-    const cb = this.opts.getHeaders
-    if (cb === undefined) return {}
-    return await cb()
+
+  protected override authHeaders(): Promise<Record<string, string>> {
+    return this.proxy.headers()
+  }
+
+  protected override credentials(auth: Record<string, string> = {}): string[] {
+    return headerSecrets(auth)
+  }
+
+  /** The proxy's token decides, so a search is always worth a try. */
+  override searchAvailable(): boolean {
+    return true
   }
 }

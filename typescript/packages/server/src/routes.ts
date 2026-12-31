@@ -28,6 +28,7 @@ import type {
   FastifyRequest,
   RouteHandlerMethod,
 } from 'fastify'
+import { escape } from '@struktoai/mirage-core/stdlib/re'
 
 /**
  * The slice of an HTTP framework the routers use, so one set of routes runs
@@ -265,7 +266,7 @@ function compile(path: string): { pattern: RegExp; keys: string[] } {
   const source = path
     .split('/')
     .map((segment) => {
-      if (!segment.startsWith(':')) return segment.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+      if (!segment.startsWith(':')) return escape(segment)
       keys.push(segment.slice(1))
       return '([^/]+)'
     })

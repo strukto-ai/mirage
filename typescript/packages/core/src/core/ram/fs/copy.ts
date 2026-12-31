@@ -24,8 +24,7 @@ import {
   lookupError,
   touchParent,
 } from './dest.ts'
-
-import { makeAbortError } from '../../../utils/abort.ts'
+import { makeAbortError } from '../../../stdlib/asyncio.ts'
 
 /**
  * Copy one key onto another. A live pipe at either end is used as one: a

@@ -12,8 +12,6 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { stderr } from 'node:process'
-import { format } from 'node:util'
 import { context, propagation } from '@opentelemetry/api'
 import { getLogger } from '@struktoai/mirage-core/utils/log'
 import { connectionRefs } from '@struktoai/mirage-core/resources/refs'
@@ -65,13 +63,7 @@ import { MachineName } from '@struktoai/mirage-core/execution/types'
 import { toFinding } from '../routers/machines.ts'
 import type { ToolResult, MCPTool } from '@struktoai/mirage-core/workspace/agent/types'
 
-// Diagnostics go to stderr, never stdout, which a stdio transport speaks on;
-// written whole, as a Worker's node:console cannot build a Console.
-const logger = {
-  debug: (...args: unknown[]): void => {
-    stderr.write(`${format(...args)}\n`)
-  },
-}
+const logger = getLogger('mirage.server.mcp.server')
 
 const READ_ONLY: ToolAnnotations = { readOnlyHint: true }
 
@@ -387,10 +379,8 @@ export async function toolInputError(
     )
     return [`Invalid arguments for tool ${tool.name}: ${why}`, param]
   } catch (error) {
-    logger.debug(
-      'invalid input schema for %s: %s',
-      tool.name,
-      error instanceof Error ? error.name : 'Error',
+    logger.debug?.(
+      `invalid input schema for ${tool.name}: ${error instanceof Error ? error.name : 'Error'}`,
     )
     return [`Invalid input schema for tool ${tool.name}`, '']
   }
@@ -451,7 +441,7 @@ export class ToolNotifications extends InMemoryServerEventBus {
       this.unsubscribe = this.workspace.onToolsChanged(() => {
         if (this.workspace.isShuttingDown() || !this.active()) {
           void this.close().catch(() => {
-            getLogger('mirage.server.mcp.server').debug?.('tool subscription close failed')
+            logger.debug?.('tool subscription close failed')
           })
           return
         }
@@ -506,7 +496,7 @@ export function createMirageMcpServer(
       )
       const unsubscribe = bus.subscribe(() => {
         void server.server.sendToolListChanged().catch(() => {
-          getLogger('mirage.server.mcp.server').debug?.('tool list notification failed')
+          logger.debug?.('tool list notification failed')
         })
       })
       watching = true
@@ -615,14 +605,12 @@ export function createMirageMcpServer(
             : { ...result, structuredContent: { cell_id: cellId } }
         } catch (err) {
           if (MANAGEMENT_TOOLS.includes(tool)) {
-            getLogger('mirage.server.mcp.server').debug?.(
-              `mcp tool ${name} failed: ${err instanceof Error ? err.name : 'Error'}`,
-            )
+            logger.debug?.(`mcp tool ${name} failed: ${err instanceof Error ? err.name : 'Error'}`)
             const reason =
               err instanceof HttpError ? err.code : 'check the source name and configuration'
             return { content: [{ type: 'text', text: `${name} failed: ${reason}` }], isError: true }
           }
-          logger.debug('mcp tool %s failed', name, err)
+          logger.debug?.(`mcp tool ${name} failed`, err)
           // A call that failed is a tool result the agent reads, not a
           // protocol error.
           if (vfs !== undefined) return json(fsError(err).record(), true)

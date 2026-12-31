@@ -19,7 +19,7 @@ import { joinRoot } from '../posix/utils.ts'
 import { PathSpec } from '../../types.ts'
 import { norm, parent } from '../../utils/path.ts'
 import { singleQuote } from '../../utils/quote.ts'
-import { rstripSlash, stripSlash } from '../../utils/slash.ts'
+import { rstripSlash, stripSlash } from '../../stdlib/str.ts'
 
 /**
  * The virtual path of the mount root `path` is under. Mirrors Python's

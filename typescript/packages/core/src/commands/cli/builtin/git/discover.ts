@@ -27,7 +27,7 @@ import type { RepoLocation } from './types.ts'
 import type { Files } from '../../../../workspace/files.ts'
 import { gitBool } from './util.ts'
 import { decodeText } from '../../../../shell/bytes.ts'
-import { rstripSlash } from '../../../../utils/slash.ts'
+import { rstripSlash } from '../../../../stdlib/str.ts'
 
 const GITDIR_PREFIX = 'gitdir:'
 const COMMON_DIR = 'commondir'

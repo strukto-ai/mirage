@@ -30,7 +30,7 @@ import type {
   RelayRequest,
   RelaySocket,
 } from '@struktoai/mirage-core/machine/cloudflare_container/types'
-import { concat } from '@struktoai/mirage-core/utils/bytes'
+import { concat } from '@struktoai/mirage-core/stdlib/bytes'
 import { getLogger } from '@struktoai/mirage-core/utils/log'
 
 const logger = getLogger('mirage.cloudflare.machine.container.relay')

@@ -17,7 +17,7 @@ import type { PathSpec, ReadStreamFn, StatFn } from '../../../types.ts'
 import type { Context } from '../../types.ts'
 import { STDIN_OPERAND } from '../utils/constants.ts'
 import { stdinStream } from '../utils/stream.ts'
-import { concat } from '../../../utils/bytes.ts'
+import { concat } from '../../../stdlib/bytes.ts'
 import { hashOperands, type StoredDigest } from './checksum.ts'
 import { encodeText } from '../../../shell/bytes.ts'
 

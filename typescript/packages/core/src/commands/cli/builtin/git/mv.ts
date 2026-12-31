@@ -52,9 +52,8 @@ import type { IndexState, RepoLocation, StagedEntry, SubmoduleLinks } from './ty
 import type { Files } from '../../../../workspace/files.ts'
 import { checkSwitches, startPoint, verbUsage, requireVfs } from './util.ts'
 import { moveReveals } from '../../../../utils/hidden.ts'
-import { compareCodePoints } from '../../../../utils/sort.ts'
 import { encodeText } from '../../../../shell/bytes.ts'
-import { rstripSlash } from '../../../../utils/slash.ts'
+import { rstripSlash, compareCodePoints } from '../../../../stdlib/str.ts'
 
 // git's own wording for each way a source can be refused, in the shape
 // `fatal: <reason>, source=<src>, destination=<dst>`.

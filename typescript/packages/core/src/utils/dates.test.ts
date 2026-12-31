@@ -31,7 +31,8 @@ import {
 } from './dates.ts'
 import { ManualClock, runWithSystemClock } from './clock.ts'
 import { RACY_WINDOW_NS } from './constants.ts'
-import { UTC_ZONE, resolveTz } from './timezone.ts'
+import { resolveTz } from './timezone.ts'
+import { UTC_ZONE } from '../stdlib/zoneinfo.ts'
 
 describe('inMtimeWindow', () => {
   it('keeps everything under an unbounded window', () => {

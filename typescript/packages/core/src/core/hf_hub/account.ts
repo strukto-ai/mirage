@@ -14,7 +14,7 @@
 
 import type { HfAccountClient } from './client.ts'
 import { hubGet } from './transport.ts'
-import { rstripSlash } from '../../utils/slash.ts'
+import { rstripSlash } from '../../stdlib/str.ts'
 
 /** Who the account's token belongs to. */
 export async function whoami(account: HfAccountClient): Promise<Record<string, unknown>> {

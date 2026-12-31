@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { createPrivateKey, createPublicKey, generateKeyPairSync, verify } from 'node:crypto'
+import { generateKeyPairSync, verify } from 'node:crypto'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { GitHubClient } from '../core/github/client.ts'
 import { tokenHeader } from '../commands/cli/builtin/gh/repo.ts'
@@ -20,7 +20,7 @@ import { registerSecrets } from '../secrets/registry.ts'
 import { resolveConfigSecrets } from '../secrets/sources.ts'
 import * as z from 'zod'
 import { parseConfigWithSchema, redactedConfigDump } from '../vfs/secrets.ts'
-import { AppTokens, pkcs8Key } from './github_app.ts'
+import { AppTokens } from './github_app.ts'
 import { HttpGitHubTransport } from '../core/github/transport.ts'
 import { GhConfig } from '../core/github/config.ts'
 import { login } from '../core/github/repo.ts'
@@ -114,8 +114,8 @@ describe('GitHub App auth', () => {
     const [header = '', payload = '', signature = ''] = jwt.split('.')
     expect(decoded(header).alg).toBe('RS256')
     const claims = decoded(payload)
-    expect(claims.iss).toBe(7)
-    expect(Number(claims.exp) - Number(claims.iat)).toBeLessThanOrEqual(600)
+    expect(claims.iss).toBe('7')
+    expect(Number(claims.exp) - Number(claims.iat)).toBe(600)
     const signed = Buffer.from(`${header}.${payload}`)
     expect(verify('sha256', signed, PUBLIC, Buffer.from(signature, 'base64url'))).toBe(true)
     expect(calls().map((seen) => seen.authorization)).toEqual(['Bearer ghs_1'])
@@ -168,15 +168,11 @@ describe('GitHub App auth', () => {
 
   it('asks for no narrowing when none is configured', async () => {
     await transport().get('/repos/o/r')
-    // Octokit sends no body at all when there is nothing to narrow.
-    const raw = mints()[0]?.body ?? ''
-    const body = JSON.parse(raw === '' ? '{}' : raw) as Record<string, unknown>
-    expect(body.repositories).toBeUndefined()
-    expect(body.permissions).toBeUndefined()
+    expect(JSON.parse(mints()[0]?.body ?? '')).toEqual({})
   })
 
   it("puts the minted token in git clone's header", async () => {
-    const account = new GitHubClient({ app: app() } as GhConfig, transport())
+    const account = new GitHubClient({ app: app(), baseUrl: BASE })
     expect(await tokenHeader(account)).toEqual({
       Authorization: `Basic ${btoa('x-access-token:ghs_1')}`,
     })
@@ -193,8 +189,8 @@ describe('GitHub App auth', () => {
   })
 
   it('shares one token between accounts that join', async () => {
-    const first = new GitHubClient({ app: app(), baseUrl: BASE } as GhConfig)
-    const second = new GitHubClient({ app: app(), baseUrl: BASE } as GhConfig)
+    const first = new GitHubClient({ app: app(), baseUrl: BASE })
+    const second = new GitHubClient({ app: app(), baseUrl: BASE })
     second.join([first])
     await first.transport.get('/a')
     await second.transport.get('/b')
@@ -210,30 +206,6 @@ describe('AppTokens', () => {
     const mint = () => Promise.resolve<[string, number]>([`t${String(++n)}`, now + 299])
     expect(await tokens.token(mint)).toBe('t1')
     expect(await tokens.token(mint)).toBe('t2')
-  })
-})
-
-describe('pkcs8Key', () => {
-  it('wraps a PKCS#1 key as node does, and WebCrypto imports it', async () => {
-    const wrapped = pkcs8Key(PEM)
-    const node = createPrivateKey(PEM).export({ type: 'pkcs8', format: 'pem' }) as string
-    expect(wrapped).toBe(node.trim())
-    const der = Buffer.from(wrapped.replace(/-----[^-]+-----|\s/g, ''), 'base64')
-    const key = await crypto.subtle.importKey(
-      'pkcs8',
-      der,
-      { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' },
-      false,
-      ['sign'],
-    )
-    expect(key.type).toBe('private')
-    expect(createPublicKey(wrapped).export({ type: 'spki', format: 'pem' })).toBe(PUBLIC)
-  })
-
-  it('reads escaped newlines and leaves PKCS#8 as it is', () => {
-    const node = createPrivateKey(PEM).export({ type: 'pkcs8', format: 'pem' }) as string
-    expect(pkcs8Key(PEM.replace(/\n/g, '\\n'))).toBe(node.trim())
-    expect(pkcs8Key(node)).toBe(node.trim())
   })
 })
 

@@ -25,7 +25,7 @@ import { S3StorageClient } from '../client.ts'
 import { DirListing, type FileStat, PathSpec } from '../../../types.ts'
 import * as clientMod from '../transport.ts'
 import { readdir } from './readdir.ts'
-import { stripSlash } from '../../../utils/slash.ts'
+import { stripSlash } from '../../../stdlib/str.ts'
 
 class ListCmd {
   constructor(readonly input: Record<string, unknown>) {}

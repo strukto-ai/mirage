@@ -21,6 +21,7 @@ import { serve } from '../../../../tests/fixtures/simworld_server.ts'
 import { HISTORY, SlackWorkspace, USER as INFO } from '../../../../tests/core/slack/workspace.ts'
 import { follow, read, batchRead, readStream } from './read.ts'
 import { readdir } from './readdir.ts'
+import { HttpSlackTransport } from '../transport.ts'
 
 let origin = ''
 let workspace: SlackWorkspace
@@ -168,12 +169,10 @@ it('closes an attachment stream before fetching its tail', async () => {
     }
   }
   const path = spec('/channels/general__C1/2026-04-24/files/report__F1.txt')
+  const transport = new HttpSlackTransport({ token: 'xoxb-1' })
+  transport.downloadFileStream = source
   try {
-    const stream = readStream(
-      new SlackClient({ call: () => Promise.resolve({ ok: true }), downloadFileStream: source }),
-      path,
-      BLOB,
-    )
+    const stream = readStream(new SlackClient(transport), path, BLOB)
     const first = await stream.next()
     if (first.done) throw new Error('attachment stream ended before its first chunk')
     expect(new TextDecoder().decode(first.value)).toBe('first\n')
@@ -182,23 +181,6 @@ it('closes an attachment stream before fetching its tail', async () => {
   } finally {
     vi.unstubAllGlobals()
   }
-})
-
-it('uses bounded buffered downloads when a custom transport has no stream method', async () => {
-  // A transport of its own: the HTTP one always streams.
-  const path = spec('/channels/general__C1/2026-04-24/files/report__F1.txt')
-  const bytes = new Uint8Array(40_000).fill(65)
-  const downloadFile = vi.fn().mockResolvedValue(bytes)
-  const received: Uint8Array[] = []
-  for await (const chunk of readStream(
-    new SlackClient({ call: () => Promise.resolve({ ok: true }), downloadFile }),
-    path,
-    BLOB,
-  ))
-    received.push(chunk)
-  expect(received.map((chunk) => chunk.byteLength)).toEqual([16384, 16384, 7232])
-  expect(received.reduce((total, chunk) => total + chunk.byteLength, 0)).toBe(bytes.byteLength)
-  expect(downloadFile).toHaveBeenCalledWith('https://cdn.test/report', 0, null)
 })
 
 describe('follow', () => {

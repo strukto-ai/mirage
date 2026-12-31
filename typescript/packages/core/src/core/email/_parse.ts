@@ -17,14 +17,15 @@ import { missingPeer } from '../../utils/optional_peer.ts'
 import type {
   AddressObject,
   EmailAddress as MailparserEmailAddress,
-  simpleParser,
+  ParsedMail,
+  SimpleParserOptions,
 } from 'mailparser'
 
-async function getParser(): Promise<typeof simpleParser> {
-  const mod = (await import('mailparser').catch(
+async function parse(raw: Uint8Array, options?: SimpleParserOptions): Promise<ParsedMail> {
+  const { simpleParser } = await import('mailparser').catch(
     missingPeer({ feature: 'parseRfc822', packageName: 'mailparser' }),
-  )) as unknown as { simpleParser: typeof simpleParser }
-  return mod.simpleParser
+  )
+  return simpleParser(Buffer.from(raw), options)
 }
 
 function parseAddress(a: MailparserEmailAddress | undefined) {
@@ -43,8 +44,7 @@ function parseAddressList(
 // The rendered date must be the raw Date header text (python serves the
 // header untouched); mailparser's parsed.date would re-format it.
 export async function parseRfc822(raw: Uint8Array, headersOnly = false) {
-  const parser = await getParser()
-  const parsed = await parser(Buffer.from(raw), { skipHtmlToText: false })
+  const parsed = await parse(raw, { skipHtmlToText: false })
   const text = headersOnly ? '' : (parsed.text ?? '')
   const html = headersOnly ? '' : typeof parsed.html === 'string' ? parsed.html : ''
   const attachments = headersOnly
@@ -80,8 +80,7 @@ export async function parseRfc822(raw: Uint8Array, headersOnly = false) {
 }
 
 export async function parseWithPayloads(raw: Uint8Array) {
-  const parser = await getParser()
-  const parsed = await parser(Buffer.from(raw))
+  const parsed = await parse(raw)
   return parsed.attachments.map((a) => ({
     filename: a.filename ?? 'unnamed',
     content_type: a.contentType,

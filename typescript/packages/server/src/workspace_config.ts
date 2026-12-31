@@ -21,7 +21,7 @@ import { WORKSPACE_CONFIG_CANDIDATES } from './constants.ts'
 
 const DEFAULT_ENV_NAMES = ['MIRAGE_CONFIG']
 
-export interface WorkspaceConfigResolutionOptions {
+export interface ResolveWorkspaceConfigOptions {
   cwd?: string
   env?: Record<string, string | undefined>
   envNames?: string[]
@@ -34,7 +34,7 @@ function requireConfig(path: string): string {
 
 export function resolveWorkspaceConfig(
   config: string | undefined,
-  options: WorkspaceConfigResolutionOptions = {},
+  options: ResolveWorkspaceConfigOptions = {},
 ): string {
   const cwd = resolve(options.cwd ?? process.cwd())
   const env = options.env ?? process.env

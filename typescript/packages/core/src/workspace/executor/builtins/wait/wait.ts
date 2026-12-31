@@ -17,11 +17,10 @@ import type { RedirectResult } from '../../../../context/types.ts'
 import { getCurrentEvaluation } from '../../../../context/session_context.ts'
 import { IOResult } from '../../../../io/types.ts'
 import { encodeText } from '../../../../shell/bytes.ts'
-import { concat } from '../../../../utils/bytes.ts'
+import { concat } from '../../../../stdlib/bytes.ts'
 import { NOT_FOUND_STATUS } from '../../../../shell/constants.ts'
 import type { JobHandle, JobTable } from '../../../../execution/job/index.ts'
 import { isProgram } from '../../../../execution/process/types.ts'
-import { abortable, mergeSignals } from '../../../../utils/abort.ts'
 import type { SessionView } from '../../../../view/types.ts'
 import { EvaluationContext } from '../../../evaluation.ts'
 import type { SessionState } from '../../../session/session.ts'
@@ -38,6 +37,7 @@ import {
   sessionOf,
 } from '../jobspec.ts'
 import { JUST_ENDED_SECONDS } from '../../../../execution/job/constants.ts'
+import { abortable, mergeSignals } from '../../../../stdlib/asyncio.ts'
 
 /**
  * The job a bare `wait` leaves in the list for one `jobs`: the one `$!` names,

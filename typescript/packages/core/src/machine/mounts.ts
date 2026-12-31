@@ -19,11 +19,9 @@ import {
   type Caller,
 } from '../context/session_context.ts'
 import { strerrorOf } from '../errors/fs.ts'
-import { rstripSlash, stripSlash } from '../utils/slash.ts'
+import { rstripSlash, stripSlash, rstripChars, compareCodePoints } from '../stdlib/str.ts'
 import { singleQuote } from '../utils/quote.ts'
-import { compareCodePoints } from '../utils/sort.ts'
-import { abortable, mergeSignals } from '../utils/abort.ts'
-import { runDetached } from '../utils/async_context.ts'
+import { runDetached } from '../stdlib/contextvars.ts'
 import { SERVED_BY } from '../mount/changes.ts'
 import type { ServedPrefix, UpperServe } from '../mount/types.ts'
 import type { MachineChanges } from './sync/upper.ts'
@@ -67,8 +65,10 @@ import {
   machineDirLine,
   mountField,
 } from './constants.ts'
-import { rstripChars } from '../utils/text.ts'
 import { getLogger } from '../utils/log.ts'
+import { abortable, mergeSignals } from '../stdlib/asyncio.ts'
+import { sortedJson } from '../stdlib/json.ts'
+import { sleep } from '../utils/abort.ts'
 
 const logger = getLogger('mirage.machine.mounts')
 
@@ -128,24 +128,11 @@ function viewOf(session: SessionState): string {
           (d.scope === Scope.SESSION && d.outcome === Outcome.ALLOW) ||
           (d.scope === Scope.ONCE && d.command === '' && d.cwd === ''),
       )
-      .map((d) =>
-        JSON.stringify(
-          d.scope === Scope.SESSION ? ruleToDict(d.rule) : [d.sessionId, d.id],
-          keysInOrder,
-        ),
-      ),
+      .map((d) => sortedJson(d.scope === Scope.SESSION ? ruleToDict(d.rule) : [d.sessionId, d.id])),
   )
   const record = session.toDict(false)
   record.decisions = [...grants].sort(compareCodePoints)
-  return JSON.stringify(
-    VIEW_KEYS.map((key) => record[key] ?? null),
-    keysInOrder,
-  )
-}
-
-function keysInOrder(_key: string, value: unknown): unknown {
-  if (value === null || typeof value !== 'object' || Array.isArray(value)) return value
-  return Object.fromEntries(Object.entries(value).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)))
+  return sortedJson(VIEW_KEYS.map((key) => record[key] ?? null))
 }
 
 const OCTAL_ESCAPE = /\\([0-7]{3})/g
@@ -529,10 +516,6 @@ export function darwinKillLine(source: string): string {
 
 function said(bytes: Uint8Array | null): string {
   return bytes === null ? '' : DECODER.decode(bytes).trim()
-}
-
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms))
 }
 
 interface Served {

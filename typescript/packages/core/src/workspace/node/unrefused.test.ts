@@ -14,7 +14,7 @@
 
 import { describe, expect, it, vi } from 'vitest'
 import * as z from 'zod'
-import { CLI, CLIHandler, type CLIVerbFn } from '../../commands/cli/types.ts'
+import { CLI, CLIHandler } from '../../commands/cli/types.ts'
 import { Argument, CommandSpec } from '../../commands/spec/types.ts'
 import { IOResult } from '../../io/types.ts'
 import { YieldBudget } from '../../io/yield_budget.ts'
@@ -31,6 +31,7 @@ import { unrefusedNodes } from './unrefused.ts'
 import { SessionState } from '../session/session.ts'
 import { lineNodes } from '../workspace/fill.ts'
 import { Workspace } from '../workspace/workspace.ts'
+import { type CommandFn } from '../../commands/types.ts'
 
 vi.setConfig({ testTimeout: 30_000 })
 
@@ -66,7 +67,7 @@ function makeWs(
   )
 }
 
-const printToken: CLIVerbFn = (_config, _paths, _texts, ctx) => {
+const printToken: CommandFn = (_config, _paths, _texts, ctx) => {
   const token = ctx.flags.token as string | undefined
   return [new TextEncoder().encode(`${String(token)}\n`), new IOResult()]
 }

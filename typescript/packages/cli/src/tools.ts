@@ -21,6 +21,7 @@ import { makeClient } from './client.ts'
 import { resolveWorkspace, WORKSPACE, SESSION } from './settings.ts'
 import { emit, fail, formatTable, handleList, handleResponse } from './output.ts'
 import { loadConfigArgument } from './workspace.ts'
+import { strictJson } from '@struktoai/mirage-core/utils/json'
 
 interface Target {
   /** The workspace; the current one when left out. */
@@ -61,11 +62,6 @@ async function callTool(
   if (response.is_error) process.exitCode = 1
 }
 
-function finiteNumber(_key: string, value: unknown): unknown {
-  if (typeof value === 'number' && !Number.isFinite(value)) throw new Error('non-finite number')
-  return value
-}
-
 async function jsonInput(source: string, option: string, command: Command): Promise<unknown> {
   let text = ''
   try {
@@ -80,7 +76,7 @@ async function jsonInput(source: string, option: string, command: Command): Prom
     )
   }
   try {
-    return JSON.parse(text, finiteNumber) as unknown
+    return strictJson(text, true)
   } catch {
     command.error(`error: ${option}: invalid JSON`, { exitCode: 2 })
   }

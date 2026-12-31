@@ -20,7 +20,7 @@ import { materialize } from '../../io/types.ts'
 import { RAMVFS } from './ram.ts'
 import { MountMode, PathSpec } from '../../types.ts'
 import { Workspace } from '../../workspace/workspace/workspace.ts'
-import { gzip } from '../../utils/compress.ts'
+import { gzip } from '../../../tests/fixtures/gzip.ts'
 
 const ENC = new TextEncoder()
 const DEC = new TextDecoder()

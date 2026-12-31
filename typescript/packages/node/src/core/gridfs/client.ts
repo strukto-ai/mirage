@@ -12,6 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import type * as MongoDb from 'mongodb'
 import type { Db, MongoClient } from 'mongodb'
 import { BackendClient } from '@struktoai/mirage-core/core/api/base'
 import { FoundPaths, type ResponseCache } from '@struktoai/mirage-core/core/api/responses'
@@ -33,6 +34,19 @@ export class GridFSClient extends BackendClient {
     return [this.found]
   }
 
+  /** The files bucket's name, which its two collections are named after. */
+  get bucketName(): string {
+    return this.config.bucket ?? 'fs'
+  }
+
+  /** The driver's module, an optional peer loaded on first use. */
+  mongodb(): Promise<typeof MongoDb> {
+    return loadOptionalPeer(() => import('mongodb'), {
+      feature: 'GridFSVFS',
+      packageName: 'mongodb',
+    })
+  }
+
   async driver(): Promise<MongoClient> {
     this.driverPromise ??= this._connect()
     return this.driverPromise
@@ -44,10 +58,7 @@ export class GridFSClient extends BackendClient {
   }
 
   private async _connect(): Promise<MongoClient> {
-    const mod = await loadOptionalPeer(() => import('mongodb'), {
-      feature: 'GridFSVFS',
-      packageName: 'mongodb',
-    })
+    const mod = await this.mongodb()
     const timeoutMs = (this.config.timeout ?? DEFAULT_TIMEOUT) * 1000
     const driver = new mod.MongoClient(this.config.uri, {
       connectTimeoutMS: timeoutMs,

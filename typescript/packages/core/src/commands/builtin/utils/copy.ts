@@ -16,7 +16,7 @@ import { descendantPath } from './paths.ts'
 import { FileType, type PathSpec, type StatFn } from '../../../types.ts'
 import { eacces, eloop, enoent, enotdir, isMissingPath } from '../../../errors/fs.ts'
 
-import { rstripSlash } from '../../../utils/slash.ts'
+import { rstripSlash } from '../../../stdlib/str.ts'
 import { respelled } from '../../../utils/key_prefix.ts'
 import { parent } from '../../../utils/path.ts'
 import type { FsCondition } from '../../../errors/types.ts'

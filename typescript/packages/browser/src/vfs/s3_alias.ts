@@ -33,14 +33,14 @@ import { S3VFS } from './s3/s3.ts'
  * so the fields, the zod schema that drives redaction, and the conversion
  * to S3Config live here once. A provider declares only its endpoint rule
  * and whatever it genuinely adds. The node twin is
- * `packages/node/src/vfs/s3_alias.ts`; it carries credentials where this
+ * `packages/core/src/vfs/s3_alias.ts`; it carries credentials where this
  * one carries a `presignedUrlProvider`, which is one field's difference
  * and not a reason to fork the family.
  *
- * Only `bucket` and the provider are required. `region` and `endpoint`
- * are optional here — unlike node, where a regional provider must have a
- * region — because a presigned URL already names its host, so an alias
- * that can derive neither simply leaves both off the S3Config.
+ * Only `bucket` and the provider are required. There a regional provider
+ * must have a region; here `region` and `endpoint` are optional, because a
+ * presigned URL already names its host, so an alias that can derive neither
+ * simply leaves both off the S3Config.
  */
 export interface S3AliasConfig {
   bucket: string

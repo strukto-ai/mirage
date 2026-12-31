@@ -12,9 +12,9 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { rstripNewlines } from '../../utils/text.ts'
-import { concat } from '../../utils/bytes.ts'
+import { concat } from '../../stdlib/bytes.ts'
 import { decodeText, encodeText } from '../../shell/bytes.ts'
+import { rstripNewlines } from '../../stdlib/str.ts'
 
 export function concatAggregate(results: [path: string, data: Uint8Array][]): Uint8Array {
   const chunks = results.map(([, data]) => data)

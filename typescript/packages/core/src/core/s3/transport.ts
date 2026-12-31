@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { concat } from '../../utils/bytes.ts'
+import { concat } from '../../stdlib/bytes.ts'
 import { DEFAULT_TIMEOUT } from '../api/constants.ts'
 import type { S3Client } from '@aws-sdk/client-s3'
 import { missingPeer } from '../../utils/optional_peer.ts'

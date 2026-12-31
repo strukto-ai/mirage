@@ -38,8 +38,7 @@ import type { SetAttrFields } from '../types.ts'
 import { underPath } from '../utils/key_prefix.ts'
 import { endsAtDot, parent, posixNormpath } from '../utils/path.ts'
 import { sliceWindow } from '../utils/ranges.ts'
-import { rstripSlash } from '../utils/slash.ts'
-import { compareCodePoints } from '../utils/sort.ts'
+import { rstripSlash, compareCodePoints } from '../stdlib/str.ts'
 import {
   atimeMs,
   contentSize,
@@ -53,7 +52,7 @@ import { callsAs, currentCaller, setCurrentSession } from '../context/session_co
 import { skippedAtDispatch } from '../policy/match/rule.ts'
 import type { SessionState } from '../workspace/session/session.ts'
 import { ebadf, eexist, einval, eisdir, enoent, enotdir, isMissingOp } from '../errors/fs.ts'
-import { concat, findBytes } from '../utils/bytes.ts'
+import { concat, findBytes } from '../stdlib/bytes.ts'
 import { isMacosMetadata } from './platform/macos.ts'
 import type { MountAttrs, Handle, WriteBuf } from './types.ts'
 import { getLogger } from '../utils/log.ts'
@@ -94,7 +93,7 @@ const STATS = new ConcurrencyLimiter(LISTING_CONCURRENCY)
  * The division of labour: this class decides *what* the filesystem
  * contains, an adapter decides *how* to say it to a particular kernel
  * interface. Adapters translate the errors thrown here into their own
- * error codes with `classifyErrno`. Mirrors Python's `MountCore`.
+ * error codes with `classifyError`. Mirrors Python's `MountCore`.
  *
  * Every op goes through `ws.vfs`, which delegates to the dispatcher, so
  * a mount walks the same dispatcher as a shell line (mount modes, policies,

@@ -3,7 +3,7 @@ import { ByteSlice, ByteSpool, setSpoolFactory } from './spool.ts'
 import { materialize } from './types.ts'
 import { MemoryExhausted } from './errors.ts'
 import { MemoryBudget, runWithMemory } from './memory.ts'
-import { concat } from '../utils/bytes.ts'
+import { concat } from '../stdlib/bytes.ts'
 import { IO_BUFFER_SIZE } from './constants.ts'
 
 afterEach(() => {

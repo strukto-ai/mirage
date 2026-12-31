@@ -14,7 +14,7 @@
 
 import type { BinClient } from '../client.ts'
 import { FileStat, FileType, type PathSpec } from '../../../types.ts'
-import { stripSlash } from '../../../utils/slash.ts'
+import { stripSlash } from '../../../stdlib/str.ts'
 import { read } from './read.ts'
 
 // A program's file is executable by everyone, and the directory holding

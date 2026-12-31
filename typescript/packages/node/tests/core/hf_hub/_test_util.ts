@@ -12,16 +12,17 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { Evicted, SetDirOptions } from '@struktoai/mirage-core/cache/index/config'
+import type { Evicted } from '@struktoai/mirage-core/cache/index/config'
 import { RAMIndexCacheStore } from '@struktoai/mirage-core/cache/index/ram'
 import type { DirListing } from '@struktoai/mirage-core/types'
 import { type FileStat, PathSpec } from '@struktoai/mirage-core/types'
-import { rstripSlash, stripSlash } from '@struktoai/mirage-core/utils/slash'
+import { rstripSlash, stripSlash } from '@struktoai/mirage-core/stdlib/str'
 import { vi } from 'vitest'
 import { accountOf, HfHubClient } from '@struktoai/mirage-core/core/hf_hub/client'
 import type { HfRepoConfig } from '@struktoai/mirage-core/vfs/hf_buckets/config'
 import * as client from '@struktoai/mirage-core/core/hf_hub/transport'
 import { readdir } from '@struktoai/mirage-core/core/hf_hub/fs/readdir'
+import type { SetDirOptions } from '@struktoai/mirage-core/cache/index/store'
 
 /** Expire every listing immediately except the optional live key. */
 export class ExpiredOnArrival extends RAMIndexCacheStore {

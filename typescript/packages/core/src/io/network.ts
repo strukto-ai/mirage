@@ -13,10 +13,10 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { StreamRefusal } from '../rs/errors.ts'
-import { MovableStream } from '../rs/stream.ts'
+import { MovableStream } from '../rs/wasm/movable.ts'
 import type { JsonValue } from '../types.ts'
-import { createAsyncContext } from '../utils/async_context.ts'
-import { compareCodePoints } from '../utils/sort.ts'
+import { createAsyncContext } from '../stdlib/contextvars.ts'
+import { compareCodePoints } from '../stdlib/str.ts'
 
 const ENC = new TextEncoder()
 
@@ -251,8 +251,7 @@ export function runWithNetwork<T>(bound: NetworkRule | null, fn: () => Promise<T
 /**
  * Whether the workspace a call runs for may open a connection to `address`,
  * resolved for `host`, on `port`. A browser cannot tell one task's binding
- * from another's, so there every live workspace's rule must let it. Mirrors
- * Python's `network_lets`.
+ * from another's, so there every live workspace's rule must let it.
  */
 export function networkLets(host: string, address: string, port?: number): boolean {
   for (const live of rule.liveStores()) {
@@ -264,8 +263,7 @@ export function networkLets(host: string, address: string, port?: number): boole
 /**
  * Where the workspace a call runs for sends a connection to `host` on
  * `port` instead, null for nowhere else. A browser answers by the newest
- * live rule; its page hooks ask each live workspace. Mirrors Python's
- * `network_route`.
+ * live rule; its page hooks ask each live workspace.
  */
 export function networkRoute(host: string, port: number): readonly [string, number] | null {
   return networkBound()?.route(host, port) ?? null

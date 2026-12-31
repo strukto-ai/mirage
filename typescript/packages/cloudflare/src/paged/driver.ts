@@ -14,15 +14,14 @@
 
 import {
   SqlDialect,
-  type SqlDriver,
   type SqlRow,
   type SqlStatement,
   type SqlValue,
   type SyncSqlDriver,
 } from '@struktoai/mirage-core/vfs/sql/types'
-import type { DurableObjectStorageLike, DurableObjectSyncStorageLike } from '../sql.ts'
+import type { DurableObjectStorageLike } from '../sql.ts'
 import { PagedDatabase } from './database.ts'
-import { DEFAULT_PAGE_LOG_TABLE, pageLogTableName } from './log.ts'
+import { DEFAULT_PAGE_LOG_TABLE, pageLogTableName, type PageStorage } from './log.ts'
 
 // A turn of the event loop is due after this many statements, or sooner once
 // the statements since the last turn carried this many bytes of BLOBs, and
@@ -59,7 +58,7 @@ let labelled = 0
 
 function stateOf(
   storage: DurableObjectStorageLike,
-): readonly [StorageState, DurableObjectStorageLike, (() => void) | null] {
+): readonly [StorageState, PageStorage, (() => void) | null] {
   const sql = storage.sql
   const stable = storage.sql === sql
   const key: object = stable ? sql : storage
@@ -75,7 +74,7 @@ function stateOf(
   }
   const verifyBacking = stable ? checkBacking : null
   const tx = storage.transactionSync.bind(storage)
-  const pinned: DurableObjectStorageLike = stable
+  const pinned: PageStorage = stable
     ? {
         sql,
         transactionSync: <T>(fn: () => T): T => {
@@ -106,7 +105,7 @@ function stateOf(
  * The driver is a `DurableObjectStorageLike` as well: `sql.exec` and
  * `transactionSync` run in the database inside, for tables of the host's own.
  */
-export class DurableObjectPagedSqlDriver implements SqlDriver, DurableObjectStorageLike {
+export class DurableObjectPagedSqlDriver implements SyncSqlDriver, DurableObjectStorageLike {
   readonly dialect = SqlDialect.SQLITE
   readonly sql = {
     exec: (
@@ -117,12 +116,6 @@ export class DurableObjectPagedSqlDriver implements SqlDriver, DurableObjectStor
       return { toArray: () => rows, [Symbol.iterator]: () => rows[Symbol.iterator]() }
     },
   }
-  /**
-   * Flush uncommitted pages to Durable Object storage and wait for outer
-   * storage confirmation (`ctx.storage.sync()`). Defined only when the
-   * backing storage exposes `sync()`.
-   */
-  readonly sync?: () => Promise<void>
   private statements = 0
   private budget = TURN_STATEMENTS
   private blobBytes = 0
@@ -145,16 +138,8 @@ export class DurableObjectPagedSqlDriver implements SqlDriver, DurableObjectStor
     private readonly state: StorageState,
     private readonly table: string,
     readonly location: string,
-    confirm?: () => Promise<void>,
-  ) {
-    if (confirm !== undefined) {
-      this.sync = async (): Promise<void> => {
-        if (this.closed) throw new Error('the paged database is closed')
-        this.flush()
-        await confirm()
-      }
-    }
-  }
+    private readonly confirm: () => Promise<void>,
+  ) {}
 
   /**
    * Open the database a Durable Object's storage holds, made when it holds none.
@@ -163,14 +148,6 @@ export class DurableObjectPagedSqlDriver implements SqlDriver, DurableObjectStor
    * @param options the namespace, SQLite build, and memory limits.
    * @throws when a driver is already open on `storage` for the same namespace.
    */
-  static open(
-    storage: DurableObjectSyncStorageLike,
-    options?: PagedSqlOptions,
-  ): Promise<DurableObjectPagedSqlDriver & SyncSqlDriver>
-  static open(
-    storage: DurableObjectStorageLike,
-    options?: PagedSqlOptions,
-  ): Promise<DurableObjectPagedSqlDriver>
   static async open(
     storage: DurableObjectStorageLike,
     options: PagedSqlOptions = {},
@@ -192,22 +169,15 @@ export class DurableObjectPagedSqlDriver implements SqlDriver, DurableObjectStor
       throw new Error(`a paged sql driver${scope} is already open on this storage: close it first`)
     }
     const location = table === DEFAULT_PAGE_LOG_TABLE ? state.label : `${state.label}:${table}`
-    const boundSync = typeof storage.sync === 'function' ? storage.sync.bind(storage) : null
-    const confirm =
-      boundSync !== null
-        ? (): Promise<void> => {
-            verifyBacking?.()
-            const pending: unknown = boundSync()
-            if (
-              typeof pending !== 'object' ||
-              pending === null ||
-              typeof (pending as PromiseLike<unknown>).then !== 'function'
-            ) {
-              return Promise.reject(new Error('storage.sync() must return a Promise'))
-            }
-            return Promise.resolve(pending as PromiseLike<void>)
-          }
-        : undefined
+    const sync: () => unknown = storage.sync.bind(storage)
+    const confirm = async (): Promise<void> => {
+      verifyBacking?.()
+      const pending = sync()
+      if (typeof (pending as PromiseLike<unknown> | undefined)?.then !== 'function') {
+        throw new Error('storage.sync() must return a Promise')
+      }
+      await pending
+    }
     state.tables.add(table)
     try {
       const wasm = wasmOption ?? (await import('./wasm.ts')).default
@@ -217,6 +187,13 @@ export class DurableObjectPagedSqlDriver implements SqlDriver, DurableObjectStor
       state.tables.delete(table)
       throw e
     }
+  }
+
+  /** Flush, and wait until the storage says what it was given is durable. */
+  async sync(): Promise<void> {
+    if (this.closed) throw new Error('the paged database is closed')
+    this.flush()
+    await this.confirm()
   }
 
   private exec(sql: string, params: readonly unknown[] = []): SqlRow[] {

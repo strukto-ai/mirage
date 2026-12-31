@@ -1,5 +1,5 @@
 import { encodeText } from '../../shell/bytes.ts'
-import { concat } from '../../utils/bytes.ts'
+import { concat } from '../../stdlib/bytes.ts'
 import { NodeType as NT, type TSNodeLike } from '../../shell/types.ts'
 import { shellVoice } from '../../shell/voice.ts'
 

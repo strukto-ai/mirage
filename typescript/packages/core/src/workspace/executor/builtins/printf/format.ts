@@ -17,7 +17,7 @@ import { YieldBudget } from '../../../../io/yield_budget.ts'
 import { closeStream, openStream } from '../../../../rs/stream.ts'
 import { encodeText } from '../../../../shell/bytes.ts'
 import { shellVoice } from '../../../../shell/voice.ts'
-import { concat } from '../../../../utils/bytes.ts'
+import { concat } from '../../../../stdlib/bytes.ts'
 
 /**
  * Format raw shell arguments through the shared bounded engine. The output

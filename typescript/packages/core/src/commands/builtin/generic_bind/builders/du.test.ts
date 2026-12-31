@@ -138,7 +138,7 @@ describe('du walk fallback (no native du op)', () => {
   })
 })
 
-const THROTTLED = Object.assign(new Error('Box GET /folders/9/items -> 429'), {
+const THROTTLED = Object.assign(new Error('Box GET /folders/9/items → 429'), {
   status: 429,
 })
 

@@ -34,7 +34,6 @@ import { posixStat } from '@struktoai/mirage-core/runtime/stat'
 import { PrefixResolver } from '@struktoai/mirage-core/runtime/resolver'
 import type { VFSEntry, VFSStat } from '@struktoai/mirage-core/runtime/types'
 import { MountMode, type SetAttrFields } from '@struktoai/mirage-core/types'
-import { SERVING, serving } from '@struktoai/mirage-core/utils/async_context'
 import { MAX_SYMLINK_HOPS } from '@struktoai/mirage-core/utils/constants'
 import { entryName } from '@struktoai/mirage-core/utils/remnants'
 import { pathMode } from '@struktoai/mirage-core/workspace/files'
@@ -51,6 +50,7 @@ import { Descriptors, openFlags } from './descriptors.ts'
 import { dirent, openedDir } from './list.ts'
 import { stats } from './stat.ts'
 import { getLogger } from '@struktoai/mirage-core/utils/log'
+import { SERVING, serving } from '@struktoai/mirage-core/context/serving'
 
 const logger = getLogger('mirage.runtime.js.host.fs')
 

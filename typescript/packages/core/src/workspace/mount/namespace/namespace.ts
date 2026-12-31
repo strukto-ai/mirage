@@ -22,12 +22,13 @@ import {
   type PathSpec,
   type Visibility,
 } from '../../../types.ts'
-import { decodeBase64, encodeBase64 } from '../../../utils/base64.ts'
+import { decodeBase64, encodeBase64 } from '../../../stdlib/base64.ts'
 import { epochToIso } from '../../../utils/dates.ts'
 import { resolveSymlinks } from '../../../utils/path.ts'
-import * as rsNamespace from '../../../rs/namespace.ts'
+import type * as rsNamespace from '../../../rs/namespace.ts'
+import { Namespace as NodeTable } from '../../../rs/wasm/namespace.ts'
 import { visibilityConfig } from '../../../rs/policy.ts'
-import { rstripSlash } from '../../../utils/slash.ts'
+import { rstripSlash } from '../../../stdlib/str.ts'
 import type { MountEntry } from '../mount.ts'
 import { RAMNamespaceStore } from './ram.ts'
 import type { NamespaceStore, NodeFields } from './store.ts'
@@ -173,7 +174,7 @@ export function metaFromFields(fields: RecordFields): NodeMeta {
 // cache and performs no backend I/O; op execution and caching live in the
 // Dispatcher, which calls this layer to locate the mount.
 //
-// The working copy is mirage-rs's node table (`rsNamespace`), which answers
+// The working copy is mirage-rs's node table (`NodeTable`), which answers
 // every question of it synchronously on the hot path; every mutation writes
 // through to a NamespaceStore (RAM by default, Redis for restart-durable
 // namespaces), and the table hydrates from the store once on first use.
@@ -181,7 +182,7 @@ export class Namespace {
   readonly registry: MountRegistry
   private readonly resolveFn: ResolveFn
   private readonly store: NamespaceStore
-  private readonly nodeTable = new rsNamespace.Namespace()
+  private readonly nodeTable = new NodeTable()
   private readonly nodeWrites = new Map<string | null, Promise<void>>()
   // Every link and its target, kept until the table next changes.
   private links: Map<string, string> | null = null
@@ -240,7 +241,7 @@ export class Namespace {
   }
 
   /** The node table: its size, and its paths in table order. */
-  get nodes(): rsNamespace.Namespace {
+  get nodes(): NodeTable {
     return this.nodeTable
   }
 

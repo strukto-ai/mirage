@@ -12,13 +12,16 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { decodeBase64 } from '../../utils/base64.ts'
+import { decodeBase64 } from '../../stdlib/base64.ts'
 import type { AskFn } from '../api/types.ts'
 import { type TokenManager, gmailBase, googleGet, googleRequest } from '../google/client.ts'
 import { compactJsonBytes } from '../render/json.ts'
 import type { GmailPayload, GmailMessageRaw, GmailMessageStub } from './types.ts'
 
 const QUOTED = /"(?:\\.|[^"\\])*"/g
+const ESCAPED = /\\(.)/gsu
+// One address of a header's list, whose quoted name may hold a comma.
+const MAILBOX = /(?:"(?:\\.|[^"\\])*"|[^,])+/gu
 
 export interface ListMessagesOptions {
   labelId?: string | null
@@ -77,7 +80,7 @@ export function decodeBody(payload: GmailPayload | undefined, mimeType = 'text/p
   return ''
 }
 
-function decodedSubject(value: string): string {
+function decodedWords(value: string): string {
   let end = -1
   return value.replace(
     /([ \t\r\n]*)=\?([^?\s]+)\?([bq])\?([^?\s]+)\?=/gi,
@@ -129,7 +132,7 @@ export function extractHeader(headers: GmailPayload['headers'], name: string): s
   for (const h of headers) {
     if ((h.name ?? '').toLowerCase() === lower) {
       const value = h.value ?? ''
-      return lower === 'subject' && value.includes('=?') ? decodedSubject(value) : value
+      return lower === 'subject' && value.includes('=?') ? decodedWords(value) : value
     }
   }
   return ''
@@ -139,17 +142,21 @@ export function parseAddress(raw: string) {
   const bare = raw.replace(QUOTED, (quoted) => ' '.repeat(quoted.length))
   const lt = bare.indexOf('<')
   const gt = bare.indexOf('>')
-  if (lt > -1 && lt < gt) {
-    const name = raw.slice(0, lt).trim().replace(/^"|"$/g, '')
-    const email = raw.slice(lt + 1, gt).trim()
-    return { name, email }
+  if (lt === -1 || lt > gt) return { name: '', email: raw.trim() }
+  let name = raw.slice(0, lt).trim()
+  if (name.replace(QUOTED, '') === '' && name !== '') {
+    name = name.slice(1, -1).replace(ESCAPED, '$1')
   }
-  return { name: '', email: raw.trim() }
+  return { name: decodedWords(name), email: raw.slice(lt + 1, gt).trim() }
+}
+
+/** An address header's mailboxes as written, one by one. */
+export function mailboxes(value: string): string[] {
+  return (value.match(MAILBOX) ?? []).map((m) => m.trim()).filter((m) => m !== '')
 }
 
 function parseAddressList(raw: string): ReturnType<typeof parseAddress>[] {
-  if (raw === '') return []
-  return raw.split(',').map((a) => parseAddress(a.trim()))
+  return mailboxes(raw).map(parseAddress)
 }
 
 export async function getAttachment(

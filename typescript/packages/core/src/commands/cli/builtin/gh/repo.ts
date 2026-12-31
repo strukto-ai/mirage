@@ -30,7 +30,7 @@ import { GIT } from '../git/index.ts'
 import { splitMarked } from '../git/util.ts'
 import { GIST_ORIGIN, GITHUB_HOST } from './constants.ts'
 import { checkHost, webOrigin } from './host.ts'
-import { rstripSlash, stripSlash } from '../../../../utils/slash.ts'
+import { rstripSlash, stripSlash } from '../../../../stdlib/str.ts'
 import { COBRA_EXIT } from '../../constants.ts'
 
 interface RepoRef {

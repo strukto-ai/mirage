@@ -20,6 +20,7 @@ declare module 'cloudflare:workers' {
       readonly databaseSize: number
     }
     transactionSync<T>(fn: () => T): T
+    sync(): Promise<void>
   }
 
   interface State {

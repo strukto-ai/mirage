@@ -14,7 +14,7 @@
 
 import { Outcome, Scope } from '@struktoai/mirage-core/policy/index'
 import { SessionProfile } from '@struktoai/mirage-core/policy/profile'
-import { rstripSlash } from '@struktoai/mirage-core/utils/slash'
+import { rstripSlash } from '@struktoai/mirage-core/stdlib/str'
 import type { FaultReport } from '../../../world/typescript/src/engine/fault.ts'
 
 const ENC = new TextEncoder()

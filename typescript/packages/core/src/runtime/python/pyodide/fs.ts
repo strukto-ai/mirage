@@ -18,7 +18,7 @@ import { FLAGS, SEEK_CUR, SEEK_END, UMASK } from './constants.ts'
 import { errnoError } from './errors.ts'
 import { classify } from '../../../errors/index.ts'
 import { entryName } from '../../../utils/remnants.ts'
-import { LINK_MODE, S_IFCHR } from '../../../utils/constants.ts'
+import { LINK_MODE } from '../../../utils/constants.ts'
 import { openMode } from '../../handles/mode.ts'
 import type { VFSEntry, VFSStat } from '../../types.ts'
 import type { MirageMutation, MutationJournal } from './journal.ts'
@@ -38,6 +38,7 @@ import type {
   StreamOps,
   SyncVFS,
 } from './types.ts'
+import { S_IFCHR } from '../../../stdlib/stat.ts'
 // Emscripten's MEMFS makes these three at startup and its own stderr capture
 // reopens /dev/stderr when a run ends (`API.restore_stderr`). Mounting mirage's
 // /dev on top hid them, so that reopen raised ENOENT out of a filesystem

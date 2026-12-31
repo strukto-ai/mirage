@@ -12,8 +12,8 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { ShellTreeNode } from '../../rs/shell.ts'
-import type { Invocation, ShellNode, TSNodeLike } from '../types.ts'
+import type { Invocation, TSNodeLike } from '../types.ts'
+import { ShellNode } from '../../rs/wasm/tree.ts'
 
 /** One parse of a line: its tree, where each of its chars sits in the line as
  * typed, and the references that keep it readable. Each node read has one
@@ -31,7 +31,7 @@ export class ParsedProgram {
 
   constructor(
     private originalText: string,
-    root: ShellTreeNode,
+    root: ShellNode,
   ) {
     this.sourceOffsets = root.offsets
     this.parsedRoot = this.wrap(root)
@@ -87,7 +87,7 @@ export class ParsedProgram {
     this.references -= 1
     if (this.references === 0) {
       const borrowed = this.parsedRoot?.borrowed
-      if (borrowed instanceof ShellTreeNode) borrowed.tree.dispose()
+      if (borrowed instanceof ShellNode) borrowed.tree.dispose()
       for (const node of this.nodes.values()) node.forget()
       this.nodes = new Map()
       this.parsedRoot = undefined
@@ -126,7 +126,7 @@ export class ParsedProgram {
 /** A node of a parsed program; every read checks the program is still held.
  * Its program builds it once (`ParsedProgram.wrap`), and its type and the
  * wrappers of its parent and children are read once and kept, as in Python. */
-export class ProgramNode implements ShellNode {
+export class ProgramNode implements TSNodeLike {
   private kind: string | undefined
   private up: ProgramNode | null | undefined
   private all: ProgramNode[] | undefined
@@ -150,7 +150,7 @@ export class ProgramNode implements ShellNode {
     return this.node.heredoc
   }
   warnings(head: string, first: number, rows?: number | null): string {
-    return this.node.warnings?.(head, first, rows) ?? ''
+    return this.node.warnings(head, first, rows)
   }
   get offsets() {
     this.program.check()
@@ -160,16 +160,16 @@ export class ProgramNode implements ShellNode {
     return this.node.error ?? null
   }
   refusal(head: string, first: number, utf8: boolean): string {
-    return this.node.refusal?.(head, first, utf8) ?? ''
+    return this.node.refusal(head, first, utf8)
   }
   get sourceText() {
-    return this.node.sourceText ?? this.node.text
+    return this.node.sourceText
   }
   get inlined() {
     return this.node.inlined
   }
   rereadLines(): ReadonlyMap<number, readonly [number, number]> {
-    return this.node.rereadLines?.() ?? new Map()
+    return this.node.rereadLines()
   }
   get type(): string {
     this.kind ??= this.node.type
@@ -234,12 +234,12 @@ function released(): Error {
 
 /** The parser's own node a node reads, null for a synthetic one. Mirrors
  * Python's shell_node. */
-export function shellNode(node: TSNodeLike): ShellTreeNode | null {
+export function shellNode(node: TSNodeLike): ShellNode | null {
   if (node instanceof ProgramNode) {
     node.program.check()
     return shellNode(node.borrowed)
   }
-  return node instanceof ShellTreeNode ? node : null
+  return node instanceof ShellNode ? node : null
 }
 
 /** Retain each defining program once, including synthetic redirect wrappers. */

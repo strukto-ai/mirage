@@ -23,12 +23,12 @@ import type { DispatchFn } from '../../../../runtime/types.ts'
 import { encodeText } from '../../../../shell/bytes.ts'
 import { FileType, type FileStat, type PathSpec } from '../../../../types.ts'
 import { getLogger } from '../../../../utils/log.ts'
-import { compareCodePoints } from '../../../../utils/sort.ts'
 import { type Files, readerOf } from '../../../../workspace/files.ts'
 import { linkView, mountView } from '../../utils/links.ts'
 import { isStdin } from '../../utils/stream.ts'
 import { heading, linkMode, listsName, parseFlags } from '../ls.ts'
 import type { CrossResult, RunSingle } from './types.ts'
+import { compareCodePoints } from '../../../../stdlib/str.ts'
 
 const logger = getLogger('mirage.commands.builtin.generic.crossmount.sections')
 

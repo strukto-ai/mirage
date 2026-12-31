@@ -17,7 +17,6 @@ import { SessionOwner } from '../../context/session_context.ts'
 import { ownRecord, SessionState, varsFromEntries, varsFromEnv } from './session.ts'
 import { seedHome, setCwd } from './shell_dirs.ts'
 import type { CompiledProfile } from '../../policy/profile.ts'
-import type { Shell } from '../../rs/shell.ts'
 import { RAMNamespaceStore } from '../mount/namespace/ram.ts'
 import type { NamespaceStore } from '../mount/namespace/store.ts'
 import { applyProfile, narrow, narrowingOf } from './resolve.ts'
@@ -31,6 +30,7 @@ import type { MountMode } from '../../types.ts'
 import { KeyLock } from '../../cache/lock.ts'
 import { SystemClock, type Clock } from '../../utils/clock.ts'
 import { checkName, SystemIdSource, type IdSource } from '../../utils/ids.ts'
+import type { Shell } from '../../rs/wasm/shell.ts'
 
 type StoredSession = Parameters<typeof SessionState.fromDict>[0]
 

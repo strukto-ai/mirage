@@ -14,7 +14,7 @@
 
 import { record, startOp } from '../../../observe/context.ts'
 import type { FileStat, PathSpec } from '../../../types.ts'
-import { stripSlash } from '../../../utils/slash.ts'
+import { stripSlash } from '../../../stdlib/str.ts'
 import type { HfHubClient } from '../client.ts'
 import { refusalsDenied } from '../lookup.ts'
 import { fileEntry } from '../../hierarchy/probe.ts'

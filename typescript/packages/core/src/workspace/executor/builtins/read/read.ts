@@ -22,7 +22,7 @@ import type { ByteSource } from '../../../../io/types.ts'
 import { IOResult } from '../../../../io/types.ts'
 import { PolicyDenied } from '../../../../policy/errors.ts'
 import { makeArray } from '../../../../shell/array.ts'
-import { readCounted as counted, readFields, readText } from '../../../../rs/shell.ts'
+import { Shell } from '../../../../rs/wasm/shell.ts'
 import { decodeText, encodeText } from '../../../../shell/bytes.ts'
 import { endsEscaped } from '../../../../shell/escapes.ts'
 import type { SessionView } from '../../../../view/types.ts'
@@ -30,7 +30,6 @@ import type { SubscriptFn } from '../../../expand/types.ts'
 import type { SessionState } from '../../../session/session.ts'
 import { assignElement, sessionView, visibleEnv } from '../../../session/state.ts'
 import { ExecutionNode } from '../../../types.ts'
-import { mergeSignals } from '../../../../utils/abort.ts'
 import { TARGET_RE } from '../constants.ts'
 import {
   builtinUsage,
@@ -46,6 +45,7 @@ import {
 } from '../shared.ts'
 import type { BuiltinCall } from '../types.ts'
 import { READ_VALUE_LETTERS } from './constants.ts'
+import { mergeSignals } from '../../../../stdlib/asyncio.ts'
 
 /** bash's refusal of a name `read` cannot assign. */
 function invalidName(name: string): RedirectResult {
@@ -140,7 +140,7 @@ async function readCounted(
     text += piece
     // The iterator already counted the characters up to the delimiter.
     if (!complete || (!escaped && !piece.includes('\\'))) return [text, complete]
-    const [n, after] = counted(piece, escaped)
+    const [n, after] = Shell.readCounted(piece, escaped)
     escaped = after
     got += n
     let length = piece.length
@@ -167,7 +167,7 @@ export async function readReply(
   signal?: AbortSignal,
 ): Promise<string | null> {
   const [line, complete] = await readRaw(buffer, false, 10, null, null, signal)
-  return complete ? readText(line, false) : null
+  return complete ? Shell.readText(line, false) : null
 }
 
 /**
@@ -317,11 +317,11 @@ export async function handleRead(
   // With no name the line goes to REPLY whole, its blanks kept.
   let parts: string[]
   if (exact !== null || (arrayName === null && parse.operands.length === 0)) {
-    const whole = raw || !line.includes('\\') ? line : readText(line, raw)
+    const whole = raw || !line.includes('\\') ? line : Shell.readText(line, raw)
     parts = arrayName !== null && whole === '' ? [] : [whole]
   } else {
     const ifs = visibleEnv(session).IFS ?? ' \t\n'
-    parts = readFields(line, ifs, arrayName === null ? variables.length : 0, raw)
+    parts = Shell.readFields(line, ifs, arrayName === null ? variables.length : 0, raw)
   }
   if (arrayName !== null) {
     if (view.isReadonly(arrayName)) return readonlyRefusal('read', arrayName)

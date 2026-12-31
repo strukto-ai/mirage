@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { S3Module } from '../../../src/core/s3/types.ts'
-import { compareCodePoints } from '../../../src/utils/sort.ts'
+import { compareCodePoints } from '../../../src/stdlib/str.ts'
 
 class NoSuchKeyError extends Error {
   override readonly name = 'NoSuchKey'

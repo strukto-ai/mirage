@@ -14,10 +14,11 @@
 
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
-import { resolveTz, UTC_ZONE, type Zone } from '../../../../utils/timezone.ts'
+import { resolveTz } from '../../../../utils/timezone.ts'
 import { dateClock, parseDateMode, relativeDate, showDate } from './dates.ts'
 import { DateFormatColonError, UnknownDateFormatError } from './errors.ts'
 import { DateKind, type DateMode } from './types.ts'
+import { UTC_ZONE, type Zone } from '../../../../stdlib/zoneinfo.ts'
 
 const BASE: DateMode = {
   kind: DateKind.NORMAL,

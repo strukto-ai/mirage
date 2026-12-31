@@ -53,13 +53,6 @@ export function truncateBytes(text: string, budget: number): string {
   return fromUnits(sanitize({ op: 'truncate', text: units(text), budget }) as number[])
 }
 
-/** Trim trailing underscores, linearly. python's `str.rstrip("_")`. */
-export function stripTrailingUnderscores(value: string): string {
-  let end = value.length
-  while (end > 0 && value[end - 1] === '_') end -= 1
-  return value.slice(0, end)
-}
-
 /**
  * Sanitize a name for use in virtual paths: shell-unsafe characters and
  * spaces become underscores, so the name needs no quoting. Never dot-led,

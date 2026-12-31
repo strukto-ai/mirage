@@ -21,7 +21,7 @@ import {
   TOOLS,
 } from '../../../tests/fixtures/mcp_server.ts'
 import { MCPMountConfig } from '../../core/mcp/config.ts'
-import { decodeBase64 } from '../../utils/base64.ts'
+import { decodeBase64 } from '../../stdlib/base64.ts'
 import { parseConfigWithSchema } from '../secrets.ts'
 import { Workspace } from '../../workspace/workspace/workspace.ts'
 import { MCPVFS } from './mcp.ts'

@@ -21,7 +21,7 @@ from typing import Any, Literal
 
 import aiohttp
 
-from mirage.core.api.client import NO_RETRY, SessionPool, api_request
+from mirage.core.api.client import NO_RETRY, api_request
 from mirage.core.api.errors import (
     ApiError,
     error_body,
@@ -29,6 +29,7 @@ from mirage.core.api.errors import (
     mask_error,
 )
 from mirage.core.api.responses import CommandAnswers
+from mirage.core.api.session import SessionPool
 from mirage.core.api.types import ReadMode, RetryPolicy
 from mirage.core.discord.config import DiscordConfig
 from mirage.core.discord.constants import (

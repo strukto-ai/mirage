@@ -2573,7 +2573,6 @@ dependencies = [
     { name = "pyjwt", extra = ["crypto"] },
     { name = "python-multipart" },
     { name = "pyyaml" },
-    { name = "tenacity" },
     { name = "typer" },
     { name = "tzdata" },
     { name = "uvicorn", extra = ["standard"] },
@@ -2599,7 +2598,6 @@ all = [
     { name = "daytona" },
     { name = "deepagents" },
     { name = "e2b" },
-    { name = "langfuse" },
     { name = "mfusepy" },
     { name = "onepassword-sdk" },
     { name = "openai" },
@@ -2655,9 +2653,6 @@ gridfs = [
 hf-buckets = [
     { name = "opendal" },
 ]
-langfuse = [
-    { name = "langfuse" },
-]
 monty = [
     { name = "pydantic-monty" },
 ]
@@ -2699,7 +2694,6 @@ sandbox = [
     { name = "asyncpg" },
     { name = "asyncssh" },
     { name = "botocore" },
-    { name = "langfuse" },
     { name = "mfusepy" },
     { name = "opendal" },
     { name = "pymongo" },
@@ -2717,6 +2711,7 @@ dev = [
     { name = "aioresponses" },
     { name = "fakeredis", extra = ["lua"] },
     { name = "google-auth-oauthlib" },
+    { name = "langfuse" },
     { name = "moto", extra = ["s3", "server"] },
     { name = "mypy" },
     { name = "opentelemetry-sdk" },
@@ -2762,7 +2757,6 @@ requires-dist = [
     { name = "graphql-core", specifier = ">=3.2.6,<4" },
     { name = "httpx", extras = ["socks"], specifier = ">=0.28.1" },
     { name = "jsonschema", specifier = ">=4.26.0" },
-    { name = "langfuse", marker = "extra == 'langfuse'", specifier = ">=5.0.4" },
     { name = "limits", specifier = ">=5.8.0" },
     { name = "mcp", specifier = ">=2.3.0,<3" },
     { name = "mfusepy", marker = "extra == 'fuse'", specifier = ">=1.0.0" },
@@ -2786,8 +2780,6 @@ requires-dist = [
     { name = "mirage-ai", extras = ["gridfs"], marker = "extra == 'sandbox'" },
     { name = "mirage-ai", extras = ["hf-buckets"], marker = "extra == 'all'" },
     { name = "mirage-ai", extras = ["hf-buckets"], marker = "extra == 'sandbox'" },
-    { name = "mirage-ai", extras = ["langfuse"], marker = "extra == 'all'" },
-    { name = "mirage-ai", extras = ["langfuse"], marker = "extra == 'sandbox'" },
     { name = "mirage-ai", extras = ["nextcloud"], marker = "extra == 'all'" },
     { name = "mirage-ai", extras = ["nextcloud"], marker = "extra == 'sandbox'" },
     { name = "mirage-ai", extras = ["oci"], marker = "extra == 'all'" },
@@ -2820,7 +2812,6 @@ requires-dist = [
     { name = "python-multipart", specifier = ">=0.0.27" },
     { name = "pyyaml", specifier = ">=6.0.3" },
     { name = "redis", extras = ["hiredis"], marker = "extra == 'redis'", specifier = ">=5.0" },
-    { name = "tenacity", specifier = ">=9.1.4" },
     { name = "typer", specifier = ">=0.12.0" },
     { name = "tzdata", specifier = ">=2026.5" },
     { name = "uvicorn", extras = ["standard"], specifier = ">=0.41.0" },
@@ -2828,13 +2819,14 @@ requires-dist = [
     { name = "wasmtime", marker = "extra == 'quickjs'", specifier = ">=46" },
     { name = "wasmtime", marker = "extra == 'wasi'", specifier = ">=46" },
 ]
-provides-extras = ["monty", "ast-grep", "wasi", "quickjs", "s3", "r2", "gcs", "oci", "ssh", "nextcloud", "hf-buckets", "fuse", "gridfs", "postgres", "redis", "email", "dotenv", "aws-sm", "1password", "langfuse", "openai", "pydantic-ai", "deepagents", "agno", "claude-agent-sdk", "claude-managed-agents", "boxd", "daytona", "all", "sandbox", "e2b"]
+provides-extras = ["monty", "ast-grep", "wasi", "quickjs", "s3", "r2", "gcs", "oci", "ssh", "nextcloud", "hf-buckets", "fuse", "gridfs", "postgres", "redis", "email", "dotenv", "aws-sm", "1password", "openai", "pydantic-ai", "deepagents", "agno", "claude-agent-sdk", "claude-managed-agents", "boxd", "daytona", "all", "sandbox", "e2b"]
 
 [package.metadata.requires-dev]
 dev = [
     { name = "aioresponses", specifier = ">=0.7.6" },
     { name = "fakeredis", extras = ["lua"], specifier = ">=2.35.1" },
     { name = "google-auth-oauthlib", specifier = ">=1.3.1" },
+    { name = "langfuse", specifier = ">=5.0.4" },
     { name = "moto", extras = ["s3", "server"], specifier = ">=5.1.22" },
     { name = "mypy", specifier = ">=2.3.0" },
     { name = "opentelemetry-sdk", specifier = ">=1.45.2" },

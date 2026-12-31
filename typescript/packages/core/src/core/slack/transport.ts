@@ -18,12 +18,14 @@ import type { PathSpec } from '../../types.ts'
 import { getLogger } from '../../utils/log.ts'
 import { asObject } from '../../utils/records.ts'
 import { windowFor } from '../../utils/ranges.ts'
-import { rstripSlash } from '../../utils/slash.ts'
+import { rstripSlash } from '../../stdlib/str.ts'
 import { CommandAnswers } from '../api/responses.ts'
-import { apiRequest, apiStream } from '../api/client.ts'
-import { ApiError, errorBody, headerSecrets, maskError } from '../api/errors.ts'
+import { apiRequest, apiStream, statusError } from '../api/client.ts'
+import { errorBody, maskError } from '../api/errors.ts'
 import { SlackApiError } from './errors.ts'
 import type { SlackResponse } from './types.ts'
+import { type SlackConfig } from './config.ts'
+import { SLACK_API } from './constants.ts'
 
 const logger = getLogger('mirage.core.slack.transport')
 
@@ -93,43 +95,48 @@ function checked(endpoint: string, raw: unknown, secrets: readonly string[]): Sl
   return response as SlackResponse
 }
 
-export interface SlackTransport {
-  call(endpoint: string, params?: Record<string, string>, body?: unknown): Promise<SlackResponse>
-  mask?(text: string): string
-  downloadFile?(url: string, offset?: number, size?: number | null): Promise<Uint8Array>
-  downloadFileStream?(url: string, signal?: AbortSignal): AsyncIterable<Uint8Array>
-  // Whether this transport's credentials can reach search.* at all. Slack
-  // rejects a bot token there, so a doomed call is worth not making; the
-  // python twin is `search_available(config)`. A transport that cannot tell
-  // (the browser one holds no token, the proxy does) leaves it unimplemented
-  // and callers read that as "try it".
-  searchAvailable?(): boolean
-  // The transport search runs through when that is another user than this
-  // one's (a separate search token): that user sees every public channel but
-  // only the private ones they are in. null when search runs as this
-  // transport's user; unimplemented reads the same. The python twin compares
-  // `search_token`.
-  searcher?(): SlackTransport | null
-  /** What the running command has already asked, for a mount's client. */
-  readonly answers?: CommandAnswers
-}
-
-export abstract class HttpSlackTransport implements SlackTransport {
+/** HTTP calls and per-command responses for one Slack account. */
+export class HttpSlackTransport {
   readonly answers = new CommandAnswers()
-  // Indirection so tests can inject a fake fetch without subclass plumbing,
-  // read on each call so a client built before the host wraps fetch still
-  // sends through the wrapper that judges its network rule and policies.
-  protected readonly fetch: typeof fetch = (input, init) => globalThis.fetch(input, init)
 
-  constructor(protected readonly timeout?: number) {}
+  constructor(protected readonly config: SlackConfig) {}
 
-  protected abstract baseUrl(): string
-  protected abstract authHeaders(
-    endpoint?: string,
-  ): Promise<Record<string, string>> | Record<string, string>
+  protected baseUrl(): string {
+    const { baseUrl } = this.config
+    return baseUrl === undefined || baseUrl === '' ? SLACK_API : baseUrl
+  }
 
-  protected credentials(auth: Record<string, string>): string[] {
-    return headerSecrets(auth)
+  protected authHeaders(endpoint = ''): Promise<Record<string, string>> | Record<string, string> {
+    const { token, searchToken } = this.config
+    const used = endpoint.startsWith('search.') && searchToken ? searchToken : token
+    return { Authorization: `Bearer ${used}` }
+  }
+
+  protected credentials(_auth: Record<string, string> = {}): string[] {
+    return [this.config.token, this.config.searchToken ?? '']
+  }
+
+  mask(text: string): string {
+    return maskValues(text, this.credentials())
+  }
+
+  /**
+   * Whether this transport's credentials can reach `search.*` at all. Slack
+   * refuses a bot token there, so a doomed call is worth not making.
+   */
+  searchAvailable(): boolean {
+    return !!this.config.searchToken || this.config.token.startsWith('xoxp-')
+  }
+
+  /**
+   * The transport search runs through when that is another user than this
+   * one's (a separate search token): that user sees every public channel but
+   * only the private ones they are in. null when search runs as this
+   * transport's user.
+   */
+  searcher(): HttpSlackTransport | null {
+    const { searchToken, ...config } = this.config
+    return searchToken ? new HttpSlackTransport({ ...config, token: searchToken }) : null
   }
 
   async call(
@@ -152,8 +159,7 @@ export abstract class HttpSlackTransport implements SlackTransport {
         ...(params === undefined ? {} : { params }),
         ...(form ? { body: body.toString() } : { json: body }),
         read,
-        fetchFn: this.fetch,
-        timeout: this.timeout,
+        timeout: this.config.timeout,
       })
     const raw =
       body === undefined
@@ -161,12 +167,6 @@ export abstract class HttpSlackTransport implements SlackTransport {
         : await this.answers.change(() => send('json'))
     return check(raw)
   }
-
-  private static readonly downloadError = (response: Response): ApiError =>
-    new ApiError(
-      `HTTP ${String(response.status)} ${response.statusText}`.trimEnd(),
-      response.status,
-    )
 
   // Takes the window rather than a prepared header so the answer can be
   // checked against it: Slack serves files from a CDN, and a server is free
@@ -176,75 +176,31 @@ export abstract class HttpSlackTransport implements SlackTransport {
     const auth = await this.authHeaders()
     const window = windowFor(offset, size)
     const data = await apiRequest('GET', url, {
-      errorOf: HttpSlackTransport.downloadError,
+      errorOf: statusError,
       headers: auth,
       read: 'bytes',
       ...(window === undefined ? {} : { window }),
-      fetchFn: this.fetch,
-      timeout: this.timeout,
+      timeout: this.config.timeout,
     })
     return data as Uint8Array
   }
 
   async *downloadFileStream(url: string, signal?: AbortSignal): AsyncGenerator<Uint8Array, void> {
     yield* apiStream(url, {
-      errorOf: HttpSlackTransport.downloadError,
+      errorOf: statusError,
       headers: await this.authHeaders(),
-      fetchFn: this.fetch,
-      timeout: this.timeout,
+      timeout: this.config.timeout,
       ...(signal === undefined ? {} : { signal }),
     })
   }
 }
 
-export class NodeSlackTransport extends HttpSlackTransport {
-  constructor(
-    private readonly token: string,
-    private readonly searchToken?: string,
-    private readonly baseUrlOverride?: string,
-    timeout?: number,
-  ) {
-    super(timeout)
-  }
-  protected baseUrl(): string {
-    return this.baseUrlOverride !== undefined && this.baseUrlOverride !== ''
-      ? this.baseUrlOverride
-      : 'https://slack.com/api'
-  }
-  protected authHeaders(endpoint?: string): Record<string, string> {
-    const token =
-      endpoint?.startsWith('search.') === true &&
-      this.searchToken !== undefined &&
-      this.searchToken !== ''
-        ? this.searchToken
-        : this.token
-    return { Authorization: `Bearer ${token}` }
-  }
-  protected override credentials(): string[] {
-    return [this.token, this.searchToken ?? '']
-  }
-  mask(text: string): string {
-    return maskValues(text, this.credentials())
-  }
-  searchAvailable(): boolean {
-    if (this.searchToken !== undefined && this.searchToken !== '') return true
-    return this.token.startsWith('xoxp-')
-  }
-  searcher(): SlackTransport | null {
-    if (this.searchToken === undefined || this.searchToken === '') return null
-    return new NodeSlackTransport(this.searchToken, undefined, this.baseUrlOverride, this.timeout)
-  }
-}
-
-/** A Slack-hosted file's bytes, or `size` of them from `offset`. Mirrors Python's `download_file`. */
-export async function downloadFile(
-  transport: SlackTransport,
+/** A Slack-hosted file's bytes, or `size` of them from `offset`. */
+export function downloadFile(
+  transport: HttpSlackTransport,
   url: string,
   offset = 0,
   size: number | null = null,
 ): Promise<Uint8Array> {
-  if (transport.downloadFile === undefined) {
-    throw new Error('slack transport does not support file downloads')
-  }
   return transport.downloadFile(url, offset, size)
 }

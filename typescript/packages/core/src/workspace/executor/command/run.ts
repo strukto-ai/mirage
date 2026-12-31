@@ -53,7 +53,6 @@ import { WorkspaceRuntime } from '../../../runtime/workspace.ts'
 import { encodeText } from '../../../shell/bytes.ts'
 import { CANNOT_EXECUTE_STATUS, NOT_FOUND_STATUS } from '../../../shell/constants.ts'
 import { type Limit, PathSpec } from '../../../types.ts'
-import { makeAbortError, mergeSignals } from '../../../utils/abort.ts'
 import type { FollowOperands } from '../../../view/types.ts'
 import type { EvaluationContext } from '../../evaluation.ts'
 import type { ExecuteFn } from '../../expand/types.ts'
@@ -68,6 +67,7 @@ import { ExecutionNode } from '../../types.ts'
 import { parseFlags } from './flags.ts'
 import { respelled } from './grammar.ts'
 import type { ProgramInput } from './types.ts'
+import { makeAbortError, mergeSignals } from '../../../stdlib/asyncio.ts'
 
 export interface RunOnMountCtx {
   admission: EntryGate | null

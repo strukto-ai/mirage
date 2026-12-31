@@ -15,7 +15,7 @@
 import type { DatabricksVolumeClient } from '../client.ts'
 
 import { FileType, type PathSpec } from '../../../types.ts'
-import { rstripSlash } from '../../../utils/slash.ts'
+import { rstripSlash } from '../../../stdlib/str.ts'
 import { download, upload, createDirectory, listDirectoryContents } from '../transport.ts'
 import { backendPath } from '../path.ts'
 import { read } from './read.ts'

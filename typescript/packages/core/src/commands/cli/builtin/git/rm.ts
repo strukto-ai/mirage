@@ -88,8 +88,7 @@ import type {
 import type { Files } from '../../../../workspace/files.ts'
 import { checkSwitches, requireVfs } from './util.ts'
 import { scan } from './worktree.ts'
-import { rstripSlash } from '../../../../utils/slash.ts'
-import { compareCodePoints } from '../../../../utils/sort.ts'
+import { rstripSlash, compareCodePoints } from '../../../../stdlib/str.ts'
 import { encodeText } from '../../../../shell/bytes.ts'
 
 const UNSTAGED_MODULES = 'please stage your changes to .gitmodules or stash them to proceed'

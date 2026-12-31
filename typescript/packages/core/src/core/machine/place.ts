@@ -20,8 +20,7 @@ import type { PathSpec } from '../../types.ts'
 import { KERNEL_VIEWS } from './constants.ts'
 import { hiddenMachines, statEntry } from './fs/stat.ts'
 import { Copies, Holder, Landing } from './types.ts'
-import { rstripSlash } from '../../utils/slash.ts'
-import { compareCodePoints } from '../../utils/sort.ts'
+import { rstripSlash, compareCodePoints } from '../../stdlib/str.ts'
 import { folderOf, machinePath } from './utils.ts'
 
 /**

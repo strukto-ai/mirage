@@ -260,8 +260,6 @@ describe('handle parity with the workspace entry point', () => {
     // index, and one whose type drifted fails to assign. The bound
     // field is the one exception -- the object *is* the session, so
     // naming one per call would be a second, contradictory source.
-    // The python twin hand-copies nine parameters and is pinned by
-    // tests/workspace/workspace/test_handle_signature.py.
     type Forwarded = { [K in keyof SessionExecuteOptions]: ExecuteOptions[K] }
     const parity: Forwarded = {} as SessionExecuteOptions
     expect(parity).toBeDefined()
@@ -300,9 +298,9 @@ describe('session tools', () => {
       await expect(ws.addTools({ spare: block, fruit: block })).rejects.toThrow(/already installed/)
       await expect(ws.unregisterCli('missing')).rejects.toThrow(/not installed/)
       await ws.removeTool('fruit')
-      await ws.unregisterMcp('veg')
+      await ws.removeTool('veg')
       await ws.registerMcp('fruit', bearerConfig(server))
-      await ws.unregisterMcp('fruit')
+      await ws.removeTool('fruit')
       await ws.registerMcp('veg', bearerConfig(server), { cli: 'shop' })
       stop()
       stop()

@@ -14,11 +14,22 @@ impl<H: Host> Expander<'_, H> {
     /// A pattern word as runs, each quoted or live: what `case` patterns
     /// and the right side of `[[ == ]]` match with. Text under any quote
     /// is literal, an unquoted word keeps its special characters live with
-    /// a backslash quoting the next one, an expansion's value is live
-    /// unquoted and literal inside double quotes, and a leading tilde names
-    /// the home directory as literal text. Patterns never split.
+    /// a backslash quoting the next one, in an expansion's value too, which
+    /// is live unquoted and literal inside double quotes, and a leading
+    /// tilde names the home directory as literal text. Patterns never split.
     pub async fn pattern_runs(&mut self, node: usize) -> Result<Vec<(Vec<u8>, bool)>, Fault> {
-        self.pattern_pieces(node, true).await
+        let mut out: Vec<(Vec<u8>, bool)> = Vec::new();
+        let mut live = Vec::new();
+        for (text, quoted) in self.pattern_pieces(node, true).await? {
+            if quoted {
+                out.append(&mut unquoted_runs(&std::mem::take(&mut live)));
+                out.push((text, true));
+            } else {
+                live.extend(text);
+            }
+        }
+        out.append(&mut unquoted_runs(&live));
+        Ok(out)
     }
 
     async fn pattern_pieces(
@@ -90,7 +101,7 @@ impl<H: Host> Expander<'_, H> {
     /// bracket expression, where every character stands for itself (bash
     /// reads `['^'a]` as `[^a]`).
     pub async fn regex(&mut self, node: usize) -> Result<Vec<u8>, Fault> {
-        let runs = self.pattern_runs(node).await?;
+        let runs = self.pattern_pieces(node, true).await?;
         Ok(regex_text(&runs))
     }
 
@@ -137,7 +148,9 @@ impl<H: Host> Expander<'_, H> {
                     }
                     _ => {
                         let text = join(&self.chunks(node, false).await?);
-                        pattern.push(&text, false, utf8);
+                        for (run, quoted) in unquoted_runs(&text) {
+                            pattern.push(&run, quoted, utf8);
+                        }
                     }
                 },
             }
@@ -191,7 +204,10 @@ impl<H: Host> Expander<'_, H> {
                 }
                 if let Some((name, end)) = scan_parameter(text, i) {
                     let name = name.to_vec();
-                    live.extend(self.lookup(&name, true)?);
+                    pattern.push(&std::mem::take(&mut live), false, utf8);
+                    for (run, quoted) in unquoted_runs(&self.lookup(&name, true)?) {
+                        pattern.push(&run, quoted, utf8);
+                    }
                     i = end;
                     continue;
                 }

@@ -24,7 +24,7 @@ import { HfHubError } from '../errors.ts'
 import { refusalsDenied } from '../lookup.ts'
 import { headCommit, mountVersion } from '../repo.ts'
 import { fetchPath } from '../tree.ts'
-import { stripSlash } from '../../../utils/slash.ts'
+import { stripSlash } from '../../../stdlib/str.ts'
 import { getLogger } from '../../../utils/log.ts'
 
 const logger = getLogger('mirage.core.hf_hub.fs.stat')

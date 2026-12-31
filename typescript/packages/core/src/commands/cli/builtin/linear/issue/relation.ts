@@ -207,7 +207,7 @@ export async function listRelations(
     getRelationIssue(client.transport, key),
     'ListedIssue',
   )
-  const keys = client.teamIds?.length
+  const keys = client.config.teamIds?.length
     ? new Set((await request('list relations', key, filteredTeams(client))).map((team) => team.key))
     : null
   const sections = [`Relations for ${issue.identifier}: ${issue.title}`]

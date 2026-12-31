@@ -16,7 +16,8 @@ import type { PosixStat } from '../stat.ts'
 import type { VFSEntry, VFSStat } from '../types.ts'
 import { nanoseconds } from '../../utils/stat_view.ts'
 import { ALL_RIGHTS, FT_CHR, FT_DIR, FT_REG, FT_SYMLINK, FT_UNKNOWN } from './constants.ts'
-import { S_IFCHR, S_IFMT } from '../../utils/constants.ts'
+import { S_IFMT } from '../../utils/constants.ts'
+import { S_IFCHR } from '../../stdlib/stat.ts'
 
 /**
  * The preview1 filetype for one stat or listing row.

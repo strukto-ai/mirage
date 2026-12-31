@@ -17,7 +17,6 @@ from typing import Any
 from mirage.core.airtable.client import AirtableClient
 from mirage.core.airtable.errors import AirtableAPIError
 from mirage.core.airtable.normalize import (
-    as_rows,
     normalize_base,
     normalize_table,
 )
@@ -34,6 +33,7 @@ from mirage.core.hierarchy.scope import ScopeMatch
 from mirage.core.render.json import json_bytes
 from mirage.errors.fs import enoent
 from mirage.types import ContentType, DirListing, FileStat, FileType
+from mirage.utils.records import records
 
 BASE = entry_stat("base_id", FileType.DIRECTORY)
 BASE_JSON = entry_stat("base_id", ContentType.JSON)
@@ -87,7 +87,7 @@ def view_children(table: dict[str, Any]) -> list[FileStat]:
     """
     return [
         VIEW(view_filename(view), view["id"])
-        for view in as_rows(table.get("views"))
+        for view in records(table.get("views"))
     ]
 
 

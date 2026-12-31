@@ -18,9 +18,9 @@ import { plural } from './dates.ts'
 import { lineOpcodes } from './opcodes.ts'
 import { readBlobBytes, type Repo } from './repo.ts'
 import { columns } from './util.ts'
-import { compareCodePoints } from '../../../../utils/sort.ts'
 import { decodeText, encodeText } from '../../../../shell/bytes.ts'
 import type { DiffStat, TreeEntry } from './types.ts'
+import { compareCodePoints } from '../../../../stdlib/str.ts'
 
 const ROOT_COMMIT = '(root-commit) '
 // The narrowest name column and graph a diffstat shrinks to, how a cut name

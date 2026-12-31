@@ -23,7 +23,8 @@ import type { Measured, WriteContext } from './cache/types.ts'
 import { type FileStat, FileType, MountMode, PathSpec, type Visibility } from './types.ts'
 import { VFS } from './vfs/base.ts'
 import { RAMVFS } from './vfs/ram/ram.ts'
-import { stripSlash } from './utils/slash.ts'
+import { Digest } from './stdlib/hashlib.ts'
+import { stripSlash } from './stdlib/str.ts'
 import { mountedPath } from './utils/key_prefix.ts'
 import { ancestors } from './utils/path.ts'
 import { makeResolveGlob } from './utils/glob_walk.ts'
@@ -758,4 +759,15 @@ export function onLog(
     if (record.error === undefined) fn(record.message)
     else fn(record.message, record.error)
   })
+}
+
+/** The MD5 of `data`, a remote's checksum of it. */
+export function md5Of(data: Uint8Array): string {
+  const digest = new Digest('md5')
+  digest.update(data)
+  try {
+    return digest.digest()
+  } finally {
+    digest.close()
+  }
 }

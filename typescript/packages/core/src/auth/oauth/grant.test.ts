@@ -15,7 +15,7 @@
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { describe, expect, it } from 'vitest'
-import { decodeBase64 } from '../../utils/base64.ts'
+import { decodeBase64 } from '../../stdlib/base64.ts'
 import { carriesCredentials } from './config.ts'
 import {
   described,

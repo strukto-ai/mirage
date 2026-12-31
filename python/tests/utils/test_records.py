@@ -4,7 +4,6 @@ from mirage.utils.records import (
     as_array,
     as_object,
     first_text,
-    is_plain_object,
     pick_bool_or_none,
     pick_number_or_none,
     pick_string,
@@ -39,8 +38,6 @@ def test_only_requested_json_types_are_kept():
     assert records([None, [], 4, row]) == [row]
     assert as_array({}) == []
     assert as_object([]) == {}
-    assert not is_plain_object(set())
-    assert is_plain_object({})
 
 
 @pytest.mark.parametrize("value", ["", 0, None, False])

@@ -18,9 +18,9 @@ import { apiRequest } from '../api/client.ts'
 import { cursorItems, cursorPages, offsetCursor, type PageShape } from '../api/paginate.ts'
 import { MAX_BATCH, META_KEY, PAGE_SIZE, WEBHOOK_PAGE_SIZE } from './constants.ts'
 import { AirtableApiError, errorParts } from './errors.ts'
-import { asRow, asRows } from './normalize.ts'
 import { lossyText } from '../../shell/bytes.ts'
 import type { RetryPolicy, ErrorOf } from '../api/types.ts'
+import { records, asObject } from '../../utils/records.ts'
 
 export const BASES: PageShape = { itemsKey: 'bases', nextCursor: offsetCursor }
 export const RECORDS: PageShape = { itemsKey: 'records', nextCursor: offsetCursor }
@@ -133,7 +133,7 @@ async function page(
   params: Params,
   cursor: string | null,
 ): Promise<JsonObject> {
-  return asRow(
+  return asObject(
     await get(client, path, cursor !== null ? { ...params, offset: cursor } : params, paceKey),
   )
 }
@@ -147,7 +147,7 @@ export async function listBases(client: AirtableClient): Promise<JsonObject[]> {
     (cursor) => page(client, META_KEY, '/meta/bases', {}, cursor),
     BASES,
   )) {
-    for (const base of asRows(found)) {
+    for (const base of records(found)) {
       if (remaining !== null && (typeof base.id !== 'string' || !remaining.delete(base.id)))
         continue
       bases.push(base)
@@ -160,13 +160,13 @@ export async function listBases(client: AirtableClient): Promise<JsonObject[]> {
 /** A base's schema: its tables with their fields and views. */
 export async function listTables(client: AirtableClient, baseId: string): Promise<JsonObject[]> {
   const data = await get(client, `/meta/bases/${segment(baseId)}/tables`, undefined, baseId)
-  return asRows(asRow(data).tables)
+  return records(asObject(data).tables)
 }
 
 /** A base's webhooks, each with `cursorForNextPayload`. Mirrors Python `list_webhooks`. */
 export async function listWebhooks(client: AirtableClient, baseId: string): Promise<JsonObject[]> {
   const data = await get(client, `/bases/${segment(baseId)}/webhooks`, undefined, baseId)
-  return asRows(asRow(data).webhooks)
+  return records(asObject(data).webhooks)
 }
 
 /**
@@ -183,7 +183,7 @@ export async function webhookPayloads(
   const params: Record<string, string | number> = { limit: WEBHOOK_PAGE_SIZE }
   if (cursor !== null) params.cursor = cursor
   const path = `/bases/${segment(baseId)}/webhooks/${segment(webhookId)}`
-  return asRow(await get(client, `${path}/payloads`, params, baseId))
+  return asObject(await get(client, `${path}/payloads`, params, baseId))
 }
 
 interface RecordOptions {
@@ -234,7 +234,7 @@ export async function* recordPages(
     RECORDS,
     options.maxRecords,
   )) {
-    yield asRows(found)
+    yield records(found)
   }
 }
 
@@ -245,7 +245,7 @@ export async function getRecord(
   tableId: string,
   recordId: string,
 ): Promise<JsonObject> {
-  return asRow(await get(client, recordPath(baseId, tableId, recordId), undefined, baseId))
+  return asObject(await get(client, recordPath(baseId, tableId, recordId), undefined, baseId))
 }
 
 async function* write(
@@ -261,7 +261,7 @@ async function* write(
     const body: JsonObject = { records: batch }
     if (typecast === true) body.typecast = true
     const data = await request(client, method, path, baseId, { json: body, retry: WRITE_RETRY })
-    yield asRows(asRow(data).records)
+    yield records(asObject(data).records)
   }
 }
 
@@ -314,7 +314,7 @@ export async function* deleteRecords(
   for (const batch of batches(recordIds)) {
     const query = new URLSearchParams(batch.map((id) => ['records[]', id])).toString()
     const data = await request(client, 'DELETE', path, baseId, { query, retry: WRITE_RETRY })
-    yield asRows(asRow(data).records)
+    yield records(asObject(data).records)
   }
 }
 
@@ -331,7 +331,7 @@ export async function listComments(
     undefined,
     COMMENTS,
   )
-  return asRows(found)
+  return records(found)
 }
 
 /** Comment on a record as the token's user. */
@@ -343,7 +343,7 @@ export async function createComment(
   text: string,
   parent?: string,
 ): Promise<JsonObject> {
-  return asRow(
+  return asObject(
     await request(client, 'POST', `${recordPath(baseId, tableId, recordId)}/comments`, baseId, {
       json: parent === undefined ? { text } : { text, parentCommentId: parent },
       retry: WRITE_RETRY,

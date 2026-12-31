@@ -13,11 +13,11 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { Shell } from '../../rs/shell.ts'
 import { RAMVFS } from '../../vfs/ram/ram.ts'
 import { MountMode } from '../../types.ts'
 import { stderrStr } from '../../../tests/workspace/fixtures/workspace_fixture.ts'
 import { Workspace } from '../workspace/workspace.ts'
+import { Shell } from '../../rs/wasm/shell.ts'
 
 async function makeWs(): Promise<Workspace> {
   const ws = new Workspace({ '/': new RAMVFS() }, { mode: MountMode.WRITE })

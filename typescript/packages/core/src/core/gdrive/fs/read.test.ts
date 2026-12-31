@@ -44,7 +44,6 @@ import { Workspace } from '../../../workspace/workspace/workspace.ts'
 import { currentCaller, bindCaller } from '../../../context/session_context.ts'
 import { recordingScope } from '../../../observe/context.ts'
 import { GoogleApiError } from '../../google/errors.ts'
-import { md5Hex } from '../../../utils/hash.ts'
 import type { OpRecord } from '../../../observe/record.ts'
 import type { DriveApi } from '../api.ts'
 import { driveFingerprint } from '../fingerprint.ts'
@@ -59,6 +58,7 @@ import {
   MEDIA_QUERY,
   UNTIL_CLEARED,
 } from '../../../../tests/core/google/account.ts'
+import { md5Of } from '../../../test-utils.ts'
 
 const ENC = new TextEncoder()
 const DEC = new TextDecoder()
@@ -253,7 +253,7 @@ describe('gdrive read record path', () => {
 })
 
 const CONTENT = 'pdf content here'
-const DIGEST = md5Hex(ENC.encode(CONTENT))
+const DIGEST = md5Of(ENC.encode(CONTENT))
 const STAMP = '2026-04-01T00:00:00.000Z'
 
 function binaryRow(fileId: string, revision: string): FileStat {
@@ -491,7 +491,7 @@ describe('the gdrive read record', () => {
     // hash did. The client is handed in, answering from memory.
     const BIG = new Uint8Array(4 * 1024 * 1024).fill(7)
     const inMemory = {
-      captureFileMetadata: () => Promise.resolve([md5Hex(BIG), 'r1']),
+      captureFileMetadata: () => Promise.resolve([md5Of(BIG), 'r1']),
       downloadFile: () => Promise.resolve(BIG),
     } as unknown as DriveApi
     // `await timer` resolves only after the callback that would set a flag,
@@ -514,7 +514,7 @@ describe('the gdrive read record', () => {
     })
     const [, [, records]] = await Promise.all([timer, reading])
     expect(order[0]).toBe('timer')
-    expect(records[0]?.fingerprint).toBe(md5Hex(BIG))
+    expect(records[0]?.fingerprint).toBe(md5Of(BIG))
   })
 })
 
@@ -571,7 +571,7 @@ describe('the native gdrive read record', () => {
 })
 
 const BODY = 'quarterly numbers\n'
-const BODY_MD5 = md5Hex(ENC.encode(BODY))
+const BODY_MD5 = md5Of(ENC.encode(BODY))
 const UNRECORDED_STAMP = '2026-01-02T00:00:00Z'
 const UNRECORDED_SPEC = new PathSpec({ virtual: '/gd/a.txt', directory: '/gd/', vfsPath: 'a.txt' })
 

@@ -17,6 +17,7 @@ import { decodeText } from '../../../../shell/bytes.ts'
 import { readOptional } from './io.ts'
 import type { MailmapEntry, RepoLocation } from './types.ts'
 import type { Files } from '../../../../workspace/files.ts'
+import { lowerAscii } from '../../../../utils/ascii.ts'
 
 const MAILMAP_LINE = /^\s*([^<>]*?)\s*<([^<>]+)>(?:\s*([^<>]*?)\s*<([^<>]*)>)?/
 const IDENTITY = /(.*?)\s*<([^<>]*)>/
@@ -36,8 +37,8 @@ export function parseMailmap(text: string): readonly MailmapEntry[] {
     if (!match) continue
     const [, name = '', email = '', oldName, oldEmail] = match
     entries.push({
-      email: (oldEmail ?? email).toLowerCase(),
-      name: oldName ? oldName.toLowerCase() : null,
+      email: lowerAscii(oldEmail ?? email),
+      name: oldName ? lowerAscii(oldName) : null,
       mappedName: name || null,
       mappedEmail: oldEmail === undefined ? null : email,
     })
@@ -60,11 +61,11 @@ export function mappedIdentity(identity: string, entries: readonly MailmapEntry[
   let simpleEmail: string | null = null
   let specific: MailmapEntry | null = null
   for (const entry of entries) {
-    if (entry.email !== email.toLowerCase()) continue
+    if (entry.email !== lowerAscii(email)) continue
     if (entry.name === null) {
       simpleName = entry.mappedName ?? simpleName
       simpleEmail = entry.mappedEmail ?? simpleEmail
-    } else if (entry.name === name.toLowerCase()) {
+    } else if (entry.name === lowerAscii(name)) {
       specific = entry
     }
   }

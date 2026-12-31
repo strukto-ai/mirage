@@ -15,7 +15,7 @@
 import type { GDriveClient } from '../client.ts'
 import { FileStat, FileType, type PathSpec } from '../../../types.ts'
 import { enoent } from '../../../errors/fs.ts'
-import { stripSlash } from '../../../utils/slash.ts'
+import { stripSlash } from '../../../stdlib/str.ts'
 
 /**
  * What is at `path`: the row its parent's listing named. Drive is

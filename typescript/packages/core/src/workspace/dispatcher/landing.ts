@@ -18,7 +18,7 @@ import type { PathSpec } from '../../types.ts'
 import { edquot } from '../../errors/fs.ts'
 import { closeQuietly } from '../../io/stream.ts'
 import type { ByteSource } from '../../io/types.ts'
-import { concat } from '../../utils/bytes.ts'
+import { concat } from '../../stdlib/bytes.ts'
 
 // A call a staged unit's stage leaves to the store. Mirrors Python's
 // `UNHELD`.

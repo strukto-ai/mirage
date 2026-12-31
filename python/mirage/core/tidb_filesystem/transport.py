@@ -19,7 +19,7 @@ from contextlib import aclosing
 from typing import Any
 from urllib.parse import quote
 
-from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
+from pydantic import BaseModel, ConfigDict, Field
 
 from mirage.concurrency.limiter import bounded_map
 from mirage.core.api.client import NO_RETRY, api_request, api_stream
@@ -102,9 +102,6 @@ class _PatchPlan(BaseModel):
 
 class _AppendPlan(_PatchPlan):
     base_size: int = Field(ge=0)
-
-
-_BYTES = TypeAdapter(bytes)
 
 
 def _url(client: TiDBFilesystemClient, remote_path: str) -> str:
@@ -253,14 +250,14 @@ async def download(
         remote_path (str): the file in the file system.
         window (ByteWindow | None): the byte range to read.
     """
-    response = await _request(
+    data: bytes = await _request(
         client,
         "GET",
         _url(client, remote_path),
         read="bytes",
         window=window,
     )
-    return _BYTES.validate_python(response, strict=True)
+    return data
 
 
 async def download_stream(
@@ -301,19 +298,17 @@ async def _put_part(
 async def _read_part(client: TiDBFilesystemClient, part: _AppendPart) -> bytes:
     if part.read_url is None:
         return b""
-    return _BYTES.validate_python(
-        await api_request(
-            "GET",
-            part.read_url,
-            error_of=error_of,
-            headers=part.read_headers,
-            session=client.pool,
-            retry=NO_RETRY,
-            read="bytes",
-            max_body_bytes=part.size,
-        ),
-        strict=True,
+    data: bytes = await api_request(
+        "GET",
+        part.read_url,
+        error_of=error_of,
+        headers=part.read_headers,
+        session=client.pool,
+        retry=NO_RETRY,
+        read="bytes",
+        max_body_bytes=part.size,
     )
+    return data
 
 
 async def _abort(

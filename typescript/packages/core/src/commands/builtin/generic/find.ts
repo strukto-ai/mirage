@@ -44,7 +44,7 @@ import { FileType, Follow, LineFacts, PathSpec, type FileStat } from '../../../t
 import { encodeText, utf8Locale } from '../../../shell/bytes.ts'
 import { respellOne, respellRaw } from '../../../utils/path.ts'
 import { quoteArg } from '../../../utils/quote.ts'
-import { rstripSlash, stripSlash } from '../../../utils/slash.ts'
+import { rstripSlash, stripSlash } from '../../../stdlib/str.ts'
 import { readerOf } from '../../../workspace/files.ts'
 import type { SiblingReads } from '../../../workspace/planner/walk.ts'
 import type { CommandFnResult, Context } from '../../types.ts'

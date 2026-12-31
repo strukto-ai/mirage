@@ -15,10 +15,10 @@
 import type { CodeModeLimits } from '../code_mode/config.ts'
 import type { CodeMode, CodeRuntime } from '../../runtime/types.ts'
 import type { JsonValue } from '../../types.ts'
-import { compareCodePoints } from '../../utils/sort.ts'
 import { SEARCH_DESCRIPTION } from '../tools/search/code_mode.ts'
 import { sourceTitle } from '../tools/search/metadata.ts'
 import { type ToolFunction, pythonFunctions } from '../tools/functions.ts'
+import { compareCodePoints } from '../../stdlib/str.ts'
 
 /**
  * The text a Mirage tool gives the model, shared by the MCP server and every

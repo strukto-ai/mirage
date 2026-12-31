@@ -11,15 +11,6 @@ def is_record(value: Any) -> TypeGuard[dict[str, Any]]:
     return isinstance(value, dict)
 
 
-def is_plain_object(value: Any) -> TypeGuard[dict[str, Any]]:
-    """Whether a value is a document mapping.
-
-    Args:
-        value (Any): the candidate mapping.
-    """
-    return type(value) is dict
-
-
 def as_object(value: Any) -> dict[str, Any]:
     """Read an object, defaulting a missing or mistyped value to empty.
 

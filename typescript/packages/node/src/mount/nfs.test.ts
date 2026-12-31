@@ -18,7 +18,6 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { NFSEngine } from '@struktoai/mirage-core/rs/nfs'
 import { MountMode } from '@struktoai/mirage-core/types'
-import { compareCodePoints } from '@struktoai/mirage-core/utils/sort'
 import { RAMVFS } from '@struktoai/mirage-core/vfs/ram/ram'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DiskVFS } from '../vfs/disk/disk.ts'
@@ -27,6 +26,7 @@ import type * as ConstantsModule from './constants.ts'
 import { MountCore } from '@struktoai/mirage-core/mount/core'
 import { MirageNFSServer, mountArgs, unmountArgs } from './nfs.ts'
 import { onLog } from '@struktoai/mirage-core/test-utils'
+import { compareCodePoints } from '@struktoai/mirage-core/stdlib/str'
 
 vi.mock('./constants.ts', async (importOriginal) => ({
   ...(await importOriginal<typeof ConstantsModule>()),

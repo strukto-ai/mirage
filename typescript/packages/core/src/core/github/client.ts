@@ -12,37 +12,33 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { HttpGitHubTransport, type GitHubTransport } from './transport.ts'
-import type { GhConfig } from './config.ts'
-import { API_BASE } from './constants.ts'
 import { BackendClient } from '../api/base.ts'
-import { rstripSlash } from '../../utils/slash.ts'
+import type { GhConfig } from './config.ts'
+import { HttpGitHubTransport } from './transport.ts'
 
 /** The GitHub account for a gh install. */
 export class GitHubClient extends BackendClient {
   readonly config: GhConfig
-  readonly apiBase: string
-  transport: GitHubTransport
+  transport: HttpGitHubTransport
 
-  constructor(config: GhConfig, transport?: GitHubTransport) {
+  constructor(config: GhConfig) {
     super()
     this.config = structuredClone(config)
-    this.transport = transport ?? new HttpGitHubTransport(config)
-    this.apiBase =
-      this.transport instanceof HttpGitHubTransport
-        ? this.transport.baseUrl
-        : rstripSlash(config.baseUrl ?? API_BASE)
+    this.transport = new HttpGitHubTransport(config)
   }
 
-  /** Share a transport and App tokens only across matching accounts. */
+  /** The REST base its calls go to: github.com's when none is set. */
+  get apiBase(): string {
+    return this.transport.baseUrl
+  }
+
+  /** Ride an App's tokens with a peer account on the same credential and API base. */
   override join(peers: readonly BackendClient[]): void {
     for (const account of peers) {
       if (
         account instanceof GitHubClient &&
         account.apiBase === this.apiBase &&
         account !== this &&
-        this.transport instanceof HttpGitHubTransport &&
-        account.transport instanceof HttpGitHubTransport &&
         this.transport.sameCredentials(account.transport)
       ) {
         this.transport = account.transport

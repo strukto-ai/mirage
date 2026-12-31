@@ -14,7 +14,7 @@
 
 import { beforeEach, expect, it, vi } from 'vitest'
 import { EmailClient } from '../../../../core/email/client.ts'
-import { buildEmailConfig } from '../../../../core/email/config.ts'
+import { EmailConfig } from '../../../../core/email/config.ts'
 import { materialize } from '../../../../io/types.ts'
 import { MountMode, PathSpec } from '../../../../types.ts'
 import { RAMVFS } from '../../../../vfs/ram/ram.ts'
@@ -23,6 +23,7 @@ import type { Context } from '../../../types.ts'
 import type { FlagValue } from '../../../spec/types.ts'
 import { ChainedError } from './printer.ts'
 import { add, send } from './send.ts'
+import { parseConfigWithSchema } from '../../../../vfs/secrets.ts'
 
 const mocks = vi.hoisted(() => ({
   deliver: vi.fn(),
@@ -39,7 +40,12 @@ vi.mock('./deliver.ts', async (importOriginal) => ({
 vi.mock('./smtp.ts', () => ({ sendRaw: mocks.sendRaw }))
 
 const EMAIL = new EmailClient(
-  buildEmailConfig({ imapHost: 'h', smtpHost: 'h', username: 'u', password: 'p' }),
+  parseConfigWithSchema(EmailConfig, {
+    imapHost: 'h',
+    smtpHost: 'h',
+    username: 'u',
+    password: 'p',
+  }),
 )
 const ENC = new TextEncoder()
 const DEC = new TextDecoder()

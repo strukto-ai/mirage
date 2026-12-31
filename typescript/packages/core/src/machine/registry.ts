@@ -12,8 +12,8 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { compareCodePoints } from '../utils/sort.ts'
 import { MachineHandle } from './handle.ts'
+import { compareCodePoints } from '../stdlib/str.ts'
 
 /** A provider's handle class, built from a machine's name and config. */
 export type MachineClass = (new (name: string, config?: never) => MachineHandle) &

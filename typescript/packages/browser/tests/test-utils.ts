@@ -14,16 +14,16 @@
 
 import type { JsonValue } from '@struktoai/mirage-core/types'
 import { PathSpec } from '@struktoai/mirage-core/types'
-import { encodeBase64 } from '@struktoai/mirage-core/utils/base64'
+import { encodeBase64 } from '@struktoai/mirage-core/stdlib/base64'
 import { OPFSState } from '../src/core/opfs/client.ts'
-import { rstripSlash } from '@struktoai/mirage-core/utils/slash'
+import { rstripSlash } from '@struktoai/mirage-core/stdlib/str'
 import {
   COMMIT_STAGE_SCRIPT,
   READ_FILES_SCRIPT,
   READ_WINDOWS_SCRIPT,
   TRUNCATE_SCRIPT,
 } from '@struktoai/mirage-core/vfs/redis/constants'
-import { STAGE_BLOCK_SCRIPT } from '../src/vfs/redis/store.ts'
+import { STAGE_BLOCK_SCRIPT } from '../src/vfs/redis/upstash.ts'
 
 export function spec(p: string): PathSpec {
   return PathSpec.fromStrPath(p)

@@ -78,15 +78,6 @@ describe('parseConfigWithSchema', () => {
       extraKey: 1,
     })
   })
-
-  it('treats a dropped key as known', () => {
-    expect(
-      parseConfigWithSchema(Schema.clone().register(FIELD_NORMALIZERS, { drop: ['proxy'] }), {
-        api_key: 'k',
-        proxy: 'p',
-      }),
-    ).toEqual({ apiKey: 'k' })
-  })
 })
 
 describe('refuseUnknownKeys', () => {

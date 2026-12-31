@@ -12,7 +12,7 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import shlex
+import re
 
 from mirage.shell.bytes import byte_char, decode_text, encode_text
 
@@ -36,6 +36,7 @@ _SIMPLE: dict[str, str] = {
 }
 _HEX = "0123456789abcdefABCDEF"
 _OCTAL = "01234567"
+_ESCAPED = re.compile(r"\\(.)", re.DOTALL)
 
 
 def _scan_hex(content: str, start: int, limit: int) -> tuple[str, int]:
@@ -223,18 +224,13 @@ def decode_ansi_c(content: str) -> str:
 
 
 def unescape_unquoted(text: str) -> str:
-    """The text an unquoted word's backslash escapes name.
+    """The text an unquoted word's backslash escapes name: a backslash takes
+    the next character as it is, and one that ends the word stays.
 
     Args:
         text (str): the word as typed.
     """
-    if "\\" not in text:
-        return text
-    try:
-        parts = shlex.split(text, posix=True)
-    except ValueError:
-        return text
-    return parts[0] if parts else text
+    return _ESCAPED.sub(r"\1", text)
 
 
 def unescape_dquoted(text: str) -> str:

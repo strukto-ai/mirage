@@ -13,11 +13,12 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { asArray, isRecord } from '../../utils/records.ts'
-import { rstripSlash } from '../../utils/slash.ts'
+import { rstripSlash } from '../../stdlib/str.ts'
 import { maskValues } from '../../secrets/summary.ts'
 import { apiRequest } from '../api/client.ts'
 import { ApiError } from '../api/errors.ts'
 import type { TrelloConfig } from './config.ts'
+import { TRELLO_API } from './constants.ts'
 
 export class TrelloApiError extends ApiError {
   constructor(message: string, status: number | null = null) {
@@ -26,35 +27,18 @@ export class TrelloApiError extends ApiError {
   }
 }
 
-export interface TrelloTransport {
-  call(method: string, path: string, params?: Record<string, string>): Promise<unknown>
-}
-
-export class HttpTrelloTransport implements TrelloTransport {
-  // Read on each call, so a client built before the host wraps fetch still
-  // sends through the wrapper that judges its network rule and policies.
-  protected readonly fetch: typeof fetch = (input, init) => globalThis.fetch(input, init)
-  private readonly apiKey: string
-  private readonly apiToken: string
-  private readonly baseUrl: string
-  private readonly timeout: number | undefined
-
-  constructor(opts: Pick<TrelloConfig, 'apiKey' | 'apiToken' | 'baseUrl' | 'timeout'>) {
-    this.apiKey = opts.apiKey
-    this.apiToken = opts.apiToken
-    this.baseUrl = rstripSlash(opts.baseUrl ?? 'https://api.trello.com/1')
-    this.timeout = opts.timeout
-  }
+export class HttpTrelloTransport {
+  constructor(private readonly config: TrelloConfig) {}
 
   async call(method: string, path: string, params?: Record<string, string>): Promise<unknown> {
-    return apiRequest(method, `${this.baseUrl}${path}`, {
-      fetchFn: this.fetch,
-      timeout: this.timeout,
+    const { apiKey, apiToken, baseUrl, timeout } = this.config
+    return apiRequest(method, `${rstripSlash(baseUrl ?? TRELLO_API)}${path}`, {
+      timeout,
       // auth first, so a caller's params can overwrite key/token
-      params: { key: this.apiKey, token: this.apiToken, ...params },
+      params: { key: apiKey, token: apiToken, ...params },
       errorOf: (response, text) =>
         new TrelloApiError(
-          `Trello API error (${path}): HTTP ${String(response.status)}: ${maskValues(text, [this.apiKey, this.apiToken])}`,
+          `Trello API error (${path}): HTTP ${String(response.status)}: ${maskValues(text, [apiKey, apiToken])}`,
           response.status,
         ),
     })
@@ -67,14 +51,14 @@ function asObject(value: unknown, detail: string): Record<string, unknown> {
 }
 
 export async function listWorkspaces(
-  transport: TrelloTransport,
+  transport: HttpTrelloTransport,
 ): Promise<Record<string, unknown>[]> {
   const result = await transport.call('GET', '/members/me/organizations')
   return asArray(result) as Record<string, unknown>[]
 }
 
 export async function listWorkspaceBoards(
-  transport: TrelloTransport,
+  transport: HttpTrelloTransport,
   workspaceId: string,
 ): Promise<Record<string, unknown>[]> {
   const result = await transport.call('GET', `/organizations/${workspaceId}/boards`, {
@@ -84,7 +68,7 @@ export async function listWorkspaceBoards(
 }
 
 export async function getBoard(
-  transport: TrelloTransport,
+  transport: HttpTrelloTransport,
   boardId: string,
 ): Promise<Record<string, unknown>> {
   const result = await transport.call('GET', `/boards/${boardId}`)
@@ -92,7 +76,7 @@ export async function getBoard(
 }
 
 export async function listBoardLists(
-  transport: TrelloTransport,
+  transport: HttpTrelloTransport,
   boardId: string,
 ): Promise<Record<string, unknown>[]> {
   const result = await transport.call('GET', `/boards/${boardId}/lists`, { filter: 'open' })
@@ -100,7 +84,7 @@ export async function listBoardLists(
 }
 
 export async function getList(
-  transport: TrelloTransport,
+  transport: HttpTrelloTransport,
   listId: string,
 ): Promise<Record<string, unknown>> {
   const result = await transport.call('GET', `/lists/${listId}`)
@@ -108,7 +92,7 @@ export async function getList(
 }
 
 export async function listBoardMembers(
-  transport: TrelloTransport,
+  transport: HttpTrelloTransport,
   boardId: string,
 ): Promise<Record<string, unknown>[]> {
   const result = await transport.call('GET', `/boards/${boardId}/members`)
@@ -116,7 +100,7 @@ export async function listBoardMembers(
 }
 
 export async function listBoardLabels(
-  transport: TrelloTransport,
+  transport: HttpTrelloTransport,
   boardId: string,
 ): Promise<Record<string, unknown>[]> {
   const result = await transport.call('GET', `/boards/${boardId}/labels`)
@@ -124,7 +108,7 @@ export async function listBoardLabels(
 }
 
 export async function listListCards(
-  transport: TrelloTransport,
+  transport: HttpTrelloTransport,
   listId: string,
 ): Promise<Record<string, unknown>[]> {
   const result = await transport.call('GET', `/lists/${listId}/cards`, {
@@ -135,7 +119,7 @@ export async function listListCards(
 }
 
 export async function getCard(
-  transport: TrelloTransport,
+  transport: HttpTrelloTransport,
   cardId: string,
 ): Promise<Record<string, unknown>> {
   const result = await transport.call('GET', `/cards/${cardId}`, {
@@ -146,7 +130,7 @@ export async function getCard(
 }
 
 export async function listCardComments(
-  transport: TrelloTransport,
+  transport: HttpTrelloTransport,
   cardId: string,
 ): Promise<Record<string, unknown>[]> {
   const result = await transport.call('GET', `/cards/${cardId}/actions`, {
@@ -156,7 +140,7 @@ export async function listCardComments(
 }
 
 export async function cardCreate(
-  transport: TrelloTransport,
+  transport: HttpTrelloTransport,
   input: { listId: string; name: string; desc?: string | null },
 ): Promise<Record<string, unknown>> {
   const params: Record<string, string> = { idList: input.listId, name: input.name }
@@ -171,7 +155,7 @@ export async function cardCreate(
 }
 
 export async function cardUpdate(
-  transport: TrelloTransport,
+  transport: HttpTrelloTransport,
   input: {
     cardId: string
     name?: string | null
@@ -195,7 +179,7 @@ export async function cardUpdate(
 }
 
 export async function cardMove(
-  transport: TrelloTransport,
+  transport: HttpTrelloTransport,
   cardId: string,
   listId: string,
 ): Promise<Record<string, unknown>> {
@@ -204,7 +188,7 @@ export async function cardMove(
 }
 
 export async function cardAssign(
-  transport: TrelloTransport,
+  transport: HttpTrelloTransport,
   cardId: string,
   memberId: string,
 ): Promise<Record<string, unknown>> {
@@ -213,7 +197,7 @@ export async function cardAssign(
 }
 
 export async function cardAddLabel(
-  transport: TrelloTransport,
+  transport: HttpTrelloTransport,
   cardId: string,
   labelId: string,
 ): Promise<Record<string, unknown>> {
@@ -222,7 +206,7 @@ export async function cardAddLabel(
 }
 
 export async function cardRemoveLabel(
-  transport: TrelloTransport,
+  transport: HttpTrelloTransport,
   cardId: string,
   labelId: string,
 ): Promise<Record<string, unknown>> {
@@ -231,7 +215,7 @@ export async function cardRemoveLabel(
 }
 
 export async function commentCreate(
-  transport: TrelloTransport,
+  transport: HttpTrelloTransport,
   cardId: string,
   text: string,
 ): Promise<Record<string, unknown>> {
@@ -240,7 +224,7 @@ export async function commentCreate(
 }
 
 export async function commentUpdate(
-  transport: TrelloTransport,
+  transport: HttpTrelloTransport,
   cardId: string,
   commentId: string,
   text: string,

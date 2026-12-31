@@ -13,7 +13,9 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { describe, expect, it } from 'vitest'
-import { type Ask, parseShell, Shell, type ShellTask, type ShellTreeNode } from './shell.ts'
+import { parseShell } from './shell.ts'
+import { type Ask, Shell, type ShellTask } from './wasm/shell.ts'
+import type { ShellNode } from './wasm/tree.ts'
 
 // Mirrors Python's BASH.
 const BASH: [string, string][] = [
@@ -35,7 +37,7 @@ const BASH: [string, string][] = [
   ],
 ]
 
-function sexp(node: ShellTreeNode, field: string | null = null): string {
+function sexp(node: ShellNode, field: string | null = null): string {
   const named = node.children.flatMap((child, i) =>
     child.isNamed ? [sexp(child, node.fieldNameForChild(i))] : [],
   )
@@ -74,7 +76,7 @@ describe('parseShell', () => {
     const root = parseShell('a=1 echo hi > f').rootNode
     const statement = root.child(0)
     if (statement === null) throw new Error('no statement')
-    const [command, redirect] = statement.children as [ShellTreeNode, ShellTreeNode]
+    const [command, redirect] = statement.children as [ShellNode, ShellNode]
     expect(statement.parent?.id).toBe(root.id)
     expect(root.parent).toBeNull()
     expect(command.nextSibling?.id).toBe(redirect.id)
@@ -209,7 +211,7 @@ describe('Shell', () => {
     return task.finish()
   }
 
-  function word(line: string): ShellTreeNode {
+  function word(line: string): ShellNode {
     const command = parseShell(line).rootNode.child(0)
     const node = command?.childForFieldName('argument')
     if (node === null || node === undefined) throw new Error(`no argument in ${line}`)

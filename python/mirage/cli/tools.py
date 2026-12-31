@@ -13,7 +13,6 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import json
-import math
 import sys
 from pathlib import Path
 from typing import Any
@@ -31,6 +30,7 @@ from mirage.cli.output import (
     handle_response,
 )
 from mirage.cli.settings import SESSION, WORKSPACE, resolve_workspace
+from mirage.utils.json import strict_json
 from mirage.workspace import tools
 
 app = typer.Typer(
@@ -84,13 +84,6 @@ def call_tool(
         raise typer.Exit(code=1)
 
 
-def _finite_number(raw: str) -> float:
-    value = float(raw)
-    if not math.isfinite(value):
-        raise ValueError("non-finite number")
-    return value
-
-
 def _json_input(source: str, option: str) -> Any:
     try:
         text = (
@@ -104,9 +97,7 @@ def _json_input(source: str, option: str) -> Any:
             f"cannot read {source}: {why}", param_hint=option
         ) from exc
     try:
-        return json.loads(
-            text, parse_float=_finite_number, parse_constant=_finite_number
-        )
+        return strict_json(text, finite=True)
     except ValueError as exc:
         raise typer.BadParameter("invalid JSON", param_hint=option) from exc
 

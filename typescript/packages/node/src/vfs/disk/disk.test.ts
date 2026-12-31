@@ -46,7 +46,6 @@ import { RAMVFS } from '@struktoai/mirage-core/vfs/ram/ram'
 import { SharedStorageError } from '@struktoai/mirage-core/workspace/mount/errors'
 import { ops, onLog } from '@struktoai/mirage-core/test-utils'
 import { MountCore } from '@struktoai/mirage-core/mount/core'
-import { S_IFLNK } from '@struktoai/mirage-core/utils/constants'
 import { copy as copyCore } from '../../core/disk/fs/copy.ts'
 import { exists as existsCore } from '../../core/disk/fs/exists.ts'
 import { stat as statCore } from '../../core/disk/fs/stat.ts'
@@ -58,6 +57,7 @@ import type { ByteSource } from '@struktoai/mirage-core/io/types'
 import type { Handed } from '@struktoai/mirage-core/vfs/types'
 import { Workspace } from '../../workspace.ts'
 import { DiskVFS } from './disk.ts'
+import { S_IFLNK } from '@struktoai/mirage-core/stdlib/stat'
 
 const DEC = new TextDecoder()
 

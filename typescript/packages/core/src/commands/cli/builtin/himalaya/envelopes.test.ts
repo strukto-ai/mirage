@@ -145,6 +145,12 @@ describe('envelopeDocuments', () => {
     })
   })
 
+  it('sorts keywords by code point', () => {
+    const flags = ['b', 'éa', '_x', 'Z-1', 'zz', 'a']
+    const [row] = envelopeDocuments([{ ...MESSAGE, flags }])
+    expect(row?.flags.map((flag) => flag.raw)).toEqual(['_x', 'a', 'b', 'Z-1', 'zz', 'éa'])
+  })
+
   it('reports attachments only when asked', () => {
     expect(envelopeDocuments([MESSAGE], true)[0]?.['has-attachment']).toBe(true)
   })
@@ -152,6 +158,8 @@ describe('envelopeDocuments', () => {
   it('renders a UTC date with Z and an unreadable one as null', () => {
     const utc = { ...MESSAGE, date: 'Tue, 06 Jan 2026 08:45:00 GMT' }
     expect(envelopeDocuments([utc])[0]?.date).toBe('2026-01-06T08:45:00Z')
+    const named = { ...MESSAGE, date: 'Tue, 06 Jan 2026 08:45:00 -0330 (NST)' }
+    expect(envelopeDocuments([named])[0]?.date).toBe('2026-01-06T08:45:00-03:30')
     expect(envelopeDocuments([{ ...MESSAGE, date: 'soon' }])[0]?.date).toBeNull()
   })
 })

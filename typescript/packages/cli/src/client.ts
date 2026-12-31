@@ -23,7 +23,6 @@ import {
   type ReadableStreamDefaultReader,
   type ReadableStreamReadResult,
 } from 'node:stream/web'
-import { debuglog } from 'node:util'
 import { AuthMode } from '@struktoai/mirage-server/auth/config'
 import {
   defaultTokenFile,
@@ -39,12 +38,13 @@ import { freshToken, loginCommand, loginPath, readLogin } from './credentials.ts
 import { errorOf } from './output.ts'
 import { isLocalUrl, loadDaemonSettings, type DaemonSettings } from './settings.ts'
 import { DaemonUnreachable, LoginError } from './errors.ts'
+import { getLogger } from '@struktoai/mirage-core/utils/log'
 
 // What a server on its way out says: the code of the error it answers a
 // request with, and its status at `/v1/daemon/ready`.
 const SHUTTING_DOWN = 'shutting_down'
 
-const logger = { debug: debuglog('mirage') }
+const logger = getLogger('mirage.cli.client')
 
 export function requestFailed(url: string, cause: unknown): DaemonUnreachable {
   return new DaemonUnreachable(`Request to ${new URL(url).origin} failed`, { cause })
@@ -279,7 +279,7 @@ export class DaemonClient {
       })
       said = await r.text()
     } catch (err) {
-      logger.debug('the daemon did not say whether it is ready: %s', err)
+      logger.debug?.('the daemon did not say whether it is ready', err)
       return await this.listening()
     } finally {
       clearTimeout(t)
@@ -288,7 +288,7 @@ export class DaemonClient {
     try {
       body = JSON.parse(said)
     } catch (err) {
-      logger.debug("the daemon's readiness is not JSON: %s", err)
+      logger.debug?.("the daemon's readiness is not JSON", err)
       return false
     }
     return (
@@ -454,7 +454,7 @@ export class DaemonClient {
         done(false)
       })
       sock.once('error', (err) => {
-        logger.debug("nothing accepts on the daemon's port: %s", err)
+        logger.debug?.("nothing accepts on the daemon's port", err)
         done(false)
       })
     })

@@ -14,7 +14,6 @@
 
 import { isStdin, operandHeader, rangedStream } from '../../utils/stream.ts'
 import { closeQuietly, counted, sliceStream, type OutputStream } from '../../../../io/stream.ts'
-import { abortable, hasAborted } from '../../../../utils/abort.ts'
 import { materialize, type ByteSource, type IOResult } from '../../../../io/types.ts'
 import {
   FileType,
@@ -33,6 +32,7 @@ import { encodeText } from '../../../../shell/bytes.ts'
 import { posixPhrase } from '../../../../errors/posix.ts'
 import { STDIN_HEADER_NAME } from '../../utils/constants.ts'
 import type { FollowFlags } from './types.ts'
+import { abortable, hasAborted, pause } from '../../../../stdlib/asyncio.ts'
 
 // What a waited-for name is announced as when it turns up: a missing file
 // has appeared, an untailable one (a directory) has become accessible.
@@ -45,40 +45,6 @@ const ACCESSIBLE = 'has become accessible'
 // goes out among it (`addStderr`).
 function note(io: IOResult, message: string): void {
   io.addStderr(encodeText(message))
-}
-
-// Sleep for the poll interval, or until the caller's signal fires.
-async function pause(seconds: number, signal: AbortSignal | undefined): Promise<void> {
-  if (hasAborted(signal)) return
-  await new Promise<void>((resolve) => {
-    // An infinite interval waits on the abort signal alone, never on a
-    // timer. `setTimeout` holds a 32-bit signed delay, so Node warns
-    // (`TimeoutOverflowWarning`) and clamps `Infinity` to 1ms, which
-    // would poll the backend continuously where python's
-    // `asyncio.sleep(inf)` waits. GNU accepts `-s inf` (measured,
-    // coreutils 9.4), so the acceptance is right and only the wait was
-    // wrong. With no signal there is nothing to wake on, which is the
-    // indefinite wait python performs.
-    if (!Number.isFinite(seconds)) {
-      signal?.addEventListener(
-        'abort',
-        () => {
-          resolve()
-        },
-        { once: true },
-      )
-      return
-    }
-    const onAbort = (): void => {
-      clearTimeout(timer)
-      resolve()
-    }
-    const timer = setTimeout(() => {
-      signal?.removeEventListener('abort', onAbort)
-      resolve()
-    }, seconds * 1000)
-    signal?.addEventListener('abort', onAbort, { once: true })
-  })
 }
 
 /**

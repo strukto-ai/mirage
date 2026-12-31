@@ -20,7 +20,6 @@ import { ops } from '@struktoai/mirage-core/test-utils'
 import { type FileStat, PathSpec } from '@struktoai/mirage-core/types'
 import { writeConditions } from '@struktoai/mirage-core/workspace/mount/write_policy'
 import { mountKey } from '@struktoai/mirage-core/utils/key_prefix'
-import { compareCodePoints } from '@struktoai/mirage-core/utils/sort'
 import { HttpProxyAgent } from 'http-proxy-agent'
 import { HttpsProxyAgent } from 'https-proxy-agent'
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
@@ -28,6 +27,7 @@ import { S3VFS } from './s3.ts'
 import type { S3Config } from '@struktoai/mirage-core/vfs/direct/s3'
 import { installS3Mock, type S3Mock } from '../../../tests/vfs/s3/mock.ts'
 import { s3Vfs } from '../../../tests/test-utils.ts'
+import { compareCodePoints } from '@struktoai/mirage-core/stdlib/str'
 
 // S3 tests run against an in-memory mock of the AWS SDK v3 S3Client (via
 // aws-sdk-client-mock). No external service required.

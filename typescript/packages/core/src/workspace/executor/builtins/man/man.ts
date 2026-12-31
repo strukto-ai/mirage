@@ -36,7 +36,6 @@ import { RegexError } from '../../../../rs/errors.ts'
 import { type PosixRegex, posixRegex } from '../../../../rs/regex.ts'
 import { byteView, encodeText, utf8Locale } from '../../../../shell/bytes.ts'
 import { ShellBuiltin } from '../../../../shell/types.ts'
-import { compareCodePoints } from '../../../../utils/sort.ts'
 import { VERSION } from '../../../../version.ts'
 import type { SessionAccess } from '../../../../view/types.ts'
 import { BASH_BUILTINS, EXEC_WRAPPERS } from '../../../lookup/constants.ts'
@@ -62,6 +61,7 @@ import {
 import type { ManPage, ManSection } from './types.ts'
 import { DEV_PREFIX } from '../../../mount/constants.ts'
 import type { RedirectResult } from '../../../../context/types.ts'
+import { compareCodePoints } from '../../../../stdlib/str.ts'
 
 const SHELL_WORDS: ReadonlySet<string> = new Set(Object.values(ShellBuiltin))
 

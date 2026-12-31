@@ -13,9 +13,10 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import dataclasses
+import logging
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, cast
 
 from mirage.cache.staged.stage import Stage
 from mirage.cache.write_batch import WriteSeat
@@ -26,6 +27,7 @@ from mirage.observe.context import finish_record, start_op
 from mirage.observe.record import OpRecord
 from mirage.policy.types import EntryGate
 from mirage.rs.namespace import Spelling, WalkEventRow
+from mirage.runtime.types import DispatchFn
 from mirage.types import (
     FileStat,
     FileType,
@@ -37,8 +39,11 @@ from mirage.types import (
 from mirage.utils.filetype import get_extension
 from mirage.utils.hidden import landed_below
 from mirage.utils.ranges import slice_window
+from mirage.workspace.dispatcher.constants import DESTINATION_OPS
 from mirage.workspace.dispatcher.stream import _memory_answered
 from mirage.workspace.mount import MountEntry
+
+logger = logging.getLogger(__name__)
 
 
 def lists(listing: list[str], virtual: str) -> bool:
@@ -440,3 +445,62 @@ class SearchAnswer:
     covering: Callable[[], bool]
     policy_generation: int
     let_go: Callable[[], None]
+
+
+def operands(name: str, kwargs: dict[str, Any]) -> list[tuple[str, PathSpec]]:
+    """A custom function's other path arguments, by keyword.
+
+    A rename's or a copy's destination is walked on its own and is not
+    one.
+
+    Args:
+        name (str): the dispatched function name.
+        kwargs (dict[str, Any]): its arguments.
+    """
+    if name in DESTINATION_OPS:
+        return []
+    return [
+        (key, value)
+        for key, value in kwargs.items()
+        if isinstance(value, PathSpec)
+    ]
+
+
+async def is_directory(mount: MountEntry, path: PathSpec) -> bool:
+    """Whether a walk guard's path is a directory: a file or a missing
+    name has nothing below it to walk.
+
+    Args:
+        mount (MountEntry): the mount serving the path.
+        path (PathSpec): the guard's path.
+    """
+    try:
+        found = await mount.call("stat", path.virtual)
+    except (FileNotFoundError, NotADirectoryError) as exc:
+        logger.debug("walk guard at %s: %s", path.virtual, exc)
+        return False
+    return found is not None and found.type is FileType.DIRECTORY
+
+
+async def walk_stat(
+    dispatch: DispatchFn, caller: Caller, path: PathSpec, fresh: bool = False
+) -> FileStat:
+    """The dispatcher's own stat in the shape a chain walk reads.
+
+    Raises when nothing is there, so a dot walk judges a name through
+    every plane the dispatcher does: the node table, a mount root, another
+    mount, a link it follows.
+
+    Args:
+        dispatch (DispatchFn): the dispatcher.
+        caller (Caller): who walks.
+        path (PathSpec): the path to stat.
+        fresh (bool): ask the backend past the mount's index.
+
+    Raises:
+        FileNotFoundError: nothing is there.
+    """
+    row, _ = await dispatch("stat", path, caller=caller, fresh=fresh)
+    if row is None:
+        raise enoent(path)
+    return cast(FileStat, row)

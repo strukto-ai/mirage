@@ -19,7 +19,7 @@ import re
 from dulwich.objects import object_class
 
 from mirage.commands.builtin.utils.stream import read_stdin_async
-from mirage.commands.cli.builtin.git.constants import OBJECT_TYPES
+from mirage.commands.cli.builtin.git.constants import HEX_ID, OBJECT_TYPES
 from mirage.commands.cli.builtin.git.errors import (
     GitError,
     ObjectWriteReadOnlyError,
@@ -41,7 +41,6 @@ from mirage.shell.bytes import decode_text, encode_text
 from mirage.types import PathSpec
 from mirage.workspace.files import Files
 
-HEX_ID = re.compile(rb"[0-9a-f]{40}")
 # fsck's ident: a name, an email in angle brackets, a time and a zone.
 IDENT = re.compile(rb"[^<>\n]*<[^<>\n]*> [0-9]+ [+-][0-9]{4}")
 TREE_ENTRY = re.compile(rb"([0-7]+) ([^\0/]+)\0", re.DOTALL)
@@ -76,11 +75,11 @@ def well_formed(kind: str, data: bytes) -> bool:
     if kind == "commit":
         if not head or not head[0].startswith(b"tree "):
             return False
-        if not HEX_ID.fullmatch(head[0][5:]):
+        if not HEX_ID.fullmatch(decode_text(head[0][5:])):
             return False
         rest = head[1:]
         while rest and rest[0].startswith(b"parent "):
-            if not HEX_ID.fullmatch(rest[0][7:]):
+            if not HEX_ID.fullmatch(decode_text(rest[0][7:])):
                 return False
             rest = rest[1:]
         return (
@@ -94,7 +93,7 @@ def well_formed(kind: str, data: bytes) -> bool:
         return (
             len(head) >= 3
             and head[0].startswith(b"object ")
-            and HEX_ID.fullmatch(head[0][7:]) is not None
+            and HEX_ID.fullmatch(decode_text(head[0][7:])) is not None
             and head[1][5:].decode("latin-1") in OBJECT_TYPES
             and head[1].startswith(b"type ")
             and head[2].startswith(b"tag ")

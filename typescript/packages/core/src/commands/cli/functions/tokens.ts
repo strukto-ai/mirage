@@ -14,6 +14,13 @@
 
 import { FunctionsError } from './errors.ts'
 import { type Token, TokenKind } from './types.ts'
+import {
+  charAt,
+  continuesIdentifier,
+  isAscii,
+  isPrintable,
+  startsIdentifier,
+} from '../../../stdlib/str.ts'
 
 const STRING_START = /(?:[rRuUbBfF]|[rR][bBfF]|[bBfF][rR])?['"]/y
 const NUMBER =
@@ -37,9 +44,6 @@ const SIMPLE_ESCAPES: Readonly<Record<string, string>> = Object.freeze({
 })
 const CLOSES: Readonly<Record<string, string>> = Object.freeze({ ')': '(', ']': '[', '}': '{' })
 const SAFE_INTEGER = BigInt(Number.MAX_SAFE_INTEGER)
-const NAME_START = /[\p{XID_Start}_]/u
-const NAME_GOES_ON = /\p{XID_Continue}/u
-const UNPRINTABLE = /[\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Cn}\p{Zl}\p{Zp}\p{Zs}]/u
 
 /**
  * A Python file's tokens, as Python's tokenizer reads them: comments and blank
@@ -73,15 +77,15 @@ export function tokens(source: string): Token[] {
         continue
       }
       lineStart = false
-      if (column > top(indents)) {
+      if (column > (indents.at(-1) ?? 0)) {
         indents.push(column)
         found.push({ kind: TokenKind.INDENT, text: '', line })
       }
-      while (column < top(indents)) {
+      while (column < (indents.at(-1) ?? 0)) {
         indents.pop()
         found.push({ kind: TokenKind.DEDENT, text: '', line })
       }
-      if (column !== top(indents)) {
+      if (column !== (indents.at(-1) ?? 0)) {
         throw new FunctionsError(
           `line ${String(line)}: unindent does not match any outer indentation level`,
         )
@@ -175,10 +179,6 @@ export function numberValue(text: string): number | null {
   return whole <= SAFE_INTEGER && whole >= -SAFE_INTEGER ? Number(whole) : null
 }
 
-function top(indents: readonly number[]): number {
-  return indents[indents.length - 1] ?? 0
-}
-
 function indentation(text: string, at: number): [number, number] {
   let column = 0
   let look = at
@@ -205,11 +205,14 @@ function token(
     const end = stringEnd(text, at + start[0].length - 1, start[0].toLowerCase(), line)
     return [{ kind: TokenKind.STRING, text: text.slice(at, end), line }, end]
   }
-  const single = String.fromCodePoint(text.codePointAt(at) ?? 0)
-  if (startsName(single)) {
+  const single = charAt(text, at)
+  if (startsIdentifier(single)) {
     const end = nameEnd(text, at)
     const name = text.slice(at, end)
-    return [{ kind: TokenKind.NAME, text: ascii(name) ? name : name.normalize('NFKC'), line }, end]
+    return [
+      { kind: TokenKind.NAME, text: isAscii(name) ? name : name.normalize('NFKC'), line },
+      end,
+    ]
   }
   if ('0123456789.'.includes(single)) {
     NUMBER.lastIndex = at
@@ -222,10 +225,9 @@ function token(
   const operator = OPERATOR.exec(text)
   if (operator === null) {
     const point = (single.codePointAt(0) ?? 0).toString(16).toUpperCase().padStart(4, '0')
-    const said =
-      single === ' ' || !UNPRINTABLE.test(single)
-        ? `invalid character '${single}' (U+${point})`
-        : `invalid non-printable character U+${point}`
+    const said = isPrintable(single)
+      ? `invalid character '${single}' (U+${point})`
+      : `invalid non-printable character U+${point}`
     throw new FunctionsError(`line ${String(line)}: ${said}`)
   }
   const found = operator[0]
@@ -292,11 +294,7 @@ function fieldEnd(text: string, at: number, line: number): number {
       look += 2
       continue
     }
-    if (
-      char === "'" ||
-      char === '"' ||
-      startsName(String.fromCodePoint(text.codePointAt(look) ?? 0))
-    ) {
+    if (char === "'" || char === '"' || startsIdentifier(charAt(text, look))) {
       STRING_START.lastIndex = look
       const start = STRING_START.exec(text)
       look =
@@ -326,20 +324,11 @@ function specEnd(text: string, at: number, line: number): number {
   throw new FunctionsError(`line ${String(line)}: unterminated f-string literal`)
 }
 
-function startsName(single: string): boolean {
-  return NAME_START.test(single)
-}
-
-function ascii(text: string): boolean {
-  for (let at = 0; at < text.length; at += 1) if (text.charCodeAt(at) > 0x7f) return false
-  return true
-}
-
 function nameEnd(text: string, at: number): number {
-  let end = at + String.fromCodePoint(text.codePointAt(at) ?? 0).length
+  let end = at + charAt(text, at).length
   while (end < text.length) {
-    const single = String.fromCodePoint(text.codePointAt(end) ?? 0)
-    if (!NAME_GOES_ON.test(single)) break
+    const single = charAt(text, end)
+    if (!continuesIdentifier(single)) break
     end += single.length
   }
   return end

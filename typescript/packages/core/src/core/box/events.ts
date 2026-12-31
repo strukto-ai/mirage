@@ -21,7 +21,6 @@ import {
   type PathSpec,
 } from '../../types.ts'
 import { underPath } from '../../utils/key_prefix.ts'
-import { sortedJson } from '../../utils/sort.ts'
 import type { DeltaHook } from '../../events/base.ts'
 import { eventsUnder, lostAt } from '../../events/delta.ts'
 import { eventAt, field } from '../../events/payload.ts'
@@ -29,6 +28,7 @@ import { eventsNow, eventsSince } from './api.ts'
 import { EVENT_REPLAY_DAYS, EVENT_STREAM, PLACE_EVENTS, TRASH_EVENTS } from './constants.ts'
 import { mountRelativeKey } from './resolve.ts'
 import type { BoxEvent, BoxFileInfo } from './types.ts'
+import { sortedJson } from '../../stdlib/json.ts'
 
 /**
  * The key an item is remembered by: its type and its Box id.

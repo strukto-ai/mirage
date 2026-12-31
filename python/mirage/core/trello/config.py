@@ -15,6 +15,7 @@
 from pydantic import ConfigDict, SecretStr
 
 from mirage.core.api.config import TimeoutConfig
+from mirage.core.trello.constants import TRELLO_API
 
 
 class TrelloConfig(TimeoutConfig):
@@ -30,5 +31,5 @@ class TrelloConfig(TimeoutConfig):
     board_ids: list[str] | None = None
     """Only these boards are listed or readable. Unset shows every open
     board of the shown workspaces."""
-    base_url: str = "https://api.trello.com/1"
+    base_url: str = TRELLO_API
     """Trello API root; override to point at a fake or proxy."""

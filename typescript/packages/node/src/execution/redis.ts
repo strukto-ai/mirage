@@ -21,11 +21,11 @@ import {
 } from '@struktoai/mirage-core/execution/buffered'
 import { HISTORY_MAX_RECORDS, HISTORY_SECONDS } from '@struktoai/mirage-core/execution/constants'
 import { CONSOLE_TTL_SECONDS, LEASE_SECONDS } from '@struktoai/mirage-core/execution/job/constants'
-import { compareCodePoints } from '@struktoai/mirage-core/utils/sort'
 import type { RecordFields } from '@struktoai/mirage-core/workspace/record/types'
 import { RedisConnection } from '../optional_peer.ts'
 import { RedisConsoleStore } from '../shell/console/redis/index.ts'
 import { CAS_SCRIPT } from '../workspace/mount/namespace/redis.ts'
+import { compareCodePoints } from '@struktoai/mirage-core/stdlib/str'
 
 export const LEASE_SCRIPT = readFileSync(new URL('./lease.lua', import.meta.url), 'utf8')
 export const PID_SCRIPT = readFileSync(new URL('./pid.lua', import.meta.url), 'utf8')

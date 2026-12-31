@@ -25,10 +25,10 @@ import { IOResult, type CommandOutput } from '../../../../io/types.ts'
 import type { JsonValue, PathSpec } from '../../../../types.ts'
 import type { CommandFnResult, Context } from '../../../types.ts'
 import { FlagView } from '../../../spec/flag_view.ts'
-import type { CLIVerbFn } from '../../types.ts'
 import { Streams } from './output.ts'
 import { field, jsTrim, jsonText, sanitizeControl, truthy } from './render.ts'
 import { encodeText } from '../../../../shell/bytes.ts'
+import { type CommandFn } from '../../../types.ts'
 
 export const LIMIT_STATUSES: ReadonlySet<number> = new Set([429, 432])
 export const AUTH_STATUSES: ReadonlySet<number> = new Set([401, 403])
@@ -200,7 +200,7 @@ export function apiFailure(streams: Streams, error: Error, json: boolean): Comma
 }
 
 /** Run one tvly verb, answering an API failure in tvly's voice. */
-export function guarded(fn: CLIVerbFn<TavilyClient>): CLIVerbFn<TavilyClient> {
+export function guarded(fn: CommandFn<TavilyClient>): CommandFn<TavilyClient> {
   return async (
     client: TavilyClient,
     paths: PathSpec[],

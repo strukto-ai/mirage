@@ -13,7 +13,6 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { LangfuseClient } from '../../core/langfuse/client.ts'
-import { HttpLangfuseTransport } from '../../core/langfuse/transport.ts'
 import {
   firstLines as langfuseFirstLines,
   readStream as langfuseRead,
@@ -59,7 +58,7 @@ export class LangfuseVFS extends VFS {
   constructor(config: LangfuseConfig) {
     super()
     this.config = parseConfigWithSchema(LangfuseConfig, config)
-    this.client = new LangfuseClient(new HttpLangfuseTransport(this.config), this.config)
+    this.client = new LangfuseClient(this.config)
   }
 
   override readdir(path: PathSpec, handed?: Handed): Promise<FileStat[] | DirListing> {

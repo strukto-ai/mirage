@@ -25,8 +25,6 @@ from mirage.io.network import (
     merge_routes,
     network_bound,
     network_layer,
-    network_lets,
-    network_route,
     network_routes,
     network_rule,
     run_with_network,
@@ -123,7 +121,7 @@ async def test_routes_alone_build_a_rule_the_bound_call_answers_by():
     rule = network_rule(setting)
     assert rule is not None and rule.layers == ()
     assert network_rule({"routes": {}}) is None
-    assert network_route("localhost", 5003) is None
+    assert network_bound() is None
     assert await run_with_network(rule, _route_of_5003()) == (
         "127.0.0.1",
         61001,
@@ -181,7 +179,8 @@ async def test_a_routed_lookup_reroutes_one_connect_under_its_own_rule(
 
 
 async def _route_of_5003() -> tuple[str, int] | None:
-    return network_route("localhost", 5003)
+    rule = network_bound()
+    return None if rule is None else rule.route("localhost", 5003)
 
 
 async def _connects(
@@ -220,15 +219,15 @@ async def test_a_rule_holds_only_the_call_it_is_bound_to():
     rule = NetworkRule([{"allow": ["*.github.com"]}])
 
     async def ask() -> tuple[bool, bool]:
-        assert network_bound() is rule
+        bound = network_bound()
+        assert bound is rule
         return (
-            network_lets("api.github.com", "140.82.112.6"),
-            network_lets("", "127.0.0.1"),
+            bound.lets("api.github.com", "140.82.112.6"),
+            bound.lets("", "127.0.0.1"),
         )
 
     assert await run_with_network(rule, ask()) == (True, False)
     assert network_bound() is None
-    assert network_lets("", "127.0.0.1")
 
 
 async def _answer(

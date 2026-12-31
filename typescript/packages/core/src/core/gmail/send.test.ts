@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest'
-import { decodeBase64 } from '../../utils/base64.ts'
+import { decodeBase64 } from '../../stdlib/base64.ts'
 import { TokenManager } from '../google/client.ts'
 import { forwardMessage, sendMessage } from './send.ts'
 
@@ -53,6 +53,21 @@ it('adds recipients and files', async () => {
   expect(mime).toContain('Content-Disposition: attachment; filename="packet.pdf"\r\n\r\naGk=')
   expect(mime).toContain("filename*=utf-8''caf%C3%A9.txt")
   expect(mime).toContain('Content-Type: text/plain\r\n')
+})
+
+it('writes an attachment name that holds a line break as one parameter', async () => {
+  const post = vi.fn<typeof fetch>().mockResolvedValue(new Response('{}'))
+  vi.stubGlobal('fetch', post)
+  const data = new TextEncoder().encode('hi')
+  await sendMessage(new TokenManager({ accessToken: 'token' }), 'bob@example.com', 'Hello', 'x', {
+    to: '',
+    cc: '',
+    bcc: '',
+    attachments: [{ filename: 'a\r\nX-Added: 1.txt', mimeType: 'text/plain', data }],
+  })
+  const mime = sentMime(post)
+  expect(mime).not.toContain('\r\nX-Added')
+  expect(mime).toContain("filename*=utf-8''a%0D%0AX-Added%3A%201.txt")
 })
 
 it('forwards the original files under a note', async () => {

@@ -22,11 +22,11 @@ import { specOf } from '../../spec/builtins.ts'
 import { type LinkResolver } from '../utils/links.ts'
 import { inputInfo } from './decompress.ts'
 import { gzipGeneric, parseFlags } from './gzip.ts'
-import { gunzip } from '../../../utils/compress.ts'
 import { FileStat, FileType, PathSpec, MountMode } from '../../../types.ts'
 import { materialize } from '../../../io/types.ts'
 import { RAMVFS } from '../../../vfs/ram/ram.ts'
 import { Workspace } from '../../../workspace/workspace/workspace.ts'
+import { gunzip } from '../../../../tests/fixtures/gzip.ts'
 
 compressionCases('gzip')
 

@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { lstripSlash, rstripSlash } from '../../utils/slash.ts'
+import { lstripSlash, rstripSlash } from '../../stdlib/str.ts'
 
 /**
  * The remote path of a mount-relative path under the configured root.

@@ -30,7 +30,7 @@ import { RELAY_WINDOW_BYTES } from '@struktoai/mirage-core/machine/cloudflare_co
 import { getLogger } from '@struktoai/mirage-core/utils/log'
 import { answerOf } from '@struktoai/mirage-core/runtime/binding'
 import { PathSpec } from '@struktoai/mirage-core/types'
-import { concat } from '@struktoai/mirage-core/utils/bytes'
+import { concat } from '@struktoai/mirage-core/stdlib/bytes'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ContainerRelay, relayFetch, type RelayedContainer } from './relay.ts'
 

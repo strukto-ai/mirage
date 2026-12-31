@@ -12,9 +12,9 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { abortable } from '../utils/abort.ts'
 import { describe, expect, it } from 'vitest'
 import { ConcurrencyLimiter, boundedMap, boundedMapStream } from './limiter.ts'
+import { abortable } from '../stdlib/asyncio.ts'
 
 interface ConcurrencyState {
   active: number

@@ -13,9 +13,9 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { Activity } from '../../../utils/activity.ts'
-import { compareCodePoints } from '../../../utils/sort.ts'
 import { documentTerms, terms } from './metadata.ts'
 import type { Candidate, Operation } from './types.ts'
+import { compareCodePoints } from '../../../stdlib/str.ts'
 
 interface Document {
   name: string

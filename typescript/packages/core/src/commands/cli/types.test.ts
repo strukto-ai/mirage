@@ -15,16 +15,10 @@ import { describe, expect, it } from 'vitest'
 import { ConfigClient } from '../../core/api/base.ts'
 import { ScriptSource } from '../../runtime/types.ts'
 import { Argument, CommandSpec } from '../spec/types.ts'
-import {
-  CLI,
-  CLIHandler,
-  type CLIVerbFn,
-  GroupedCommand,
-  lazyVerb,
-  OptionalCommandRoot,
-} from './types.ts'
+import { CLI, CLIHandler, GroupedCommand, lazyVerb, OptionalCommandRoot } from './types.ts'
+import { type CommandFn } from '../types.ts'
 
-const verb: CLIVerbFn = () => null
+const verb: CommandFn = () => null
 const configModel = (input: Record<string, unknown>) => input
 
 describe('clap node shapes', () => {
@@ -263,7 +257,7 @@ describe('lazyVerb', () => {
     let runs = 0
     const fn = lazyVerb(() => {
       loads += 1
-      return Promise.resolve<CLIVerbFn>(() => {
+      return Promise.resolve<CommandFn>(() => {
         runs += 1
         return null
       })
@@ -282,7 +276,7 @@ describe('lazyVerb', () => {
     let runs = 0
     const fn = lazyVerb(() => {
       loads += 1
-      return Promise.resolve<CLIVerbFn>(() => {
+      return Promise.resolve<CommandFn>(() => {
         runs += 1
         return null
       })
@@ -328,7 +322,7 @@ describe('lazyVerb', () => {
     const fn = lazyVerb(() => {
       attempts += 1
       if (attempts === 1) return Promise.reject(new Error('transient'))
-      return Promise.resolve<CLIVerbFn>(() => null)
+      return Promise.resolve<CommandFn>(() => null)
     })
     await expect(fn(new ConfigClient(), [], [], ctx())).rejects.toThrow('transient')
     await expect(fn(new ConfigClient(), [], [], ctx())).resolves.toBeNull()

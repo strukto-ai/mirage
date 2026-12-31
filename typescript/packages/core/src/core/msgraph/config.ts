@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import * as z from 'zod'
-import { rstripSlash } from '../../utils/slash.ts'
+import { rstripSlash } from '../../stdlib/str.ts'
 import { secretSchema } from '../../vfs/secrets.ts'
 import { DEFAULT_TIMEOUT } from '../api/constants.ts'
 

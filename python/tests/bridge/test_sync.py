@@ -10,7 +10,6 @@ import pytest
 
 from mirage.bridge.sync import (
     BLOCKED,
-    SERVING,
     SyncBridge,
     blocking,
     handed,
@@ -18,7 +17,8 @@ from mirage.bridge.sync import (
     run_async_from_sync,
     soon,
 )
-from mirage.core.api.client import SessionPool
+from mirage.context.serving import SERVING
+from mirage.core.api.session import SessionPool
 
 SHUTDOWN_REPRO = """
 import asyncio
@@ -289,16 +289,42 @@ async def serving() -> bool:
     return SERVING.get()
 
 
-def test_what_runs_for_a_synchronous_caller_is_marked_as_serving():
-    # The mark tells the workspace's own code from its caller's, whichever
-    # loop and thread run the call; the caller is unmarked once it returns.
+def test_what_a_synchronous_tool_runs_is_marked_as_serving():
     bridge = SyncBridge()
     try:
         assert bridge.run(serving, "serving") is True
-        assert run_async_from_sync(serving()) is True
         assert SERVING.get() is None
     finally:
         bridge.shutdown()
+
+
+@pytest.mark.parametrize("inside", [False, True], ids=["sync", "in-a-loop"])
+@pytest.mark.parametrize("given", ["none", "idle", "running"])
+def test_what_runs_for_a_synchronous_caller_is_marked_as_serving(
+    given, inside
+):
+    # The mark tells the workspace's own code from its caller's, whichever
+    # loop and thread run the call; the caller is unmarked once it returns.
+    loop = None if given == "none" else asyncio.new_event_loop()
+    owner = threading.Thread(target=loop.run_forever) if loop else None
+
+    def ask() -> bool:
+        return run_async_from_sync(serving(), loop)
+
+    async def ask_within() -> bool:
+        return ask()
+
+    if owner is not None and given == "running":
+        owner.start()
+    try:
+        assert (asyncio.run(ask_within()) if inside else ask()) is True
+        assert SERVING.get() is None
+    finally:
+        if owner is not None and owner.is_alive():
+            loop.call_soon_threadsafe(loop.stop)
+            owner.join()
+        if loop is not None:
+            loop.close()
 
 
 @pytest.mark.asyncio

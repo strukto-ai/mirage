@@ -17,7 +17,6 @@ import { createInterface } from 'node:readline'
 import { Writable } from 'node:stream'
 import { buffer } from 'node:stream/consumers'
 import type { Command } from 'commander'
-import { compareCodePoints } from '@struktoai/mirage-core/utils/sort'
 import { type DaemonClient, makeClient } from './client.ts'
 import {
   emit,
@@ -30,6 +29,7 @@ import {
   type Output,
 } from './output.ts'
 import { ID_HELP } from './constants.ts'
+import { compareCodePoints } from '@struktoai/mirage-core/stdlib/str'
 
 /** One kind of saved resource: its command, route and noun. */
 interface Kind {

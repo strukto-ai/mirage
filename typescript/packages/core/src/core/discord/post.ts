@@ -28,9 +28,6 @@ export async function sendMessage(
   }
   const endpoint = `/channels/${channelId}/messages`
   if (file === undefined) return client.transport.call('POST', endpoint, undefined, body)
-  if (client.transport.postFiles === undefined) {
-    throw new Error('discord transport does not support file uploads')
-  }
   return client.transport.postFiles(endpoint, body, [file])
 }
 

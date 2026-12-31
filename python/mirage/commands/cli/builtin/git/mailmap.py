@@ -18,6 +18,7 @@ from mirage.commands.cli.builtin.git.io import read_optional
 from mirage.commands.cli.builtin.git.types import MailmapEntry, RepoLocation
 from mirage.commands.spec.flag_view import FlagView
 from mirage.shell.bytes import decode_text
+from mirage.utils.ascii import lower_ascii
 from mirage.workspace.files import Files
 
 MAILMAP_LINE = re.compile(
@@ -37,7 +38,7 @@ def parse_mailmap(text: str) -> tuple[MailmapEntry, ...]:
         text (str): worktree mailmap contents.
     """
     entries = []
-    for line in text.splitlines():
+    for line in text.split("\n"):
         if line.startswith("#"):
             continue
         match = MAILMAP_LINE.match(line)
@@ -46,8 +47,8 @@ def parse_mailmap(text: str) -> tuple[MailmapEntry, ...]:
         name, email, old_name, old_email = match.groups()
         entries.append(
             MailmapEntry(
-                (email if old_email is None else old_email).lower(),
-                old_name.lower() if old_name else None,
+                lower_ascii(email if old_email is None else old_email),
+                lower_ascii(old_name) if old_name else None,
                 name or None,
                 None if old_email is None else email,
             )
@@ -74,12 +75,12 @@ def mapped_identity(identity: str, entries: tuple[MailmapEntry, ...]) -> str:
     simple_name = simple_email = None
     specific: MailmapEntry | None = None
     for entry in entries:
-        if entry.email != email.lower():
+        if entry.email != lower_ascii(email):
             continue
         if entry.name is None:
             simple_name = entry.mapped_name or simple_name
             simple_email = entry.mapped_email or simple_email
-        elif entry.name == name.lower():
+        elif entry.name == lower_ascii(name):
             specific = entry
     if specific is not None:
         simple_name, simple_email = specific.mapped_name, specific.mapped_email

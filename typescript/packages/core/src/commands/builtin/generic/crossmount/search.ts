@@ -63,9 +63,8 @@ import {
 import { Totals, splitFooter } from '../../rg_search.ts'
 import { formatTotals, openRg } from '../../rg_stream.ts'
 import { formatRecords } from '../../utils/output.ts'
-import { concat, startsWith } from '../../../../utils/bytes.ts'
-import { stripSlash } from '../../../../utils/slash.ts'
-import { abortable, makeAbortError } from '../../../../utils/abort.ts'
+import { concat, startsWith } from '../../../../stdlib/bytes.ts'
+import { stripSlash } from '../../../../stdlib/str.ts'
 import { YieldBudget } from '../../../../io/yield_budget.ts'
 import { currentCaller, withCaller } from '../../../../context/session_context.ts'
 import { LinkResolver, linkView, mountView } from '../../utils/links.ts'
@@ -76,6 +75,7 @@ import { byteView, encodeText } from '../../../../shell/bytes.ts'
 import { Channel } from '../../../../shell/console/index.ts'
 import { interleaved } from '../../../../shell/console/utils.ts'
 import type { Files } from '../../../../workspace/files.ts'
+import { abortable, makeAbortError } from '../../../../stdlib/asyncio.ts'
 
 export interface SearchRequest {
   readonly name: SearchName

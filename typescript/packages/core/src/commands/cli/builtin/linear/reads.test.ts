@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { afterEach, beforeAll, beforeEach, expect, it } from 'vitest'
-import { LinearClient } from '../../../../core/linear/client.ts'
+import type { LinearClient } from '../../../../core/linear/client.ts'
 import { materialize } from '../../../../io/types.ts'
 import { LinearAccount } from '../../../../../tests/core/linear/account.ts'
 import { serve } from '../../../../../tests/fixtures/simworld_server.ts'
@@ -21,6 +21,7 @@ import { context } from '../../../../../tests/workspace/fixtures/context.ts'
 import type { CommandFnResult } from '../../../types.ts'
 import { leafVerb } from '../../../../../tests/fixtures/cli_leaf.ts'
 import { LINEAR } from './index.ts'
+import { answering } from '../../../../../tests/core/linear/fake.ts'
 
 const reads = {
   commentList: leafVerb(LINEAR, 'issue comment list'),
@@ -122,53 +123,51 @@ it('marks the active cycle on an issue', async () => {
 })
 
 it('scopes issue links and hides resolved threads in Markdown', async () => {
-  const scoped = new LinearClient(
-    {
-      async graphql(query, variables) {
-        const data = await client.transport.graphql(query, variables)
-        if (query.startsWith('query GetIssueDetailsWithComments')) {
-          const issue = data.issue as Row
-          issue.parent = { identifier: 'FIN-9', title: 'Hidden parent' }
-          issue.delegate = { name: 'Robin' }
-          const pageInfo = { hasNextPage: false }
-          issue.children = {
-            pageInfo,
-            nodes: [
-              { identifier: 'ENG-2', title: 'Child', state: { name: 'Todo' } },
-              { identifier: 'FIN-8', title: 'Hidden child' },
-            ],
-          }
-          issue.documents = {
-            pageInfo,
-            nodes: [{ title: 'Notes', url: 'https://example.org/notes' }],
-          }
-          issue.comments = {
-            pageInfo,
-            nodes: [
-              {
-                id: 'open',
-                createdAt: '2026-04-03T00:00:00Z',
-                body: 'line one\r\nline two\n',
-                externalUser: { name: 'guest' },
-              },
-              {
-                id: 'reply',
-                createdAt: '2026-04-02T00:00:00Z',
-                parent: { id: 'done' },
-                body: 'Response',
-              },
-              {
-                id: 'done',
-                createdAt: '2026-04-01T00:00:00Z',
-                resolvedAt: '2026-04-03T00:00:00Z',
-                body: 'Question',
-                user: { name: 'Alice' },
-              },
-            ],
-          }
+  const scoped = answering(
+    async (query, variables) => {
+      const data = await client.transport.graphql(query, variables)
+      if (query.startsWith('query GetIssueDetailsWithComments')) {
+        const issue = data.issue as Row
+        issue.parent = { identifier: 'FIN-9', title: 'Hidden parent' }
+        issue.delegate = { name: 'Robin' }
+        const pageInfo = { hasNextPage: false }
+        issue.children = {
+          pageInfo,
+          nodes: [
+            { identifier: 'ENG-2', title: 'Child', state: { name: 'Todo' } },
+            { identifier: 'FIN-8', title: 'Hidden child' },
+          ],
         }
-        return data
-      },
+        issue.documents = {
+          pageInfo,
+          nodes: [{ title: 'Notes', url: 'https://example.org/notes' }],
+        }
+        issue.comments = {
+          pageInfo,
+          nodes: [
+            {
+              id: 'open',
+              createdAt: '2026-04-03T00:00:00Z',
+              body: 'line one\r\nline two\n',
+              externalUser: { name: 'guest' },
+            },
+            {
+              id: 'reply',
+              createdAt: '2026-04-02T00:00:00Z',
+              parent: { id: 'done' },
+              body: 'Response',
+            },
+            {
+              id: 'done',
+              createdAt: '2026-04-01T00:00:00Z',
+              resolvedAt: '2026-04-03T00:00:00Z',
+              body: 'Question',
+              user: { name: 'Alice' },
+            },
+          ],
+        }
+      }
+      return data
     },
     { teamIds: ['TEAM1'] },
   )
@@ -366,16 +365,14 @@ it('identifies the active cycle', async () => {
 it('lists a user who sits on two teams once', async () => {
   // Linear lists a member under every team they join; the fake keeps one
   // team per user, so a transport that answers both teams stands in.
-  const both = new LinearClient({
-    graphql: (query: string) => {
-      const page = { hasNextPage: false, endCursor: null }
-      if (query.startsWith('query TeamMembers')) {
-        return Promise.resolve({
-          team: { members: { nodes: [{ id: 'U1', name: 'Ada' }], pageInfo: page } },
-        })
-      }
-      return Promise.resolve({ teams: { nodes: [{ id: 'T1' }, { id: 'T2' }], pageInfo: page } })
-    },
+  const both = answering((query: string) => {
+    const page = { hasNextPage: false, endCursor: null }
+    if (query.startsWith('query TeamMembers')) {
+      return Promise.resolve({
+        team: { members: { nodes: [{ id: 'U1', name: 'Ada' }], pageInfo: page } },
+      })
+    }
+    return Promise.resolve({ teams: { nodes: [{ id: 'T1' }, { id: 'T2' }], pageInfo: page } })
   })
   const users = await json<Row[]>(
     await reads.userList(both, [], [], context({ flags: { json: true } })),

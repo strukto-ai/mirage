@@ -24,8 +24,8 @@ import {
   type RefItem,
   type RefObject,
 } from './types.ts'
-import { rstripChars } from '../../../../utils/text.ts'
 import { MINIMUM_ABBREV, FULL_SHA } from './constants.ts'
+import { rstripChars } from '../../../../stdlib/str.ts'
 
 const INT_LIMIT = 2n ** 31n
 const UINT_LIMIT = 2n ** 32n

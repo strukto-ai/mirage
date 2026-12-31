@@ -19,8 +19,9 @@ import { getBoard, listWorkspaceBoards, listWorkspaces } from './transport.ts'
 /** List the member's workspaces allowed by `workspaceId`. */
 export async function filteredWorkspaces(client: TrelloClient): Promise<Record<string, unknown>[]> {
   let workspaces = await listWorkspaces(client.transport)
-  if (client.workspaceId !== null && client.workspaceId !== '') {
-    workspaces = workspaces.filter((w) => pickString(w, 'id') === client.workspaceId)
+  const { workspaceId } = client.config
+  if (workspaceId) {
+    workspaces = workspaces.filter((w) => pickString(w, 'id') === workspaceId)
   }
   return workspaces
 }
@@ -31,8 +32,9 @@ export async function filteredBoards(
   workspaceId: string,
 ): Promise<Record<string, unknown>[]> {
   let boards = await listWorkspaceBoards(client.transport, workspaceId)
-  if (client.boardIds !== null && client.boardIds.length > 0) {
-    const allowed = new Set(client.boardIds)
+  const { boardIds } = client.config
+  if (boardIds?.length) {
+    const allowed = new Set(boardIds)
     boards = boards.filter((b) => allowed.has(pickString(b, 'id')))
   }
   return boards
@@ -40,9 +42,8 @@ export async function filteredBoards(
 
 /** Whether `workspaceId` or `boardIds` narrows the account scope. */
 export function scopeIsNarrowed(client: TrelloClient): boolean {
-  const byWorkspace = client.workspaceId !== null && client.workspaceId !== ''
-  const byBoard = client.boardIds !== null && client.boardIds.length > 0
-  return byWorkspace || byBoard
+  const { workspaceId, boardIds } = client.config
+  return !!workspaceId || !!boardIds?.length
 }
 
 /**
@@ -54,10 +55,9 @@ export function scopeIsNarrowed(client: TrelloClient): boolean {
 export async function boardInScope(client: TrelloClient, boardId: string): Promise<boolean> {
   if (!scopeIsNarrowed(client)) return true
   if (boardId === '') return false
-  if (client.boardIds !== null && client.boardIds.length > 0) {
-    if (!client.boardIds.includes(boardId)) return false
-  }
-  if (client.workspaceId === null || client.workspaceId === '') return true
+  const { workspaceId, boardIds } = client.config
+  if (boardIds?.length && !boardIds.includes(boardId)) return false
+  if (!workspaceId) return true
   const board = await getBoard(client.transport, boardId)
-  return pickString(board, 'idOrganization') === client.workspaceId
+  return pickString(board, 'idOrganization') === workspaceId
 }

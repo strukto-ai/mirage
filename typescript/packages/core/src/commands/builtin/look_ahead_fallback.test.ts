@@ -15,14 +15,14 @@
 import { expect, it, vi } from 'vitest'
 
 import { type FileEntry, FileStat, FileType, MountMode, type PathSpec } from '../../types.ts'
-import type * as asyncContextModule from '../../utils/async_context.ts'
+import type * as asyncContextModule from '../../stdlib/contextvars.ts'
 import { mountedPath } from '../../utils/key_prefix.ts'
 import { RAMVFS } from '../../vfs/ram/ram.ts'
 import { Mount } from '../../workspace/mount/spec.ts'
 import { Workspace } from '../../workspace/workspace/workspace.ts'
 
 // A runtime that cannot tell which task is calling, as in a browser.
-vi.mock('../../utils/async_context.ts', async (importOriginal) => {
+vi.mock('../../stdlib/contextvars.ts', async (importOriginal) => {
   const real = await importOriginal<typeof asyncContextModule>()
   return {
     ...real,

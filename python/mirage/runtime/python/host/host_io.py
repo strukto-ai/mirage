@@ -17,7 +17,7 @@ from contextlib import contextmanager
 from threading import Lock
 from typing import TypeVar
 
-from mirage.bridge.sync import SERVING, serving
+from mirage.context.serving import SERVING, serving
 
 T = TypeVar("T")
 

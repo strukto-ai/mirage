@@ -15,7 +15,7 @@
 import { Readable, Writable } from 'node:stream'
 import type { Db } from 'mongodb'
 import { PathSpec } from '@struktoai/mirage-core/types'
-import { concat } from '@struktoai/mirage-core/utils/bytes'
+import { concat } from '@struktoai/mirage-core/stdlib/bytes'
 import { GridFSClient } from '../../../src/core/gridfs/client.ts'
 import type { GridFSConfig } from '../../../src/vfs/gridfs/config.ts'
 
@@ -269,6 +269,13 @@ class FakeClient extends GridFSClient {
   override db(): Promise<Db> {
     return Promise.resolve({ collection: () => this.store } as unknown as Db)
   }
+
+  /** ObjectIds are the fake's strings. */
+  override mongodb(): ReturnType<GridFSClient['mongodb']> {
+    return Promise.resolve({ ObjectId: FakeObjectId }) as unknown as ReturnType<
+      GridFSClient['mongodb']
+    >
+  }
 }
 
 /** A GridFS client whose database is `store`. */
@@ -281,9 +288,9 @@ export function spec(key: string): PathSpec {
 }
 
 /**
- * What `vi.mock('./client.ts')` hands the modules under test: the bucket is
- * the current store, and ObjectIds are the fake's strings. The collections
- * need no mock, since the client's database is the store.
+ * What `vi.mock('./transport.ts')` hands the modules under test: the bucket is
+ * the current store. The collections need no mock, since the client's database
+ * is the store.
  */
 export function mockedClient(
   actual: Record<string, unknown>,
@@ -292,6 +299,5 @@ export function mockedClient(
   return {
     ...actual,
     bucket: () => Promise.resolve(current()),
-    loadGridFSModule: () => Promise.resolve({ ObjectId: FakeObjectId }),
   }
 }

@@ -14,7 +14,6 @@
 
 import type { ByteSource, IOResult } from '../../io/types.ts'
 import { ShellVars } from '../../rs/session.ts'
-import type { Item, Shell, ShellTask, ShellTreeNode } from '../../rs/shell.ts'
 import { CallStack } from '../../shell/call_stack.ts'
 import { PLAIN_WORD, PLAIN_WORD_TYPES } from '../../shell/constants.ts'
 import { parse } from '../../shell/parse/parse.ts'
@@ -30,6 +29,9 @@ import type { SessionState } from '../session/session.ts'
 import { frame } from '../session/state.ts'
 import { drive, type TaskHost } from '../session/task.ts'
 import type { ExecuteFn } from './types.ts'
+import type { Shell, ShellTask } from '../../rs/wasm/shell.ts'
+import type { ShellNode } from '../../rs/wasm/tree.ts'
+import type { Item } from '../../rs/wasm/codec.ts'
 
 // `${x:=WORD}` gives the variable WORD, `${x:-WORD}` and `${x:+WORD}` are WORD
 // where they use it.
@@ -93,7 +95,7 @@ export class ExpandHost implements TaskHost {
     this.program = word instanceof ProgramNode ? word.program : null
   }
 
-  private node(node: ShellTreeNode): TSNodeLike {
+  private node(node: ShellNode): TSNodeLike {
     return this.program === null ? node : this.program.wrap(node)
   }
 
@@ -102,7 +104,7 @@ export class ExpandHost implements TaskHost {
    * into a variable (`x=$(...)`, `x="a$(...)"`, `x=${y:-$(...)}`,
    * `${x:=$(...)}`), null anywhere else.
    */
-  private limit(node: ShellTreeNode): number | null {
+  private limit(node: ShellNode): number | null {
     let above = node.parent
     for (; above !== null; above = above.parent) {
       if (above.type === NT.EXPANSION) {
@@ -119,7 +121,7 @@ export class ExpandHost implements TaskHost {
   async substitute(
     shell: Shell,
     body: string,
-    node: ShellTreeNode,
+    node: ShellNode,
     span: readonly [number, number] | null,
     read: readonly string[] | null,
   ): Promise<[Uint8Array, Uint8Array, number]> {
@@ -164,7 +166,7 @@ export class ExpandHost implements TaskHost {
     _pending: readonly [number, readonly number[] | null] | null,
     _framed: boolean,
     _said: readonly (string | Uint8Array)[],
-    _nodes: readonly ShellTreeNode[],
+    _nodes: readonly ShellNode[],
     _unread: Uint8Array,
   ): Promise<[number, string, number, boolean]> {
     return Promise.reject(new Error(`no list ${String(index)} to run (test: ${String(test)})`))
@@ -174,7 +176,7 @@ export class ExpandHost implements TaskHost {
   admit(
     _name: string,
     _words: readonly string[],
-    _node: ShellTreeNode | null,
+    _node: ShellNode | null,
   ): Promise<[boolean, boolean]> {
     return Promise.resolve([false, true])
   }
@@ -183,7 +185,7 @@ export class ExpandHost implements TaskHost {
   call(
     _name: string,
     _words: readonly string[],
-    _node: ShellTreeNode | null,
+    _node: ShellNode | null,
   ): Promise<[string | null, boolean, number]> {
     return Promise.resolve([null, true, 0])
   }
@@ -192,7 +194,7 @@ export class ExpandHost implements TaskHost {
   stream(
     _name: string,
     _words: readonly string[],
-    _node: ShellTreeNode | null,
+    _node: ShellNode | null,
   ): Promise<[FilterStream | null, boolean]> {
     return Promise.resolve([null, true])
   }
@@ -212,7 +214,7 @@ export class ExpandHost implements TaskHost {
     return Promise.reject(new Error(`no construct wrote ${String(stdout.byteLength)} bytes here`))
   }
 
-  async process(shell: Shell, node: ShellTreeNode): Promise<string> {
+  async process(shell: Shell, node: ShellNode): Promise<string> {
     const context = this.context
     const named = this.node(node)
     const processSub = context.frame.processSub

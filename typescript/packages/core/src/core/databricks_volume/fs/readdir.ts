@@ -15,13 +15,12 @@
 import type { DatabricksVolumeClient } from '../client.ts'
 import { DirListing, FileStat, FileType, type PathSpec } from '../../../types.ts'
 import { contentTypeForPath } from '../../../utils/filetype.ts'
-import { rstripSlash } from '../../../utils/slash.ts'
+import { rstripSlash, compareCodePoints } from '../../../stdlib/str.ts'
 import { getMetadata, getDirectoryMetadata, listDirectoryContents } from '../transport.ts'
 import type { DirectoryEntry } from '../types.ts'
 import { isNotFound } from '../errors.ts'
 import { backendPath } from '../path.ts'
 import { modifiedToIso } from './stat.ts'
-import { compareCodePoints } from '../../../utils/sort.ts'
 import { listingError } from '../../../errors/fs.ts'
 
 async function exists(

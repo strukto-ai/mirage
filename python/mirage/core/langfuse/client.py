@@ -12,22 +12,13 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import math
-
-from langfuse import Langfuse
-
-from mirage.core.api.base import BackendClient
+from mirage.core.api.base import SessionClient
+from mirage.core.langfuse.transport import HttpLangfuseTransport
 from mirage.vfs.langfuse.config import LangfuseConfig
-from mirage.vfs.secrets import reveal_secret
 
 
-class LangfuseClient(BackendClient):
+class LangfuseClient(SessionClient):
     def __init__(self, config: LangfuseConfig) -> None:
+        super().__init__(config.timeout)
         self.config = config
-        self.client = Langfuse(
-            public_key=config.public_key,
-            secret_key=reveal_secret(config.secret_key),
-            host=config.host,
-            timeout=math.ceil(config.timeout),
-        )
-        self.api = self.client.async_api
+        self.transport = HttpLangfuseTransport(config, self.pool)

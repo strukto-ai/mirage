@@ -29,7 +29,6 @@ from mirage.commands.cli.builtin.gh import GH
 from mirage.commands.cli.builtin.git import GIT
 from mirage.commands.cli.builtin.git.errors import GitError
 from mirage.commands.cli.builtin.git.transport import (
-    HttpTransport,
     display_url,
     extra_headers,
     parse_advertisement,
@@ -37,7 +36,6 @@ from mirage.commands.cli.builtin.git.transport import (
     pkt_lines,
     pkt_stream,
 )
-from mirage.io.types import materialize
 from mirage.types import MountMode
 from mirage.vfs.ram import RAMVFS
 from mirage.workspace import Workspace
@@ -308,34 +306,6 @@ async def test_fetch_exact_commits_over_smart_http(served):
         assert (
             await ws.shell("git -C /w rev-parse review")
         ).stdout == f"{head}\n".encode()
-
-
-@pytest.mark.asyncio
-async def test_only_an_opted_in_capable_remote_supplies_a_blobless_pack(
-    served,
-):
-    pytest.importorskip("httpx")
-    work, url = served
-    remote = HttpTransport(url, {}, {})
-    with pytest.raises(GitError, match="does not advertise filter support"):
-        remote.enable_blob_filter()
-    await remote.advertise()
-    with pytest.raises(GitError, match="does not advertise filter support"):
-        remote.enable_blob_filter()
-    subprocess.run(
-        ["git", "config", "uploadpack.allowFilter", "true"],
-        cwd=work.parent / "srv/repo.git",
-        check=True,
-        env=ENV,
-    )
-    head = (await remote.advertise()).refs["HEAD"]
-    for count in (3, 2):
-        if count == 2:
-            remote.enable_blob_filter()
-        fetched = await remote.fetch_pack([head], [], lambda _: False, 1)
-        pack = await materialize(fetched.pack)
-        assert fetched.shallow == (head,)
-        assert int.from_bytes(pack[8:12], "big") == count
 
 
 @pytest.mark.asyncio

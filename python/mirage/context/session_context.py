@@ -938,13 +938,6 @@ def set_decision_sink(sink: DecisionSink) -> CallerToken:
     return _bind_changes(refusals=sink)
 
 
-def line_running() -> bool:
-    """Whether a typed line is running in this context: the entry point it
-    reaches is inside a command, not a file tool's or the host's own
-    call."""
-    return _caller_storage.get().refusals is not None
-
-
 def set_explaining(
     trace: list[VfsExplanation] | DryRun | None,
 ) -> CallerToken:

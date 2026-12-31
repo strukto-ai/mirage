@@ -16,7 +16,7 @@ import { describe, expect, it } from 'vitest'
 import { RAMVFS } from '../vfs/ram/ram.ts'
 import { Limit, MountMode } from '../types.ts'
 import { Workspace } from './workspace/workspace.ts'
-import { gzip } from '../utils/compress.ts'
+import { gzip } from '../../tests/fixtures/gzip.ts'
 
 const ENC = new TextEncoder()
 const DEC = new TextDecoder()

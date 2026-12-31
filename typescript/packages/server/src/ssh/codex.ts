@@ -21,7 +21,6 @@ import { shellJoin } from '@struktoai/mirage-core/shell/join'
 import { JobOutput } from '@struktoai/mirage-core/shell/console/terminal'
 import { FileType, PathSpec, type JsonValue } from '@struktoai/mirage-core/types'
 import { percentEncoded } from '@struktoai/mirage-core/utils/encoding'
-import { compareCodePoints } from '@struktoai/mirage-core/utils/sort'
 import { MountCore } from '@struktoai/mirage-core/mount/core'
 import type { MountAttrs } from '@struktoai/mirage-core/mount/types'
 import { modeType } from '@struktoai/mirage-core/utils/stat_view'
@@ -55,6 +54,7 @@ import type { ChannelRequest } from './types.ts'
 import { ChannelInput, ChannelOutput, Mark, deliver } from './stream.ts'
 import { INTERRUPTED_STATUS } from '@struktoai/mirage-core/shell/constants'
 import { getLogger } from '@struktoai/mirage-core/utils/log'
+import { compareCodePoints } from '@struktoai/mirage-core/stdlib/str'
 
 const logger = getLogger('mirage.server.ssh.codex')
 

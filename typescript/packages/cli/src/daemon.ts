@@ -13,15 +13,15 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { existsSync, readFileSync } from 'node:fs'
-import { debuglog } from 'node:util'
 import { pidFilePath } from '@struktoai/mirage-server/paths'
 import type { Command } from 'commander'
 import { app as registerConfigCommands } from './config.ts'
 import { type DaemonClient, makeClient } from './client.ts'
 import { emit, fail, formatAge } from './output.ts'
 import { isLocalUrl } from './settings.ts'
+import { getLogger } from '@struktoai/mirage-core/utils/log'
 
-const logger = { debug: debuglog('mirage') }
+const logger = getLogger('mirage.cli.daemon')
 
 function formatStatus(d: {
   running: boolean
@@ -121,7 +121,7 @@ async function statusCmd(): Promise<void> {
       r.status === 200 ? ((await r.json()) as { uptime_ms?: number; workspaces?: number }) : null,
     )
     .catch((err: unknown) => {
-      logger.debug('the daemon did not answer its health check: %s', err)
+      logger.debug?.('the daemon did not answer its health check', err)
       return null
     })
   if (health === null) {
@@ -152,7 +152,7 @@ async function stopCmd(opts: { timeout: string }): Promise<void> {
       emit({ stopped: true, via: 'sigterm', pid }, formatStop)
       return
     } catch (err: unknown) {
-      logger.debug('the daemon exited before the signal: %s', err)
+      logger.debug?.('the daemon exited before the signal', err)
     }
   }
   fail(`daemon did not exit within ${opts.timeout}s and no live PID found`, 2)
@@ -165,7 +165,7 @@ async function restartCmd(opts: { timeout: string; eager?: boolean }): Promise<v
   try {
     await c.request('POST', '/v1/daemon/shutdown')
   } catch (err: unknown) {
-    logger.debug('the daemon did not answer the shutdown: %s', err)
+    logger.debug?.('the daemon did not answer the shutdown', err)
   }
   if (!(await waitForUnreachable(c, timeoutMs))) {
     const pid = readPid()
@@ -173,7 +173,7 @@ async function restartCmd(opts: { timeout: string; eager?: boolean }): Promise<v
       try {
         process.kill(pid, 'SIGTERM')
       } catch (err: unknown) {
-        logger.debug('the daemon exited before the signal: %s', err)
+        logger.debug?.('the daemon exited before the signal', err)
       }
     }
   }

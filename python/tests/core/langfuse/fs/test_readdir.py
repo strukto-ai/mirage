@@ -12,18 +12,25 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import pytest
 
 from mirage import Workspace
-from mirage.core.langfuse.client import LangfuseClient
 from mirage.core.langfuse.fs.readdir import latest_start, readdir
 from mirage.core.render.json import jsonl_bytes
 from mirage.types import DirListing, PathSpec
-from mirage.vfs.langfuse.config import LangfuseConfig
 from mirage.vfs.langfuse.langfuse import LangfuseVFS
+from tests.fixtures.langfuse_api import (
+    DATASET_ITEMS,
+    DATASETS,
+    EXPERIMENTS,
+    OBSERVATIONS,
+    LangfuseApi,
+    langfuse,
+    page,
+    rows,
+)
 from tests.fixtures.vfs_io import vfs_over
 
 
@@ -33,13 +40,15 @@ def _names(listed):
 
 
 @pytest.fixture
-def client():
-    config = LangfuseConfig(
-        public_key="pk-test",
-        secret_key="sk-test",
-    )
-    with patch("mirage.core.langfuse.client.Langfuse"):
-        return LangfuseClient(config=config)
+def api() -> LangfuseApi:
+    return LangfuseApi()
+
+
+@pytest.fixture
+def client(api):
+    client, _ = langfuse()
+    client.transport = api
+    return client
 
 
 @pytest.mark.asyncio
@@ -51,12 +60,7 @@ def client():
     ],
 )
 async def test_partial_trace_page_serves_child_stats_without_refetch(config):
-    with patch("mirage.core.langfuse.client.Langfuse"):
-        client = LangfuseClient(
-            config=LangfuseConfig(
-                public_key="pk-test", secret_key="sk-test", **config
-            )
-        )
+    client, _ = langfuse(**config)
     ws = Workspace({"/lf/": vfs_over(LangfuseVFS, client)})
     parent = PathSpec.from_str_path("/lf/traces")
     with patch(
@@ -76,14 +80,7 @@ async def test_partial_trace_page_serves_child_stats_without_refetch(config):
 
 @pytest.mark.asyncio
 async def test_workspace_long_listing_fetches_a_full_trace_page_once():
-    with patch("mirage.core.langfuse.client.Langfuse"):
-        client = LangfuseClient(
-            config=LangfuseConfig(
-                public_key="pk-test",
-                secret_key="sk-test",
-                default_trace_limit=2,
-            )
-        )
+    client, _ = langfuse(default_trace_limit=2)
     ws = Workspace({"/nested/lf/": vfs_over(LangfuseVFS, client)})
     try:
         with patch(
@@ -243,7 +240,7 @@ async def test_readdir_datasets(client):
 
 
 @pytest.mark.asyncio
-async def test_readdir_dataset_contents(client):
+async def test_readdir_dataset_contents(client, api):
     with patch(
         "mirage.core.langfuse.fs.readdir.fetch_dataset_id",
         new_callable=AsyncMock,
@@ -259,7 +256,7 @@ async def test_readdir_dataset_contents(client):
         )
     assert _names(result) == ["items.jsonl", "runs"]
     assert result[0].size is None
-    client.api.dataset_items.list.assert_not_called()
+    assert api.calls == []
 
 
 @pytest.mark.asyncio
@@ -349,13 +346,7 @@ async def test_readdir_traces_applies_no_window_by_default(client):
 
 @pytest.mark.asyncio
 async def test_readdir_traces_passes_explicit_window():
-    config = LangfuseConfig(
-        public_key="pk-test",
-        secret_key="sk-test",
-        default_from_timestamp="2026-01-01T00:00:00Z",
-    )
-    with patch("mirage.core.langfuse.client.Langfuse"):
-        windowed = LangfuseClient(config=config)
+    windowed, _ = langfuse(default_from_timestamp="2026-01-01T00:00:00Z")
     fake = AsyncMock(return_value=[])
     with patch("mirage.core.langfuse.fs.readdir.fetch_traces", fake):
         await readdir(
@@ -366,14 +357,6 @@ async def test_readdir_traces_passes_explicit_window():
         )
 
     assert fake.await_args.kwargs["from_timestamp"] == "2026-01-01T00:00:00Z"
-
-
-def _bounded_client(**knobs) -> LangfuseClient:
-    config = LangfuseConfig(
-        public_key="pk-test", secret_key="sk-test", **knobs
-    )
-    with patch("mirage.core.langfuse.client.Langfuse"):
-        return LangfuseClient(config=config)
 
 
 async def _list_traces_dir(client, traces):
@@ -402,7 +385,7 @@ async def _list_traces_dir(client, traces):
 async def test_a_bounded_trace_listing_is_not_cached_as_the_directory(knobs):
     """A full page or a set window leaves older traces out, so the
     listing must not become the index's proof that they are absent."""
-    client = _bounded_client(**knobs)
+    client, _ = langfuse(**knobs)
     traces = [{"traceId": "t1"}, {"traceId": "t2"}]
     result = await _list_traces_dir(client, traces)
     assert _names(result) == ["t1.json", "t2.json"]
@@ -413,7 +396,7 @@ async def test_a_bounded_trace_listing_is_not_cached_as_the_directory(knobs):
 async def test_a_trace_listing_short_of_the_limit_is_not_the_directory():
     """A trace whose root observation never arrived is absent from any
     page, so even a short listing cannot prove a trace missing."""
-    client = _bounded_client(default_trace_limit=3)
+    client, _ = langfuse(default_trace_limit=3)
     result = await _list_traces_dir(
         client, [{"traceId": "t1"}, {"traceId": "t2"}]
     )
@@ -447,81 +430,66 @@ async def test_a_single_page_listing_is_written_as_a_window(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("kind", ["datasets", "prompts"])
-async def test_numbered_listings_respect_walk_budget(client, kind):
-    pages = [
-        SimpleNamespace(
-            meta=SimpleNamespace(page=i, total_pages=2),
-            data=[SimpleNamespace(name=name)],
-        )
-        for i, name in enumerate(("one", "two"), 1)
-    ]
-    fetch = AsyncMock(side_effect=[pages[0], *pages])
-    getattr(client.api, kind).list = fetch
+async def test_numbered_listings_respect_walk_budget(client, api, kind):
+    first, last = page(1, 2, {"name": "one"}), page(2, 2, {"name": "two"})
+    endpoint = f"/api/public/v2/{kind}"
+    api.replies[endpoint] = [first, first, last]
     path = PathSpec(vfs_path=kind, virtual="/" + kind, directory="/" + kind)
     limited = await readdir(client, path, limit=1)
     assert limited.partial and _names(limited) == ["one"]
-    assert fetch.await_count == 1 and fetch.await_args.kwargs["limit"] == 1
+    assert [query["limit"] for query in api.queries(endpoint)] == [1]
     complete = await readdir(client, path)
     assert _names(complete) == ["one", "two"]
     assert not complete.partial and not complete.window
-    assert [call.kwargs["page"] for call in fetch.await_args_list] == [1, 1, 2]
+    assert [query["page"] for query in api.queries(endpoint)] == [1, 1, 2]
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("hidden", [False, True])
 async def test_run_walk_budget_counts_visible_files_and_leaves_the_rest(
-    client, hidden
+    client, api, hidden
 ):
-    client.api.datasets.get = AsyncMock(return_value=SimpleNamespace(id="d"))
     names = [".hidden", "one", "two"] if hidden else ["one", "two"]
-    calls = []
 
-    async def experiments(*, cursor, limit, **kwargs):
-        calls.append((cursor, limit))
-        index = int(cursor or 0)
+    def experiments(query):
+        index = int(query.get("cursor", 0))
         following = str(index + 1) if index + 1 < len(names) else None
-        return SimpleNamespace(
-            meta=SimpleNamespace(cursor=following),
-            data=[SimpleNamespace(name=names[index])],
-        )
+        return rows({"name": names[index]}, cursor=following)
 
-    client.api.experiments.list = experiments
+    api.replies[f"{DATASETS}/qa"] = {"id": "d"}
+    api.replies[EXPERIMENTS] = experiments
     with Workspace({"/lf/": vfs_over(LangfuseVFS, client)}) as ws:
         root = "/lf/datasets/qa/runs"
         path = PathSpec.from_str_path(root)
         limited, _ = await ws.dispatch("readdir", path, limit=1)
         assert limited == [root + "/one.jsonl"]
-        assert calls == ([(None, 1), ("1", 1)] if hidden else [(None, 1)])
-        calls.clear()
+        asked = [
+            (q.get("cursor"), q["limit"]) for q in api.queries(EXPERIMENTS)
+        ]
+        assert asked == ([(None, 1), ("1", 1)] if hidden else [(None, 1)])
+        api.calls.clear()
         complete, _ = await ws.dispatch("readdir", path)
         assert complete == [root + "/one.jsonl", root + "/two.jsonl"]
-        assert [cursor for cursor, _ in calls] == (
+        assert [q.get("cursor") for q in api.queries(EXPERIMENTS)] == (
             [None, "1", "2"] if hidden else [None, "1"]
         )
 
 
 @pytest.mark.asyncio
-async def test_dataset_prefix_does_not_cache_an_incomplete_file(client):
-    client.api.datasets.get = AsyncMock(return_value=SimpleNamespace(id="d"))
-    fetch = AsyncMock(
-        side_effect=[
-            SimpleNamespace(
-                meta=SimpleNamespace(page=page, total_pages=2),
-                data=[SimpleNamespace(id=page)],
-            )
-            for page in (1, 1, 2)
-        ]
-    )
-    client.api.dataset_items.list = fetch
+async def test_dataset_prefix_does_not_cache_an_incomplete_file(client, api):
+    api.replies[f"{DATASETS}/qa"] = {"id": "d"}
+    api.replies[DATASET_ITEMS] = [
+        page(number, 2, {"id": number}) for number in (1, 1, 2)
+    ]
     ws = Workspace({"/lf/": vfs_over(LangfuseVFS, client)})
     try:
         file = "/lf/datasets/qa/items.jsonl"
         prefix = await ws.shell(f"head -n 1 {file}")
         assert await prefix.stdout_str() == '{"id":1}\n'
-        assert [c.kwargs["limit"] for c in fetch.await_args_list] == [1]
+        assert [q["limit"] for q in api.queries(DATASET_ITEMS)] == [1]
         result = await ws.shell(f"cat {file}")
         assert await result.stdout_str() == '{"id":1}\n{"id":2}\n'
-        assert [c.kwargs["page"] for c in fetch.await_args_list] == [1, 1, 2]
+        assert [q["page"] for q in api.queries(DATASET_ITEMS)] == [1, 1, 2]
     finally:
         await ws.close()
 
@@ -536,30 +504,30 @@ async def test_dataset_prefix_does_not_cache_an_incomplete_file(client):
     ],
 )
 async def test_root_walk_counts_distinct_visible_names(folder, field, suffix):
-    client = _bounded_client(default_trace_limit=5)
+    client, api = langfuse(default_trace_limit=5)
     names = ["one", "one", ".hidden", "two", "three", "past"]
-    requests = []
 
-    async def observations(*, cursor, limit, **kwargs):
-        requests.append((cursor, limit))
-        start = int(cursor or 0)
-        return SimpleNamespace(
-            meta=SimpleNamespace(cursor=str(start + limit)),
-            data=[
-                SimpleNamespace(**{field: name})
-                for name in names[start : start + limit]
-            ],
+    def observations(query):
+        start = int(query.get("cursor", 0))
+        end = start + query["limit"]
+        return rows(
+            *({field: name} for name in names[start:end]), cursor=str(end)
         )
 
-    client.api.observations.get_many = observations
+    def asked() -> list[tuple[str | None, int]]:
+        return [
+            (q.get("cursor"), q["limit"]) for q in api.queries(OBSERVATIONS)
+        ]
+
+    api.replies[OBSERVATIONS] = observations
     with Workspace({"/lf/": vfs_over(LangfuseVFS, client)}) as ws:
         root = "/lf/" + folder
         path = PathSpec.from_str_path(root)
-        rows = [root + "/" + n + suffix for n in ("one", "two", "three")]
+        found = [root + "/" + n + suffix for n in ("one", "two", "three")]
         limited, _ = await ws.dispatch("readdir", path, limit=2)
-        assert limited == rows[:2]
-        assert requests == [(None, 2), ("2", 3)]
-        requests.clear()
+        assert limited == found[:2]
+        assert asked() == [(None, 2), ("2", 3)]
+        api.calls.clear()
         complete, _ = await ws.dispatch("readdir", path)
-        assert complete == rows
-        assert requests == [(None, 5)]
+        assert complete == found
+        assert asked() == [(None, 5)]

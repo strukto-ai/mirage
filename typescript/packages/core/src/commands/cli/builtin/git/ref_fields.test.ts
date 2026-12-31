@@ -13,7 +13,6 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { describe, expect, it } from 'vitest'
-import { UTC_ZONE } from '../../../../utils/timezone.ts'
 import { GitError, UnknownDateFormatError, UnsupportedFieldError } from './errors.ts'
 import {
   abbreviationRequests,
@@ -35,6 +34,7 @@ import {
   type RefObject,
   type RefUpstream,
 } from './types.ts'
+import { UTC_ZONE } from '../../../../stdlib/zoneinfo.ts'
 
 // Every expectation below is git's own output for the same objects, measured
 // with git 2.47.3 and 2.50.1.

@@ -30,8 +30,7 @@ import { pipelineTransparent } from '../../shell/node_kind.ts'
 import { PARSED_WORDS } from '../../shell/parse/constants.ts'
 import type { TSNodeLike } from '../../shell/types.ts'
 import { NodeType as NT } from '../../shell/types.ts'
-import { concat } from '../../utils/bytes.ts'
-import { compareCodePoints } from '../../utils/sort.ts'
+import { concat } from '../../stdlib/bytes.ts'
 import type { EvaluationContext } from '../evaluation.ts'
 import { expandingAliases } from '../executor/builtins/alias/alias.ts'
 import { divertStatement, divertedFile, landLate } from '../executor/builtins/exec/index.ts'
@@ -61,6 +60,7 @@ import { commandsHeld } from './admission.ts'
 import { isControlFlowError } from '../workspace/failure.ts'
 import { getLogger } from '../../utils/log.ts'
 import type { RedirectResult } from '../../context/types.ts'
+import { compareCodePoints } from '../../stdlib/str.ts'
 
 const logger = getLogger('mirage.workspace.node.program')
 

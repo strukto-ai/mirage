@@ -1,7 +1,6 @@
 import { PipeClosed } from '@struktoai/mirage-core/io/errors'
 import { PIPE_CAPACITY } from '@struktoai/mirage-core/io/constants'
-import { atDeadline } from '@struktoai/mirage-core/utils/abort'
-import { decodeBase64 } from '@struktoai/mirage-core/utils/base64'
+import { decodeBase64 } from '@struktoai/mirage-core/stdlib/base64'
 import * as z from '@struktoai/mirage-core/zod'
 import { HttpError } from '../errors.ts'
 import { MAX_REQUEST_PART } from '../constants.ts'
@@ -12,6 +11,7 @@ import * as constants from './constants.ts'
 import { InvalidConnectRequest, UnsupportedProcessOption } from './errors.ts'
 import { processResponse, remainingSeconds } from './stream.ts'
 import type { DataHooks, Sandbox } from './sandbox.ts'
+import { atDeadline } from '@struktoai/mirage-core/stdlib/asyncio'
 
 const PROCESS_PATHS = new Set([
   constants.START,

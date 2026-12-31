@@ -31,6 +31,7 @@ import type { Cut } from './types.ts'
 import { readable } from './seen.ts'
 import { gitlinkLine } from './summary.ts'
 import type { TreeEntry } from './types.ts'
+import { b85encode } from '../../../../stdlib/base64.ts'
 
 const FUNCNAME_BYTES = 80
 const HUNK_HEADER_BYTES = 128
@@ -38,8 +39,6 @@ const HUNK_HEADER_BYTES = 128
 // many of them it has.
 const BINARY_LINE = 52
 const LINE_LENGTHS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz'
-const BASE85 =
-  '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz!#$%&()*+-;<=>?@^_`{|}~'
 
 /** An entry's bytes: a blob's contents, a submodule's commit line, empty for a missing side. */
 export async function blobData(repo: Repo, entry: TreeEntry | null): Promise<Uint8Array> {
@@ -68,22 +67,6 @@ export function shortOid(entry: TreeEntry | null, width: number, cut: Cut): stri
   return cut(entryId(entry), width)
 }
 
-/** Bytes in the base 85 a binary patch spells them in, the last four padded. */
-function base85(data: Uint8Array): string {
-  let out = ''
-  for (let at = 0; at < data.length; at += 4) {
-    let word = 0
-    for (let i = 0; i < 4; i++) word = word * 256 + (data[at + i] ?? 0)
-    let group = ''
-    for (let i = 0; i < 5; i++) {
-      group = BASE85.charAt(word % 85) + group
-      word = Math.floor(word / 85)
-    }
-    out += group
-  }
-  return out
-}
-
 /**
  * One side of a binary patch: its size, then its deflated bytes, 52 to a line
  * behind the letter that counts them.
@@ -93,7 +76,7 @@ function literal(data: Uint8Array): string {
   let out = `literal ${String(data.length)}\n`
   for (let at = 0; at < packed.length; at += BINARY_LINE) {
     const part = packed.subarray(at, at + BINARY_LINE)
-    out += LINE_LENGTHS.charAt(part.length - 1) + base85(part) + '\n'
+    out += LINE_LENGTHS.charAt(part.length - 1) + b85encode(part) + '\n'
   }
   return out
 }

@@ -13,16 +13,15 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { BackendClient } from '../api/base.ts'
-import type { LinearTransport } from './graphql.ts'
+import type { LinearConfig } from './config.ts'
+import { HttpLinearTransport } from './graphql.ts'
 
-/** The CLI account and its visibility filters. */
+/** The CLI account and its team filter. */
 export class LinearClient extends BackendClient {
-  readonly transport: LinearTransport
-  readonly teamIds: readonly string[] | null
+  readonly transport: HttpLinearTransport
 
-  constructor(transport: LinearTransport, options: { teamIds?: readonly string[] } = {}) {
+  constructor(readonly config: LinearConfig) {
     super()
-    this.transport = transport
-    this.teamIds = options.teamIds ?? null
+    this.transport = new HttpLinearTransport(config)
   }
 }

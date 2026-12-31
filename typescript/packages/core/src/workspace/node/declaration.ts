@@ -21,9 +21,8 @@ import { NodeType as NT, type TSNodeLike } from '../../shell/types.ts'
 import { VarAttr } from '../../shell/variable.ts'
 import { traceArray, traceCommand } from '../../shell/xtrace.ts'
 import { wordText, type PathSpec } from '../../types.ts'
-import { concat } from '../../utils/bytes.ts'
+import { concat } from '../../stdlib/bytes.ts'
 import { hasGlob, unmarkGlobs } from '../../utils/glob_walk.ts'
-import { compareCodePoints } from '../../utils/sort.ts'
 import type { EvaluationContext } from '../evaluation.ts'
 import { VISIBLE_SCOPE_BUILTINS } from '../executor/builtins/declare/constants.ts'
 import { declared as declaredOn, markNames } from '../executor/builtins/declare/declare.ts'
@@ -43,6 +42,7 @@ import type { ExpandedWords } from './types.ts'
 import { expandArrayItems } from './assignment.ts'
 import { REDIRECT_NODE_TYPES } from '../../shell/constants.ts'
 import type { RedirectResult } from '../../context/types.ts'
+import { compareCodePoints } from '../../stdlib/str.ts'
 
 // Every letter GNU's `declare` accepts, so a typo refuses with the usage
 // line instead of being silently dropped. `-a`/`-A` are kinds, not

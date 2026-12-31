@@ -12,258 +12,40 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import MIRAGE_RS_WASM, { AHEAD } from '#mirage-rs-wasm'
-import { SEALED, chunks } from '../io/cooperative.ts'
 import type { util } from 'zod'
+import { chunks } from '../io/cooperative.ts'
 import { YieldBudget } from '../io/yield_budget.ts'
-import { concat } from '../utils/bytes.ts'
+import { concat } from '../stdlib/bytes.ts'
 import { StreamRefusal } from './errors.ts'
-import { compileSync, type ModuleSource } from './module.ts'
-import { abortable, hasAborted, makeAbortError } from '../utils/abort.ts'
-import { getLogger } from '../utils/log.ts'
 import { CHUNK_SIZE } from '../io/constants.ts'
-
-interface Exports {
-  readonly memory: WebAssembly.Memory
-  mirage_rs_args(len: number): number
-  mirage_rs_open(kindLen: number, configLen: number): number
-  mirage_rs_input_capacity(): number
-  mirage_rs_input(handle: number): number
-  mirage_rs_feed(handle: number, len: number): number
-  mirage_rs_finish(handle: number): number
-  mirage_rs_wants(handle: number): number
-  mirage_rs_busy(handle: number): number
-  mirage_rs_cancel(handle: number): number
-  mirage_rs_drain(handle: number): number
-  mirage_rs_feed_input(handle: number, index: number, len: number): number
-  mirage_rs_end_input(handle: number, index: number): number
-  mirage_rs_begin(handle: number, len: number): number
-  mirage_rs_test(handle: number, len: number): number
-  mirage_rs_done(handle: number): number
-  mirage_rs_status(handle: number): number
-  mirage_rs_metadata(handle: number): number
-  mirage_rs_take_stderr(handle: number): number
-  mirage_rs_request(handle: number): number
-  mirage_rs_header(handle: number): number
-  mirage_rs_release_request(handle: number): void
-  mirage_rs_respond(handle: number, len: number, dataLen: number): number
-  mirage_rs_output(handle: number): number
-  mirage_rs_output_len(handle: number): number
-  mirage_rs_error(handle: number): number
-  mirage_rs_error_len(handle: number): number
-  mirage_rs_error_status(handle: number): number
-  mirage_rs_close(handle: number): void
-  mirage_rs_open_count(): number
-}
-
-// Linear memory only grows, so an instance a large stream (a big sort) grew
-// is dropped once no stream is open and the next stream gets a fresh one.
-// Movable streams (the matchers a cache keeps) do not hold it: they close
-// with it, and their owners open them again on the next instance. One in the
-// middle of a search (busy) does hold it, so the search keeps its progress.
-// A long-lived Workers isolate shares its heap budget with later requests.
-const RECYCLE_BYTES =
-  ((globalThis as { navigator?: { userAgent: string } }).navigator?.userAgent ===
-  'Cloudflare-Workers'
-    ? 8
-    : 32) *
-  1024 *
-  1024
+import { MAIN, bytesAt, type StreamExports, type StreamModule } from './wasm/stream_module.ts'
 
 const encoder = new TextEncoder()
 const decoder = new TextDecoder()
 const EMPTY_REPLY = encoder.encode('{}')
-const movables = new WeakMap<Exports, Set<OpenStream>>()
-
-const logger = getLogger('mirage.rs.stream')
-
-/**
- * A refusing stand-in for every function a module imports. The streams
- * call no host function: a module whose crates link JavaScript glue (the
- * PDF module's random number and clock bindings) names it on paths no
- * stream takes, and a call that ever reached one would fail loudly here.
- */
-function unbound(module: WebAssembly.Module): WebAssembly.Imports {
-  const imports: Record<string, Record<string, () => never>> = {}
-  for (const { module: from, name, kind } of WebAssembly.Module.imports(module)) {
-    if (kind !== 'function') continue
-    imports[from] ??= {}
-    imports[from][name] = () => {
-      throw new Error(`mirage-rs: the stream called ${from}.${name}, which no host provides`)
-    }
-  }
-  return imports
-}
-
-/**
- * One embedded streams module and the instance its streams run on. A module
- * holds what it compiled, so each compiles once, and recycles its own instance.
- */
-export class StreamModule {
-  private compiled: WebAssembly.Module | undefined
-  private exports: Exports | undefined
-  // Made ahead to replace a retiring instance, so a browser, whose main
-  // thread refuses to instantiate a module over 8 MB synchronously, never
-  // has to.
-  private next: Exports | undefined
-  private making: Promise<void> | undefined
-  private retiring: Exports | undefined
-
-  /**
-   * `recycle`: the size past which an instance a stream grew is dropped
-   * once none is open on it.
-   */
-  constructor(
-    private readonly source: ModuleSource,
-    readonly recycle = RECYCLE_BYTES,
-  ) {}
-
-  compiledModule(): WebAssembly.Module {
-    this.compiled ??= compileSync(this.source)
-    return this.compiled
-  }
-
-  adopt(module: WebAssembly.Module): void {
-    this.compiled ??= module
-  }
-
-  /** Prepare the instance asynchronously, with a spare on browser main threads. */
-  ready(): Promise<void> {
-    if (this.exports !== undefined && (!AHEAD || this.next !== undefined)) return Promise.resolve()
-    this.making ??= this.make().finally(() => {
-      this.making = undefined
-    })
-    return this.making
-  }
-
-  private async make(): Promise<void> {
-    while (this.exports === undefined || (AHEAD && this.next === undefined)) {
-      const instance = await WebAssembly.instantiate(
-        this.compiledModule(),
-        unbound(this.compiledModule()),
-      )
-      const made = instance.exports as unknown as Exports
-      if (this.exports === undefined) this.exports = made
-      else if (AHEAD) this.next ??= made
-      if (this.retiring !== undefined && this.next !== undefined) {
-        const retiring = this.retiring
-        this.retiring = undefined
-        this.retireIfIdle(retiring)
-      }
-    }
-  }
-
-  retireIfIdle(exports: Exports): void {
-    const held = movables.get(exports)
-    if (
-      exports.mirage_rs_open_count() === (held?.size ?? 0) &&
-      exports.memory.buffer.byteLength > this.recycle &&
-      ![...(held ?? [])].some((stream) => stream.busy())
-    )
-      this.retire(exports, false)
-  }
-
-  // The next stream gets the instance made ahead, and another is made behind
-  // it; the movable streams still on this one close, and `live` says so to
-  // their owners. With none made ahead yet, a grown instance stays until one
-  // is: a page's main thread cannot make one synchronously. A trapped one
-  // cannot stay.
-  retire(exports: Exports, trapped: boolean): void {
-    if (this.exports === exports) {
-      if (AHEAD && this.next === undefined && !trapped) {
-        this.retiring = exports
-        this.refill()
-        return
-      }
-      this.retiring = undefined
-      this.exports = this.next
-      this.next = undefined
-      if (AHEAD) this.refill()
-    }
-    for (const stream of movables.get(exports) ?? []) stream.drop(!trapped)
-    movables.delete(exports)
-  }
-
-  private refill(): void {
-    this.ready().catch((err: unknown) => {
-      logger.debug?.(`mirage-rs: no instance made ahead: ${String(err)}`)
-    })
-  }
-
-  async open(kind: string, config: Readonly<Record<string, util.JSONType>>): Promise<OpenStream> {
-    await this.ready()
-    return this.openSync(kind, config, false)
-  }
-
-  // An instance made here, when none was made ahead, is one a browser allows
-  // only up to 8 MB.
-  openSync(
-    kind: string,
-    config: Readonly<Record<string, util.JSONType>>,
-    movable: boolean,
-  ): OpenStream {
-    this.exports ??= new WebAssembly.Instance(this.compiledModule(), unbound(this.compiledModule()))
-      .exports as unknown as Exports
-    return open(this.exports, this, kind, config, movable)
-  }
-}
-
-const MAIN = new StreamModule(MIRAGE_RS_WASM)
-
-// A page's loader compiled the module asynchronously, and its main thread
-// refuses to instantiate one over 8 MB synchronously, so the page makes the
-// instances as it loads, before any synchronous utility (a profile's
-// validation) opens a stream.
-if (AHEAD) await MAIN.ready()
-
-/**
- * The compiled module, for the page to hand the workers it starts without a
- * copy. `#mirage-rs-wasm` is the module itself where the host's bundler loads
- * `.wasm` files (the `workerd` condition: no code is compiled at run time) and
- * where a browser or Node compiled it as this module loaded, and a function
- * that throws in a browser worker's bundle, which carries no bytes.
- */
-export function compiledModule(): WebAssembly.Module {
-  return MAIN.compiledModule()
-}
-
-/**
- * Run on a module the host compiled: a browser worker's bundle leaves the
- * bytes out, and a runtime that refuses to compile code at run time hands
- * in the `.wasm` its bundler loaded (`@struktoai/mirage-core/mirage_rs.wasm`).
- */
-export function adoptModule(module: WebAssembly.Module): void {
-  MAIN.adopt(module)
-}
-
-function bytesAt(exports: Exports, ptr: number, len: number): Uint8Array {
-  if (len === 0) return new Uint8Array(0)
-  const bytes = new Uint8Array(exports.memory.buffer, ptr, len).slice()
-  SEALED.add(bytes.buffer)
-  return bytes
-}
 
 /** One mirage-rs stream: chunks go in, the bytes they produce come out. Mirrors Python's OpenStream. */
 export class OpenStream {
   private active:
-    | { readonly exports: Exports; readonly module: StreamModule; readonly handle: number }
+    | { readonly exports: StreamExports; readonly module: StreamModule; readonly handle: number }
     | undefined
   /** The most bytes one call into the stream takes: its input window. */
   readonly capacity: number
 
+  /**
+   * Open the stream `kind` on `module`. A `movable` one does not keep a grown
+   * instance alive: it closes when the instance retires.
+   */
   constructor(
-    exports: Exports,
-    module: StreamModule,
-    handle: number,
+    kind: string,
+    config: Readonly<Record<string, util.JSONType>>,
     readonly movable = false,
+    module: StreamModule = MAIN,
   ) {
+    const [exports, handle] = module.open(kind, config)
     this.active = { exports, module, handle }
     this.capacity = exports.mirage_rs_input_capacity()
-    if (movable) {
-      const held = movables.get(exports) ?? new Set()
-      held.add(this)
-      movables.set(exports, held)
-    }
+    if (movable) module.keep(exports, this)
   }
 
   /** Whether the stream is still open; a movable one closes when its instance retires. */
@@ -271,7 +53,7 @@ export class OpenStream {
     return this.active !== undefined
   }
 
-  private get exports(): Exports {
+  private get exports(): StreamExports {
     if (this.active === undefined) throw new Error('stream is closed')
     return this.active.exports
   }
@@ -449,7 +231,7 @@ export class OpenStream {
     const active = this.active
     if (active === undefined) return
     this.active = undefined
-    movables.get(active.exports)?.delete(this)
+    if (this.movable) active.module.release(active.exports, this)
     if (release) active.exports.mirage_rs_close(active.handle)
   }
 
@@ -571,106 +353,18 @@ export async function openStream(
   kind: string,
   config: Readonly<Record<string, util.JSONType>>,
 ): Promise<OpenStream> {
-  return MAIN.open(kind, config)
-}
-
-/**
- * Open a stream on a module only some commands load. An abort ends only this
- * wait. No handle exists until the synchronous open after the last check.
- * @internal
- */
-export async function openOnDemand(
-  module: StreamModule,
-  kind: string,
-  config: Readonly<Record<string, util.JSONType>>,
-  signal?: AbortSignal,
-): Promise<OpenStream> {
-  if (hasAborted(signal)) throw makeAbortError(signal)
-  await abortable(module.ready(), signal)
-  if (hasAborted(signal)) throw makeAbortError(signal)
-  return module.openSync(kind, config, false)
+  await MAIN.ready()
+  return new OpenStream(kind, config)
 }
 
 /**
  * Open a stream for synchronous pure utilities, initializing Wasm on first use.
- * A `movable` stream does not keep a grown instance alive: it closes when the
- * instance retires, and its owner opens it again.
  */
 export function openStreamSync(
   kind: string,
   config: Readonly<Record<string, util.JSONType>>,
-  movable = false,
 ): OpenStream {
-  return MAIN.openSync(kind, config, movable)
-}
-
-const movableFinalizer = new FinalizationRegistry<OpenStream>((stream) => {
-  stream.close()
-})
-
-/**
- * A movable synchronous stream for an object a cache keeps, such as a compiled
- * matcher: it opens again on the live instance once the one it was on retired,
- * and closes when its owner is collected. A retired stream is unregistered, so
- * it never holds its instance's memory.
- */
-export class MovableStream {
-  private stream: OpenStream
-
-  constructor(
-    private readonly kind: string,
-    private readonly config: Readonly<Record<string, util.JSONType>>,
-  ) {
-    this.stream = this.open()
-  }
-
-  /** Close the stream now rather than when its owner is collected. */
-  close(): void {
-    movableFinalizer.unregister(this)
-    this.stream.close()
-  }
-
-  /** The stream, opened again first when its instance retired. */
-  get live(): OpenStream {
-    if (!this.stream.live) {
-      movableFinalizer.unregister(this)
-      this.stream = this.open()
-    }
-    return this.stream
-  }
-
-  private open(): OpenStream {
-    const stream = openStreamSync(this.kind, this.config, true)
-    movableFinalizer.register(this, stream, this)
-    return stream
-  }
-}
-
-function open(
-  exports: Exports,
-  module: StreamModule,
-  kind: string,
-  config: Readonly<Record<string, util.JSONType>>,
-  movable = false,
-): OpenStream {
-  const kindBytes = encoder.encode(kind)
-  const configBytes = encoder.encode(JSON.stringify(config))
-  const args = exports.mirage_rs_args(kindBytes.byteLength + configBytes.byteLength)
-  const view = new Uint8Array(
-    exports.memory.buffer,
-    args,
-    kindBytes.byteLength + configBytes.byteLength,
-  )
-  view.set(kindBytes)
-  view.set(configBytes, kindBytes.byteLength)
-  const handle = exports.mirage_rs_open(kindBytes.byteLength, configBytes.byteLength)
-  if (handle === 0) {
-    const message = decoder.decode(
-      bytesAt(exports, exports.mirage_rs_error(0), exports.mirage_rs_error_len(0)),
-    )
-    throw new StreamRefusal(message, new Uint8Array(), exports.mirage_rs_error_status(0))
-  }
-  return new OpenStream(exports, module, handle, movable)
+  return new OpenStream(kind, config)
 }
 
 /**

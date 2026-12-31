@@ -18,7 +18,7 @@ import { mergeOperandIos, runOperands, streamOperands } from '../utils.ts'
 import { FlagView, flagBag } from '../../../../spec/flag_view.ts'
 import { type FlagValue } from '../../../../spec/types.ts'
 import { specOf } from '../../../../spec/builtins.ts'
-import { concat } from '../../../../../utils/bytes.ts'
+import { concat } from '../../../../../stdlib/bytes.ts'
 
 // Run a per-operand command whose operands span mounts. The command runs
 // natively once per operand on the operand's owning mount (globs expand

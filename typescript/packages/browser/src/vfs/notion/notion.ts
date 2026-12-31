@@ -13,13 +13,15 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { NotionClient } from '@struktoai/mirage-core/core/notion/client'
-import type { MCPNotionTransportOptions } from '@struktoai/mirage-core/core/notion/transport'
-import { MCPNotionTransport } from '@struktoai/mirage-core/core/notion/transport'
 import { VFSName } from '@struktoai/mirage-core/types'
 import { NotionVFS as CoreNotionVFS, VFS_MD } from '@struktoai/mirage-core/vfs/notion/notion'
 import type { RedactedSchema } from '@struktoai/mirage-core/vfs/secrets'
 import type { ConfigState } from '@struktoai/mirage-core/vfs/types'
 import { NotionConfig } from './config.ts'
+import {
+  type MCPNotionTransportOptions,
+  MCPNotionTransport,
+} from '@struktoai/mirage-core/core/notion/client_browser'
 
 export class NotionVFS extends CoreNotionVFS {
   override readonly name: string = VFSName.NOTION

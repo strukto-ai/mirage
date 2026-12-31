@@ -21,16 +21,10 @@ import { fsStrerror, isEnoent, isEnotdir } from '../../../../errors/fs.ts'
 import { checkMemory } from '../../../../io/memory.ts'
 import { IOResult, materialize } from '../../../../io/types.ts'
 import { StreamRefusal } from '../../../../rs/errors.ts'
-import { loadModule } from '../../../../rs/module.ts'
-import {
-  StreamModule,
-  openOnDemand,
-  serveRequests,
-  type OpenStream,
-  type Served,
-} from '../../../../rs/stream.ts'
+import { OnDemandModule } from '../../../../rs/wasm/on_demand.ts'
+import { serveRequests, type Served } from '../../../../rs/stream.ts'
 import { type JsonValue, PathSpec, wordText } from '../../../../types.ts'
-import { concat } from '../../../../utils/bytes.ts'
+import { concat } from '../../../../stdlib/bytes.ts'
 import { sleep } from '../../../../utils/abort.ts'
 import { systemNow } from '../../../../utils/clock.ts'
 import { VERSION } from '../../../../version.ts'
@@ -38,7 +32,7 @@ import type { CommandFnResult, Context } from '../../../types.ts'
 import type { FlagValue } from '../../../spec/types.ts'
 import { cobraRefusal, setsValueFlag } from '../../cobra.ts'
 import { APP_TOKEN_MASK, CONNECT_HINT, GITHUB_HOST } from './constants.ts'
-import { rstripSlash } from '../../../../utils/slash.ts'
+import { rstripSlash } from '../../../../stdlib/str.ts'
 import { lossyText } from '../../../../shell/bytes.ts'
 import { GitHubApiError, GitHubConnectionError } from '../../../../core/github/errors.ts'
 
@@ -102,19 +96,8 @@ export async function readCliFile(
   }
 }
 
-let ghModule: StreamModule | undefined
-
 // gh's module stays apart from the main one and loads the first time gh runs.
-async function openGhStream(
-  config: Readonly<Record<string, util.JSONType>>,
-  signal?: AbortSignal,
-): Promise<OpenStream> {
-  if (ghModule === undefined) {
-    const module = await loadModule(() => import('#mirage-gh-wasm'), signal)
-    ghModule ??= new StreamModule(module)
-  }
-  return openOnDemand(ghModule, 'gh', config, signal)
-}
+const MODULE = new OnDemandModule(() => import('#mirage-gh-wasm'))
 
 function pairs(value: unknown): Record<string, string> | undefined {
   const entries = value as [string, string][]
@@ -295,7 +278,8 @@ export async function runLeaf(
   ctx: Context,
 ): Promise<CommandFnResult> {
   const config = client.config
-  const stream = await openGhStream(
+  const stream = await MODULE.open(
+    'gh',
     {
       leaf,
       flags: Object.fromEntries(

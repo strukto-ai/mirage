@@ -31,7 +31,7 @@ import type { DispatchFn } from '../runtime/types.ts'
 import { parseProgram } from '../shell/parse/parse.ts'
 import { readers } from '../test-utils.ts'
 import { FileStat, FileType, MountMode, PathSpec } from '../types.ts'
-import type * as asyncContextModule from '../utils/async_context.ts'
+import type * as asyncContextModule from '../stdlib/contextvars.ts'
 import { expandPattern, resolveGlobWith } from '../utils/glob_walk.ts'
 import { pathVisible } from '../utils/hidden.ts'
 import { RAMVFS } from '../vfs/ram/ram.ts'
@@ -73,7 +73,7 @@ const DEC = new TextDecoder()
 // the real FallbackStorage (no task isolation, one frame stack per
 // storage), so these tests pin what every ambient fact does where
 // AsyncLocalStorage does not exist.
-vi.mock('../utils/async_context.ts', async (importOriginal) => {
+vi.mock('../stdlib/contextvars.ts', async (importOriginal) => {
   const real = await importOriginal<typeof asyncContextModule>()
   return {
     ...real,

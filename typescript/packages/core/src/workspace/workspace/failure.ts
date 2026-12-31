@@ -32,8 +32,8 @@ import {
   SIGPIPE_STATUS,
   TIMEOUT_STATUS,
 } from '../../shell/constants.ts'
-import { SignalStop } from '../../utils/abort.ts'
 import { getLogger } from '../../utils/log.ts'
+import { SignalStop } from '../../stdlib/asyncio.ts'
 
 const logger = getLogger('mirage.workspace.workspace.failure')
 

@@ -31,7 +31,6 @@ import { RAMVFS } from '../../vfs/ram/ram.ts'
 import { VFS } from '../../vfs/base.ts'
 import type { Handed } from '../../vfs/types.ts'
 import { type Clock, ManualClock } from '../../utils/clock.ts'
-import { compareCodePoints } from '../../utils/sort.ts'
 import { walkKey } from '../../core/object_store/fs/readdir.ts'
 import { Workspace } from '../workspace/workspace.ts'
 import {
@@ -44,6 +43,7 @@ import {
   storedPrefix,
   storedWalk,
 } from './listing.ts'
+import { compareCodePoints } from '../../stdlib/str.ts'
 
 interface Node {
   name: string

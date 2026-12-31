@@ -374,11 +374,10 @@ class MontyExecution:
                 the host functions the program may call and the values
                 it may read, by name.
         """
-        # Execution lives in a monty worker subprocess (0.0.19 moved it
-        # out of process so an interpreter crash cannot take the host
-        # with it). feed_run awaits off the event loop, so the loop
-        # stays free; a dead or timed-out worker surfaces as
-        # MontyCrashedError and the pool replaces it.
+        # Execution lives in a monty worker subprocess, so an interpreter
+        # crash cannot take the host with it. feed_run awaits off the event
+        # loop, so the loop stays free; a dead or timed-out worker surfaces
+        # as MontyCrashedError and the pool replaces it.
         module = load_monty_module()
         pool = await self._ensure_pool()
         # argv[0] is the program's own name when the caller has one (a
@@ -429,8 +428,8 @@ class MontyExecution:
             async with checkout as session:
                 # Read the pid before the turn starts: the getter reports
                 # None while a turn is in flight, and cancelling the await
-                # does NOT stop the worker (0.0.19 runs it in its own
-                # process). Without the kill, a safeguard timeout would
+                # does NOT stop the worker, which is its own process.
+                # Without the kill, a safeguard timeout would
                 # report exit 124 and leave the worker spinning forever,
                 # and pool teardown would block on it uninterruptibly.
                 worker_pid = session.worker_pid

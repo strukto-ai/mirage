@@ -1586,10 +1586,9 @@ async def test_a_saved_spec_is_coerced_even_on_an_overridden_mount(
 ):
     """The coercion runs before the override resets the spec.
 
-    ``docs/home/yaml.mdx`` states this ("a snapshot naming an unknown
-    one is refused whether or not the mount is overridden"), so swapping
-    the two statements would break documented behaviour in silence: the
-    junk would be discarded along with the spec rather than reported.
+    A snapshot naming an unknown one is refused whether or not the mount
+    is overridden. With the two statements swapped, the junk would be
+    discarded along with the spec rather than reported.
     """
     ws = Workspace({"/d/": RAMVFS()}, mode=MountMode.WRITE)
     try:

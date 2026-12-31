@@ -1,6 +1,6 @@
 import type { Operator } from 'opendal'
 import { vi, type Mock } from 'vitest'
-import { rstripSlash } from '@struktoai/mirage-core/utils/slash'
+import { rstripSlash } from '@struktoai/mirage-core/stdlib/str'
 import type { NextcloudClient } from '../../../src/core/nextcloud/client.ts'
 
 interface FakeMetadata {

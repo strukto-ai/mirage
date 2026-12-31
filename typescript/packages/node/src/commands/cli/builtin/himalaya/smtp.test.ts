@@ -13,12 +13,10 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { describe, expect, it, vi } from 'vitest'
-import { buildEmailConfig } from '@struktoai/mirage-core/core/email/config'
-import {
-  bccAddresses,
-  sendRaw,
-  stripBcc,
-} from '@struktoai/mirage-core/commands/cli/builtin/himalaya/smtp'
+import { EmailConfig } from '@struktoai/mirage-core/core/email/config'
+import { blindCopies, sendRaw } from '@struktoai/mirage-core/commands/cli/builtin/himalaya/smtp'
+import { concat } from '@struktoai/mirage-core/stdlib/bytes'
+import { parseConfigWithSchema } from '@struktoai/mirage-core/vfs/secrets'
 
 const transports = vi.hoisted((): Record<string, unknown>[] => [])
 
@@ -36,69 +34,60 @@ function message(...headerLines: string[]): Uint8Array {
   return ENC.encode(`${headerLines.join('\r\n')}\r\n\r\nthe body\r\n`)
 }
 
+function sent(raw: Uint8Array): string {
+  return DEC.decode(blindCopies(raw).message)
+}
+
 // nodemailer's sendMail({raw}) does not read an envelope out of the
 // message, so the recipients have to be lifted out by hand, and Bcc has
 // to leave the bytes the way an MTA would drop it.
-describe('bccAddresses', () => {
-  it('finds a bare address', () => {
-    expect(bccAddresses(message('To: a@x', 'Bcc: b@x'))).toEqual(['b@x'])
-  })
-
-  it('finds several, comma separated', () => {
-    expect(bccAddresses(message('Bcc: b@x, c@x'))).toEqual(['b@x', 'c@x'])
-  })
-
-  it('unwraps an angle-bracketed display name', () => {
-    expect(bccAddresses(message('Bcc: Bob <b@x>, c@x'))).toEqual(['b@x', 'c@x'])
-  })
-
-  it('follows a folded header onto its continuation line', () => {
-    expect(bccAddresses(message('Bcc: b@x,', ' c@x'))).toEqual(['b@x', 'c@x'])
-  })
-
-  it('matches the header case-insensitively', () => {
-    expect(bccAddresses(message('BCC: b@x'))).toEqual(['b@x'])
-  })
-
-  it('is empty when there is no Bcc', () => {
-    expect(bccAddresses(message('To: a@x', 'Subject: hi'))).toEqual([])
+describe('blindCopies', () => {
+  it.each([
+    ['a bare address', ['To: a@x', 'Bcc: b@x'], ['b@x']],
+    ['several, comma separated', ['Bcc: b@x, c@x'], ['b@x', 'c@x']],
+    ['one in angle brackets behind a name', ['Bcc: Bob <b@x>, c@x'], ['b@x', 'c@x']],
+    ['a quoted name holding a comma', ['Bcc: "Doe, Jane" <j@x>, c@x'], ['j@x', 'c@x']],
+    ['a header folded onto a second line', ['Bcc: b@x,', ' c@x'], ['b@x', 'c@x']],
+    ['the header in any case', ['BCC: b@x'], ['b@x']],
+    ['the header given twice', ['Bcc: b@x', 'To: a@x', 'bcc: c@x'], ['b@x', 'c@x']],
+    ['none without the header', ['To: a@x', 'Subject: hi'], []],
+  ])('names %s', (_what, headers, blind) => {
+    expect(blindCopies(message(...headers)).blind).toEqual(blind)
   })
 
   it('does not mistake a body line for a header', () => {
     const raw = ENC.encode('To: a@x\r\n\r\nBcc: notaheader@x\r\n')
-    expect(bccAddresses(raw)).toEqual([])
+    expect(blindCopies(raw)).toEqual({ message: raw, blind: [] })
+  })
+
+  it.each([
+    ['the header alone', ['To: a@x', 'Bcc: b@x', 'Subject: hi'], ['To: a@x', 'Subject: hi']],
+    [
+      'its folded lines too',
+      ['To: a@x', 'Bcc: b@x,', ' c@x', 'Subject: hi'],
+      ['To: a@x', 'Subject: hi'],
+    ],
+    ['no fold of a header that stays', ['To: a@x,', ' d@x', 'Bcc: b@x'], ['To: a@x,', ' d@x']],
+  ])('drops %s', (_what, headers, left) => {
+    expect(sent(message(...headers))).toBe(DEC.decode(message(...left)))
+  })
+
+  it('leaves a message of headers alone as it is', () => {
+    expect(sent(ENC.encode('To: a@x'))).toBe('To: a@x')
+  })
+
+  // An 8-bit body in another charset is not UTF-8, so a message read as text
+  // and written back would lose it.
+  it('sends every other byte as it was given', () => {
+    const body = Uint8Array.from([0xe9, 0x74, 0xe9, 0x0a, 0xff, 0x00])
+    const head = ENC.encode('To: a@x\nContent-Type: text/plain; charset=iso-8859-1\n')
+    const given = concat([head, ENC.encode('Bcc: b@x\n'), ENC.encode('\n'), body])
+    expect(blindCopies(given).message).toEqual(concat([head, ENC.encode('\n'), body]))
   })
 })
 
-describe('stripBcc', () => {
-  it('removes the header while keeping the others and the body', () => {
-    const out = DEC.decode(stripBcc(message('To: a@x', 'Bcc: b@x', 'Subject: hi')))
-    expect(out).toBe('To: a@x\r\nSubject: hi\r\n\r\nthe body\r\n')
-  })
-
-  it('removes a folded header entirely, continuation lines included', () => {
-    const out = DEC.decode(stripBcc(message('To: a@x', 'Bcc: b@x,', ' c@x', 'Subject: hi')))
-    expect(out).toBe('To: a@x\r\nSubject: hi\r\n\r\nthe body\r\n')
-  })
-
-  it('keeps continuation lines that belong to a header it is keeping', () => {
-    const out = DEC.decode(stripBcc(message('To: a@x,', ' d@x', 'Bcc: b@x')))
-    expect(out).toBe('To: a@x,\r\n d@x\r\n\r\nthe body\r\n')
-  })
-
-  it('leaves a message with no Bcc untouched', () => {
-    const raw = message('To: a@x', 'Subject: hi')
-    expect(DEC.decode(stripBcc(raw))).toBe(DEC.decode(raw))
-  })
-
-  it('leaves a headers-only message untouched', () => {
-    const raw = ENC.encode('To: a@x')
-    expect(DEC.decode(stripBcc(raw))).toBe('To: a@x')
-  })
-})
-
-function config(smtpPort: number): ReturnType<typeof buildEmailConfig> {
-  return buildEmailConfig({
+function config(smtpPort: number): EmailConfig {
+  return parseConfigWithSchema(EmailConfig, {
     imapHost: 'h',
     smtpHost: 'h',
     smtpPort,
@@ -117,7 +106,7 @@ describe('sendRaw', () => {
 
   it('signs in with XOAUTH2 for an access token, a transporter per send', async () => {
     const tokens = ['first', 'second']
-    const config = buildEmailConfig({
+    const config = parseConfigWithSchema(EmailConfig, {
       imapHost: 'h',
       smtpHost: 'h',
       username: 'u',
@@ -149,7 +138,7 @@ describe('sendRaw', () => {
     [587, false, false],
     [465, true, false],
   ])('sends a token on port %i (useSsl %s) behind STARTTLS: %s', async (port, useSsl, required) => {
-    const config = buildEmailConfig({
+    const config = parseConfigWithSchema(EmailConfig, {
       imapHost: 'h',
       smtpHost: 'h',
       smtpPort: port,

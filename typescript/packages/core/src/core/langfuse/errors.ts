@@ -14,12 +14,9 @@
 
 import { ApiError } from '../api/errors.ts'
 
+/** A Langfuse call that answered with a status the caller cannot use. */
 export class LangfuseApiError extends ApiError {
-  constructor(
-    message: string,
-    public readonly errors: readonly unknown[] = [],
-    status: number | null = null,
-  ) {
+  constructor(message: string, status: number | null = null) {
     super(message, status)
     this.name = 'LangfuseApiError'
   }

@@ -22,7 +22,6 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError, available_timezones
 from mirage.utils.constants import TZ_VAR
 
 _HOUR = 3600
-_DAY = timedelta(days=1)
 
 # Character classes of a POSIX TZ string, ASCII only as in the C locale:
 # `ÄBC5` has no name GNU accepts.
@@ -83,7 +82,7 @@ def _julian_date(year: int, day: int) -> date:
         day (int): the day as read, 0 to 365.
     """
     if day == 0:
-        return date(year, 1, 1) - _DAY
+        return date(year, 1, 1) - timedelta(days=1)
     # 2001 has no February 29, so its calendar is the one J counts in.
     common = date(2001, 1, 1) + timedelta(days=day - 1)
     return date(year, common.month, common.day)
@@ -663,90 +662,3 @@ def posix_zone(spec: str) -> tzinfo:
         start,
         end,
     )
-
-
-def numeric_abbreviation(offset: int) -> str:
-    """The abbreviation tzdata gives an offset it has no letters for.
-
-    Since 2017 tzdata names such a zone by its offset, ``+08``, ``-03``
-    or ``+0530``, with minutes only when they are not zero.
-
-    Args:
-        offset (int): the UTC offset in seconds, east positive.
-    """
-    sign = "-" if offset < 0 else "+"
-    hours, rest = divmod(abs(offset), _HOUR)
-    minutes = rest // 60
-    return f"{sign}{hours:02d}" + (f"{minutes:02d}" if minutes else "")
-
-
-def _reading(zone: ZoneInfo, at: datetime) -> tuple[int, str]:
-    """The offset and abbreviation ``zone`` shows at ``at``.
-
-    Args:
-        zone (ZoneInfo): the zone.
-        at (datetime): an aware moment.
-    """
-    local = at.astimezone(zone)
-    offset = local.utcoffset()
-    return (
-        0 if offset is None else int(offset.total_seconds()),
-        local.tzname() or "",
-    )
-
-
-def zone_abbreviations(
-    name: str, step: timedelta = _DAY
-) -> list[tuple[int, str, int]]:
-    """The abbreviations a tzdata zone has carried since 1970, and when.
-
-    Sampled once per ``step`` from 1970 to 2038 (every daylight period
-    lasts weeks, and every change of standard time longer), and the
-    moment each new name took effect is then found to the second
-    between the two samples around it. A zone gets a row each time an
-    offset it shows changes its name: Moscow's +04 was ``MSD`` in the
-    summers before 2011 and ``MSK`` from 2011-03-27, and Istanbul's +03
-    was ``EEST`` in summers and ``+03`` since 2016. An offset tzdata
-    only ever spelled out (``+08``) has no rows, since
-    ``numeric_abbreviation`` rebuilds that; one that carried letters at
-    some time keeps every name it carried. This is the table the
-    TypeScript twin ships for ``%Z``, because Intl offers no tzdata
-    names.
-
-    Args:
-        name (str): a tzdata zone name.
-        step (timedelta): the sampling interval.
-
-    Returns:
-        list[tuple[int, str, int]]: ``(offset_seconds, abbreviation,
-        since_epoch)`` rows in the order the names took effect; the rows
-        in effect at 1970 carry 0.
-    """
-    zone = ZoneInfo(name)
-    rows: list[tuple[int, str, int]] = []
-    current: dict[int, str] = {}
-    # The window sampled: tzdata's post-1970 rules, up to the 32-bit
-    # horizon every zone's rules are laid out to.
-    previous = at = datetime(1970, 1, 1, tzinfo=timezone.utc)
-    end = datetime(2038, 1, 1, tzinfo=timezone.utc)
-    while at < end:
-        reading = _reading(zone, at)
-        offset, abbrev = reading
-        if current.get(offset) != abbrev:
-            before, since = previous, at
-            while since - before > timedelta(seconds=1):
-                middle = before + (since - before) // 2
-                if _reading(zone, middle) == reading:
-                    since = middle
-                else:
-                    before = middle
-            rows.append((offset, abbrev, int(since.timestamp())))
-            current[offset] = abbrev
-        previous = at
-        at += step
-    lettered = {
-        offset
-        for offset, abbrev, _ in rows
-        if abbrev != numeric_abbreviation(offset)
-    }
-    return [row for row in rows if row[0] in lettered]

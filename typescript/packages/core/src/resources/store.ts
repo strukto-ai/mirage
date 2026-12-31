@@ -14,7 +14,6 @@
 
 import { uuid7 } from '../utils/ids.ts'
 import { isPlainObject } from '../utils/records.ts'
-import { compareCodePoints, sortedJson } from '../utils/sort.ts'
 import type { ResourceStore } from './base.ts'
 import { CONNECTION_SECRETS } from '../auth/constants.ts'
 import { InvalidConnection } from '../auth/errors.ts'
@@ -38,6 +37,8 @@ import type {
   Template,
   TemplateInput,
 } from './types.ts'
+import { compareCodePoints } from '../stdlib/str.ts'
+import { sortedJson } from '../stdlib/json.ts'
 
 const POLICY = 'policy'
 const TEMPLATE = 'template'

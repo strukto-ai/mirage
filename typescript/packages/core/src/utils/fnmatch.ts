@@ -13,8 +13,8 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { Glob, globMatcher } from '../rs/glob.ts'
-import { makeAbortError } from './abort.ts'
 import { EXTGLOB_RE } from './constants.ts'
+import { makeAbortError } from '../stdlib/asyncio.ts'
 
 // The most steps one Wasm call takes while the event loop waits. A match can
 // take as many as the text's length times the pattern's, and reading the

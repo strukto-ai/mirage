@@ -17,13 +17,13 @@ import type * as LookAhead from '../../src/commands/builtin/look_ahead.ts'
 import { callerSignal } from '../../src/context/session_context.ts'
 import { type FileEntry, FileStat, FileType, MountMode, PathSpec } from '../../src/types.ts'
 import { mountedPath } from '../../src/utils/key_prefix.ts'
-import { compareComponents } from '../../src/utils/sort.ts'
 import type { VFS } from '../../src/vfs/base.ts'
 import { declaredCalls, methodName } from '../../src/vfs/call.ts'
 import { RAMVFS } from '../../src/vfs/ram/ram.ts'
 import type * as Constants from '../../src/workspace/planner/constants.ts'
 import { Workspace } from '../../src/workspace/workspace/workspace.ts'
 import { simulate } from './driver.ts'
+import { compareComponents } from '../../src/stdlib/str.ts'
 
 vi.setConfig({ testTimeout: 30_000 })
 

@@ -37,7 +37,6 @@ import type { FileStat } from '@struktoai/mirage-core/types'
 import { isMissingPath } from '@struktoai/mirage-core/errors/fs'
 import { makeStorageKey } from '@struktoai/mirage-core/workspace/mount/storage'
 import { posixNormpath } from '@struktoai/mirage-core/utils/path'
-import { compareCodePoints } from '@struktoai/mirage-core/utils/sort'
 import { assertNotAborted, mapMirageError } from './errors.ts'
 import type { RemoteFiles } from '@struktoai/mirage-core/remote/client'
 import {
@@ -47,6 +46,7 @@ import {
   normalizeLineEndings,
   restoreLineEndings,
 } from './text.ts'
+import { compareCodePoints } from '@struktoai/mirage-core/stdlib/str'
 
 // Read off the seam's own signature rather than imported: the policy type
 // lives in `@deepseek-ai/dsh-sandbox`, which reaches this package only as a

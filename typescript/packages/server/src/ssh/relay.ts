@@ -12,10 +12,10 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { debuglog } from 'node:util'
 import WebSocket, { WebSocketServer } from 'ws'
+import { getLogger } from '@struktoai/mirage-core/utils/log'
 
-const logger = { debug: debuglog('mirage') }
+const logger = getLogger('mirage.server.ssh.relay')
 
 /** The server answered the upgrade with no tunnel: `status` is its HTTP status. */
 export class TunnelRefused extends Error {
@@ -43,7 +43,7 @@ export function refusalMessage(body: string): string {
     const message = (JSON.parse(text) as { error?: { message?: unknown } } | null)?.error?.message
     return typeof message === 'string' ? message : text
   } catch (err) {
-    logger.debug('upgrade error body is not JSON: %s', err)
+    logger.debug?.('upgrade error body is not JSON', err)
     return text
   }
 }

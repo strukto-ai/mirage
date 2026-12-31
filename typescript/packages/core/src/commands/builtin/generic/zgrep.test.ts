@@ -1,10 +1,10 @@
 import { expect, it } from 'vitest'
 import { closeQuietly, ensureStream } from '../../../io/stream.ts'
 import { MountMode, PathSpec } from '../../../types.ts'
-import { gzip } from '../../../utils/compress.ts'
 import { RAMVFS } from '../../../vfs/ram/ram.ts'
 import { Workspace } from '../../../workspace/workspace/workspace.ts'
 import { zgrepGeneric } from './zgrep.ts'
+import { gzip } from '../../../../tests/fixtures/gzip.ts'
 
 const ENC = new TextEncoder()
 

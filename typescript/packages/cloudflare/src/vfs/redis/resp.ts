@@ -14,7 +14,7 @@
 
 import { judgeSocket } from '@struktoai/mirage-core/io/web/network'
 import { RequestClients } from '@struktoai/mirage-core/io/web/request'
-import { concat } from '@struktoai/mirage-core/utils/bytes'
+import { concat } from '@struktoai/mirage-core/stdlib/bytes'
 import { getLogger } from '@struktoai/mirage-core/utils/log'
 
 const logger = getLogger('mirage.cloudflare.vfs.redis.resp')

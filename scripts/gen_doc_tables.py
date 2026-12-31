@@ -82,7 +82,6 @@ EXTRA_FEATURES: tuple[tuple[str, tuple[str, ...], str], ...] = (
         "session store.",
     ),
     ("Email", ("email",), "Sending mail with `himalaya` (SMTP)."),
-    ("Langfuse", ("langfuse",), "`LangfuseVFS`."),
     (
         "Code search",
         ("ast-grep",),

@@ -14,12 +14,13 @@
 
 import { beforeEach, expect, it, vi } from 'vitest'
 import { EmailClient } from '../../../../core/email/client.ts'
-import { buildEmailConfig } from '../../../../core/email/config.ts'
+import { EmailConfig } from '../../../../core/email/config.ts'
 import { materialize } from '../../../../io/types.ts'
 import { PathSpec } from '../../../../types.ts'
 import type { Context } from '../../../types.ts'
 import { QueryError } from './query.ts'
 import { searchEnvelopes } from './search.ts'
+import { parseConfigWithSchema } from '../../../../vfs/secrets.ts'
 
 const client = vi.hoisted(() => ({
   listMessageUids: vi.fn(),
@@ -32,7 +33,12 @@ vi.mock('../../../../core/email/transport.ts', async (importOriginal) => ({
 }))
 
 const EMAIL = new EmailClient(
-  buildEmailConfig({ imapHost: 'h', smtpHost: 'h', username: 'u', password: 'p' }),
+  parseConfigWithSchema(EmailConfig, {
+    imapHost: 'h',
+    smtpHost: 'h',
+    username: 'u',
+    password: 'p',
+  }),
 )
 
 function header(uid: string, subject: string, day: string): Record<string, unknown> {

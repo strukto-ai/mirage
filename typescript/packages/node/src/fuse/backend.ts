@@ -13,9 +13,9 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { posix } from 'node:path'
-import { KERNEL_BACKENDS, MountBackend, MountMode } from '@struktoai/mirage-core/types'
-import { rstripSlash } from '@struktoai/mirage-core/utils/slash'
-import type { Workspace } from '@struktoai/mirage-core/workspace/workspace/workspace'
+import { KERNEL_BACKENDS, MountBackend } from '@struktoai/mirage-core/types'
+import { rstripSlash } from '@struktoai/mirage-core/stdlib/str'
+import type { WorkspaceFiles } from '@struktoai/mirage-core/workspace/files'
 import { getLogger } from '@struktoai/mirage-core/utils/log'
 import { FSKIT_MOUNT_ROOT } from './constants.ts'
 
@@ -82,21 +82,6 @@ export function checkMountpoint(backend: MountBackend, mountpoint: string): void
 }
 
 /**
- * Mounts under `rootPrefix` whose files cannot be sized without reading
- * them. Mirrors Python's `Files.unsized_mounts`.
- */
-export function unsizedMounts(ws: Workspace, rootPrefix = ''): [string, string][] {
-  const root = rstripSlash(rootPrefix)
-  const found: [string, string][] = []
-  for (const m of ws.mounts()) {
-    const bare = rstripSlash(m.prefix)
-    if (root !== '' && bare !== root && !m.prefix.startsWith(root + '/')) continue
-    if (!m.vfs.sizesAlwaysKnown) found.push([m.prefix, m.vfs.name])
-  }
-  return found
-}
-
-/**
  * Warn when an fskit or nfs mount will serve size-unknown files as empty.
  *
  * FSKit and the kernel NFS client drive reads from the size the filesystem
@@ -107,9 +92,9 @@ export function unsizedMounts(ws: Workspace, rootPrefix = ''): [string, string][
  * proceeds anyway: per-backend size push-down is closing this gap, so the
  * degraded mounts are named loudly here rather than refused.
  */
-export function checkSizes(backend: MountBackend, ws: Workspace, rootPrefix = ''): void {
+export function checkSizes(backend: MountBackend, files: WorkspaceFiles, rootPrefix = ''): void {
   if (backend !== MountBackend.FSKIT && backend !== MountBackend.NFS) return
-  const offenders = unsizedMounts(ws, rootPrefix)
+  const offenders = files.unsizedMounts(rootPrefix)
   if (offenders.length === 0) return
   const listed = offenders.map(([prefix, kind]) => `${prefix} (${kind})`).join(', ')
   logger.warn?.(
@@ -118,21 +103,6 @@ export function checkSizes(backend: MountBackend, ws: Workspace, rootPrefix = ''
       `Mount them with backend 'fuse', or scope the ${backend} mount to a byte-store VFS ` +
       '(ram, disk, redis, s3, gridfs).',
   )
-}
-
-/**
- * Mounts that accept writes, in mount resolution order. Mirrors Python's
- * `Files.writable_mounts`.
- */
-export function writableMounts(ws: Workspace, rootPrefix = ''): [string, string][] {
-  const root = rstripSlash(rootPrefix)
-  const found: [string, string][] = []
-  for (const m of ws.mounts()) {
-    const bare = rstripSlash(m.prefix)
-    if (root !== '' && bare !== root && !m.prefix.startsWith(root + '/')) continue
-    if (m.mode !== MountMode.READ) found.push([m.prefix, m.vfs.name])
-  }
-  return found
 }
 
 /**
@@ -146,13 +116,13 @@ export function writableMounts(ws: Workspace, rootPrefix = ''): [string, string]
  * no error either way, so the corruption is silent; the mount proceeds with
  * a warning naming the writable mounts.
  */
-export function checkWrites(backend: MountBackend, ws: Workspace, rootPrefix = ''): void {
+export function checkWrites(backend: MountBackend, files: WorkspaceFiles, rootPrefix = ''): void {
   if (backend !== MountBackend.FSKIT) return
   // /dev is mounted writable into every workspace, and a zeroed flush
   // cannot corrupt a discard/byte-source device, so it never warns.
-  const offenders = writableMounts(ws, rootPrefix).filter(
-    ([prefix]) => rstripSlash(prefix) !== '/dev',
-  )
+  const offenders = files
+    .writableMounts(rootPrefix)
+    .filter(([prefix]) => rstripSlash(prefix) !== '/dev')
   if (offenders.length === 0) return
   const listed = offenders.map(([prefix, kind]) => `${prefix} (${kind})`).join(', ')
   logger.warn?.(
@@ -170,7 +140,7 @@ export function checkWrites(backend: MountBackend, ws: Workspace, rootPrefix = '
  */
 export function prepareBackend(
   value: string | undefined,
-  ws?: Workspace,
+  files?: WorkspaceFiles,
   mountpoint?: string,
   rootPrefix = '',
 ): MountBackend {
@@ -178,9 +148,9 @@ export function prepareBackend(
   requireKernelBackend(backend)
   checkPlatform(backend)
   if (mountpoint !== undefined) checkMountpoint(backend, mountpoint)
-  if (ws !== undefined) {
-    checkSizes(backend, ws, rootPrefix)
-    checkWrites(backend, ws, rootPrefix)
+  if (files !== undefined) {
+    checkSizes(backend, files, rootPrefix)
+    checkWrites(backend, files, rootPrefix)
   }
   return backend
 }

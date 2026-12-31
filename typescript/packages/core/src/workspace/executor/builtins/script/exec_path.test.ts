@@ -20,7 +20,7 @@ import { Workspace } from '../../../workspace/workspace.ts'
 import { buildRuntime } from '../../../../runtime/table.ts'
 import { SessionProfile } from '../../../../policy/profile.ts'
 
-// Direct port of tests/workspace/executor/builtins/test_exec_path.py: a
+// Mirrors python/tests/workspace/executor/builtins/script/test_exec_path.py: a
 // slash-carrying head word runs the file, bash's loader rule.
 
 function makeWs(): Workspace {

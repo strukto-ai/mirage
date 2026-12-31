@@ -26,13 +26,12 @@ import { PolicyError } from '../../../policy/errors.ts'
 import { IOResult } from '../../../io/types.ts'
 import { LineFacts, type PathSpec } from '../../../types.ts'
 import { byteView } from '../../../shell/bytes.ts'
-import { rstripSlash } from '../../../utils/slash.ts'
+import { rstripSlash, rstripNewlines } from '../../../stdlib/str.ts'
 import { getLogger } from '../../../utils/log.ts'
 import type { CommandFnResult, Context } from '../../types.ts'
 import { extractDest } from './archive/extract.ts'
 import { isStdin } from '../utils/stream.ts'
 import { StreamHost, hostedStream } from '../utils/stream_host.ts'
-import { rstripNewlines } from '../../../utils/text.ts'
 
 const ENC = new TextEncoder()
 const logger = getLogger('mirage.commands.builtin.generic.unzip')

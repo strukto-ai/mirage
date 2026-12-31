@@ -17,102 +17,41 @@ import { readOptional } from './io.ts'
 
 import type { Files } from '../../../../workspace/files.ts'
 import type { RepoLocation, IgnoreRule, IgnoreFile } from './types.ts'
-import { rstripChars } from '../../../../utils/text.ts'
 import { decodeText } from '../../../../shell/bytes.ts'
 import { GITIGNORE, INFO_EXCLUDE } from './constants.ts'
+import { rstripChars } from '../../../../stdlib/str.ts'
+import { SLASH, Wildmatch } from './wildmatch.ts'
 
-/**
- * Translate one gitignore pattern to a regular expression.
- *
- * The rules that matter, all of them gitignore's rather than fnmatch's:
- * `*` and `?` stop at a slash, `**` crosses them, a pattern holding a slash
- * anywhere but at its end is anchored to the file's own directory, and one that
- * does not is matched against any path component from the right.
- */
-function translate(pattern: string, anchored: boolean): string {
-  let out = anchored ? '^' : '^(?:.*/)?'
-  let i = 0
-  while (i < pattern.length) {
-    const char = pattern.charAt(i)
-    if (char === '*') {
-      // `/**/` collapses to "any number of directories", which is the one
-      // spelling that may also match nothing at all.
-      if (pattern.charAt(i + 1) === '*') {
-        const before = i === 0 || pattern.charAt(i - 1) === '/'
-        const after = i + 2 >= pattern.length || pattern.charAt(i + 2) === '/'
-        if (before && after) {
-          if (pattern.charAt(i + 2) === '/') {
-            out += '(?:.*/)?'
-            i += 3
-            continue
-          }
-          out += '.*'
-          i += 2
-          continue
-        }
-      }
-      out += '[^/]*'
-      i += 1
-      continue
-    }
-    if (char === '?') {
-      out += '[^/]'
-      i += 1
-      continue
-    }
-    if (char === '[') {
-      const close = pattern.indexOf(']', i + 1)
-      if (close === -1) {
-        out += '\\['
-        i += 1
-        continue
-      }
-      let body = pattern.slice(i + 1, close)
-      if (body.startsWith('!')) body = `^${body.slice(1)}`
-      out += `[${body}]`
-      i = close + 1
-      continue
-    }
-    if (char === '\\' && i + 1 < pattern.length) {
-      out += pattern.charAt(i + 1).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-      i += 2
-      continue
-    }
-    out += char.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-    i += 1
-  }
-  return out
+/** A line without the spaces that end it, but for one a backslash keeps. */
+function withoutBlanks(line: string): string {
+  const kept = rstripChars(line, ' ')
+  const quoted = (kept.length - rstripChars(kept, '\\').length) % 2
+  return line.slice(0, kept.length + quoted)
 }
 
-/** Parse one `.gitignore` file's contents into rules, in file order, past a byte order mark. */
+/**
+ * Parse one ignore file into rules, in file order, past a byte order mark, blank
+ * lines and comments.
+ */
 export function parseRules(text: string): IgnoreRule[] {
   const rules: IgnoreRule[] = []
   for (const [index, raw] of text
     .replace(/^\uFEFF/, '')
     .split('\n')
     .entries()) {
-    // Trailing spaces are not part of a pattern unless escaped, and a blank or
-    // commented line is not a pattern at all.
-    let line = raw.replace(/\r$/, '')
-    const kept = rstripChars(line, ' ').length
-    line = line.slice(0, line[kept - 1] === '\\' ? kept + 1 : kept)
+    const line = withoutBlanks(raw.replace(/\r$/, ''))
     if (line === '' || line.startsWith('#')) continue
-    const spelled = line
     const negated = line.startsWith('!')
-    if (negated) line = line.slice(1)
-    const dirOnly = line.endsWith('/')
-    if (dirOnly) line = line.slice(0, -1)
-    // A leading slash anchors without being part of the pattern; a slash
-    // anywhere else anchors too, but stays.
-    const leading = line.startsWith('/')
-    if (leading) line = line.slice(1)
-    const anchored = leading || line.includes('/')
+    let pattern = negated ? line.slice(1) : line
+    const dirOnly = pattern.endsWith(SLASH)
+    if (dirOnly) pattern = pattern.slice(0, -1)
     rules.push({
-      self: new RegExp(`${translate(line, anchored)}$`),
+      line: index + 1,
+      text: line,
+      pattern: new Wildmatch(pattern.startsWith(SLASH) ? pattern.slice(1) : pattern),
       negated,
       dirOnly,
-      line: index + 1,
-      text: spelled,
+      anchored: pattern.includes(SLASH),
     })
   }
   return rules
@@ -150,7 +89,13 @@ function deciding(
   isDir: boolean,
 ): IgnoreRule | undefined {
   const own = relative(prefix, path)
-  return [...rules].reverse().find((rule) => rule.self.test(own) && (!rule.dirOnly || isDir))
+  const name = own.slice(own.lastIndexOf(SLASH) + 1)
+  for (let at = rules.length - 1; at >= 0; at--) {
+    const rule = rules[at]
+    if (rule === undefined || (rule.dirOnly && !isDir)) continue
+    if (rule.pattern.matches(rule.anchored ? own : name)) return rule
+  }
+  return undefined
 }
 
 /**

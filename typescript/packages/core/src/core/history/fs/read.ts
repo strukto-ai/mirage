@@ -15,7 +15,7 @@
 import type { HistoryClient } from '../client.ts'
 import { liveSessions } from '../../../context/session_context.ts'
 import { enoent } from '../../../errors/fs.ts'
-import { stripSlash } from '../../../utils/slash.ts'
+import { stripSlash } from '../../../stdlib/str.ts'
 import type { JsonObject, PathSpec } from '../../../types.ts'
 import { renderBashHistory } from '../render.ts'
 

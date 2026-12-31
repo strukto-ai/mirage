@@ -29,7 +29,6 @@ from mirage.core.airtable.constants import (
     WEBHOOK_PAGE_SIZE,
 )
 from mirage.core.airtable.errors import AirtableAPIError, error_parts
-from mirage.core.airtable.normalize import as_row, as_rows
 from mirage.core.api.client import api_request
 from mirage.core.api.paginate import (
     PageShape,
@@ -40,6 +39,7 @@ from mirage.core.api.paginate import (
 from mirage.core.api.types import ReadMode, RetryPolicy
 from mirage.shell.bytes import lossy_text
 from mirage.types import JsonValue
+from mirage.utils.records import as_object, records
 from mirage.vfs.secrets import reveal_secret
 
 BASES = PageShape(items_key="bases", next_cursor=offset_cursor)
@@ -163,7 +163,7 @@ async def _page(
     cursor: str | None,
 ) -> dict[str, Any]:
     query = {**params, "offset": cursor} if cursor else params
-    return as_row(await _get(client, path, params=query, pace_key=pace_key))
+    return as_object(await _get(client, path, params=query, pace_key=pace_key))
 
 
 async def list_bases(client: AirtableClient) -> list[dict[str, Any]]:
@@ -183,9 +183,9 @@ async def list_bases(client: AirtableClient) -> list[dict[str, Any]]:
     async with aclosing(pages):
         async for page in pages:
             if remaining is None:
-                bases.extend(as_rows(page))
+                bases.extend(records(page))
                 continue
-            for base in as_rows(page):
+            for base in records(page):
                 base_id = base.get("id")
                 if isinstance(base_id, str) and base_id in remaining:
                     remaining.remove(base_id)
@@ -210,7 +210,7 @@ async def list_tables(
         params=None,
         pace_key=base_id,
     )
-    return as_rows(as_row(data).get("tables"))
+    return records(as_object(data).get("tables"))
 
 
 async def list_webhooks(
@@ -228,7 +228,7 @@ async def list_webhooks(
         params=None,
         pace_key=base_id,
     )
-    return as_rows(as_row(data).get("webhooks"))
+    return records(as_object(data).get("webhooks"))
 
 
 async def webhook_payloads(
@@ -251,7 +251,7 @@ async def webhook_payloads(
     if cursor is not None:
         params["cursor"] = cursor
     path = f"/bases/{_segment(base_id)}/webhooks/{_segment(webhook_id)}"
-    return as_row(
+    return as_object(
         await _get(client, f"{path}/payloads", params=params, pace_key=base_id)
     )
 
@@ -340,7 +340,7 @@ async def record_pages(
     )
     async with aclosing(pages):
         async for page in pages:
-            yield as_rows(page)
+            yield records(page)
 
 
 async def get_record(
@@ -360,7 +360,7 @@ async def get_record(
         params=None,
         pace_key=base_id,
     )
-    return as_row(data)
+    return as_object(data)
 
 
 async def _write(
@@ -384,7 +384,7 @@ async def _write(
             json_body=body,
             retry=WRITE_RETRY,
         )
-        yield as_rows(as_row(data).get("records"))
+        yield records(as_object(data).get("records"))
 
 
 def create_records(
@@ -479,7 +479,7 @@ async def delete_records(
             ),
             retry=WRITE_RETRY,
         )
-        yield as_rows(as_row(data).get("records"))
+        yield records(as_object(data).get("records"))
 
 
 async def list_comments(
@@ -498,7 +498,7 @@ async def list_comments(
         partial(_page, client, base_id, path, {"pageSize": PAGE_SIZE}),
         shape=COMMENTS,
     )
-    return as_rows(comments)
+    return records(comments)
 
 
 async def create_comment(
@@ -530,4 +530,4 @@ async def create_comment(
         json_body=body,
         retry=WRITE_RETRY,
     )
-    return as_row(data)
+    return as_object(data)

@@ -17,7 +17,7 @@ import { WordKind } from '../../commands/spec/types.ts'
 import { units } from '../../rs/document.ts'
 import { admissionMatcher, Encoded, ruleTable } from '../../rs/policy.ts'
 import type { Matched, PathSpec } from '../../types.ts'
-import { rstripSlash } from '../../utils/slash.ts'
+import { rstripSlash } from '../../stdlib/str.ts'
 import { DEFAULT_DENY_REASON } from '../constants.ts'
 import { sameRule } from '../decisions.ts'
 import {

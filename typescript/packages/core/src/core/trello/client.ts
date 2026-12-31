@@ -13,21 +13,15 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { BackendClient } from '../api/base.ts'
-import type { TrelloTransport } from './transport.ts'
+import type { TrelloConfig } from './config.ts'
+import { HttpTrelloTransport } from './transport.ts'
 
 /** The CLI account and its visibility filters. */
 export class TrelloClient extends BackendClient {
-  readonly transport: TrelloTransport
-  readonly workspaceId: string | null
-  readonly boardIds: readonly string[] | null
+  readonly transport: HttpTrelloTransport
 
-  constructor(
-    transport: TrelloTransport,
-    options: { workspaceId?: string; boardIds?: readonly string[] } = {},
-  ) {
+  constructor(readonly config: TrelloConfig) {
     super()
-    this.transport = transport
-    this.workspaceId = options.workspaceId ?? null
-    this.boardIds = options.boardIds ?? null
+    this.transport = new HttpTrelloTransport(config)
   }
 }

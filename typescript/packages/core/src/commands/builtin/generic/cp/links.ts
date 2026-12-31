@@ -17,7 +17,7 @@ import { PathSpec, type FileStat, type NativeMove } from '../../../../types.ts'
 import { isMissingPath, isEnotdir, isFsError } from '../../../../errors/fs.ts'
 import type { TransferLinks } from './types.ts'
 import { nameLocation } from '../../utils/links.ts'
-import { stripSlash } from '../../../../utils/slash.ts'
+import { stripSlash } from '../../../../stdlib/str.ts'
 import { sameFileError, transferLine } from './messages.ts'
 
 // Unlink one path through the dispatcher, a link itself.

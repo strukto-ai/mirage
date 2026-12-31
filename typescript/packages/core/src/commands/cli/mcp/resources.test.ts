@@ -20,7 +20,7 @@ import {
   servedMcp,
   TOOLS,
 } from '../../../../tests/fixtures/mcp_server.ts'
-import { decodeBase64 } from '../../../utils/base64.ts'
+import { decodeBase64 } from '../../../stdlib/base64.ts'
 import { RAMVFS } from '../../../vfs/ram/ram.ts'
 import { Workspace } from '../../../workspace/workspace/workspace.ts'
 import { buildCli, mcpSource } from './build.ts'

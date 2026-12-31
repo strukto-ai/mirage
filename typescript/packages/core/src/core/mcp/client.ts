@@ -45,13 +45,13 @@ import type { MachinePipe } from '../../machine/types.ts'
 import { failOperation, operationSpan } from '../../observe/trace.ts'
 import { shellJoin } from '../../shell/join.ts'
 import type { JsonValue } from '../../types.ts'
-import { abortable, settledWithin } from '../../utils/abort.ts'
 import { ABORT_JOIN_MS } from '../../utils/constants.ts'
 import { authHeaders } from '../../auth/http.ts'
-import { concat } from '../../utils/bytes.ts'
+import { concat } from '../../stdlib/bytes.ts'
 import { VERSION } from '../../version.ts'
 import { BackendClient } from '../api/base.ts'
 import { getLogger } from '../../utils/log.ts'
+import { abortable, settledWithin } from '../../stdlib/asyncio.ts'
 
 const logger = getLogger('mirage.core.mcp.client')
 

@@ -20,11 +20,11 @@ import { IOResult } from '../../../../io/types.ts'
 import type { EmailClient } from '../../../../core/email/client.ts'
 import { parseAttachments, type Attachment } from '../../../../core/email/mime.ts'
 import type { Files } from '../../../../workspace/files.ts'
-import { compareCodePoints } from '../../../../utils/sort.ts'
 import { ensureDir } from '../../operand.ts'
 import { rendered } from './printer.ts'
 import { cell, formatSize, renderTable, row } from './table.ts'
 import { fetchSource } from './util.ts'
+import { compareCodePoints } from '../../../../stdlib/str.ts'
 
 const MAX_NAME_TRIES = 1024
 async function rowsOf(

@@ -1,6 +1,6 @@
 import { OutputStream, closeQuietly } from './stream.ts'
 import { chunks } from './cooperative.ts'
-import { concat } from '../utils/bytes.ts'
+import { concat } from '../stdlib/bytes.ts'
 import { checkMemory } from './memory.ts'
 import type { ByteSource } from './types.ts'
 import { SPOOL_MEMORY_LIMIT, IO_BUFFER_SIZE, CHUNK_SIZE } from './constants.ts'

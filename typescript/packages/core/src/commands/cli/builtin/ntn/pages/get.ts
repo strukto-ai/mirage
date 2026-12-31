@@ -16,12 +16,12 @@ import { FlagView } from '../../../../spec/flag_view.ts'
 import { getPage, getPageMarkdown } from '../../../../../core/notion/pages.ts'
 import { stringify } from 'yaml'
 import { asObject } from '../../../../../utils/records.ts'
-import { compareCodePoints } from '../../../../../utils/sort.ts'
 import { IOResult } from '../../../../../io/types.ts'
 import type { CommandFnResult, Context } from '../../../../types.ts'
 import type { PathSpec } from '../../../../../types.ts'
 import { plainTextOf } from '../../../../../core/notion/normalize.ts'
 import { firstText, notionTransport, prettyJson, usageError, type NtnClient } from '../util.ts'
+import { compareCodePoints } from '../../../../../stdlib/str.ts'
 
 const ENC = new TextEncoder()
 

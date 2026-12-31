@@ -16,8 +16,8 @@ import { BytePipe } from '../../io/pipe.ts'
 import type { PipeStream } from '../../io/types.ts'
 import { ebadf } from '../../errors/fs.ts'
 import type { PathSpec } from '../../types.ts'
-import { abortable, makeAbortError } from '../../utils/abort.ts'
-import { concat } from '../../utils/bytes.ts'
+import { concat } from '../../stdlib/bytes.ts'
+import { abortable, makeAbortError } from '../../stdlib/asyncio.ts'
 
 /**
  * One directional virtual descriptor, with bounded producer backpressure.

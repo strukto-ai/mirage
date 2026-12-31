@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { DiscordClient } from '../../../src/core/discord/client.ts'
-import { NodeDiscordTransport } from '../../../src/core/discord/transport.ts'
+import { HttpDiscordTransport } from '../../../src/core/discord/transport.ts'
 import type { DiscordConfig } from '../../../src/vfs/discord/config.ts'
 import {
   DiscordGuild as BaseGuild,
@@ -33,9 +33,6 @@ export class DiscordGuild extends BaseGuild {
   /** A Mirage client on the guild, over the real HTTP transport. */
   client(options: DiscordOptions = {}): DiscordClient {
     const config = this.config(options)
-    return new DiscordClient(
-      new NodeDiscordTransport(config.token, config.baseUrl, config.timeout),
-      config,
-    )
+    return new DiscordClient(new HttpDiscordTransport(config), config)
   }
 }

@@ -44,7 +44,8 @@ import { ByteSpool, spooledPair } from '../../../io/spool.ts'
 import { drain } from '../../../io/stream.ts'
 import type { ByteSource, IOResult } from '../../../io/types.ts'
 import { ByteWriter } from '../../../io/writer.ts'
-import { openStream, serveRequests, type OpenStream, type Served } from '../../../rs/stream.ts'
+import { openStream, serveRequests, type Served } from '../../../rs/stream.ts'
+import type { OnDemandModule } from '../../../rs/wasm/on_demand.ts'
 import { byteView, encodeText, textView } from '../../../shell/bytes.ts'
 import { STDIN_PATHS } from '../../../shell/constants.ts'
 import { shellJoin } from '../../../shell/join.ts'
@@ -56,9 +57,8 @@ import {
   type JsonValue,
   type SetAttrFields,
 } from '../../../types.ts'
-import { concat } from '../../../utils/bytes.ts'
+import { concat } from '../../../stdlib/bytes.ts'
 import { getLogger } from '../../../utils/log.ts'
-import { compareCodePoints } from '../../../utils/sort.ts'
 import { CycleError } from '../../../utils/errors.ts'
 import { posixMode } from '../../../utils/stat_view.ts'
 import type { Context } from '../../types.ts'
@@ -68,6 +68,7 @@ import type { DispatchFn } from '../../../runtime/types.ts'
 import { dispatchOf, linkLocation, linksOf, mountsOf } from './links.ts'
 import { isStdin, rangedStream, resolveSource, stdinByName, stdinUnopened } from './stream.ts'
 import { CHUNK_SIZE } from '../../../io/constants.ts'
+import { compareCodePoints } from '../../../stdlib/str.ts'
 
 // The operands a program reads its standard input by: `-`, and the paths that
 // name descriptor 0.
@@ -942,15 +943,13 @@ export async function* hostedStream(
   host: StreamHost,
   io: IOResult,
   signal?: AbortSignal,
-  open: (
-    kind: string,
-    config: Readonly<Record<string, util.JSONType>>,
-    signal?: AbortSignal,
-  ) => Promise<OpenStream> = openStream,
+  module?: OnDemandModule,
 ): AsyncIterable<Uint8Array> {
   // The engine opens on the first pull, so output closed before one holds
   // no Wasm handle.
-  const engine = await open(kind, config, signal)
+  const engine = await (module === undefined
+    ? openStream(kind, config)
+    : module.open(kind, config, signal))
   let closed = true
   let reading = false
   let told = 0

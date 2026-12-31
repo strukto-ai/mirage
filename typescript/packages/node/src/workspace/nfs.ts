@@ -51,7 +51,7 @@ export class NFSManager {
     options: { mountpoint?: string; rootPrefix?: string; session?: SessionState } = {},
   ): Promise<string> {
     if (this.given !== null) return this.given
-    checkSizes(MountBackend.NFS, ws, options.rootPrefix ?? '')
+    checkSizes(MountBackend.NFS, ws.vfs, options.rootPrefix ?? '')
     const owns = options.mountpoint === undefined
     const mountpoint = options.mountpoint ?? mkdtempSync(join(tmpdir(), 'mirage-'))
     if (!owns) mkdirSync(mountpoint, { recursive: true })

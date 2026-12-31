@@ -17,7 +17,8 @@ import { NotionConfig } from '../../../../core/notion/config.ts'
 import { Argument, CommandSpec, UsageStyle } from '../../../spec/types.ts'
 import { CLI, CLIHandler, GroupedCommand, lazyVerb } from '../../types.ts'
 import { guarded } from './failure.ts'
-import { ntnClient } from './util.ts'
+import { NotionClient } from '../../../../core/notion/client.ts'
+import { HttpNotionTransport } from '../../../../core/notion/transport.ts'
 
 // Operand names are upstream's, verbatim: they are what the refusal for a
 // missing one prints, so they are part of the grammar rather than
@@ -325,5 +326,8 @@ export const NTN = new CLI({
     }),
   },
   configModel: NotionConfig,
-  client: ntnClient,
+  client: (config) => {
+    const account = config as NotionConfig
+    return new NotionClient(new HttpNotionTransport(account), account)
+  },
 })

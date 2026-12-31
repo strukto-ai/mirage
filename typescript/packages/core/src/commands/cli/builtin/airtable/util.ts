@@ -20,7 +20,7 @@ import type { JsonObject } from '../../../../types.ts'
 import type { CommandFnResult, Context } from '../../../types.ts'
 import { UsageError } from '../../../errors.ts'
 import { FlagView } from '../../../spec/flag_view.ts'
-import type { CLIVerbFn } from '../../types.ts'
+import { type CommandFn } from '../../../types.ts'
 
 const DEC = new TextDecoder()
 
@@ -103,7 +103,7 @@ export async function stdinText(stdin: ByteSource): Promise<string> {
  * may be installed under any head word, so a refusal is left to the executor,
  * which prefixes it with the words the line was typed under.
  */
-export function run(verb: Verb): CLIVerbFn<AirtableClient> {
+export function run(verb: Verb): CommandFn<AirtableClient> {
   return (client, _paths, texts, ctx): Promise<CommandFnResult> =>
     verb(client, texts, ctx, new FlagView(ctx.flags, ctx.spec))
 }

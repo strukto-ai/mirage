@@ -87,7 +87,7 @@ HELD_DECLINED_OPS = READ_SHORTCUT_OPS | {
 # file-cache eviction, parent index invalidation, and overlay time
 # clearing (plus the observed-mtime stamp for the content writes in
 # ``STAMP_WRITE_OPS``). An attribute change keeps its own overlay
-# bookkeeping in ``_apply_setattr``.
+# bookkeeping in ``apply_setattr``.
 DISPATCH_WRITE_OPS = call_names(
     _VFS_CALLS, effects=WRITE_EFFECTS - {Effect.ATTR}
 )

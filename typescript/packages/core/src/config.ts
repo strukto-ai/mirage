@@ -92,7 +92,6 @@ import { snakeToCamel } from './utils/normalize.ts'
 import { norm } from './utils/path.ts'
 import { isPlainObject } from './utils/records.ts'
 import { parseLimit } from './utils/size.ts'
-import { compareCodePoints } from './utils/sort.ts'
 import { checkInterfaces, checkSourceName } from './workspace/tools/registry.ts'
 import { Tool } from './tools/base.ts'
 import type { ToolSource, ToolInterfaces } from './tools/types.ts'
@@ -108,8 +107,9 @@ import type { VFS } from './vfs/base.ts'
 import { HISTORY_PREFIX } from './core/history/constants.ts'
 import { MACHINE_MARK } from './vfs/machine/constants.ts'
 import { DEV_PREFIX } from './workspace/mount/constants.ts'
-import { abortable } from './utils/abort.ts'
 import { getLogger } from './utils/log.ts'
+import { compareCodePoints } from './stdlib/str.ts'
+import { abortable } from './stdlib/asyncio.ts'
 
 const logger = getLogger('mirage.config')
 

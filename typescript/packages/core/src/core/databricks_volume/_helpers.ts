@@ -14,7 +14,7 @@
 
 import { mountKey, mountPrefixOf } from '../../utils/key_prefix.ts'
 import { PathSpec } from '../../types.ts'
-import { rstripSlash } from '../../utils/slash.ts'
+import { rstripSlash } from '../../stdlib/str.ts'
 
 export function parentPath(path: PathSpec): PathSpec {
   const prefix = mountPrefixOf(path.virtual, path.vfsPath)

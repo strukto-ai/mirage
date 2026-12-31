@@ -12,6 +12,8 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import type { ShellHeredoc } from '../rs/wasm/types.ts'
+
 export const NodeType = Object.freeze({
   TIMED_STATEMENT: 'timed_statement',
   COMMAND: 'command',
@@ -148,7 +150,7 @@ export class Redirect {
    * the row the body starts on), bash reading what opens there only as it
    * expands it. Mirrors Python's `deferred`.
    */
-  readonly deferred: Heredoc['deferred']
+  readonly deferred: ShellHeredoc['deferred']
 
   constructor(
     init: Pick<Redirect, 'fd' | 'target'> &
@@ -321,44 +323,12 @@ export const BuiltinGroup = Object.freeze({
 export type BuiltinGroup = (typeof BuiltinGroup)[keyof typeof BuiltinGroup]
 
 /**
- * A heredoc the parser folded into its line as a `<` redirect from a
- * double-quoted word. `at` is where its `<` stands in the text the tree
- * reads; the other offsets are in the line as typed. Mirrors Python's
- * ShellHeredoc.
- */
-export interface Heredoc {
-  readonly at: number
-  readonly operatorStart: number
-  readonly wordEnd: number
-  readonly bodyStart: number
-  readonly end: number
-  /** The delimiter word as typed. */
-  readonly word: string
-  /** The delimiter as bash reads it, quotes removed. */
-  readonly delimiter: string
-  /** The body as bash reads it. */
-  readonly body: string
-  /** A quoted delimiter: the body is not expanded. */
-  readonly quoted: boolean
-  /** `<<-`: its lines lose their leading tabs. */
-  readonly dash: boolean
-  /** Whether the delimiter line ended it, not the end of the input. */
-  readonly terminated: boolean
-  /**
-   * Where expanding the body fails, bash reading what opens there only as it
-   * expands the body: the index in `body` and the row the body starts on in
-   * the line as typed; null when it does not.
-   */
-  readonly deferred: { readonly at: number; readonly row: number } | null
-}
-
-/**
  * The structural shape of a parsed syntax node, so consumers can walk a
  * parsed line without depending on the parser's binding. Mirrors the
  * Python side reading nodes through shell.types.
  */
 export interface TSNodeLike {
-  readonly heredoc?: Heredoc | undefined
+  readonly heredoc?: ShellHeredoc | undefined
   /** What bash warns of while it reads the tree's heredocs, each line led by `head` and its line, the input's first row being `first`, of those whose `<<` stands on its first `rows` rows (all when absent). */
   warnings?(head: string, first: number, rows?: number | null): string
   readonly sourceText?: string
@@ -420,22 +390,6 @@ export interface BacktickSegment {
  * text or null where no static read spells it. Mirrors Python's
  * `Invocation`. */
 export type Invocation = readonly [string | null, readonly (string | null)[]]
-
-export interface ShellNode extends TSNodeLike {
-  readonly id: number
-  readonly isNamed: boolean
-  readonly startIndex: number
-  readonly endIndex: number
-  readonly startPosition: { row: number; column: number }
-  readonly endPosition: { row: number; column: number }
-  readonly children: ShellNode[]
-  readonly namedChildren: ShellNode[]
-  readonly parent: ShellNode | null
-  readonly previousSibling: ShellNode | null
-  readonly nextSibling: ShellNode | null
-  child(index: number): ShellNode | null
-  childForFieldName(name: string): ShellNode | null
-}
 
 /** Alias ownership of a rewritten tree's parsed source, in UTF-16 units. */
 export interface AliasExpansion {

@@ -13,7 +13,6 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { TrelloClient } from '../../../../core/trello/client.ts'
-import { HttpTrelloTransport } from '../../../../core/trello/transport.ts'
 import { TrelloConfig } from '../../../../core/trello/config.ts'
 import { Argument, CommandSpec } from '../../../spec/types.ts'
 import { CLI, CLIHandler, lazyVerb } from '../../types.ts'
@@ -215,18 +214,5 @@ export const TRELLO = new CLI({
     }),
   },
   configModel: TrelloConfig,
-  // The install's client, built once from its validated config.
-  client: (config) => {
-    const cfg = config as TrelloConfig
-    const transport = new HttpTrelloTransport({
-      apiKey: cfg.apiKey,
-      apiToken: cfg.apiToken,
-      ...(cfg.baseUrl !== undefined ? { baseUrl: cfg.baseUrl } : {}),
-      ...(cfg.timeout !== undefined ? { timeout: cfg.timeout } : {}),
-    })
-    return new TrelloClient(transport, {
-      ...(cfg.workspaceId !== undefined ? { workspaceId: cfg.workspaceId } : {}),
-      ...(cfg.boardIds !== undefined ? { boardIds: cfg.boardIds } : {}),
-    })
-  },
+  client: (config) => new TrelloClient(config as TrelloConfig),
 })

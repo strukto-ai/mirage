@@ -40,7 +40,7 @@ import {
   setProgramInvocation,
   clearProgramInvocation,
 } from './session_context.ts'
-import { asyncContextIsolatesTasks } from '../utils/async_context.ts'
+import { asyncContextIsolatesTasks } from '../stdlib/contextvars.ts'
 import { MountMode, weakerMode } from '../types.ts'
 import { SessionManager } from '../workspace/session/manager.ts'
 import { SessionState } from '../workspace/session/session.ts'

@@ -127,9 +127,9 @@ def glob_span(pattern: str | None) -> tuple[date, date] | None:
 # The marks are Unicode noncharacters, permanently unassigned and never
 # valid interchange text -- the same impossible input `brace.py` assumes
 # away when it delimits its inert atoms with NUL.
-_GLOB_MARKS = {ch: mark for mark, ch in QUOTED_CHARS.items()}
-_GLOB_CLASSES = {
-    mark: f"[{ch}]" for mark, ch in QUOTED_CHARS.items() if ch in GLOB_CHARS
+_PATTERN_MARKS = {ch: mark for mark, ch in QUOTED_CHARS.items()}
+_GLOB_MARKS = {
+    ch: mark for ch, mark in _PATTERN_MARKS.items() if ch not in "]-^"
 }
 
 
@@ -169,7 +169,8 @@ def _respell(text: str, spellings: dict[str, str]) -> str:
 
 
 def mark_globs(text: str) -> str:
-    """Quote every glob character, the way enclosing quotes would.
+    """Quote every glob character, the way enclosing quotes would. No live
+    ``[`` is left for a ``]``, ``-`` or ``^`` to be read by.
 
     Args:
         text (str): text whose glob characters are literal.
@@ -212,22 +213,6 @@ def mark_escaped_globs(text: str) -> str:
         out.append(ch)
         i += 1
     return "".join(out)
-
-
-def glob_pattern(segment: str) -> str:
-    """A marked segment as the pattern fnmatch has to see.
-
-    fnmatch has no escape character, so a quoted glob character is
-    handed over as its own one-character class, exactly what
-    :func:`escape_glob` builds for text that is literal throughout.
-    Extended operators retain their marks until matching. Turning a
-    quoted ``@`` into ``[@]`` inside ``[a"@"]`` would create a nested
-    bracket expression; unquoting it could instead create a group.
-
-    Args:
-        segment (str): one path component, marks intact.
-    """
-    return _respell(segment, _GLOB_CLASSES)
 
 
 def _unmark_spec(spec: PathSpec) -> PathSpec:
@@ -282,18 +267,14 @@ def literal_word(item: "str | PathSpec") -> "str | PathSpec":
 
 
 def escape_glob(text: str) -> str:
-    """Encode text so the glob matcher reads every character literally.
-
-    fnmatch has no escape character, so each special is wrapped in its
-    own one-character class: ``*`` becomes ``[*]``. A ``]`` needs no
-    treatment: outside a class it is already literal, and no class can
-    open because every ``[`` gets wrapped. Extended operators retain the
-    quote marks described by :func:`glob_pattern`.
+    """Quote text for the matcher, wherever in a pattern it goes: inside a
+    bracket expression a quoted ``]`` ends nothing, a ``-`` makes no range
+    and a ``^`` negates nothing.
 
     Args:
         text (str): literal text destined for a glob pattern.
     """
-    return glob_pattern(mark_globs(text))
+    return _respell(text, _PATTERN_MARKS)
 
 
 def is_word_shaped(p: PathSpec) -> bool:
@@ -512,7 +493,7 @@ async def expand_pattern(
         # Made after the stats are asked, so a batch that fails leaves no
         # matcher to close.
         matcher = Glob(
-            glob_pattern(seg),
+            seg,
             extglob_active(access),
             not dotglob_active(access),
         )

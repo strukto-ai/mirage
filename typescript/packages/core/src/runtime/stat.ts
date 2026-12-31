@@ -15,7 +15,8 @@
 import { normDir } from '../utils/path.ts'
 import { ident } from '../utils/stat_view.ts'
 import type { VFSStat } from './types.ts'
-import { BLKSIZE, BLOCK_UNIT, S_IFDIR, S_IFMT } from '../utils/constants.ts'
+import { BLKSIZE, BLOCK_UNIT, S_IFMT } from '../utils/constants.ts'
+import { S_IFDIR } from '../stdlib/stat.ts'
 
 /**
  * One path's stat as a POSIX kernel fills it, from a mount's row: what

@@ -53,7 +53,7 @@ import {
   type FileStat,
   type SetAttrFields,
 } from '../../types.ts'
-import { stripSlash } from '../../utils/slash.ts'
+import { stripSlash } from '../../stdlib/str.ts'
 import { VFS } from '../base.ts'
 import { charge, chargeBatch, type Charge, type StorageUsage } from '../capacity.ts'
 import { LOCAL_WALK_LIMIT } from '../constants.ts'

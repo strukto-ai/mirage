@@ -16,7 +16,6 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { serve } from '../../../tests/fixtures/simworld_server.ts'
 import { GoogleAccount } from '../../../tests/core/google/account.ts'
 import { MountMode, ReadPolicy } from '../../types.ts'
-import { md5Hex } from '../../utils/hash.ts'
 import { RAMIndexCacheStore } from '../../cache/index/ram.ts'
 import {
   ContentDriftError,
@@ -25,6 +24,7 @@ import {
 } from '../../workspace/snapshot/drift.ts'
 import { Workspace } from '../../workspace/workspace/workspace.ts'
 import { GoogleDriveVFS, VFS_MD } from './gdrive.ts'
+import { md5Of } from '../../test-utils.ts'
 
 const ENC = new TextEncoder()
 const DEC = new TextDecoder()
@@ -115,7 +115,7 @@ async function fileAt(depth: number): Promise<string> {
 /** Hold `path`'s bytes in the workspace's cache, stamped with their md5. */
 async function warm(ws: Workspace, path: string): Promise<void> {
   const bytes = ENC.encode('v1')
-  await ws.cache.set(path, bytes, { fingerprint: md5Hex(bytes) })
+  await ws.cache.set(path, bytes, { fingerprint: md5Of(bytes) })
 }
 
 describe('GoogleDriveVFS warm read under fresh', () => {
@@ -178,7 +178,7 @@ describe('GoogleDriveVFS snapshot capture on a written path', () => {
       const pins = captureFingerprints(ws.records, ws.registry).filter(
         (e) => e.path === '/gd/file.txt',
       )
-      const recorded = md5Hex(ENC.encode('x\n'))
+      const recorded = md5Of(ENC.encode('x\n'))
       expect(pins).toEqual([{ path: '/gd/file.txt', mount_prefix: '/gd/', fingerprint: recorded }])
       // Drift checks stat with a fresh index, as the workspace's drift
       // drain does; the mount's index still holds the pre-change row.

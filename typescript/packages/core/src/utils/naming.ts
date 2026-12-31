@@ -12,14 +12,9 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import {
-  byteLength,
-  pathSafeName,
-  sanitizeName,
-  stripTrailingUnderscores,
-  truncateBytes,
-} from './sanitize.ts'
+import { byteLength, pathSafeName, sanitizeName, truncateBytes } from './sanitize.ts'
 import { NAME_MAX_BYTES } from './constants.ts'
+import { rstripChars } from '../stdlib/str.ts'
 
 export const SEPARATOR = '__'
 
@@ -39,8 +34,7 @@ export const SEPARATOR = '__'
  */
 export function fitIdName(label: string, resourceId: string, suffix = ''): string {
   const budget = NAME_MAX_BYTES - (SEPARATOR.length + byteLength(resourceId) + byteLength(suffix))
-  const fitted =
-    byteLength(label) > budget ? stripTrailingUnderscores(truncateBytes(label, budget)) : label
+  const fitted = byteLength(label) > budget ? rstripChars(truncateBytes(label, budget), '_') : label
   return `${fitted}${SEPARATOR}${resourceId}${suffix}`
 }
 

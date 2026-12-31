@@ -23,7 +23,7 @@ import {
 } from '../../../observe/context.ts'
 import type { DriveApi } from '../api.ts'
 import { driveFingerprint } from '../fingerprint.ts'
-import { Digest, md5HexAsync } from '../../../utils/hash.ts'
+import { Digest, md5Hex } from '../../../stdlib/hashlib.ts'
 import { eisdir, enoent } from '../../../errors/fs.ts'
 import { sliceWindow, windowFor } from '../../../utils/ranges.ts'
 import { getLogger } from '../../../utils/log.ts'
@@ -42,7 +42,7 @@ function wholeFile(offset: number, size: number | null): boolean {
 // and the download are two requests, so a write between them leaves metadata
 // that names other bytes than the ones read.
 async function staleMd5(md5: unknown, data: Uint8Array): Promise<boolean> {
-  return typeof md5 === 'string' && md5 !== '' && (await md5HexAsync(data)) !== md5
+  return typeof md5 === 'string' && md5 !== '' && (await md5Hex(data)) !== md5
 }
 
 // Download a binary file honouring snapshot revision pins. A pinned path

@@ -12,9 +12,9 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { stallTimeout } from '../api/client.ts'
 import type { S3BrowserPresignedUrlProvider, S3Config } from '../../vfs/s3/config.ts'
 import type { S3Module, S3SendClient } from './types.ts'
+import { stallTimeout } from '../api/timeout.ts'
 
 function decodeEntities(s: string): string {
   return s

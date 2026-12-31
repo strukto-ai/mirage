@@ -15,7 +15,7 @@
 import { expect, it, vi } from 'vitest'
 import * as z from 'zod'
 import { stdoutStr } from '../../../tests/workspace/fixtures/workspace_fixture.ts'
-import { CLI, CLIHandler, type CLIVerbFn } from '../../commands/cli/types.ts'
+import { CLI, CLIHandler } from '../../commands/cli/types.ts'
 import { Argument, CommandSpec } from '../../commands/spec/types.ts'
 import { currentCaller, setProgramInvocation } from '../../context/session_context.ts'
 import { networkLets } from '../../io/network.ts'
@@ -24,16 +24,17 @@ import { YieldBudget } from '../../io/yield_budget.ts'
 import { SessionProfile } from '../../policy/profile.ts'
 import { registerSecrets } from '../../secrets/registry.ts'
 import { MountMode } from '../../types.ts'
-import type * as asyncContextModule from '../../utils/async_context.ts'
+import type * as asyncContextModule from '../../stdlib/contextvars.ts'
 import { RAMVFS } from '../../vfs/ram/ram.ts'
 import { SessionState } from '../session/session.ts'
 import { Workspace } from './workspace.ts'
+import { type CommandFn } from '../../commands/types.ts'
 
 vi.setConfig({ testTimeout: 30_000 })
 
 // The browser-runtime branch under node's test runner: no task isolation, so
 // the newest frame can belong to another line.
-vi.mock('../../utils/async_context.ts', async (importOriginal) => {
+vi.mock('../../stdlib/contextvars.ts', async (importOriginal) => {
   const real = await importOriginal<typeof asyncContextModule>()
   return {
     ...real,
@@ -46,7 +47,7 @@ vi.mock('../../utils/async_context.ts', async (importOriginal) => {
 
 const Empty = z.strictObject({})
 
-const printToken: CLIVerbFn = (_config, _paths, _texts, ctx) => {
+const printToken: CommandFn = (_config, _paths, _texts, ctx) => {
   const token = ctx.flags.token as string | undefined
   return [new TextEncoder().encode(`${String(token)}\n`), new IOResult()]
 }

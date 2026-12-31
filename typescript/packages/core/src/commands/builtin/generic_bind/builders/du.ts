@@ -41,14 +41,13 @@ import {
   facts,
   readFlags,
 } from '../../generic/du.ts'
-import { rstripSlash, stripSlash } from '../../../../utils/slash.ts'
+import { rstripSlash, stripSlash, compareCodePoints } from '../../../../stdlib/str.ts'
 import type { LinkView, MountView } from '../../../../view/types.ts'
 import type { CommandFn } from '../../../types.ts'
 import type { GenericCommand } from '../adapter.ts'
 import { type CommandFiles, commandFiles } from '../files.ts'
 import { specOf } from '../../../spec/builtins.ts'
 import { FlagView } from '../../../spec/flag_view.ts'
-import { compareCodePoints } from '../../../../utils/sort.ts'
 import { blockCount } from '../../../../utils/stat_view.ts'
 import { linksOf, mountView, mountsOf } from '../../utils/links.ts'
 import { BLOCK_UNIT } from '../../../../utils/constants.ts'

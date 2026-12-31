@@ -18,7 +18,6 @@ import { FIRST_PID } from '../../../execution/process/constants.ts'
 import { shownMachine, shownPid, type Process } from '../../../execution/process/types.ts'
 import { namesMachine } from '../../../execution/process/utils.ts'
 import { RUN_WATCH_SECONDS } from '../../../machine/constants.ts'
-import { settledWithin } from '../../../utils/abort.ts'
 import {
   DEFAULT_PROCESS_PERMISSIONS,
   type ProcessPermissions,
@@ -29,6 +28,7 @@ import type { JobHandle } from '../../../execution/job/index.ts'
 import type { SessionState } from '../../session/session.ts'
 import { ExecutionNode } from '../../types.ts'
 import { AMBIGUOUS_SPEC } from './constants.ts'
+import { settledWithin } from '../../../stdlib/asyncio.ts'
 
 /** A job builtin's refusal: nothing on stdout, `msg` on stderr. */
 export function jobResult(cmdStr: string, msg: string, code: number): RedirectResult {

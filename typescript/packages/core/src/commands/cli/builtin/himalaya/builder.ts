@@ -18,7 +18,7 @@ import { materialize } from '../../../../io/types.ts'
 import { parseAddresses } from '../../../../core/email/mime.ts'
 import type { fetchMessage } from '../../../../core/email/transport.ts'
 import { SYSTEM_IDS, type IdSource } from '../../../../utils/ids.ts'
-import { rstripNewlines } from '../../../../utils/text.ts'
+import { rstripNewlines } from '../../../../stdlib/str.ts'
 
 type SourceMode = 'reply' | 'forward'
 export type PostingStyle = 'top' | 'bottom' | 'none'

@@ -152,7 +152,7 @@ async def test_absent_on_404_returns_the_value_when_the_call_succeeds():
 @pytest.mark.asyncio
 async def test_absent_on_404_stamps_a_404_as_enoent():
     call = AsyncMock(
-        side_effect=BoxApiError("Box GET /folders/101 -> 404 not_found", 404)
+        side_effect=BoxApiError("Box GET /folders/101 → 404 not_found", 404)
     )
     with pytest.raises(FileNotFoundError) as caught:
         await absent_on_404("/docs/inner", call)

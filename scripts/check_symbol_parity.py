@@ -71,13 +71,20 @@ TS_REGISTRATION = re.compile(
 )
 TS_REGISTERED_NAME = re.compile(r"\bname:\s*(['\"])(.+?)\1")
 
-# A TypeScript options bag: the interface a function or class takes its
-# optional arguments in, where Python writes them as keyword arguments of
-# the signature itself. A bag whose owner both twins declare is part of
+# A TypeScript options bag: the interface a function, class or method takes
+# its optional arguments in, where Python writes them as keyword arguments
+# of the signature itself. A bag whose owner both twins declare is part of
 # that owner's signature, so it has no name of its own to mirror.
 TS_OPTIONS_BAG = re.compile(
     r"^(?:export\s+)?(?:declare\s+)?(?:interface|type)\s+"
     r"([A-Za-z_$][\w$]*?)(?:Options|Opts|Init|Deps)\b",
+    re.M,
+)
+
+# A method as a class or an interface declares it, at one level of indent.
+TS_METHOD = re.compile(
+    r"^  (?:(?:public|protected|private|static|abstract|override|async)\s+)*"
+    r"\*?\s*([A-Za-z_$][\w$]*)\??\s*(?:<[^>\n]*>)?\(",
     re.M,
 )
 
@@ -262,6 +269,34 @@ def typescript_options_bags(paths: list[Path]) -> dict[str, str]:
     return found
 
 
+def python_methods(path: Path) -> set[str]:
+    """The folded names of every method a python module's classes define.
+
+    Args:
+        path (Path): the module.
+    """
+    return {
+        fold(member.name)
+        for node in ast.parse(path.read_text()).body
+        if isinstance(node, ast.ClassDef)
+        for member in node.body
+        if isinstance(member, (ast.FunctionDef, ast.AsyncFunctionDef))
+    }
+
+
+def typescript_methods(paths: list[Path]) -> set[str]:
+    """The folded names of every method a module's twins declare.
+
+    Args:
+        paths (list[Path]): the core, node and browser files for one module.
+    """
+    return {
+        fold(name)
+        for path in paths
+        for name in TS_METHOD.findall(path.read_text())
+    }
+
+
 def modules() -> dict[str, tuple[Path, list[Path]]]:
     """Every module both languages have, keyed by its folded path.
 
@@ -309,9 +344,14 @@ def divergences() -> dict[str, dict[str, list[str]]]:
                 holder = registered[command]
                 if holder is not None:
                     py.pop(fold(holder), None)
-        for bag, owner in typescript_options_bags(ts_paths).items():
-            if fold(owner) in py and fold(owner) in ts and fold(bag) not in py:
-                ts.pop(fold(bag), None)
+        bags = typescript_options_bags(ts_paths)
+        if bags:
+            owners = (py.keys() & ts.keys()) | (
+                python_methods(py_path) & typescript_methods(ts_paths)
+            )
+            for bag, owner in bags.items():
+                if fold(owner) in owners and fold(bag) not in py:
+                    ts.pop(fold(bag), None)
         sides = {
             "python_only": sorted(py[k] for k in py.keys() - ts.keys()),
             "typescript_only": sorted(ts[k] for k in ts.keys() - py.keys()),

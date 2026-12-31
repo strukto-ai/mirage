@@ -25,7 +25,7 @@ import {
 import type { MountMode, ProcessScope, Visibility } from '../types.ts'
 import type { LinkStep } from '../utils/path.ts'
 import { fromUnits, units } from './document.ts'
-import { MovableStream } from './stream.ts'
+import { MovableStream } from './wasm/movable.ts'
 
 export type Wire = Record<string, util.JSONType>
 
@@ -101,7 +101,15 @@ export class PolicyMatcher {
    */
   rules(): readonly Readonly<CommandRule>[] {
     this.table ??= Object.freeze(
-      (this.ask('rules') as readonly RuleRow[]).map((row): CommandRule => {
+      (
+        this.ask('rules') as readonly {
+          readonly decision: Outcome
+          readonly reason: number[]
+          readonly at: number[]
+          readonly paths: number[][]
+          readonly mount: number[] | null
+        }[]
+      ).map((row): CommandRule => {
         const reason = fromUnits(row.reason)
         return Object.freeze({
           reason: reason === '' && row.decision === Outcome.ASK ? DEFAULT_ASK_REASON : reason,
@@ -167,14 +175,6 @@ export function rulesWire(rules: AdmissionRules): Wire {
       root: treeWire(scoped.tree),
     })),
   }
-}
-
-interface RuleRow {
-  readonly decision: Outcome
-  readonly reason: number[]
-  readonly at: number[]
-  readonly paths: number[][]
-  readonly mount: number[] | null
 }
 
 /**

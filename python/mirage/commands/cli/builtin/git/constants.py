@@ -157,9 +157,11 @@ UNTRACKED_ALL = "all"
 GITIGNORE = ".gitignore"
 INFO_EXCLUDE = "info/exclude"
 
-# The hex digits of a whole object id, the fewest an abbreviated one keeps,
-# whatever width is asked, and the id that stands for no object.
+# The hex digits of a whole object id and one spelled out, the fewest an
+# abbreviated one keeps, whatever width is asked, and the id that stands for
+# no object.
 FULL_SHA = 40
+HEX_ID = re.compile(r"[0-9a-f]{40}")
 MINIMUM_ABBREV = 4
 ZERO = b"0" * FULL_SHA
 
@@ -167,6 +169,9 @@ ZERO = b"0" * FULL_SHA
 # committer there, only a ref moving, so the stated identity commit uses is
 # reused.
 IDENTITY = b"mirage <mirage@localhost>"
+
+# How the reflog spells a move from one branch or commit to another.
+CHECKOUT_MOVE = "checkout: moving from "
 
 # Where refs live under the git directory, the prefix of each kind, and what a
 # symbolic ref's file starts with. git follows five of those in a row before

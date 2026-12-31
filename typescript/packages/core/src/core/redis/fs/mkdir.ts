@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { PathSpec } from '../../../types.ts'
-import { stripSlash } from '../../../utils/slash.ts'
+import { stripSlash } from '../../../stdlib/str.ts'
 import type { RedisClient } from '../client.ts'
 import { checkDestParents, checkMkdirTarget } from './dest.ts'
 import { nowIso } from '../../../utils/dates.ts'

@@ -360,9 +360,9 @@ async def test_tool_listeners_see_only_committed_changes():
             with pytest.raises(KeyError):
                 await ws.unregister_cli("missing")
             await ws.remove_tool("fruit")
-            await ws.unregister_mcp("veg")
+            await ws.remove_tool("veg")
             await ws.register_mcp("fruit", server.bearer_config())
-            await ws.unregister_mcp("fruit")
+            await ws.remove_tool("fruit")
             await ws.register_mcp("veg", server.bearer_config(), cli="shop")
             stop()
             stop()

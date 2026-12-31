@@ -27,11 +27,12 @@ import {
   Workspace,
   functionsCli,
 } from '@struktoai/mirage-node'
-import { stderr, stdout } from 'node:process'
+import { stdout } from 'node:process'
 import { describe, expect, it, vi } from 'vitest'
 import * as ioSerde from '../io_serde.ts'
 import { VFS_CALLS } from '../vfs_calls.ts'
 import { createMirageMcpServer, listedTools } from './server.ts'
+import { captureLogs } from '@struktoai/mirage-core/test-utils'
 
 function mkWs(): Workspace {
   const ram = new RAMVFS()
@@ -590,7 +591,7 @@ def cancel():
     await workspace.close()
   })
 
-  it('keeps the original VFS failure on stderr while redacting the MCP response', async () => {
+  it('logs the original VFS failure while redacting the MCP response', async () => {
     const workspace = mkWs()
     const server = createMirageMcpServer(workspace, { allCalls: true })
     const client = new Client({ name: 'mirage-test', version: '1.0.0' })
@@ -599,7 +600,7 @@ def cancel():
     await client.connect(clientTransport)
     const err = new Error('backend token=secret')
     const answered = vi.spyOn(ioSerde, 'answered').mockRejectedValue(err)
-    const diagnostics = vi.spyOn(stderr, 'write').mockReturnValue(true)
+    const logs = captureLogs()
     const protocolOutput = vi.spyOn(stdout, 'write').mockReturnValue(true)
     try {
       const result = await client.callTool({ name: 'vfs_read', arguments: { path: '/file' } })
@@ -608,11 +609,13 @@ def cancel():
         code: 'internal',
         message: 'internal server error',
       })
-      expect(diagnostics.mock.calls.map(([chunk]) => String(chunk)).join('')).toContain(err.stack)
+      expect(logs.records).toMatchObject([
+        { name: 'mirage.server.mcp.server', level: 'debug', error: err },
+      ])
       expect(protocolOutput).not.toHaveBeenCalled()
     } finally {
       answered.mockRestore()
-      diagnostics.mockRestore()
+      logs.restore()
       protocolOutput.mockRestore()
       await client.close()
       await server.close()

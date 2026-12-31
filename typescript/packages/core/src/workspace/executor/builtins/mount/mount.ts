@@ -18,12 +18,11 @@ import { encodeText } from '../../../../shell/bytes.ts'
 import type { PathSpec } from '../../../../types.ts'
 import { MountMode } from '../../../../types.ts'
 import { pathVisible } from '../../../../utils/hidden.ts'
-import { compareCodePoints } from '../../../../utils/sort.ts'
 import type { MountRegistry } from '../../../mount/registry.ts'
 import type { SessionState } from '../../../session/session.ts'
 import { UNLISTED_MOUNTS } from '../constants.ts'
 import { fail, ok, parseLine } from '../shared.ts'
-import { rstripSlash } from '../../../../utils/slash.ts'
+import { rstripSlash, compareCodePoints } from '../../../../stdlib/str.ts'
 
 // The mount options a mode reads as: the ladder's READ cannot write and only
 // EXEC lets the interpreters run a script, which is what ro, rw and noexec say

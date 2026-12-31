@@ -17,7 +17,7 @@ import { createHash, randomBytes } from 'node:crypto'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import type { Command } from 'commander'
-import { rstripSlash } from '@struktoai/mirage-core/utils/slash'
+import { rstripSlash } from '@struktoai/mirage-core/stdlib/str'
 import { AUTHORIZATION_SERVER_PATH } from '@struktoai/mirage-server/auth/config'
 
 import { readDaemonTable } from '@struktoai/mirage-server/daemon_config'

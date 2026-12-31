@@ -27,7 +27,7 @@ import { byteView, decodeText, encodeText, utf8Locale } from '../../../shell/byt
 import { markPipeReaderDraining } from '../../../shell/console/pipe.ts'
 import { DESCRIPTOR_ROOTS } from '../../../shell/constants.ts'
 import { FileType, PathSpec, type ReadStreamFn } from '../../../types.ts'
-import { concat } from '../../../utils/bytes.ts'
+import { concat } from '../../../stdlib/bytes.ts'
 import { shellQuote, shellQuoteAlways } from '../../../utils/quote.ts'
 import type { Context } from '../../types.ts'
 import { specOf } from '../../spec/builtins.ts'

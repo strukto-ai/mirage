@@ -21,8 +21,9 @@ from urllib.parse import urlsplit
 import aiohttp
 
 from mirage.auth.oauth.refresh import TokenManager as OAuthTokenManager
-from mirage.core.api.client import SessionPool, api_request, api_stream
+from mirage.core.api.client import api_request, api_stream
 from mirage.core.api.errors import error_body
+from mirage.core.api.session import SessionPool
 from mirage.core.api.types import ApiResponse, AskFn, ReadMode, RetryPolicy
 from mirage.core.google.config import GoogleConfig
 from mirage.core.google.constants import (

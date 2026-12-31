@@ -12,213 +12,203 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+
+import base64
 import json
-from unittest.mock import AsyncMock, MagicMock
 
 import pytest
-from langfuse.api import (
-    Dataset,
-    ExperimentsResponse,
-    GetScoresV3Response,
-    ObservationsV2Response,
-)
-from langfuse.api.core.api_error import ApiError as SdkError
-from langfuse.api.core.pydantic_utilities import parse_obj_as
+from aioresponses import aioresponses
 
 from mirage.core.api.errors import PaginationStalledError
+from mirage.core.langfuse.client import LangfuseClient
 from mirage.core.langfuse.errors import LangfuseApiError
 from mirage.core.langfuse.transport import (
     fetch_dataset_runs,
     fetch_prompts,
     fetch_sessions,
     fetch_trace,
+    fetch_traces,
 )
-
-
-def _observations(rows, cursor=None):
-    meta = {} if cursor is None else {"cursor": cursor}
-    return parse_obj_as(ObservationsV2Response, {"data": rows, "meta": meta})
-
-
-def _scores(rows):
-    return parse_obj_as(
-        GetScoresV3Response, {"data": rows, "meta": {"limit": 100}}
-    )
-
+from mirage.vfs.langfuse.config import LangfuseConfig
+from tests.fixtures.langfuse_api import (
+    DATASETS,
+    EXPERIMENTS,
+    OBSERVATIONS,
+    SCORES,
+    LangfuseApi,
+    page,
+    rows,
+)
 
 ROOT = {
     "id": "root",
     "traceId": "t1",
     "startTime": "2026-01-01T00:00:00.000Z",
-    "projectId": "p",
-    "type": "SPAN",
     "isRootObservation": True,
     "sessionId": "s1",
-    "latency": 1,
-    "totalCost": 0.25,
-    "metadata": {"ratio": 0.5, "count": 2},
 }
 CHILD = {
     "id": "child",
     "traceId": "t1",
     "startTime": "2026-01-01T00:00:01.000Z",
-    "projectId": "p",
-    "type": "GENERATION",
     "parentObservationId": "root",
     "isRootObservation": False,
 }
-SCORE = {
-    "id": "score-1",
-    "projectId": "p",
-    "name": "helpfulness",
-    "dataType": "NUMERIC",
-    "value": 0.75,
-    "source": "API",
-    "timestamp": "2026-01-01T00:00:00.000Z",
-    "environment": "default",
-    "createdAt": "2026-01-01T00:00:00.000Z",
-    "updatedAt": "2026-01-01T00:00:00.000Z",
-}
 
 
-@pytest.mark.asyncio
-async def test_fetch_trace_renders_the_root_with_the_rest_and_scores():
-    api = MagicMock()
-    api.observations.get_many = AsyncMock(
-        return_value=_observations([CHILD, ROOT])
+@pytest.fixture
+def api() -> LangfuseApi:
+    api = LangfuseApi()
+    api.replies[SCORES] = rows()
+    return api
+
+
+def _client() -> LangfuseClient:
+    return LangfuseClient(
+        LangfuseConfig(public_key="pk", secret_key="sk", host="http://lf/")
     )
-    api.scores.get_many = AsyncMock(return_value=_scores([SCORE]))
-
-    data = await fetch_trace(api, "t1")
-
-    assert data["id"] == "root"
-    assert [o["id"] for o in data["observations"]] == ["child"]
-    assert [s["id"] for s in data["scores"]] == ["score-1"]
-    assert api.observations.get_many.await_args.kwargs["trace_id"] == "t1"
-    assert api.scores.get_many.await_args.kwargs["trace_id"] == "t1"
 
 
 @pytest.mark.asyncio
-async def test_fetch_trace_keeps_the_api_numbers():
-    api = MagicMock()
-    api.observations.get_many = AsyncMock(return_value=_observations([ROOT]))
-    api.scores.get_many = AsyncMock(return_value=_scores([]))
-
-    data = await fetch_trace(api, "t1")
-
-    assert json.dumps(data["latency"]) == "1"
-    assert json.dumps(data["totalCost"]) == "0.25"
-    assert data["metadata"] == {"ratio": 0.5, "count": 2}
-
-
-@pytest.mark.asyncio
-async def test_fetch_trace_follows_the_cursor():
-    api = MagicMock()
-    api.observations.get_many = AsyncMock(
-        side_effect=[
-            _observations([ROOT], cursor="next"),
-            _observations([CHILD]),
-        ]
-    )
-    api.scores.get_many = AsyncMock(return_value=_scores([]))
-
-    data = await fetch_trace(api, "t1")
-
-    assert [o["id"] for o in data["observations"]] == ["child"]
-    calls = api.observations.get_many.await_args_list
-    assert calls[1].kwargs["cursor"] == "next"
+async def test_a_request_is_signed_in_and_leaves_out_what_is_unset():
+    async with _client() as client:
+        with aioresponses() as http:
+            http.get(
+                "http://lf/api/public/v2/prompts?limit=100&page=1",
+                payload=page(1, 1, {"name": "a b"}),
+            )
+            assert await fetch_prompts(client.transport) == [{"name": "a b"}]
+            [(sent,)] = [http.requests[key] for key in http.requests]
+    keys = base64.b64encode(b"pk:sk").decode()
+    assert sent.kwargs["headers"]["Authorization"] == f"Basic {keys}"
 
 
 @pytest.mark.asyncio
-async def test_fetch_trace_without_observations_is_a_404():
-    api = MagicMock()
-    api.observations.get_many = AsyncMock(return_value=_observations([]))
+@pytest.mark.parametrize(
+    "status, body, message",
+    [
+        (401, '{"message": "Invalid credentials"}', "Invalid credentials"),
+        (502, "<html>", "Langfuse API error: HTTP 502"),
+        (404, '{"error": "x"}', "Langfuse API error: HTTP 404"),
+    ],
+)
+async def test_a_refused_request_is_a_langfuse_api_error(
+    status, body, message
+):
+    async with _client() as client:
+        with aioresponses() as http:
+            http.get(
+                "http://lf/api/public/v2/prompts?limit=100&page=1",
+                status=status,
+                body=body,
+            )
+            with pytest.raises(LangfuseApiError) as caught:
+                await fetch_prompts(client.transport)
+    assert (str(caught.value), caught.value.status) == (message, status)
 
+
+@pytest.mark.asyncio
+async def test_an_answer_that_is_not_json_is_a_langfuse_api_error():
+    async with _client() as client:
+        with aioresponses() as http:
+            http.get(
+                "http://lf/api/public/v2/prompts?limit=100&page=1", body="<p>"
+            )
+            with pytest.raises(LangfuseApiError, match="invalid JSON"):
+                await fetch_prompts(client.transport)
+
+
+@pytest.mark.asyncio
+async def test_fetch_trace_renders_the_root_with_the_rest_and_scores(api):
+    api.replies[OBSERVATIONS] = rows(CHILD, ROOT)
+    api.replies[SCORES] = rows({"id": "score-1"})
+
+    data = await fetch_trace(api, "t1")
+
+    assert data == {
+        **ROOT,
+        "observations": [CHILD],
+        "scores": [{"id": "score-1"}],
+    }
+    assert [query["traceId"] for _, query in api.calls] == ["t1", "t1"]
+
+
+@pytest.mark.asyncio
+async def test_fetch_trace_follows_the_cursor(api):
+    api.replies[OBSERVATIONS] = [rows(ROOT, cursor="next"), rows(CHILD)]
+
+    data = await fetch_trace(api, "t1")
+
+    assert data["observations"] == [CHILD]
+    assert [q.get("cursor") for q in api.queries(OBSERVATIONS)] == [
+        None,
+        "next",
+    ]
+
+
+@pytest.mark.asyncio
+async def test_fetch_trace_without_observations_is_a_404(api):
+    api.replies[OBSERVATIONS] = rows()
     with pytest.raises(LangfuseApiError) as caught:
         await fetch_trace(api, "gone")
     assert caught.value.status == 404
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(
-    "body, message",
-    [
-        ({"message": "Invalid credentials"}, "Invalid credentials"),
-        ("<html>", "Langfuse API error: HTTP 401"),
-    ],
-)
-async def test_an_sdk_failure_is_a_langfuse_api_error(body, message):
-    api = MagicMock()
-    api.prompts.list = AsyncMock(
-        side_effect=SdkError(status_code=401, body=body)
-    )
-
-    with pytest.raises(LangfuseApiError) as caught:
-        await fetch_prompts(api)
-    assert (str(caught.value), caught.value.status) == (message, 401)
+async def test_fetch_trace_refuses_a_repeated_cursor(api):
+    api.replies[OBSERVATIONS] = rows(ROOT, cursor="same")
+    with pytest.raises(PaginationStalledError):
+        await fetch_trace(api, "t1")
+    assert len(api.queries(OBSERVATIONS)) == 2
 
 
 @pytest.mark.asyncio
-async def test_fetch_sessions_lists_distinct_sessions_of_root_observations():
-    rows = [
+@pytest.mark.parametrize(
+    "given, sent",
+    [
+        ("2026-01-01", "2026-01-01T00:00:00.000Z"),
+        ("2026-01-01T02:00:00+02:00", "2026-01-01T00:00:00.000Z"),
+        ("2026-01-01T00:00:00", "2026-01-01T00:00:00.000Z"),
+        ("", None),
+        (None, None),
+    ],
+)
+async def test_a_lower_bound_is_sent_as_a_full_time(api, given, sent):
+    api.replies[OBSERVATIONS] = rows(ROOT)
+    assert await fetch_traces(api, from_timestamp=given) == [ROOT]
+    [query] = api.queries(OBSERVATIONS)
+    assert query.get("fromStartTime") == sent
+
+
+@pytest.mark.asyncio
+async def test_fetch_sessions_lists_distinct_sessions_of_root_observations(
+    api,
+):
+    api.replies[OBSERVATIONS] = rows(
         {**ROOT, "traceId": "t1", "sessionId": "s1"},
         {**ROOT, "traceId": "t2", "sessionId": ""},
         {**ROOT, "traceId": "t3", "sessionId": "s1"},
         {**ROOT, "traceId": "t4", "sessionId": "s2"},
-    ]
-    api = MagicMock()
-    api.observations.get_many = AsyncMock(return_value=_observations(rows))
-
+    )
     assert await fetch_sessions(api) == ["s1", "s2"]
-    assert api.observations.get_many.await_args.kwargs["is_root_observation"]
+    assert api.queries(OBSERVATIONS)[0]["isRootObservation"] == "true"
 
 
 @pytest.mark.asyncio
-async def test_fetch_dataset_runs_lists_experiments_by_dataset_id():
-    api = MagicMock()
-    api.datasets.get = AsyncMock(
-        return_value=parse_obj_as(
-            Dataset,
-            {
-                "id": "ds-1",
-                "name": "eval-basic",
-                "metadata": None,
-                "projectId": "p",
-                "createdAt": "2026-01-01T00:00:00.000Z",
-                "updatedAt": "2026-01-01T00:00:00.000Z",
-            },
-        )
-    )
-    api.experiments.list = AsyncMock(
-        return_value=parse_obj_as(
-            ExperimentsResponse,
-            {
-                "data": [
-                    {
-                        "id": "e1",
-                        "name": "run-alpha",
-                        "datasetId": "ds-1",
-                        "startTime": "2026-01-01T00:00:00.000Z",
-                        "endTime": "2026-01-01T00:00:01.000Z",
-                        "itemCount": 1,
-                    }
-                ],
-                "meta": {},
-            },
-        )
-    )
+async def test_fetch_dataset_runs_lists_experiments_by_dataset_id(api):
+    api.replies[f"{DATASETS}/eval%2Fbasic"] = {"id": "ds-1"}
+    api.replies[EXPERIMENTS] = rows({"name": "run-alpha"})
 
-    runs = await fetch_dataset_runs(api, "eval-basic")
+    runs = await fetch_dataset_runs(api, "eval/basic")
 
-    assert [r["name"] for r in runs] == ["run-alpha"]
-    kwargs = api.experiments.list.await_args.kwargs
-    assert kwargs["dataset_id"] == "ds-1"
-    assert "filter" not in kwargs
+    assert runs == [{"name": "run-alpha"}]
+    [query] = api.queries(EXPERIMENTS)
+    assert query["datasetId"] == "ds-1"
+    assert "filter" not in query
 
-    await fetch_dataset_runs(api, "eval-basic", "run,alpha")
+    await fetch_dataset_runs(api, "eval/basic", "run,alpha")
 
-    kwargs = api.experiments.list.await_args.kwargs
-    assert json.loads(kwargs["filter"]) == [
+    assert json.loads(api.queries(EXPERIMENTS)[1]["filter"]) == [
         {
             "type": "string",
             "column": "name",
@@ -226,14 +216,3 @@ async def test_fetch_dataset_runs_lists_experiments_by_dataset_id():
             "value": "run,alpha",
         }
     ]
-
-
-@pytest.mark.asyncio
-async def test_fetch_trace_refuses_a_repeated_cursor():
-    api = MagicMock()
-    api.observations.get_many = AsyncMock(
-        return_value=_observations([ROOT], cursor="same")
-    )
-    with pytest.raises(PaginationStalledError):
-        await fetch_trace(api, "t1")
-    assert api.observations.get_many.await_count == 2

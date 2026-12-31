@@ -1,9 +1,8 @@
 import { turn } from '../../io/yield_budget.ts'
-import { hasAborted, makeAbortError } from '../../utils/abort.ts'
 import { parseShellAsync } from '../../rs/shell.ts'
 import { parseProgram } from './parse.ts'
-import { ParsedProgram } from './program.ts'
-import type { ShellNode } from '../types.ts'
+import { ParsedProgram, type ProgramNode } from './program.ts'
+import { hasAborted, makeAbortError } from '../../stdlib/asyncio.ts'
 
 /** A line and its asynchronous jobs share ownership of incidental parses. */
 export class ParseScope {
@@ -11,7 +10,7 @@ export class ParseScope {
   private readonly programs: ParsedProgram[] = []
   private released = false
 
-  parse(command: string, aliases: ReadonlySet<string> = new Set(), extglob = true): ShellNode {
+  parse(command: string, aliases: ReadonlySet<string> = new Set(), extglob = true): ProgramNode {
     if (this.references === 0) throw new Error('parse scope is released')
     const program = parseProgram(command, aliases, extglob)
     this.programs.push(program)
@@ -23,7 +22,7 @@ export class ParseScope {
     aliases: ReadonlySet<string>,
     extglob: boolean,
     signal?: AbortSignal,
-  ): Promise<ShellNode> {
+  ): Promise<ProgramNode> {
     if (this.references === 0) throw new Error('parse scope is released')
     const tree = await parseShellAsync(command, aliases, extglob, signal)
     try {

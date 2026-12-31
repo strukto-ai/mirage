@@ -543,6 +543,40 @@
         "stdout": "/data/zqxa.txt\n",
         "stderr": ""
       }
+    },
+    {
+      "id": "glob_quoted_members_of_a_bracket_expression",
+      "seq": 930179,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "mkdir /data/qb && touch /data/qb/{ax,bx,cx,-x,]x,^x} && cd /data/qb && echo [a\\]b]x && echo [a\"-\"c]x && echo [\\^a]x && echo [\"a-c\"]x && echo [!\\]a]x && echo [\"]z\"]x '[a-c]x' && cd / && rm -r /data/qb",
+      "expect": {
+        "exit": 0,
+        "stdout": "]x ax bx\n-x ax cx\n^x ax\n-x ax cx\n-x ^x bx cx\n]x [a-c]x\n",
+        "stderr": ""
+      }
     }
   ]
 }

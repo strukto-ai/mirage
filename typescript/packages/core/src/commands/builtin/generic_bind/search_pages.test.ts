@@ -18,9 +18,9 @@ import type { Policy } from '../../../policy/base.ts'
 import { PolicyDenied, PolicyError } from '../../../policy/errors.ts'
 import { type FileEntry, FileStat, FileType, Limit, MountMode, PathSpec } from '../../../types.ts'
 import { mountedPath } from '../../../utils/key_prefix.ts'
-import { compareComponents } from '../../../utils/sort.ts'
 import { RAMVFS } from '../../../vfs/ram/ram.ts'
 import { Workspace } from '../../../workspace/workspace/workspace.ts'
+import { compareComponents } from '../../../stdlib/str.ts'
 
 // Four rows a page, so a few files reach the later pages of an index's answer.
 vi.mock('../../../workspace/planner/constants.ts', async (original) => ({

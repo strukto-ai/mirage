@@ -20,11 +20,7 @@ import { blobData, byteLines } from './patch.ts'
 import type { Repo } from './repo.ts'
 import { BINARY_SNIFF } from './constants.ts'
 import type { Pickaxe, TreeEntry } from './types.ts'
-
-/** Fold only ASCII letters, as Python's bytes.lower does for a -S string. */
-function foldAscii(text: string): string {
-  return text.replace(/[A-Z]+/g, (run) => run.toLowerCase())
-}
+import { lowerAscii } from '../../../../utils/ascii.ts'
 
 /**
  * How many times a pattern matches a blob, git's `contains` under
@@ -50,7 +46,7 @@ async function occurrences(
 ): Promise<number> {
   const data = await blobData(repo, entry)
   if (needle instanceof PosixRegex) return contains(byteView(data, needle.utf8), needle, signal)
-  const text = ignoreCase ? foldAscii(decodeText(data)) : decodeText(data)
+  const text = ignoreCase ? lowerAscii(decodeText(data)) : decodeText(data)
   if (needle === '') return 0
   let count = 0
   let at = text.indexOf(needle)
@@ -117,7 +113,7 @@ export async function matches(
   if (pickaxe.changed !== null)
     return greps(repo, old, now, pickaxe.changed, pickaxe.forceText, signal)
   if (needle === null) return true
-  const wanted = ignoreCase && typeof needle === 'string' ? foldAscii(needle) : needle
+  const wanted = ignoreCase && typeof needle === 'string' ? lowerAscii(needle) : needle
   return (
     (await occurrences(repo, old, wanted, ignoreCase, signal)) !==
     (await occurrences(repo, now, wanted, ignoreCase, signal))

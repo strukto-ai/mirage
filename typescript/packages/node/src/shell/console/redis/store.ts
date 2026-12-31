@@ -21,6 +21,7 @@ import type {
 } from '@struktoai/mirage-core/shell/console/index'
 import { RedisConnection } from '../../../optional_peer.ts'
 import { APPEND_LUA, ENDED_POLL_MS, POLL_MS } from './constants.ts'
+import { pause } from '@struktoai/mirage-core/stdlib/asyncio'
 
 interface StreamEntry {
   id: { toString: () => string }
@@ -38,18 +39,6 @@ export interface RedisConsoleStoreOptions {
    * close().
    */
   connection?: RedisConnection
-}
-
-function sleep(ms: number, signal?: AbortSignal): Promise<void> {
-  return new Promise<void>((resolve) => {
-    const done = (): void => {
-      clearTimeout(timer)
-      signal?.removeEventListener('abort', done)
-      resolve()
-    }
-    const timer = setTimeout(done, ms)
-    signal?.addEventListener('abort', done, { once: true })
-  })
 }
 
 /**
@@ -197,7 +186,7 @@ export class RedisConsoleStore implements ConsoleStore {
         throw err
       }
       if (raw !== null && Number(raw) > seq) return
-      await sleep(POLL_MS, signal)
+      await pause(POLL_MS / 1000, signal)
     }
   }
 
@@ -205,7 +194,7 @@ export class RedisConsoleStore implements ConsoleStore {
     while (!this.isClosed && signal?.aborted !== true) {
       const c = await this.client()
       if ((await c.exists(this.endedKey)) > 0) return
-      await sleep(ENDED_POLL_MS, signal)
+      await pause(ENDED_POLL_MS / 1000, signal)
     }
   }
 

@@ -1122,7 +1122,7 @@ def build_mount_args(
         system_time=state[StateKey.SYSTEM_TIME],
         code_mode=state[StateKey.CODE_MODE],
         code_mode_limits=CodeModeLimits.model_validate(
-            state.get(StateKey.CODE_MODE_LIMITS, {})
+            state[StateKey.CODE_MODE_LIMITS]
         ),
         cache=(
             CacheConfig(
