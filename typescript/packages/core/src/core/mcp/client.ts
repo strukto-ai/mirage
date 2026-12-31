@@ -25,6 +25,7 @@ import type {
   StreamableHTTPClientTransport,
   Tool,
   Transport,
+  TransportSendOptions,
 } from '@modelcontextprotocol/client'
 import { GrantTokenManager } from '../../auth/oauth/grant.ts'
 import type { MCPConfig } from './config.ts'
@@ -175,19 +176,24 @@ export function withGrant(inner: FetchLike, grant: GrantTokenManager): FetchLike
  * 2026 protocol the SDK only posts `notifications/cancelled`, and a server
  * that ignores it holds the request open. So each request gets the SDK's own
  * `requestSignal`, fired once the notice is answered or `ABORT_JOIN_MS` have
- * passed; the SDK then reports no error and does not reconnect.
+ * passed; from then on the SDK reports no error for it and does not reconnect.
+ * Call it before a client connects, which chains onto `onmessage`.
  */
 export function closeCancelled(transport: Transport): void {
   const open = new Map<number, AbortController>()
   const send = transport.send.bind(transport)
-  const cancel = async (message: JSONRPCMessage, request: AbortController): Promise<void> => {
+  const cancel = async (
+    message: JSONRPCMessage,
+    request: AbortController,
+    options?: TransportSendOptions,
+  ): Promise<void> => {
     const limit = new AbortController()
-    const notice = send(message, { requestSignal: limit.signal })
+    const notice = send(message, { ...options, requestSignal: limit.signal })
     const answered = await settledWithin(notice, ABORT_JOIN_MS / 1000)
     request.abort()
-    if (!answered) await settledWithin(notice, CANCEL_NOTICE_SECONDS)
+    if (answered || (await settledWithin(notice, CANCEL_NOTICE_SECONDS))) return notice
+    // Given up on, so neither awaited nor reported: a token refresh it waits on may outlast it.
     limit.abort()
-    await notice
   }
   transport.onmessage = (message) => {
     if ('id' in message && !('method' in message)) open.delete(Number(message.id))
@@ -201,7 +207,7 @@ export function closeCancelled(transport: Transport): void {
         return send(message, options)
       }
       open.delete(id)
-      return cancel(message, request)
+      return cancel(message, request, options)
     }
     if (options?.requestSignal !== undefined) return send(message, options)
     const id = Number(message.id)

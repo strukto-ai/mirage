@@ -784,7 +784,7 @@
     "INFLATE_CHUNK": "Python's reply cap inflates a body in bounded steps with zlib; fetch inflates every body before TypeScript's replyCap reads it."
    },
    "typescript_only": {
-    "CANCEL_NOTICE_SECONDS": "Bounds the cancel notice closeCancelled sends before it closes a call's POST, which Python's SDK gives no way to do."
+    "CANCEL_NOTICE_SECONDS": "Bounds how long the notice closeCancelled sends may itself stay open once the call's POST is closed; Python closes neither."
    }
   },
   "commands/cli/builtin/git/describe": {

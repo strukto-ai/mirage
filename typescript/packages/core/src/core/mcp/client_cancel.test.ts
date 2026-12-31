@@ -33,6 +33,9 @@ interface Call {
   res: ServerResponse
 }
 
+/** Starts a stream the SDK resumes at once, with a GET, if it ends without an answer. */
+const PRIMED = 'retry: 0\nid: 1\ndata:\n\n'
+
 /** Holds every call open until the test answers it, whatever it is told. */
 let server: Server
 let client: MCPClient
@@ -41,6 +44,22 @@ let log: string[]
 let sse: boolean
 let notices: ServerResponse[]
 let answersNotices: boolean
+let wake: () => void
+
+function note(entry: string): void {
+  log.push(entry)
+  wake()
+}
+
+/** The log once it holds `count` entries. Polling would move the fake clock. */
+async function logged(count: number): Promise<string[]> {
+  while (log.length < count) {
+    await new Promise<void>((resolve) => {
+      wake = resolve
+    })
+  }
+  return log
+}
 
 function reply(call: Call, id: unknown = call.id): void {
   const message = JSON.stringify({ jsonrpc: '2.0', id, result: { content: [] } })
@@ -52,11 +71,12 @@ beforeEach(async () => {
   calls = []
   log = []
   notices = []
+  wake = () => undefined
   sse = false
   answersNotices = true
   server = createServer((req, res) => {
     if (req.method !== 'POST') {
-      log.push(req.method ?? '')
+      note(req.method ?? '')
       res.writeHead(405).end()
       return
     }
@@ -80,11 +100,13 @@ beforeEach(async () => {
         return
       }
       if (message.method === 'notifications/cancelled') {
-        log.push(`notice ${String(calls.find((c) => c.id === message.params.requestId)?.tool)}`)
+        note(`notice ${String(calls.find((c) => c.id === message.params.requestId)?.tool)}`)
         if (answersNotices) res.writeHead(202).end()
         else {
           notices.push(res)
-          res.on('close', () => log.push('notice closed'))
+          res.on('close', () => {
+            note('notice closed')
+          })
         }
         return
       }
@@ -95,9 +117,9 @@ beforeEach(async () => {
       const call = { id: message.id, tool: message.params.name ?? '', res }
       calls.push(call)
       res.on('close', () => {
-        if (!res.writableEnded) log.push(`closed ${call.tool}`)
+        if (!res.writableEnded) note(`closed ${call.tool}`)
       })
-      if (sse) res.writeHead(200, { 'content-type': 'text/event-stream' }).write('id: 1\ndata:\n\n')
+      if (sse) res.writeHead(200, { 'content-type': 'text/event-stream' }).write(PRIMED)
     })
   })
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
@@ -127,9 +149,12 @@ describe('a cancelled MCP call', () => {
     const beside = client.callTool('b', {})
     await expect.poll(() => calls.length).toBe(2)
     log.length = 0
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     abort.abort()
     await refused
-    await expect.poll(() => log).toEqual(['notice a', 'closed a'])
+    expect(await logged(2)).toEqual(['notice a', 'closed a'])
+    // Past when the SDK would resume the stream.
+    await vi.advanceTimersByTimeAsync(ABORT_JOIN_MS)
     for (const call of calls) if (call.tool === 'b') reply(call)
     await expect(beside).resolves.toMatchObject({ content: [] })
     const next = client.callTool('c', {})
@@ -138,6 +163,7 @@ describe('a cancelled MCP call', () => {
     await expect(next).resolves.toMatchObject({ content: [] })
     expect(log).toEqual(['notice a', 'closed a'])
   })
+
   it('closes both when the server never answers the notice', async () => {
     answersNotices = false
     const abort = new AbortController()
@@ -148,17 +174,11 @@ describe('a cancelled MCP call', () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     abort.abort()
     await refused
-    await vi.waitFor(() => {
-      expect(log).toEqual(['notice a'])
-    })
+    expect(await logged(1)).toEqual(['notice a'])
     await vi.advanceTimersByTimeAsync(ABORT_JOIN_MS)
-    await vi.waitFor(() => {
-      expect(log).toEqual(['notice a', 'closed a'])
-    })
+    expect(await logged(2)).toEqual(['notice a', 'closed a'])
     await vi.advanceTimersByTimeAsync(CANCEL_NOTICE_SECONDS * 1000)
-    await vi.waitFor(() => {
-      expect(log).toEqual(['notice a', 'closed a', 'notice closed'])
-    })
+    expect(await logged(3)).toEqual(['notice a', 'closed a', 'notice closed'])
   })
 })
 
@@ -205,6 +225,31 @@ describe('closeCancelled', () => {
     expect(sent[0]?.[1]?.requestSignal?.aborted).toBe(true)
     await transport.send(notice)
     expect(sent[2]?.[1]).toBeUndefined()
+  })
+
+  it('sends the notice with the options it was given', async () => {
+    const transport = wrapped()
+    await transport.send(request)
+    await transport.send(notice, { relatedRequestId: 7 })
+    expect(sent[1]?.[1]).toMatchObject({ relatedRequestId: 7 })
+  })
+
+  it('gives up on a notice that never settles, and reports one that fails', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const stuck = wrapped(() =>
+      sent.length === 1 ? Promise.resolve() : new Promise<void>(() => undefined),
+    )
+    await stuck.send(request)
+    const given = expect(stuck.send(notice)).resolves.toBeUndefined()
+    await vi.advanceTimersByTimeAsync(ABORT_JOIN_MS + CANCEL_NOTICE_SECONDS * 1000)
+    await given
+    expect(sent[1]?.[1]?.requestSignal?.aborted).toBe(true)
+
+    const failing = wrapped(() =>
+      sent.length === 1 ? Promise.resolve() : Promise.reject(new Error('down')),
+    )
+    await failing.send(request)
+    await expect(failing.send(notice)).rejects.toThrow('down')
   })
 
   it("keeps the SDK's own signal", async () => {
