@@ -17,6 +17,7 @@ import csv
 import hashlib
 import io
 import json
+import secrets
 import zipfile
 from collections.abc import Iterator
 from contextlib import AbstractContextManager
@@ -175,6 +176,18 @@ def permissions(file: dict) -> Iterator[dict]:
             if shared["type"] == "anyone"
             else shared | {"domain": domain}
         )
+
+
+def media_type(mime_type: str | None) -> str:
+    """The type to send content under: a Google file's is sent as the text it
+    is made from.
+
+    Args:
+        mime_type (str | None): the type the caller named.
+    """
+    if (mime_type or "").startswith(NATIVE):
+        return "text/plain"
+    return mime_type or "application/octet-stream"
 
 
 @environment_card(name="gdrive")
@@ -687,24 +700,36 @@ class GDrive(Proxied, Google):
         content: str | None = None,
         mimeType: str = "text/plain",
         parentId: str = "root",
+        driveMimeType: str | None = None,
         description: str | None = None,
     ) -> dict:
-        """Create a file, its content in base64."""
-        made = await self.call(
-            "POST",
-            "/drive/v3/files",
-            {
-                "name": name,
-                "mimeType": mimeType,
-                "parents": [parentId],
-                "description": description or "",
-            },
-        )
+        """Create a file, its content in base64. driveMimeType makes it a
+        Google file, such as a Doc, of that content."""
+        about = {
+            "name": name,
+            "mimeType": driveMimeType or mimeType,
+            "parents": [parentId],
+            "description": description or "",
+        }
         if content is None:
+            made = await self.call("POST", "/drive/v3/files", about)
             return await self.file(made["id"])
-        return await self.gdrive_update_file_content(
-            made["id"], content, mimeType
+        mark = secrets.token_hex(16)
+        head = (
+            f"--{mark}\r\nContent-Type: application/json\r\n\r\n"
+            f"{json.dumps(about)}\r\n"
+            f"--{mark}\r\nContent-Type: {media_type(mimeType)}\r\n\r\n"
         )
+        media = base64.b64decode(content, validate=True)
+        answer = await self.request(
+            "POST",
+            "/upload/drive/v3/files",
+            {"Content-Type": f"multipart/related; boundary={mark}"},
+            params={"uploadType": "multipart", "fields": FILE},
+            content=head.encode() + media + f"\r\n--{mark}--".encode(),
+        )
+        await self.ready()
+        return self.shown(answer.json())
 
     @tool()
     async def gdrive_create_folder(
@@ -721,7 +746,7 @@ class GDrive(Proxied, Google):
         answer = await self.request(
             "PATCH",
             f"/upload/drive/v3/files/{fileId}",
-            {"Content-Type": mimeType or "application/octet-stream"},
+            {"Content-Type": media_type(mimeType)},
             params={"uploadType": "media", "fields": FILE},
             content=base64.b64decode(content, validate=True),
         )
