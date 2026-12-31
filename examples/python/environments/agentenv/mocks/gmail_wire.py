@@ -654,6 +654,17 @@ def answering(subject: str) -> str:
     return f"Re: {subject}".strip()
 
 
+def forwarding(subject: str) -> str:
+    """The subject of a forward.
+
+    Args:
+        subject (str): the subject of what it forwards.
+    """
+    if subject.lower().startswith("fwd:"):
+        return subject
+    return f"Fwd: {subject}".strip()
+
+
 def joined(owner: str, thread_id: str | None) -> dict[str, str]:
     """The conversation a message joins, as Gmail's API takes it.
 

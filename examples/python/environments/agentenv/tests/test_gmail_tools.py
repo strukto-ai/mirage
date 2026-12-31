@@ -27,6 +27,7 @@ from mocks import gmail_wire as wire
 from mocks.errors import Refused
 from mocks.gmail_tools import GmailTools
 from mocks.gmail_wire import INBOX, UNREAD, File, GmailError
+from mocks.gmail_writes import GmailWrites
 from mocks.landing import Landing
 from mocks.mock import Mock
 from mocks.personal import OwnReads
@@ -43,7 +44,13 @@ def mail(**more: str) -> dict:
     Args:
         **more (str): its other headers, ``_`` for ``-``.
     """
-    headers = {"From": f"Sam Ray <{SAM}>", "To": PAT, "Subject": "Turn 3C"}
+    headers = {
+        "From": f"Sam Ray <{SAM}>",
+        "To": PAT,
+        "Subject": "Turn 3C",
+        "Date": "Wed, 01 Jul 2026 14:47:01 +0000",
+        "Message-ID": "<1@x>",
+    }
     headers |= {k.replace("_", "-"): v for k, v in more.items()}
     return {
         "id": "m1",
@@ -99,6 +106,8 @@ class Api:
                 for name in ("INBOX", "TRASH", "UNREAD")
             ]
             return httpx.Response(200, json={"labels": labels})
+        if (request.method, path) == ("GET", "messages"):
+            return httpx.Response(200, json={"messages": [{"id": "m1"}]})
         if path == "threads/t1":
             row = {"id": "t1", "historyId": "1", "messages": [self.m1()]}
             return httpx.Response(200, json=row)
@@ -788,3 +797,64 @@ async def test_a_batch_that_fails_has_nothing_still_under_way():
     with pytest.raises(GmailError, match="down"):
         await env.each(["m1", "m2"], do)
     assert done == ["m2"]
+
+
+@pytest.mark.parametrize(
+    ("tool", "headers", "body", "more"),
+    [
+        (
+            "gmail_reply_to_message",
+            {"Subject": "Re: Turn 3C", "In-Reply-To": "<1@x>"},
+            "On my way.",
+            {"threadId": "t1"},
+        ),
+        (
+            "gmail_forward_message",
+            {"Subject": "Fwd: Turn 3C"},
+            "See below.\n\n---------- Forwarded message ----------\n"
+            f"From: {SAM}\nDate: Wed, 01 Jul 2026 14:47:01 +0000\n"
+            "Subject: Turn 3C\n\nhello",
+            {},
+        ),
+    ],
+)
+async def test_what_the_cli_answers_or_forwards_arrives_as_it_was_written(
+    tool, headers, body, more
+):
+    api = Api()
+    env = gmail(api)
+    made = {}
+
+    async def call(user: str, tool: str, args: dict) -> dict:
+        made[tool] = await getattr(env, tool)(**args)
+        return made[tool]
+
+    raw = wire.composed([("To", SAM), *headers.items()], body)
+    answer = await httpx.AsyncClient(
+        base_url="http://gmail",
+        transport=httpx.ASGITransport(
+            app=Proxy(
+                env.mock.http,
+                writes=GmailWrites(env.admit, call, env.mock.http),
+            )
+        ),
+    ).post(
+        "/gmail/v1/users/me/messages/send",
+        json={"raw": raw, **more},
+        headers={"Authorization": f"Bearer default:{PAT}"},
+    )
+
+    assert answer.json()["id"] == "m2"
+    assert [(t, m["recipientEmails"]) for t, m in made.items()] == [
+        (tool, [SAM])
+    ]
+    [sent] = [b for _, p, b in api.calls if p == "messages/send"]
+    assert {k: v for k, v in sent.items() if k != "raw"} == more
+    mail = parsed(sent["raw"])
+    assert {k: mail[k] for k in ("To", *headers)} == {"To": SAM, **headers}
+    note, _, quoted = body.partition("----------")
+    text = mail.get_payload(decode=True).decode()
+    assert text.startswith(note)
+    # The tool quotes under its own heading, which says more.
+    assert text.count("Forwarded message") == body.count("Forwarded message")
+    assert text.endswith(quoted.rpartition("\n")[2])

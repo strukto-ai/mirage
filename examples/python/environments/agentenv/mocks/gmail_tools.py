@@ -1326,13 +1326,10 @@ class GmailTools(Proxied, Service, Jobs):
         owner = await self.owner(user_email)
         mail = await self.message(owner, message_id)
         files = await self.carried(owner, mail) if include_attachments else []
-        subject = wire.header(mail, "Subject")
-        if not subject.lower().startswith("fwd:"):
-            subject = f"Fwd: {subject}"
         raw = await self.write(
             owner,
             to or (),
-            subject,
+            wire.forwarding(wire.header(mail, "Subject")),
             wire.forwarded(mail, body),
             cc=cc,
             bcc=bcc,
