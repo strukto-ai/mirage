@@ -7,7 +7,7 @@ from typing import Never
 
 import pytest
 
-from mirage.io.constants import IO_BUFFER_SIZE
+from mirage.io.constants import CHUNK_SIZE, IO_BUFFER_SIZE
 from mirage.io.spool import ByteSlice, ByteSpool
 from mirage.io.types import materialize
 
@@ -321,3 +321,14 @@ async def test_a_buffered_window_is_copied_once():
         assert peak < size * 1.5
         await spool.append(b"more")
         assert await spool.read(size, 4) == b"more"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("limit", [0, 4 * CHUNK_SIZE])
+async def test_drain_hands_on_every_byte_once_and_closes(limit):
+    data = bytes(range(256)) * (3 * CHUNK_SIZE // 256) + b"end"
+    spool = ByteSpool(limit)
+    await spool.append(data)
+    assert b"".join([part async for part in spool.drain()]) == data
+    with pytest.raises(ValueError, match="closed"):
+        await spool.read(0, 1)

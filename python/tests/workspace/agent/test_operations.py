@@ -763,12 +763,13 @@ async def test_a_file_refused_down_to_its_stat_is_a_tool_error():
     assert literal.text == "" and not literal.is_error
 
 
+async def _exhausted(self, path, *, session_id=None):
+    raise MemoryExhausted()
+
+
 @pytest.mark.asyncio
 async def test_a_probe_out_of_memory_leaves_the_read_error(monkeypatch):
-    async def exhausted(self, path, *, session_id=None):
-        raise MemoryExhausted()
-
-    monkeypatch.setattr(Files, "exists", exhausted)
+    monkeypatch.setattr(Files, "exists", _exhausted)
     ws = Workspace({"/": RAMVFS()}, mode=MountMode.WRITE)
     try:
         read = await ws.tools.call("read", {"path": "/gone.txt"})
@@ -1389,14 +1390,14 @@ async def test_a_file_grown_too_long_is_edited_as_it_is_never_overwritten(
     assert not (await ops.write("/a.txt", "new")).is_error
 
 
+async def _view(*_args, **_kwargs):
+    return b"view"
+
+
 @pytest.mark.asyncio
 async def test_a_long_file_shows_the_stored_bytes_the_agent_can_edit():
     ram = RAMVFS()
-
-    async def view(*_args, **_kwargs):
-        return b"view"
-
-    render(ram, ".tally", view)
+    render(ram, ".tally", _view)
     with Workspace({"/data": ram}, mode=MountMode.WRITE) as ws:
         await ws.vfs.write("/data/f.tally", b"stored\n" * (READ_BYTES // 4))
         shown = await ws.tools.read("/data/f.tally", limit=1)

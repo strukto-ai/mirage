@@ -248,6 +248,24 @@ class ByteSpool:
             offset += len(data)
             yield data
 
+    async def drain(self) -> AsyncIterator[bytes]:
+        """Every byte once, then close. Each piece in memory is let go of as
+        it is handed on, so a reader that keeps them all never holds the
+        spool's copy too. Nothing else may use the spool meanwhile.
+        """
+        try:
+            self._usable()
+            if self._file is not None:
+                async for data in self.stream():
+                    yield data
+                return
+            while self._memory:
+                data = bytes(self._memory[:CHUNK_SIZE])
+                del self._memory[:CHUNK_SIZE]
+                yield data
+        finally:
+            await self.close()
+
     async def file(self) -> BinaryIO:
         """Borrow a seekable file for synchronous codecs run in a worker."""
         async with self._lock:

@@ -39,6 +39,7 @@ def test_edit_description_documents_the_stale_check() -> None:
     # the description has to say so or the agent cannot tell that failure
     # from a bad old_string.
     assert "changed since it was last read" in shared.EDIT_DESCRIPTION
+    assert "file over 8 MiB" in shared.EDIT_DESCRIPTION
     assert "replace_all=true" in shared.EDIT_DESCRIPTION
 
 

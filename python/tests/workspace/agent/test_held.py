@@ -1,8 +1,28 @@
+import tracemalloc
+
 import pytest
 
+from mirage.io.constants import CHUNK_SIZE
 from mirage.workspace.agent.constants import READ_BYTES
 from mirage.workspace.agent.errors import ReadTooLongError
 from mirage.workspace.agent.held import held_lines, whole_or_stream
+
+
+async def _first_just_fits():
+    yield bytes(READ_BYTES - 1)
+    yield b"\nmore"
+
+
+async def _reused():
+    buffer = bytearray(b"a\n")
+    yield buffer
+    buffer[:] = b"b\n"
+    yield buffer
+
+
+async def _lines(size):
+    for _ in range(size // CHUNK_SIZE):
+        yield b"line\n" + bytes(CHUNK_SIZE - 6) + b"\n"
 
 
 @pytest.mark.asyncio
@@ -30,21 +50,26 @@ async def test_a_file_is_held_whole_or_streamed_again_and_closed(size):
 
 @pytest.mark.asyncio
 async def test_fewer_lines_are_asked_for_when_the_first_just_fits():
-    async def source():
-        yield bytes(READ_BYTES - 1)
-        yield b"\nmore"
-
     with pytest.raises(ReadTooLongError, match="read fewer with limit"):
-        await held_lines(source(), 0, 2)
+        await held_lines(_first_just_fits(), 0, 2)
 
 
 @pytest.mark.asyncio
 async def test_what_a_source_reuses_is_copied():
-    async def reused():
-        buffer = bytearray(b"a\n")
-        yield buffer
-        buffer[:] = b"b\n"
-        yield buffer
+    assert await held_lines(_reused(), 0, 2) == b"a\nb\n"
+    assert await whole_or_stream(_reused()) == b"a\nb\n"
 
-    assert await held_lines(reused(), 0, 2) == b"a\nb\n"
-    assert await whole_or_stream(reused()) == b"a\nb\n"
+
+@pytest.mark.asyncio
+async def test_a_replayed_start_is_not_held_beside_its_lines():
+    tracemalloc.start()
+    try:
+        found = await whole_or_stream(_lines(2 * READ_BYTES))
+        assert not isinstance(found, bytes)
+        lines = 2 * (READ_BYTES // CHUNK_SIZE) - 2
+        data = await held_lines(found, 0, lines)
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert len(data) == READ_BYTES - CHUNK_SIZE
+    assert peak < 2.5 * READ_BYTES

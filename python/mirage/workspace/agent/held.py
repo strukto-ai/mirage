@@ -71,9 +71,8 @@ async def whole_or_stream(
 
     async def resumed(crossing: bytes) -> AsyncIterator[bytes]:
         try:
-            async for data in held.stream():
+            async for data in held.drain():
                 yield data
-            await held.close()
             yield crossing
             async for data in stream:
                 yield data

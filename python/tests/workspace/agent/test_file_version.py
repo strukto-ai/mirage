@@ -224,14 +224,15 @@ async def _reset(found):
             raise OSError("connection reset")
 
 
+async def _resetting(found):
+    return _reset(found)
+
+
 @pytest.mark.asyncio
 async def test_a_long_read_that_breaks_off_keeps_the_stamp(workspace):
     await workspace.vfs.write("/a.txt", b"one\n")
 
-    async def reset(found):
-        return _reset(found)
-
-    tracker = FileVersionTracker(_OnStream(workspace.vfs, reset))
+    tracker = FileVersionTracker(_OnStream(workspace.vfs, _resetting))
     _, mark_seen = await tracker.read("/a.txt")
     mark_seen()
     await workspace.vfs.write("/a.txt", _BODY.encode())

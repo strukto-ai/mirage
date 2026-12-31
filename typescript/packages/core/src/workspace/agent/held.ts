@@ -63,8 +63,7 @@ export async function wholeOrStream(
         long = true
         return (async function* () {
           try {
-            yield* held.stream()
-            await held.close()
+            yield* held.drain()
             yield data
             yield* iterator
           } finally {
