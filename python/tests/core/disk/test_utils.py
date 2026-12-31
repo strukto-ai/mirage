@@ -144,6 +144,9 @@ async def test_guard_does_not_block_the_event_loop(tree, monkeypatch):
     loop_thread = threading.get_ident()
 
     def blocked_stat(path, *args, **kwargs):
+        # os is shared: coverage looks up its own files on the loop's thread.
+        if not str(path).startswith(str(tree)):
+            return original(path, *args, **kwargs)
         assert threading.get_ident() != loop_thread
         entered.set()
         assert release.wait(2)

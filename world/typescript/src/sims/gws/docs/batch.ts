@@ -19,10 +19,14 @@ import { isEditorMime, touchNative } from '../drive/item.ts'
 import type { GwsState } from '../store/state.ts'
 import { asBool, asObj, asObjArr, asStr, asStrArr } from '../wire/json.ts'
 import type { JsonObj } from '../wire/json.ts'
-import { googleError, invalidArgument, NO_ENTITY, ok } from '../wire/reply.ts'
+import { googleError, invalidArgument, isReply, NO_ENTITY, ok } from '../wire/reply.ts'
 import type { DocBody, DocTab, DriveItem } from '../store/types.ts'
 import { allDocTabs, copyDocTabs, findDocTab, firstTabOf, revisionIdOf } from './body.ts'
-import { replaceAllText } from './replace.ts'
+import type { MaskPath } from '../sheets/mask.ts'
+import { maskOf } from '../sheets/request.ts'
+import { TEXT_STYLE } from './fields.ts'
+import { occurrencesOf } from './replace.ts'
+import { edit, linkAsked, restyle, stylesOf } from './style.ts'
 
 // Why a batch's writeControl refuses it, or null. A document keeps no revision
 // but its latest, so an older target is taken for that one.
@@ -105,8 +109,8 @@ function insertRefusal(at: JsonObj, text: string, index: number): string | null 
     : null
 }
 
-// Why a range cannot be deleted, or null.
-function deleteRefusal(range: JsonObj, text: string, start: number, stop: number): string | null {
+// Why a range is no part of a tab's text, or null.
+function rangeRefusal(range: JsonObj, text: string, start: number, stop: number): string | null {
   if (stop < start) return 'Invalid range: end index cannot be less than start index'
   if (start < 0) return NEGATIVE
   const segment = segmentRefusal(range)
@@ -115,11 +119,27 @@ function deleteRefusal(range: JsonObj, text: string, start: number, stop: number
   if (start >= end) return pastEnd(start, end)
   if (stop > end) return pastEnd(stop - 1, end)
   if (stop === start) return 'The range should not be empty.'
-  if (start === 0) return 'Cannot operate on the first section break in the document.'
-  if (stop === end)
+  return start === 0 ? 'Cannot operate on the first section break in the document.' : null
+}
+
+// Why a range that is there cannot be deleted, or null.
+function deleteRefusal(text: string, start: number, stop: number): string | null {
+  if (stop === endIndexOf(text))
     return 'The range cannot include the newline character at the end of the segment.'
   return splitsPair(text, start) || splitsPair(text, stop)
     ? 'Invalid deletion range. Cannot delete the requested range.'
+    : null
+}
+
+// Why a style's link leads nowhere in the document, which has no headings and
+// no bookmarks to lead to, or null.
+function linkRefusal(doc: DocBody, style: JsonObj, paths: readonly MaskPath[]): string | null {
+  const link = linkAsked(style, paths) ?? {}
+  const invalid = (what: string): string => `Cannot link to an invalid ${what} ID.`
+  if ('heading' in link || 'headingId' in link) return invalid('heading')
+  if ('bookmark' in link || 'bookmarkId' in link) return invalid('bookmark')
+  return 'tabId' in link && findDocTab(doc, asStr(link.tabId) ?? '') === undefined
+    ? invalid('tab')
     : null
 }
 
@@ -188,7 +208,11 @@ export function docsBatchUpdate(st: GwsState, id: string, body: JsonObj): Reply 
     revision: live.revision,
   }
   const replies: JsonValue[] = []
+  // Where the request before this one deleted text, and what its first letter looked like.
+  let deleted: { tab: DocTab; at: number; style: JsonObj } | null = null
   for (const [i, request] of requests.entries()) {
+    const gap = deleted
+    deleted = null
     const [kind = ''] = Object.keys(request)
     const refuse = (why: string): Reply =>
       invalidArgument(`Invalid requests[${String(i)}].${kind}: ${why}`)
@@ -204,7 +228,8 @@ export function docsBatchUpdate(st: GwsState, id: string, body: JsonObj): Reply 
       const index = r.location === undefined ? endIndexOf(tab.text) - 1 : Number(at.index ?? 0)
       const refused = insertRefusal(at, tab.text, index)
       if (refused !== null) return refuse(refused)
-      tab.text = tab.text.slice(0, index - 1) + kept(text) + tab.text.slice(index - 1)
+      const looks = gap?.tab === tab && gap.at === index ? gap.style : undefined
+      edit(tab, [[index - 1, index - 1]], kept(text), looks)
       replies.push({})
     } else if ('deleteContentRange' in request) {
       const { range: sentRange } = asObj(request.deleteContentRange)
@@ -216,9 +241,12 @@ export function docsBatchUpdate(st: GwsState, id: string, body: JsonObj): Reply 
       if (range.startIndex === undefined || range.endIndex === undefined)
         return refuse('Invalid range: must contain a start and end index')
       const [start, stop] = [Number(range.startIndex), Number(range.endIndex)]
-      const refused = deleteRefusal(range, tab.text, start, stop)
+      const refused =
+        rangeRefusal(range, tab.text, start, stop) ?? deleteRefusal(tab.text, start, stop)
       if (refused !== null) return refuse(refused)
-      tab.text = tab.text.slice(0, start - 1) + tab.text.slice(stop - 1)
+      const style = stylesOf(tab)[start - 1] ?? {}
+      if (style.link === undefined) deleted = { tab, at: start, style }
+      edit(tab, [[start - 1, stop - 1]], '')
       replies.push({})
     } else if ('replaceAllText' in request) {
       const r = asObj(request.replaceAllText)
@@ -238,24 +266,38 @@ export function docsBatchUpdate(st: GwsState, id: string, body: JsonObj): Reply 
       let occurrences = 0
       for (const tab of tabs) {
         if (tab === null) return refuse(UNKNOWN_TAB)
-        const [text, changed] = replaceAllText(
-          tab.text,
-          needle,
-          kept(asStr(r.replaceText) ?? ''),
-          asBool(contains.matchCase) ?? false,
-        )
-        tab.text = text
-        occurrences += changed
+        const found = occurrencesOf(tab.text, needle, asBool(contains.matchCase) ?? false)
+        edit(tab, found, kept(asStr(r.replaceText) ?? ''))
+        occurrences += found.length
       }
       replies.push({
         replaceAllText: occurrences === 0 ? {} : { occurrencesChanged: occurrences },
       })
+    } else if ('updateTextStyle' in request) {
+      const r = asObj(request.updateTextStyle)
+      if (r.range === undefined)
+        return refuse('Update text style requests must specify an update range.')
+      const range = asObj(r.range)
+      const tab = tabFor(doc, range)
+      if (tab === null) return refuse(UNKNOWN_TAB)
+      const paths = maskOf(r.fields, TEXT_STYLE, { index: i, kind })
+      if (isReply(paths)) return paths
+      if (range.startIndex === undefined || range.endIndex === undefined)
+        return refuse('Invalid range: must contain a start and end index')
+      const [start, stop] = [Number(range.startIndex), Number(range.endIndex)]
+      const style = asObj(r.textStyle)
+      const refused =
+        rangeRefusal(range, tab.text, start, stop) ??
+        linkRefusal(doc, style, paths) ??
+        restyle(tab, [start - 1, stop - 1], style, paths)
+      if (refused !== null) return refuse(refused)
+      replies.push({})
     } else {
       return invalidArgument(`Unsupported request: ${kind}`)
     }
   }
   // Every request succeeded, so the copy becomes the document, a revision on.
-  // A batch that changed no text leaves the file's time as it was.
+  // A batch that changed nothing leaves the file's time as it was.
   if (isDeepStrictEqual(live.tabs, doc.tabs)) {
     item.version += 1
     st.markFileChanged(id)

@@ -64,6 +64,61 @@ const REPLACE_ALL_TEXT: Fields = [
   ['tabsCriteria', [['tabIds', { list: 'string' }]]],
 ]
 
+const DIMENSION: Fields = [
+  ['magnitude', 'double'],
+  ['unit', oneOf('Dimension.Unit', 'UNIT_UNSPECIFIED PT')],
+]
+const RGB: Fields = [
+  ['red', 'float'],
+  ['green', 'float'],
+  ['blue', 'float'],
+]
+const COLOR: Fields = [['color', [['rgbColor', RGB]]]]
+const LINK_TARGET: Fields = [
+  ['id', 'string'],
+  ['tabId', 'string'],
+]
+
+/** How text looks: every property it can be given, in the order Docs answers them. */
+export const TEXT_STYLE: Fields = [
+  ['bold', 'bool'],
+  ['italic', 'bool'],
+  ['underline', 'bool'],
+  ['strikethrough', 'bool'],
+  ['smallCaps', 'bool'],
+  ['backgroundColor', COLOR],
+  ['foregroundColor', COLOR],
+  ['fontSize', DIMENSION],
+  [
+    'weightedFontFamily',
+    [
+      ['fontFamily', 'string'],
+      ['weight', 'int32'],
+    ],
+  ],
+  [
+    'baselineOffset',
+    oneOf('TextStyle.BaselineOffset', 'BASELINE_OFFSET_UNSPECIFIED NONE SUPERSCRIPT SUBSCRIPT'),
+  ],
+  [
+    'link',
+    [
+      ['url', 'string'],
+      ['tabId', 'string'],
+      ['bookmarkId', 'string'],
+      ['headingId', 'string'],
+      ['bookmark', LINK_TARGET],
+      ['heading', LINK_TARGET],
+    ],
+  ],
+]
+
+const UPDATE_TEXT_STYLE: Fields = [
+  ['textStyle', TEXT_STYLE],
+  ['range', RANGE],
+  ['fields', 'string'],
+]
+
 // The kinds the API's discovery document lists and this sim does not apply.
 const UNSUPPORTED =
   'acceptSuggestion addCommentReply addDocumentTab createDropdownDefinition createFooter createFootnote ' +
@@ -75,12 +130,13 @@ const UNSUPPORTED =
   'rejectSuggestion replaceImage replaceNamedRangeContent unmergeTableCells updateCommentPost ' +
   'updateDocumentStyle updateDocumentTabProperties updateDropdownDefinitionProperties ' +
   'updateDropdownProperties updateNamedStyle updateParagraphStyle updateSectionStyle ' +
-  'updateTableCellStyle updateTableColumnProperties updateTableRowStyle updateTextStyle'
+  'updateTableCellStyle updateTableColumnProperties updateTableRowStyle'
 
 const REQUEST: Fields = unionOf('request', [
   ['insertText', INSERT_TEXT],
   ['deleteContentRange', [['range', RANGE]]],
   ['replaceAllText', REPLACE_ALL_TEXT],
+  ['updateTextStyle', UPDATE_TEXT_STYLE],
   ...unread(UNSUPPORTED),
 ])
 
@@ -159,25 +215,6 @@ const VIEW_MODES: Fields = [
 
 /** The query of documents.get. */
 export const GET: Fields = [...VIEW_MODES, ['includeTabsContent', 'bool']]
-
-const DIMENSION = unread('magnitude unit')
-const COLOR: Fields = [['color', [['rgbColor', unread('red green blue')]]]]
-const LINK_TARGET = unread('id tabId')
-const TEXT_STYLE: Fields = [
-  ...unread('bold italic underline strikethrough smallCaps baselineOffset'),
-  ['backgroundColor', COLOR],
-  ['foregroundColor', COLOR],
-  ['fontSize', DIMENSION],
-  ['weightedFontFamily', unread('fontFamily weight')],
-  [
-    'link',
-    [
-      ...unread('url tabId bookmarkId headingId'),
-      ['bookmark', LINK_TARGET],
-      ['heading', LINK_TARGET],
-    ],
-  ],
-]
 
 const BORDER: Fields = [
   ['color', COLOR],

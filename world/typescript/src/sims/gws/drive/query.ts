@@ -202,7 +202,7 @@ export function matchQuery(st: GwsState, item: DriveItem, query: QueryExpression
 // an uploaded file's bytes.
 // Case-insensitive, the way the real search index answers.
 function fullTextOf(st: GwsState, item: DriveItem): string {
-  const parts: string[] = [item.name, item.description]
+  const parts: string[] = [item.name, item.description ?? '']
   const doc = st.docs.get(item.id)
   if (doc !== undefined) parts.push(docPlainText(doc))
   const sheet = st.sheets.get(item.id)

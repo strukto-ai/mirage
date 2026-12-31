@@ -16,9 +16,11 @@ import { isDeepStrictEqual } from 'node:util'
 
 import type { JsonValue, Route, Reply } from '../../../engine/index.ts'
 import { route } from '../wire/route.ts'
+import { driveReply } from '../drive/resource.ts'
 import { addressKey } from '../store/mailbox.ts'
 import type { GwsState } from '../store/state.ts'
 import type { CalendarEntry, CalendarEvent } from '../store/types.ts'
+import type { Schema } from '../wire/fields.ts'
 import { asObj, asObjArr, asStr, isObj } from '../wire/json.ts'
 import type { JsonObj } from '../wire/json.ts'
 import { noContent, ok } from '../wire/reply.ts'
@@ -90,6 +92,19 @@ import {
   uidOf,
   withVisibility,
 } from './resource.ts'
+import {
+  ACL,
+  ACL_RULE,
+  CALENDAR,
+  CALENDAR_LIST,
+  CALENDAR_LIST_ENTRY,
+  COLORS,
+  EVENT,
+  EVENTS,
+  FREE_BUSY_RESPONSE,
+  SETTING,
+  SETTINGS,
+} from './schema.ts'
 import { eventEndMs, eventStartMs, formatEventTime, isDated, renderIn, slotMs } from './zone.ts'
 import type { GwsCtx } from '../wire/route.ts'
 
@@ -547,15 +562,20 @@ function settingsOf(st: GwsState): JsonObj[] {
   )
 }
 
+// `schema` is what the answer's `fields` may name, null for an answer with no
+// body. Live Calendar reads `fields` last: what it refuses is written.
 function served(
   method: string,
   path: string,
+  schema: Schema | null,
   handler: (ctx: GwsCtx) => Reply,
   write = false,
 ): Route {
   const answer = (ctx: GwsCtx): Reply => {
     try {
-      return handler(ctx)
+      const reply = handler(ctx)
+      if (schema === null || reply.status !== 200 || !ctx.query.get('fields')) return reply
+      return { ...reply, ...driveReply(ctx.query, reply.body as JsonObj, schema, null) }
     } catch (err) {
       if (err instanceof Refused) return err.reply()
       throw err
@@ -570,49 +590,49 @@ export function calendarRoutes(): Route[] {
   const rules = `${calendar}/acl`
   const entry = '/users/me/calendarList/:calendarId'
   return [
-    served('GET', '/users/me/settings', (ctx) => {
+    served('GET', '/users/me/settings', SETTINGS, (ctx) => {
       const held = settingsOf(ctx.db)
       return ok(pageOf('calendar#settings', ctx.query, held, held))
     }),
-    served('GET', '/users/me/settings/:setting', (ctx) => {
+    served('GET', '/users/me/settings/:setting', SETTING, (ctx) => {
       const held = settingsOf(ctx.db).find((setting) => setting.id === ctx.params.setting)
       if (held === undefined) throw notFound()
       return ok(held)
     }),
-    served('GET', '/colors', listColors),
-    served('GET', '/users/me/calendarList', listCalendars),
-    served('POST', '/users/me/calendarList', insertEntry, true),
-    served('GET', entry, getEntry),
-    served('PUT', entry, (ctx) => writeEntry(ctx, true), true),
-    served('PATCH', entry, (ctx) => writeEntry(ctx, false), true),
-    served('DELETE', entry, deleteEntry, true),
-    served('POST', '/freeBusy', freeBusy),
-    served('GET', events, (ctx) => listCalendarEvents(ctx.db, calendarIn(ctx), ctx.query)),
-    served('POST', events, createEvent, true),
-    served('GET', `${events}/:eventId`, (ctx) => {
+    served('GET', '/colors', COLORS, listColors),
+    served('GET', '/users/me/calendarList', CALENDAR_LIST, listCalendars),
+    served('POST', '/users/me/calendarList', CALENDAR_LIST_ENTRY, insertEntry, true),
+    served('GET', entry, CALENDAR_LIST_ENTRY, getEntry),
+    served('PUT', entry, CALENDAR_LIST_ENTRY, (ctx) => writeEntry(ctx, true), true),
+    served('PATCH', entry, CALENDAR_LIST_ENTRY, (ctx) => writeEntry(ctx, false), true),
+    served('DELETE', entry, null, deleteEntry, true),
+    served('POST', '/freeBusy', FREE_BUSY_RESPONSE, freeBusy),
+    served('GET', events, EVENTS, (ctx) => listCalendarEvents(ctx.db, calendarIn(ctx), ctx.query)),
+    served('POST', events, EVENT, createEvent, true),
+    served('GET', `${events}/:eventId`, EVENT, (ctx) => {
       const { cal, ev } = eventIn(ctx)
       const view = viewOf(ctx.query, zoneIn(ctx.query.get('timeZone'), cal.timeZone))
       return ok(fmtEvent(cal, ev, view))
     }),
-    served('GET', `${events}/:eventId/instances`, (ctx) =>
+    served('GET', `${events}/:eventId/instances`, EVENTS, (ctx) =>
       listCalendarEvents(ctx.db, calendarIn(ctx), ctx.query, ctx.params.eventId),
     ),
-    served('POST', `${events}/import`, importEvent, true),
-    served('POST', `${events}/:eventId/move`, moveEvent, true),
-    served('PUT', `${events}/:eventId`, (ctx) => patchEvent(ctx, true), true),
-    served('PATCH', `${events}/:eventId`, patchEvent, true),
-    served('DELETE', `${events}/:eventId`, deleteEvent, true),
-    served('POST', '/calendars', insertCalendar, true),
-    served('GET', calendar, getCalendar),
-    served('PUT', calendar, (ctx) => writeCalendar(ctx, true), true),
-    served('PATCH', calendar, (ctx) => writeCalendar(ctx, false), true),
-    served('DELETE', calendar, deleteCalendar, true),
-    served('POST', `${calendar}/clear`, clearCalendar, true),
-    served('GET', rules, listRules),
-    served('POST', rules, insertRule, true),
-    served('GET', `${rules}/:ruleId`, getRule),
-    served('PUT', `${rules}/:ruleId`, changeRule, true),
-    served('PATCH', `${rules}/:ruleId`, changeRule, true),
-    served('DELETE', `${rules}/:ruleId`, deleteRule, true),
+    served('POST', `${events}/import`, EVENT, importEvent, true),
+    served('POST', `${events}/:eventId/move`, EVENT, moveEvent, true),
+    served('PUT', `${events}/:eventId`, EVENT, (ctx) => patchEvent(ctx, true), true),
+    served('PATCH', `${events}/:eventId`, EVENT, patchEvent, true),
+    served('DELETE', `${events}/:eventId`, null, deleteEvent, true),
+    served('POST', '/calendars', CALENDAR, insertCalendar, true),
+    served('GET', calendar, CALENDAR, getCalendar),
+    served('PUT', calendar, CALENDAR, (ctx) => writeCalendar(ctx, true), true),
+    served('PATCH', calendar, CALENDAR, (ctx) => writeCalendar(ctx, false), true),
+    served('DELETE', calendar, null, deleteCalendar, true),
+    served('POST', `${calendar}/clear`, null, clearCalendar, true),
+    served('GET', rules, ACL, listRules),
+    served('POST', rules, ACL_RULE, insertRule, true),
+    served('GET', `${rules}/:ruleId`, ACL_RULE, getRule),
+    served('PUT', `${rules}/:ruleId`, ACL_RULE, changeRule, true),
+    served('PATCH', `${rules}/:ruleId`, ACL_RULE, changeRule, true),
+    served('DELETE', `${rules}/:ruleId`, null, deleteRule, true),
   ]
 }

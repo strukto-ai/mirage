@@ -3321,6 +3321,32 @@
         "stdout": "[1,1]\n#Æ #ße\n\n",
         "stderr": ""
       }
+    },
+    {
+      "id": "gw_docs_text_keeps_its_style_through_edits",
+      "seq": 110001724,
+      "targets": [
+        "cli-gws"
+      ],
+      "command": "D=$(gws docs documents create --json '{\"title\":\"Styled\"}' | jq -r .documentId); gws docs documents batchUpdate --params \"{\\\"documentId\\\":\\\"$D\\\"}\" --json '{\"requests\":[{\"insertText\":{\"location\":{\"index\":1},\"text\":\"Rent due\"}},{\"updateTextStyle\":{\"range\":{\"startIndex\":1,\"endIndex\":5},\"textStyle\":{\"bold\":true,\"italic\":true},\"fields\":\"bold\"}},{\"replaceAllText\":{\"containsText\":{\"text\":\"Rent\"},\"replaceText\":\"Deposit\"}},{\"updateTextStyle\":{\"range\":{\"startIndex\":9,\"endIndex\":12},\"textStyle\":{\"link\":{\"url\":\"acme.test\"}},\"fields\":\"link\"}}]}' | jq '.replies | length'; gws docs documents get --params \"{\\\"documentId\\\":\\\"$D\\\"}\" | jq -c '.body.content[1].paragraph.elements[] | [.startIndex,.endIndex,.textRun]'",
+      "expect": {
+        "exit": 0,
+        "stdout": "4\n[1,8,{\"content\":\"Deposit\",\"textStyle\":{\"bold\":true}}]\n[8,9,{\"content\":\" \",\"textStyle\":{}}]\n[9,12,{\"content\":\"due\",\"textStyle\":{\"foregroundColor\":{\"color\":{\"rgbColor\":{\"blue\":0.8,\"green\":0.33333334,\"red\":0.06666667}}},\"link\":{\"url\":\"http://acme.test\"},\"underline\":true}}]\n[12,13,{\"content\":\"\\n\",\"textStyle\":{}}]\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "gw_calendar_answers_the_fields_asked_for",
+      "seq": 110001725,
+      "targets": [
+        "cli-gws"
+      ],
+      "command": "gws calendar events insert --params '{\"calendarId\":\"primary\",\"fields\":\"id,summary\"}' --json '{\"id\":\"masked0\",\"summary\":\"Masked\",\"start\":{\"dateTime\":\"2026-09-01T09:00:00Z\"},\"end\":{\"dateTime\":\"2026-09-01T09:30:00Z\"}}' | jq -c .; gws calendar events list --params '{\"calendarId\":\"primary\",\"iCalUID\":\"masked0@google.com\",\"fields\":\"items(id,organizer/self)\"}' | jq -c .; gws calendar events get --params '{\"calendarId\":\"primary\",\"eventId\":\"masked0\",\"fields\":\"id,nope\"}' 2>/dev/null | jq .error.code; gws calendar events patch --params '{\"calendarId\":\"primary\",\"eventId\":\"masked0\",\"fields\":\"nope\"}' --json '{\"summary\":\"Renamed\"}' 2>/dev/null | jq .error.code; gws calendar events get --params '{\"calendarId\":\"primary\",\"eventId\":\"masked0\",\"fields\":\"summary\"}' | jq -c .",
+      "expect": {
+        "exit": 0,
+        "stdout": "{\"id\":\"masked0\",\"summary\":\"Masked\"}\n{\"items\":[{\"id\":\"masked0\",\"organizer\":{\"self\":true}}]}\n400\n400\n{\"summary\":\"Renamed\"}\n",
+        "stderr": ""
+      }
     }
   ]
 }

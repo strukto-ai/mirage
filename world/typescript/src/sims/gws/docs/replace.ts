@@ -55,17 +55,16 @@ const caseless = (text: string): string =>
 const straight = (text: string): string => text.replace(/[“”„‟]/g, '"').replace(/[‘’‚‛]/g, "'")
 
 /**
- * A tab's text with every occurrence of `needle` replaced, and how many there
- * were. The newline that ends a tab is found as any other, but stays.
+ * Where every occurrence of `needle` starts and stops in a tab's text. The
+ * newline that ends a tab is found as any other, but is no part of the text.
  */
-export function replaceAllText(
+export function occurrencesOf(
   stored: string,
   needle: string,
-  replacement: string,
   matchCase: boolean,
-): [string, number] {
+): [number, number][] {
   // Half an emoji is never found.
-  if (Buffer.from(needle).toString() !== needle) return [stored, 0]
+  if (Buffer.from(needle).toString() !== needle) return []
   const text = `${stored}\n`
   // Live Docs spells out the first ellipsis alone, so a needle of two finds nothing.
   const spelled = needle.replace('…', '...')
@@ -75,9 +74,8 @@ export function replaceAllText(
   const [body, target] = [plain(folded), plain(wanted)]
   // A straight quote finds a curly one, never the other way round.
   const curly = Array.from(wanted.matchAll(/[“”„‟‘’‚‛]/g), (quote) => quote.index)
-  let out = ''
+  const spans: [number, number][] = []
   let cursor = 0
-  let count = 0
   let at = body.indexOf(target)
   while (at !== -1) {
     const found = at
@@ -86,11 +84,10 @@ export function replaceAllText(
     // Docs stops before a partially matched final letter (stras in Straße
     // leaves ße), but always consumes at least the first letter (A in Æ).
     if (hit && start >= cursor) {
-      out += text.slice(cursor, start) + replacement
       cursor = Math.max(from[found + target.length] ?? 0, start + 1)
-      count += 1
+      spans.push([start, Math.min(cursor, stored.length)])
     }
     at = body.indexOf(target, found + (hit ? target.length : 1))
   }
-  return [out + text.slice(cursor, -1), count]
+  return spans
 }

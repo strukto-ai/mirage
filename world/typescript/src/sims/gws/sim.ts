@@ -112,7 +112,8 @@ function tokenRoutes(issued: Set<string>, runTokenPattern: string): Route[] {
 // Simplified, all deterministic so both language runners see byte-identical
 // responses:
 //   - ids and timestamps are counters over a fixed clock, not random
-//   - `fields` masks are read by Drive, Docs and Sheets, and ignored elsewhere
+//   - `fields` masks are read by Drive, Docs, Sheets and Calendar, and ignored
+//     elsewhere
 //   - an edit shows at once, where live Drive took seconds to show one
 //   - sheets formulas support literals, A1 cell/range references, + - * / ^ %
 //     & and comparisons, SUM/AVERAGE/MIN/MAX/COUNT/ROUND/IF; other syntax
@@ -193,10 +194,13 @@ function tokenRoutes(issued: Set<string>, runTokenPattern: string): Route[] {
 //   - spreadsheets.getByDataFilter; the Sheets requests `UNMODELED` lists
 //     (copyPaste, mergeCells, charts, ...) are refused as unsupported
 //   - Docs requests that need document structure beyond a text body
-//     (insertTable, insertInlineImage, updateTextStyle, bullets), and
-//     replaceAllText's searchByRegex; each is refused by name
+//     (insertTable, insertInlineImage, updateParagraphStyle, bullets) and
+//     replaceAllText's searchByRegex; each is refused by name. A document has no
+//     headings or bookmarks to link to
 //   - Drive makes a document only of text, and refuses the Markdown, HTML and Office
 //     files, and the CSV for a sheet, that live Drive converts
+//   - an export shows no text style, and a document made of an uploaded text does
+//     not spell out the style of its paragraphs, as live Docs does
 //   - a document exports as text, Markdown and PDF, not as HTML or an Office file,
 //     and lists no revisions
 //   - documents.get answers no `documentStyle` or `namedStyles`, and a target

@@ -17,11 +17,12 @@ import { may } from '../drive/access.ts'
 import type { GwsState } from '../store/state.ts'
 import type { DocBody, DocTab, DriveItem } from '../store/types.ts'
 import type { JsonObj } from '../wire/json.ts'
+import { UPLOADED, stylesOf } from './style.ts'
 
 // The flat text string is authoritative; the Document body JSON is rebuilt
 // from it on read with real index arithmetic (offset 1 sits right after the
 // sectionBreak slot, each paragraph carries its trailing newline).
-function buildDocBody(text: string): { content: JsonValue[] } {
+function buildDocBody(tab: DocTab): { content: JsonValue[] } {
   const content: JsonValue[] = [
     {
       endIndex: 1,
@@ -34,7 +35,8 @@ function buildDocBody(text: string): { content: JsonValue[] } {
       },
     },
   ]
-  const normalized = text + '\n'
+  const styles = stylesOf(tab)
+  const normalized = tab.text + '\n'
   let cursor = 1
   const paragraphs = normalized.split('\n')
   if (paragraphs[paragraphs.length - 1] === '') paragraphs.pop()
@@ -42,11 +44,21 @@ function buildDocBody(text: string): { content: JsonValue[] } {
     const paraText = para + '\n'
     const startIndex = cursor
     const endIndex = cursor + paraText.length
+    const elements: JsonValue[] = []
+    for (let from = startIndex, at = from + 1; at <= endIndex; at += 1) {
+      const textStyle = styles[from - 1] ?? {}
+      if (at < endIndex && styles[at - 1] === textStyle) continue
+      const run = paraText.slice(from - startIndex, at - startIndex)
+      // Half an emoji, styled apart from its other half, reads as a question mark.
+      const content = run.replace(/\p{Surrogate}/gu, '?')
+      elements.push({ startIndex: from, endIndex: at, textRun: { content, textStyle } })
+      from = at
+    }
     content.push({
       startIndex,
       endIndex,
       paragraph: {
-        elements: [{ startIndex, endIndex, textRun: { content: paraText, textStyle: {} } }],
+        elements,
         paragraphStyle: { namedStyleType: 'NORMAL_TEXT', direction: 'LEFT_TO_RIGHT' },
       },
     })
@@ -59,6 +71,12 @@ function buildDocBody(text: string): { content: JsonValue[] } {
 // id; the sim's is positional so truth files stay stable across runs.
 export function initialDocTab(text = ''): DocTab {
   return { tabId: 't.0', title: 'Tab 1', text, childTabs: [] }
+}
+
+/** A document's only tab, of text from an upload. */
+export function uploadedDocTab(text: string): DocTab {
+  const tab = initialDocTab(text)
+  return text === '' ? tab : { ...tab, styles: [{ length: text.length + 1, style: UPLOADED }] }
 }
 
 // Pre-order, which is the order the API reports tabs in and therefore the
@@ -113,7 +131,7 @@ function fmtTab(tab: DocTab, index: number, parentTabId: string | null, nesting:
     tabProperties.parentTabId = parentTabId
     tabProperties.nestingLevel = nesting
   }
-  const out: JsonObj = { tabProperties, documentTab: { body: buildDocBody(tab.text) } }
+  const out: JsonObj = { tabProperties, documentTab: { body: buildDocBody(tab) } }
   if (tab.childTabs.length > 0) {
     out.childTabs = tab.childTabs.map((child, i) => fmtTab(child, i, tab.tabId, nesting + 1))
   }
@@ -148,7 +166,7 @@ export function fmtDocument(
   const commenter = may(st, st.files.get(id) as DriveItem, 'commenter')
   return {
     title: doc.title,
-    ...(includeTabsContent ? {} : { body: buildDocBody(firstTabOf(doc).text) }),
+    ...(includeTabsContent ? {} : { body: buildDocBody(firstTabOf(doc)) }),
     ...(commenter ? { revisionId: revisionIdOf(doc) } : {}),
     suggestionsViewMode:
       suggestionsViewMode ?? (commenter ? 'SUGGESTIONS_INLINE' : 'PREVIEW_WITHOUT_SUGGESTIONS'),

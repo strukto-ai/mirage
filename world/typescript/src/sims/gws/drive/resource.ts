@@ -18,8 +18,8 @@ import { nameOf } from '../store/state.ts'
 import { audienceOf, may } from './access.ts'
 import type { GwsState } from '../store/state.ts'
 import type { DriveItem, Permission, Revision } from '../store/types.ts'
-import { FieldsError, checkFields, ordered, parseFields, selectFields } from '../wire/fields.ts'
-import type { Schema, Selection } from '../wire/fields.ts'
+import { FieldsError, ordered, selectFields } from '../wire/fields.ts'
+import type { Schema } from '../wire/fields.ts'
 import type { JsonObj } from '../wire/json.ts'
 import { DOC_MIME, FOLDER_MIME, FORM_MIME, SHEET_MIME, SLIDE_MIME } from '../wire/mime.ts'
 import { driveError, ok } from '../wire/reply.ts'
@@ -583,7 +583,7 @@ export function fileResource(st: GwsState, item: DriveItem): JsonObj {
     id: item.id,
     name: item.name,
     mimeType: item.mimeType,
-    ...(item.description === '' ? {} : { description: item.description }),
+    ...(item.description === undefined ? {} : { description: item.description }),
     starred: item.starred,
     trashed: item.trashed,
     explicitlyTrashed: item.trashed,
@@ -760,39 +760,24 @@ export const DEFAULTS = {
  * what `defaults` names when it gives none. With `defaults` null the method
  * requires `fields`, as about.get does.
  */
-/** The selection a request's `fields` makes, or the 400 Drive answers it
- * with: a field the resource lacks, or none for a method that needs one. */
-export function selectionOf(
-  query: URLSearchParams,
-  schema: Schema,
-  defaults: string | null,
-): Selection | Reply {
-  const raw = query.get('fields')
-  if (raw === null) {
-    if (defaults !== null) return parseFields(defaults)
-    return driveError(
-      400,
-      "The 'fields' parameter is required for this method.",
-      'required',
-      'fields',
-    )
-  }
-  try {
-    const sel = parseFields(raw)
-    checkFields(sel, schema)
-    return sel
-  } catch (err: unknown) {
-    if (!(err instanceof FieldsError)) throw err
-    return driveError(400, err.message, 'invalidParameter', 'fields')
-  }
-}
-
 export function driveReply(
   query: URLSearchParams,
   body: JsonObj,
   schema: Schema,
   defaults: string | null,
 ): Reply {
-  const sel = selectionOf(query, schema, defaults)
-  return sel instanceof Map ? ok(selectFields(body, sel)) : sel
+  const raw = query.get('fields') ?? defaults
+  if (raw === null)
+    return driveError(
+      400,
+      "The 'fields' parameter is required for this method.",
+      'required',
+      'fields',
+    )
+  try {
+    return ok(selectFields(body, raw, schema))
+  } catch (err: unknown) {
+    if (!(err instanceof FieldsError)) throw err
+    return driveError(400, err.message, 'invalidParameter', 'fields')
+  }
 }

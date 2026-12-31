@@ -13,11 +13,13 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import asyncio
+import base64
 import inspect
 import io
 import json
 import zipfile
 from datetime import UTC, date, datetime
+from email import message_from_bytes
 
 import httpx
 import pytest
@@ -55,6 +57,7 @@ from mocks.gcal_tools import CalendarTools
 from mocks.gdocs import GDocs
 from mocks.gdrive import GDrive, indexed, permission_id, text_window
 from mocks.gmail_tools import GmailTools
+from mocks.google import DOC
 from mocks.gsheets import GSheets
 from mocks.hubspot import HubSpot, Minter, kind_of, minted_ids, properties
 from mocks.linear import Linear, View, patched, words_held
@@ -962,6 +965,76 @@ async def test_an_id_never_climbs_out_of_the_api(up):
     assert [path for path in seen if path != "/token"] == []
 
 
+def recorded_drive() -> tuple[GDrive, list[httpx.Request]]:
+    sent = []
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        if request.url.path != "/token":
+            sent.append(request)
+        return httpx.Response(200, json={**TRACKER, "access_token": "t"})
+
+    mock = Mock("http://gdrive")
+    mock.http = httpx.AsyncClient(
+        base_url="http://gdrive", transport=httpx.MockTransport(answer)
+    )
+    drive = GDrive(mock)
+    drive.user = lambda: "pat@x.com"
+    return drive, sent
+
+
+@pytest.mark.parametrize(
+    "asked, made, media",
+    [
+        ({"mimeType": DOC}, DOC, "text/plain"),
+        ({"driveMimeType": DOC}, DOC, "text/plain"),
+        (
+            {"mimeType": "text/markdown", "driveMimeType": DOC},
+            DOC,
+            "text/markdown",
+        ),
+        ({"mimeType": "application/pdf"}, "application/pdf", None),
+    ],
+)
+async def test_a_drive_file_is_made_with_its_content_in_one_request(
+    asked, made, media
+):
+    drive, sent = recorded_drive()
+
+    content = base64.b64encode(b"Rent\r\n--due").decode()
+    await drive.gdrive_create_file("Lease", content, **asked)
+
+    [upload] = [r for r in sent if r.method != "GET"]
+    assert upload.method == "POST"
+    assert upload.url.path == "/upload/drive/v3/files"
+    assert upload.url.params["uploadType"] == "multipart"
+    kind = upload.headers["content-type"]
+    message = message_from_bytes(
+        f"Content-Type: {kind}\r\n\r\n".encode() + upload.content
+    )
+    about, body = message.get_payload()
+    assert json.loads(about.get_payload())["mimeType"] == made
+    assert body.get_content_type() == (media or made)
+    assert body.get_payload(decode=True) == b"Rent\r\n--due"
+
+
+async def test_a_drive_file_of_unreadable_content_is_not_made():
+    drive, sent = recorded_drive()
+
+    with pytest.raises(ValueError):
+        await drive.gdrive_create_file("Lease", "!!!")
+
+    assert [r for r in sent if r.method != "GET"] == []
+
+
+async def test_a_docs_new_content_is_sent_as_text():
+    drive, sent = recorded_drive()
+
+    await drive.gdrive_update_file_content("f1", "aGk=", DOC)
+
+    [upload] = [r for r in sent if r.method != "GET"]
+    assert upload.headers["content-type"] == "text/plain"
+
+
 def drive_with_tracker() -> GDrive:
     mock = Mock("http://gdrive")
     mock.http = httpx.AsyncClient(
@@ -1834,3 +1907,4 @@ async def test_a_doc_exports_as_text_and_not_as_a_pdf():
 def test_every_service_starts_as_main_starts_it(name: str):
     service = SERVICES[name](Mock("http://mock", spawned=True))
     inspect.signature(service.serve).bind()
+    assert service._build_card().name != type(service).__name__

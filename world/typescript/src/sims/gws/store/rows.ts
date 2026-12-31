@@ -44,7 +44,7 @@ export interface DriveFile {
   modifiedTime: string
   version: number
   originalFilename: string
-  description: string
+  description: string | null
   modifiedBy: string | null
   content: Uint8Array
   driveId: string | null
@@ -137,6 +137,7 @@ export interface DocTab {
   tabId: string
   title: string
   text: string
+  styles: string
   parentTabId: string | null
   seq: number
 }
