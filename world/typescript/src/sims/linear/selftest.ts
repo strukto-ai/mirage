@@ -952,6 +952,16 @@ async function projection(at: string): Promise<void> {
     obj(data(afterRenamedUpdate.body).issue),
     { id: 'iss_plat_1', priority: 2 },
   )
+  const unranked = await rawGraphql(at, {
+    query:
+      'mutation Clear($target: String!, $patch: IssueUpdateInput!) { issueUpdate(id: $target, input: $patch) { issue { priority priorityLabel } } }',
+    variables: { target: 'iss_plat_1', patch: { priority: null } },
+  })
+  eq(
+    'an issue without a priority has the priority 0',
+    obj(obj(data(unranked.body).issueUpdate).issue),
+    { priority: 0, priorityLabel: 'No priority' },
+  )
 
   // Lone anonymous query and multiple active root aliases execute independently.
   const anonQuery = await rawGraphql(at, {

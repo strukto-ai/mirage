@@ -167,7 +167,7 @@ export function issueNode(
     branchName: slugOf(`${issue.identifier ?? issue.id} ${issue.title ?? ''}`),
     title: verbatim(map, 'title', issue.title),
     description: verbatim(map, 'description', issue.description),
-    priority: verbatim(map, 'priority', issue.priority),
+    priority: verbatim(map, 'priority', issue.priority ?? 0),
     priorityLabel:
       ['No priority', 'Urgent', 'High', 'Medium', 'Low'][issue.priority ?? 0] ?? 'No priority',
     estimate: verbatim(map, 'estimate', issue.estimate),
