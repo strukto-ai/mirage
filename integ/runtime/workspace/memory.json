@@ -100,6 +100,24 @@
           }
         }
       ]
+    },
+    {
+      "id": "a_time_style_field_meets_max_memory",
+      "note": "A listing holds each row whole, so a field of its time style wider than the room is refused; date writes one as wide as it is asked for.",
+      "world": {
+        "machines": {},
+        "max_memory": "4MB"
+      },
+      "steps": [
+        {
+          "command": ": > /dev/f; ls -l --time-style='+%9000000Y' /dev/f | wc -c; date '+%9000000Y' | wc -c",
+          "expect": {
+            "exit": 0,
+            "stdout": "0\n9000001\n",
+            "stderr": "ls: memory exhausted\n"
+          }
+        }
+      ]
     }
   ]
 }

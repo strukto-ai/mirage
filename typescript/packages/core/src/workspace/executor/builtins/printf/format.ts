@@ -18,6 +18,7 @@ import { closeStream, openStream } from '../../../../rs/stream.ts'
 import { encodeText } from '../../../../shell/bytes.ts'
 import { shellVoice } from '../../../../shell/voice.ts'
 import { concat } from '../../../../stdlib/bytes.ts'
+import { envExhausted, envLimit } from '../../../session/budget.ts'
 
 /**
  * Format raw shell arguments through the shared bounded engine. The output
@@ -98,7 +99,8 @@ export async function* printfOutput(
   }
 }
 
-/** `printfOutput` collected whole, for `printf -v`. Mirrors Python's run_printf. */
+/** `printfOutput` collected whole, for `printf -v`: no more of it than a
+ * variable may hold. Mirrors Python's run_printf. */
 export async function runPrintf(
   fmt: string,
   args: string[],
@@ -109,6 +111,8 @@ export async function runPrintf(
 ): Promise<[Uint8Array, Uint8Array, number]> {
   const io = new IOResult()
   const output: Uint8Array[] = []
+  const limit = envLimit()
+  let size = 0
   for await (const part of printfOutput(
     fmt,
     args,
@@ -119,6 +123,8 @@ export async function runPrintf(
     shellVoice(),
     signal,
   )) {
+    size += part.byteLength
+    if (limit !== null && size > limit) throw envExhausted(limit + 1, limit)
     output.push(part)
   }
   return [

@@ -13,6 +13,8 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { describe, expect, it, vi } from 'vitest'
+import { MemoryExhausted } from '../../../io/errors.ts'
+import { MemoryBudget, runWithMemory } from '../../../io/memory.ts'
 import { gnuStrftime, strftimeStream } from './strftime.ts'
 import { resolveTz } from '../../../utils/timezone.ts'
 import { UTC_ZONE } from '../../../stdlib/zoneinfo.ts'
@@ -223,4 +225,15 @@ it('stops between encoded format windows', async () => {
     await output.return?.()
   }
   expect(gnuStrftime(MOMENT, '%Y', UTC_ZONE)).toBe('2026')
+})
+
+it('refuses a field wider than the memory left', async () => {
+  const rendered = (width: number) => (): Promise<number> =>
+    Promise.resolve(gnuStrftime(MOMENT, `%${String(width)}Y`, UTC_ZONE).length)
+  const budget = new MemoryBudget(1 << 20, () => 0)
+  await expect(runWithMemory(budget, rendered(1 << 19))).resolves.toBe(1 << 19)
+  await expect(async () => runWithMemory(budget, rendered(1 << 30))).rejects.toThrow(
+    MemoryExhausted,
+  )
+  await expect(rendered(1 << 21)()).resolves.toBe(1 << 21)
 })

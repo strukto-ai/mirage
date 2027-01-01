@@ -325,6 +325,57 @@ describe('mirage in workerd', () => {
     expect(after?.stdout).toBe('ok\n')
   })
 
+  it('counts what a Rust stream holds against max_memory, and the next one runs', async () => {
+    const line = "seq 1 3000000 | tr '\\n' ' '"
+    const results = await run(
+      [
+        `${line} | sort | wc -c`,
+        `${line} | grep -c 1`,
+        `${line} | rg -c 1`,
+        'seq 1 3000000 | column -t | wc -c',
+        "echo x | sed ':a;G;h;ba' | wc -c",
+        'L=$(seq -s "" 1 20000); echo 1 | join -e "$L" -o "$(seq -s, -f 1.%g 2 2000)" - <(echo 1) | wc -c',
+        'seq 1 1000 | sort -n | tail -1',
+      ],
+      '8MB',
+    )
+    expect(results.slice(0, 6).map((held) => held.stderr)).toEqual(
+      ['sort', 'grep', 'rg', 'column', 'sed', 'join'].map((name) => `${name}: memory exhausted\n`),
+    )
+    expect(results[6]?.stdout).toBe('1000\n')
+  })
+
+  it('takes of an xz preset what its input needs, and refuses tables that cannot fit', async () => {
+    const results = await run(
+      [
+        'seq 1 1000 | xz | xz -d | tail -1',
+        'seq 1 1000 | xz --format=lzma | xz -d | tail -1',
+        'seq 1 1000 | xz -9 | wc -c',
+        'head -c 9000000 /dev/urandom | xz | wc -c',
+        "echo a | rg '\\w{2000}'",
+        'echo ok',
+      ],
+      '32MB',
+    )
+    // xz ends a stream's 12-byte header before it starts a block's coder.
+    expect(results.map(({ stdout }) => stdout)).toEqual([
+      '1000\n',
+      '1000\n',
+      '12\n',
+      '0\n',
+      '',
+      'ok\n',
+    ])
+    expect(results.map(({ stderr }) => stderr)).toEqual([
+      '',
+      '',
+      'xz: (stdin): Cannot allocate memory\n',
+      'xz: memory exhausted\n',
+      expect.stringMatching(/^rg: compiled regex exceeds size limit of 6\d{6}\n$/),
+      '',
+    ])
+  })
+
   it('streams a redirect into its file as its command writes it, a group included', async () => {
     const results = await run(
       [

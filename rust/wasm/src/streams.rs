@@ -98,6 +98,13 @@ fn call(
     })
 }
 
+/// Let the calls that follow grow the memory by `bytes` in all: what would
+/// take more refuses before it does (`mirage_rs::allow_memory`).
+#[unsafe(no_mangle)]
+pub extern "C" fn mirage_rs_allow(bytes: usize) {
+    mirage_rs::allow_memory(bytes);
+}
+
 /// A scratch buffer for open arguments or a reply larger than the input
 /// window. The next call takes ownership of the buffer.
 #[unsafe(no_mangle)]

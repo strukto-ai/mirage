@@ -13,6 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { util } from 'zod'
+import { checkMemory } from '../../../io/memory.ts'
 import { openStream, openStreamSync } from '../../../rs/stream.ts'
 import { decodeText, encodeText, encodeTextChunks } from '../../../shell/bytes.ts'
 import { concat } from '../../../stdlib/bytes.ts'
@@ -49,13 +50,20 @@ function config(
 }
 
 /** date's C-locale directives. The host supplies one timezone reading;
- * Rust owns the calendar, directives and padding. */
+ * Rust owns the calendar, directives and padding. A field wider than the
+ * workspace has memory for is refused. */
 export function gnuStrftime(dt: Date, fmt: string, zone: Zone, nanosecond?: number): string {
   const stream = openStreamSync('strftime', config(dt, zone, nanosecond))
   try {
     stream.feed(encodeText(fmt))
     const parts = [stream.finish()]
-    while (stream.busy()) parts.push(stream.drain())
+    let size = 0
+    while (stream.busy()) {
+      const part = stream.drain()
+      size += part.byteLength
+      checkMemory(size)
+      parts.push(part)
+    }
     return decodeText(concat(parts))
   } finally {
     stream.close()

@@ -11,6 +11,10 @@ impl Refusal {
     }
 }
 
+pub(super) fn exhausted() -> Refusal {
+    Refusal::new(b"sed: memory exhausted\n".to_vec(), 1)
+}
+
 /// How many bytes the unit at `at` takes: a byte, or under UTF-8 a
 /// character, a byte no character starts standing alone.
 pub(super) fn unit(text: &[u8], at: usize, utf8: bool) -> usize {

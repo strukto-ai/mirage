@@ -200,6 +200,12 @@ impl Options {
         LZMA1_ENCODER_STATE + lzma2_state + window
     }
 
+    /// The memory an encoder of these options takes before any input: its
+    /// match finder's tables, but for a tree's links.
+    pub(in crate::utils::compress) fn made(&self) -> u64 {
+        Tables::of(&self.sizes(OPTS as u32)).made()
+    }
+
     pub(super) fn sizes(&self, before: u32) -> Sizes {
         Sizes {
             before,

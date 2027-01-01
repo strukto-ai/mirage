@@ -14,11 +14,18 @@
 
 import type { util } from 'zod'
 import { chunks } from '../io/cooperative.ts'
+import { MemoryExhausted } from '../io/errors.ts'
 import { YieldBudget } from '../io/yield_budget.ts'
 import { concat } from '../stdlib/bytes.ts'
 import { StreamRefusal } from './errors.ts'
 import { CHUNK_SIZE } from '../io/constants.ts'
-import { MAIN, bytesAt, type StreamExports, type StreamModule } from './wasm/stream_module.ts'
+import {
+  MAIN,
+  bytesAt,
+  stopped,
+  type StreamExports,
+  type StreamModule,
+} from './wasm/stream_module.ts'
 
 const encoder = new TextEncoder()
 const decoder = new TextDecoder()
@@ -31,6 +38,11 @@ export class OpenStream {
     | undefined
   /** The most bytes one call into the stream takes: its input window. */
   readonly capacity: number
+  // The bytes opening it and its calls grew the instance's memory by, and
+  // the memory's size when it last counted them.
+  private grown = 0
+  private size: number
+  private exhausted = false
 
   /**
    * Open the stream `kind` on `module`. A `movable` one does not keep a grown
@@ -42,10 +54,13 @@ export class OpenStream {
     readonly movable = false,
     module: StreamModule = MAIN,
   ) {
-    const [exports, handle] = module.open(kind, config)
+    const [exports, handle, grew] = module.open(kind, config)
     this.active = { exports, module, handle }
     this.capacity = exports.mirage_rs_input_capacity()
     if (movable) module.keep(exports, this)
+    // Opening one takes memory too: a list of patterns is compiled there.
+    this.size = exports.memory.buffer.byteLength - grew
+    this.charge()
   }
 
   /** Whether the stream is still open; a movable one closes when its instance retires. */
@@ -54,13 +69,17 @@ export class OpenStream {
   }
 
   private get exports(): StreamExports {
-    if (this.active === undefined) throw new Error('stream is closed')
+    if (this.active === undefined) throw this.gone()
     return this.active.exports
   }
 
   private get handle(): number {
-    if (this.active === undefined) throw new Error('stream is closed')
+    if (this.active === undefined) throw this.gone()
     return this.active.handle
+  }
+
+  private gone(): Error {
+    return this.exhausted ? new MemoryExhausted() : new Error('stream is closed')
   }
 
   /** Push one chunk and return what it produced. */
@@ -235,20 +254,44 @@ export class OpenStream {
     if (release) active.exports.mirage_rs_close(active.handle)
   }
 
-  // A trap (a Rust panic) stops the instance mid-call with its state still
-  // borrowed, so every later call on it would trap too: this stream is
-  // done, and the next stream gets a fresh instance.
+  // A call that stopped its instance ends this stream, and the next stream
+  // gets a fresh instance.
   private guard<T>(call: () => T): T {
     const active = this.active
+    if (active !== undefined) {
+      this.size = active.exports.memory.buffer.byteLength
+      active.module.allow(active.exports, this.grown)
+    }
     try {
-      return call()
+      const result = call()
+      this.charge()
+      return result
     } catch (err) {
-      if (err instanceof WebAssembly.RuntimeError && active !== undefined) {
+      if (active !== undefined && stopped(err)) {
         this.drop(false)
         active.module.retire(active.exports, true)
       }
       throw err
     }
+  }
+
+  // What a stream holds (a record with no end, a table's cells) is in linear
+  // memory, where the workspace's budget does not see it, and every stream of
+  // an isolate shares the instance. One whose own calls grew it past what it
+  // may is refused between calls, so the streams beside it go on, where a
+  // memory that ran out would trap them all.
+  private charge(): void {
+    if (this.active?.module.metered !== true) return
+    const { exports, module } = this.active
+    const size = exports.memory.buffer.byteLength
+    if (size === this.size) return
+    this.grown += size - this.size
+    this.size = size
+    const room = module.room()
+    if (room === null || this.grown <= room) return
+    this.exhausted = true
+    this.close()
+    throw new MemoryExhausted()
   }
 
   private push(chunk: Uint8Array, feed: (len: number) => number): Uint8Array {
@@ -267,6 +310,7 @@ export class OpenStream {
       const window = exports.mirage_rs_input(handle)
       new Uint8Array(exports.memory.buffer, window, piece.byteLength).set(piece)
       const out = this.collect(feed(piece.byteLength), parts)
+      this.charge()
       if (out.byteLength) parts.push(out)
     }
     const [only] = parts

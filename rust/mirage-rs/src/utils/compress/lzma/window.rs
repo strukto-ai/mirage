@@ -3,6 +3,8 @@
 // https://github.com/tukaani-project/xz/tree/v5.8.1
 // Licensed under 0BSD. See licenses/third_party/xz.txt.
 
+use std::ops::{Index, IndexMut};
+
 use super::constants::MATCH_LEN_MAX;
 use super::crc::CRC32;
 
@@ -14,6 +16,8 @@ const FIX_3_HASH_SIZE: usize = HASH_2_SIZE;
 const FIX_4_HASH_SIZE: usize = HASH_2_SIZE + HASH_3_SIZE;
 const PADDING: usize = 8;
 const EMPTY: u32 = 0;
+/// The links one part of a `Tree` holds, 256 KB of them.
+const PART: usize = 1 << 16;
 
 /// How the window finds earlier copies of what follows: hash chains over
 /// three or four bytes, or binary trees over two, three or four.
@@ -84,6 +88,7 @@ pub(super) struct Tables {
     hash_mask: u32,
     hash_count: usize,
     sons_count: usize,
+    tree: bool,
 }
 
 impl Tables {
@@ -121,8 +126,9 @@ impl Tables {
         if hash_bytes > 3 {
             hash_count += HASH_3_SIZE;
         }
+        let tree = sizes.finder.is_tree();
         let mut sons_count = cyclic_size as usize;
-        if sizes.finder.is_tree() {
+        if tree {
             sons_count *= 2;
         }
         Self {
@@ -133,12 +139,52 @@ impl Tables {
             hash_mask: hs,
             hash_count,
             sons_count,
+            tree,
         }
     }
 
     /// The bytes the window and its tables take, as liblzma counts them.
     pub(super) fn bytes(&self) -> u64 {
         (self.hash_count + self.sons_count) as u64 * 4 + u64::from(self.size)
+    }
+
+    /// The bytes of the tables a window is made with, before any input.
+    pub(super) fn made(&self) -> u64 {
+        let sons = if self.tree { 0 } else { self.sons_count };
+        (self.hash_count + sons) as u64 * 4
+    }
+}
+
+/// A tree finder's links, two for each position in the dictionary, in
+/// parts made as the input reaches them: preset 9 has 512 MB of them, and
+/// a short file fills next to none. A part never moves, as a WebAssembly
+/// memory never gives back what a table that moved to grow leaves behind.
+#[derive(Default)]
+struct Tree {
+    parts: Vec<Box<[u32; PART]>>,
+}
+
+impl Tree {
+    /// Make the parts that hold the first `count` links.
+    fn reach(&mut self, count: usize) {
+        while self.parts.len() * PART < count {
+            let part = vec![EMPTY; PART].try_into();
+            self.parts.push(part.expect("a part's links"));
+        }
+    }
+}
+
+impl Index<usize> for Tree {
+    type Output = u32;
+
+    fn index(&self, link: usize) -> &u32 {
+        &self.parts[link / PART][link % PART]
+    }
+}
+
+impl IndexMut<usize> for Tree {
+    fn index_mut(&mut self, link: usize) -> &mut u32 {
+        &mut self.parts[link / PART][link % PART]
     }
 }
 
@@ -158,7 +204,9 @@ pub(super) struct Window {
     pub(super) write_pos: u32,
     pending: u32,
     hash: Vec<u32>,
+    /// A chain finder's links, one for each position in the dictionary.
     son: Vec<u32>,
+    tree: Tree,
     cyclic_pos: u32,
     cyclic_size: u32,
     hash_mask: u32,
@@ -197,7 +245,8 @@ impl Window {
             write_pos: 0,
             pending: 0,
             hash: vec![EMPTY; tables.hash_count],
-            son: vec![EMPTY; tables.sons_count],
+            son: vec![EMPTY; if tables.tree { 0 } else { tables.sons_count }],
+            tree: Tree::default(),
             cyclic_pos: 0,
             cyclic_size: tables.cyclic_size,
             hash_mask: tables.hash_mask,
@@ -222,6 +271,7 @@ impl Window {
         } else {
             self.hash.fill(EMPTY);
             self.son.fill(EMPTY);
+            self.tree = Tree::default();
             self.offset = self.cyclic_size;
         }
         self.buffer.clear();
@@ -277,6 +327,11 @@ impl Window {
         self.buffer.extend_from_slice(&input[..taken]);
         self.buffer.resize(self.buffer.len() + PADDING, 0);
         self.write_pos += taken as u32;
+        if self.finder.is_tree() {
+            // Each byte held may enter its position before the next comes.
+            let entered = (self.pending + self.avail()).saturating_add(self.cyclic_pos);
+            self.tree.reach(2 * entered.min(self.cyclic_size) as usize);
+        }
         if finish && taken == input.len() {
             self.finishing = true;
             self.read_limit = self.write_pos;
@@ -294,7 +349,8 @@ impl Window {
 
     fn normalize(&mut self) {
         let subvalue = u32::MAX - self.cyclic_size;
-        for value in self.hash.iter_mut().chain(self.son.iter_mut()) {
+        let tree = self.tree.parts.iter_mut().flat_map(|part| part.iter_mut());
+        for value in self.hash.iter_mut().chain(&mut self.son).chain(tree) {
             *value = if *value <= subvalue {
                 EMPTY
             } else {
@@ -633,8 +689,8 @@ impl Window {
         loop {
             let delta = pos.wrapping_sub(cur_match);
             if depth == 0 || delta >= self.cyclic_size {
-                self.son[ptr0] = EMPTY;
-                self.son[ptr1] = EMPTY;
+                self.tree[ptr0] = EMPTY;
+                self.tree[ptr1] = EMPTY;
                 return count;
             }
             depth -= 1;
@@ -651,21 +707,21 @@ impl Window {
                     };
                     count += 1;
                     if len == len_limit {
-                        self.son[ptr1] = self.son[pair];
-                        self.son[ptr0] = self.son[pair + 1];
+                        self.tree[ptr1] = self.tree[pair];
+                        self.tree[ptr0] = self.tree[pair + 1];
                         return count;
                     }
                 }
             }
             if self.buffer[pb + len as usize] < self.buffer[cur + len as usize] {
-                self.son[ptr1] = cur_match;
+                self.tree[ptr1] = cur_match;
                 ptr1 = pair + 1;
-                cur_match = self.son[ptr1];
+                cur_match = self.tree[ptr1];
                 len1 = len;
             } else {
-                self.son[ptr0] = cur_match;
+                self.tree[ptr0] = cur_match;
                 ptr0 = pair;
-                cur_match = self.son[ptr0];
+                cur_match = self.tree[ptr0];
                 len0 = len;
             }
         }
@@ -680,8 +736,8 @@ impl Window {
         loop {
             let delta = pos.wrapping_sub(cur_match);
             if depth == 0 || delta >= self.cyclic_size {
-                self.son[ptr0] = EMPTY;
-                self.son[ptr1] = EMPTY;
+                self.tree[ptr0] = EMPTY;
+                self.tree[ptr1] = EMPTY;
                 return;
             }
             depth -= 1;
@@ -691,20 +747,20 @@ impl Window {
             if self.buffer[pb + len as usize] == self.buffer[cur + len as usize] {
                 len = equal_run(&self.buffer, pb, cur, len + 1, len_limit);
                 if len == len_limit {
-                    self.son[ptr1] = self.son[pair];
-                    self.son[ptr0] = self.son[pair + 1];
+                    self.tree[ptr1] = self.tree[pair];
+                    self.tree[ptr0] = self.tree[pair + 1];
                     return;
                 }
             }
             if self.buffer[pb + len as usize] < self.buffer[cur + len as usize] {
-                self.son[ptr1] = cur_match;
+                self.tree[ptr1] = cur_match;
                 ptr1 = pair + 1;
-                cur_match = self.son[ptr1];
+                cur_match = self.tree[ptr1];
                 len1 = len;
             } else {
-                self.son[ptr0] = cur_match;
+                self.tree[ptr0] = cur_match;
                 ptr0 = pair;
-                cur_match = self.son[ptr0];
+                cur_match = self.tree[ptr0];
                 len0 = len;
             }
         }

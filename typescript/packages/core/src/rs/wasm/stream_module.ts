@@ -15,6 +15,8 @@
 import MIRAGE_RS_WASM, { AHEAD } from '#mirage-rs-wasm'
 import type { util } from 'zod'
 import { SEALED } from '../../io/cooperative.ts'
+import { MemoryExhausted } from '../../io/errors.ts'
+import { memoryRoom } from '../../io/memory.ts'
 import { getLogger } from '../../utils/log.ts'
 import { StreamRefusal } from '../errors.ts'
 import { compileSync, type ModuleSource } from './module.ts'
@@ -24,6 +26,7 @@ const logger = getLogger('mirage.rs.wasm.stream_module')
 /** The raw ABI mirage-rs-wasm exports (`rust/wasm/src/lib.rs`). */
 export interface StreamExports {
   readonly memory: WebAssembly.Memory
+  mirage_rs_allow(bytes: number): void
   mirage_rs_args(len: number): number
   mirage_rs_open(kindLen: number, configLen: number): number
   mirage_rs_input_capacity(): number
@@ -61,13 +64,20 @@ export interface StreamExports {
 // with it, and their owners open them again on the next instance. One in the
 // middle of a search (busy) does hold it, so the search keeps its progress.
 // A long-lived Workers isolate shares its heap budget with later requests.
-const RECYCLE_BYTES =
-  ((globalThis as { navigator?: { userAgent: string } }).navigator?.userAgent ===
+const WORKERS =
+  (globalThis as { navigator?: { userAgent: string } }).navigator?.userAgent ===
   'Cloudflare-Workers'
-    ? 8
-    : 32) *
-  1024 *
-  1024
+const RECYCLE_BYTES = (WORKERS ? 8 : 32) * 1024 * 1024
+
+// The streams that open by compiling a pattern or a program, what their config
+// calls it, and the least that takes for each byte of it.
+const COMPILED = new Map([
+  ['awk', 'program'],
+  ['grep', 'patterns'],
+  ['rg', 'patterns'],
+  ['sed', 'pieces'],
+])
+const COMPILED_BYTES = 100
 
 const encoder = new TextEncoder()
 const decoder = new TextDecoder()
@@ -80,6 +90,15 @@ export interface MovableHandle {
 }
 
 const movables = new WeakMap<StreamExports, Set<MovableHandle>>()
+
+/**
+ * Whether `err` stopped an instance inside a call: a trap (a Rust panic), or
+ * the host's stack running out under it. Its state is then still borrowed, so
+ * every later call on it would trap too.
+ */
+export function stopped(err: unknown): boolean {
+  return err instanceof WebAssembly.RuntimeError || err instanceof RangeError
+}
 
 /** Bytes copied out of an instance's memory, which nothing writes again. */
 export function bytesAt(exports: StreamExports, ptr: number, len: number): Uint8Array {
@@ -123,12 +142,36 @@ export class StreamModule {
 
   /**
    * `recycle`: the size past which an instance a stream grew is dropped
-   * once none is open on it.
+   * once none is open on it. `metered`: whether a stream answers for the
+   * memory it grows (`OpenStream.charge`), as on Workers, where one isolate's
+   * 128 MB is all that its workspaces have between them.
    */
   constructor(
     private readonly source: ModuleSource,
     readonly recycle = RECYCLE_BYTES,
+    readonly metered = WORKERS,
   ) {}
+
+  /**
+   * The most bytes a stream may grow the instance by: what its workspace has
+   * left, or what an idle instance keeps where that is more, so a full
+   * workspace can still sort a listing. Null where no stream answers for them.
+   */
+  room(): number | null {
+    const room = this.metered ? memoryRoom() : null
+    return room === null ? null : Math.max(room, this.recycle)
+  }
+
+  /**
+   * Say how much the next calls may grow the instance by, for a stream whose
+   * own grew it by `grown`. What would take more refuses before it does, where
+   * `OpenStream.charge` sees only what was taken.
+   */
+  allow(exports: StreamExports, grown = 0): void {
+    if (!this.metered) return
+    const room = this.room() ?? Infinity
+    exports.mirage_rs_allow(Math.min(Math.max(room - grown, 0), 0xffffffff))
+  }
 
   compiledModule(): WebAssembly.Module {
     this.compiled ??= compileSync(this.source)
@@ -210,25 +253,45 @@ export class StreamModule {
     return this.exports
   }
 
-  /** Open the stream `kind` on the live instance; the instance and the handle it has there. */
-  open(kind: string, config: Readonly<Record<string, util.JSONType>>): [StreamExports, number] {
+  /**
+   * Open the stream `kind` on the live instance; the instance, the handle it
+   * has there and the bytes opening it grew the memory by.
+   */
+  open(
+    kind: string,
+    config: Readonly<Record<string, util.JSONType>>,
+  ): [StreamExports, number, number] {
     const exports = this.instance
+    const before = exports.memory.buffer.byteLength
     const kindBytes = encoder.encode(kind)
     const configBytes = encoder.encode(JSON.stringify(config))
     const size = kindBytes.byteLength + configBytes.byteLength
-    // The call may grow the memory, which detaches the buffer it had.
-    const args = exports.mirage_rs_args(size)
-    const view = new Uint8Array(exports.memory.buffer, args, size)
-    view.set(kindBytes)
-    view.set(configBytes, kindBytes.byteLength)
-    const handle = exports.mirage_rs_open(kindBytes.byteLength, configBytes.byteLength)
-    if (handle === 0) {
+    const room = this.room()
+    const compiled = COMPILED.get(kind)
+    if (room !== null && compiled !== undefined) {
+      const source = JSON.stringify(config[compiled] ?? null)
+      if (source.length * COMPILED_BYTES > room) throw new MemoryExhausted()
+    }
+    try {
+      this.allow(exports)
+      // The call may grow the memory, which detaches the buffer it had.
+      const args = exports.mirage_rs_args(size)
+      const view = new Uint8Array(exports.memory.buffer, args, size)
+      view.set(kindBytes)
+      view.set(configBytes, kindBytes.byteLength)
+      const handle = exports.mirage_rs_open(kindBytes.byteLength, configBytes.byteLength)
+      if (handle !== 0) return [exports, handle, exports.memory.buffer.byteLength - before]
       const message = decoder.decode(
         bytesAt(exports, exports.mirage_rs_error(0), exports.mirage_rs_error_len(0)),
       )
       throw new StreamRefusal(message, new Uint8Array(), exports.mirage_rs_error_status(0))
+    } catch (err) {
+      // No stream is left to answer for the instance: one that stopped takes
+      // no other, and what a refused one grew goes as a closed one's does.
+      if (stopped(err)) this.retire(exports, true)
+      else this.retireIfIdle(exports)
+      throw err
     }
-    return [exports, handle]
   }
 
   /** Close `stream` when the instance it is on retires. */

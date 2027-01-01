@@ -1,6 +1,7 @@
 use std::fmt;
 
 use crate::constants::{KEPT, PIECE, STEPS};
+use crate::io::memory::memory_spent;
 
 /// One command's byte processing: bytes are pushed in chunk by chunk and its output is
 /// appended to `out`, so the host keeps the I/O and the stream keeps only
@@ -229,17 +230,17 @@ impl Held {
 
 /// What a host's `drain` call runs: bounded steps of the work `busy`
 /// reports, until they have written a piece of output or anything to
-/// stderr, the stream is no longer busy, or `STEPS` of them have run. A
-/// stream whose steps write a few bytes each (`cut`, `jq`) or none (`sort`
-/// before its output) then crosses into the host, and on down a pipe, once
-/// per piece rather than once per step, and the host still yields between
-/// calls; what it says on stderr goes after the output of its own step and
-/// before that of the next.
+/// stderr, they took more memory than they may, the stream is no longer
+/// busy, or `STEPS` of them have run. A stream whose steps write a few
+/// bytes each (`cut`, `jq`) or none (`sort` before its output) then crosses
+/// into the host, and on down a pipe, once per piece rather than once per
+/// step, and the host still yields between calls; what it says on stderr
+/// goes after the output of its own step and before that of the next.
 pub fn drain_steps(stream: &mut dyn Stream, out: &mut Vec<u8>) -> Result<(), StreamError> {
     let start = out.len();
     for _ in 0..STEPS {
         stream.drain(out)?;
-        if out.len() - start >= PIECE || !stream.busy() || stream.has_stderr() {
+        if out.len() - start >= PIECE || !stream.busy() || stream.has_stderr() || memory_spent() {
             break;
         }
     }
