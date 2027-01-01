@@ -35,7 +35,6 @@ import { TooManyMatches } from '../../shell/errors.ts'
 import { shellJoin } from '../../shell/join.ts'
 import { createAsyncContext } from '../../stdlib/contextvars.ts'
 import { pathVisible } from '../../utils/hidden.ts'
-import { gnuDirname } from '../../utils/path.ts'
 import { singleQuote } from '../../utils/quote.ts'
 import { isRecord } from '../../utils/records.ts'
 import { rstripSlash } from '../../stdlib/str.ts'
@@ -63,6 +62,7 @@ import type { ShellExecution } from '../shell_execution.ts'
 import { FileVersionTracker } from './file_version.ts'
 import { heldLines } from './held.ts'
 import { decode, errorText, ioToStr, replaceText } from './io_text.ts'
+import { ensureParents } from './parents.ts'
 import { mayBeMedia, mediaOf, type WorkspaceMediaRead } from './read_file.ts'
 import { getLogger } from '../../utils/log.ts'
 import type { ToolResult, MCPTool, CodeTool } from './types.ts'
@@ -182,28 +182,6 @@ export function batchResult(
 
 // The edit tool's fields for one edit, which its list form replaces.
 const ONE_EDIT = ['path', 'old_string', 'new_string', 'replace_all']
-
-/**
- * Make a path's missing parents, as `mkdir -p` would, tolerating a racing
- * creator.
- *
- * @param vfs the calls to make them with.
- * @param path the path whose parents must exist.
- */
-export async function ensureParents(
-  vfs: Pick<Files, 'exists' | 'mkdir'>,
-  path: string,
-): Promise<void> {
-  const parent = gnuDirname(path)
-  if (parent === '/' || parent === '' || parent === '.') return
-  if (await vfs.exists(parent)) return
-  await ensureParents(vfs, parent)
-  try {
-    await vfs.mkdir(parent)
-  } catch (err) {
-    if (!(await vfs.exists(parent))) throw err
-  }
-}
 
 /**
  * Whether a path a read just failed on is absent, which picks the

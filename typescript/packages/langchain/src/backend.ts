@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { ensureParents } from '@struktoai/mirage-core/workspace/agent/operations'
+import { ensureParents } from '@struktoai/mirage-core/workspace/agent/parents'
 import { TRUNCATION_NOTICE } from '@struktoai/mirage-core/commands/builtin/utils/constants'
 import type { Workspace } from '@struktoai/mirage-node'
 import type { ExecuteResult } from '@struktoai/mirage-core/workspace/workspace/types'

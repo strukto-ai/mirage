@@ -27,7 +27,11 @@ const nodeSrcDir = resolve(pkgRoot, '..', 'node', 'src')
 // so CLI spawns, `shell/parse`, and worker imports never pull the eager core
 // chunk.
 export const CORE_NARROW_ENTRIES = [
+  'agents/prompt.ts',
   'concurrency/limiter.ts',
+  'core/history/constants.ts',
+  'io/pipe.ts',
+  'remote/client.ts',
   'resources/constants.ts',
   'rs/shell.ts',
   'rs/stream.ts',
@@ -38,13 +42,16 @@ export const CORE_NARROW_ENTRIES = [
   'shell/parse/index.ts',
   'shell/voice.ts',
   'stdlib/str.ts',
+  'utils/dates.ts',
   'utils/encoding.ts',
   'utils/ids.ts',
   'utils/json.ts',
   'utils/log.ts',
+  'utils/quote.ts',
   'utils/records.ts',
   'utils/yaml.ts',
   'workspace/agent/io_text.ts',
+  'workspace/agent/parents.ts',
   'workspace/record/types.ts',
   'zod.ts',
 ]

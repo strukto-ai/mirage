@@ -34,6 +34,7 @@ const NODE_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const TS_ROOT = resolve(NODE_ROOT, '..', '..')
 const CORE_ROOT = resolve(NODE_ROOT, '..', 'core')
 const CLI_ROOT = resolve(NODE_ROOT, '..', 'cli')
+const PI_DURABLE_ROOT = resolve(NODE_ROOT, '..', 'pi-durable')
 const SERVER_ROOT = resolve(NODE_ROOT, '..', 'server')
 const CORE_NODE = join(CORE_ROOT, 'dist-node')
 const CORE_DIST = join(CORE_ROOT, 'dist')
@@ -42,6 +43,7 @@ const HAS_BUILT_DIST =
   existsSync(join(NODE_DIST, 'index.js')) &&
   existsSync(join(CORE_NODE, 'index.js')) &&
   existsSync(join(CORE_DIST, 'index.js'))
+const HAS_PI_DURABLE_DIST = existsSync(join(PI_DURABLE_ROOT, 'dist/remote/index.js'))
 const HAS_SERVER_DIST = existsSync(join(SERVER_ROOT, 'dist/errors.js'))
 
 // Matches both formatted (`from '...'`) and minified (`from"..."`, `import"..."`, `import("...")`) relative specs.
@@ -486,8 +488,8 @@ describe.skipIf(!HAS_BUILT_DIST && !REQUIRE_PACKAGED_DIST)('eager-bundle ESM pac
       registerHooks({ load(u, c, next) { urls.push(u); return next(u, c) } })
       const voiceMod = await import('@struktoai/mirage-core/shell/voice')
       voiceMod.useVoice(() => 'custom: ')
-      await import('@struktoai/mirage-core/utils/normalize')
-      await import('@struktoai/mirage-core/stdlib/base64')
+      await import('@struktoai/mirage-core/utils/ascii')
+      await import('@struktoai/mirage-core/utils/mode')
       const beforeAlsUrls = [...urls]
 
       let customCtorCalls = 0
@@ -735,6 +737,12 @@ describe.skipIf(!HAS_BUILT_DIST && !REQUIRE_PACKAGED_DIST)('eager-bundle ESM pac
         forbid: ['/_chunks/', '/node_modules/zod/', '/generated/mirage_rs.'],
       },
       {
+        spec: '@struktoai/mirage-core/remote/client',
+        rootMarker: '/packages/core/dist-node/',
+        maxBytes: 300 * 1024,
+        forbid: ['/_chunks/', '/node_modules/zod/', '/generated/mirage_shell.'],
+      },
+      {
         spec: '@struktoai/mirage-core/runtime/js/quickjs',
         rootMarker: '/packages/core/',
         maxBytes: 1700 * 1024,
@@ -774,14 +782,41 @@ describe.skipIf(!HAS_BUILT_DIST && !REQUIRE_PACKAGED_DIST)('eager-bundle ESM pac
     for (const { spec, rootMarker, maxBytes, forbid } of cases) {
       const res = measureClosure([spec], rootMarker)
       expect(res.files, `${spec} measured zero files`).toBeGreaterThan(0)
-      expect(res.bytes, `${spec} exceeded ${String(maxBytes)} bytes`).toBeLessThan(maxBytes)
       for (const frag of forbid) {
         expect(
           res.urls.filter((u) => u.includes(frag)),
           `${spec} unexpectedly loaded ${frag}`,
         ).toEqual([])
       }
+      expect(res.bytes, `${spec} exceeded ${String(maxBytes)} bytes`).toBeLessThan(maxBytes)
     }
+  }, 60_000)
+
+  it('keeps @struktoai/mirage-pi-durable/remote isolated from eager chunks and workspace code', () => {
+    if (!HAS_PI_DURABLE_DIST) {
+      if (REQUIRE_PACKAGED_DIST) {
+        throw new Error(
+          'packages/pi-durable/dist/remote/index.js is required when MIRAGE_REQUIRE_PACKAGED_DIST=1',
+        )
+      }
+      return
+    }
+    const piRemoteSpec = pathToFileURL(join(PI_DURABLE_ROOT, 'dist/remote/index.js')).href
+    const res = measureClosure([piRemoteSpec], '/packages/core/dist-node/')
+    expect(
+      res.files,
+      '@struktoai/mirage-pi-durable/remote measured zero core files',
+    ).toBeGreaterThan(0)
+    for (const frag of ['/_chunks/', '/generated/mirage_shell.', '/workspace/agent/operations.']) {
+      expect(
+        res.urls.filter((u) => u.includes(frag)),
+        `@struktoai/mirage-pi-durable/remote unexpectedly loaded ${frag}`,
+      ).toEqual([])
+    }
+    expect(
+      res.bytes,
+      '@struktoai/mirage-pi-durable/remote exceeded core dist-node byte budget',
+    ).toBeLessThan(512 * 1024)
   }, 60_000)
 
   it('keeps CLI static and lazy core closures lean without pulling zod, Wasm, or eager chunks', () => {

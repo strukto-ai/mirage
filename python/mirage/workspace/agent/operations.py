@@ -44,7 +44,6 @@ from mirage.types import MOUNT_MODE_RANK, JsonValue, MountMode
 from mirage.utils.activity import Activity
 from mirage.utils.clock import Clock
 from mirage.utils.hidden import path_visible
-from mirage.utils.path import gnu_dirname
 from mirage.workspace.agent.constants import (
     DEFAULT_READ_LIMIT,
     INTERPRETERS,
@@ -65,6 +64,7 @@ from mirage.workspace.agent.io_text import (
     io_to_str,
     replace_text,
 )
+from mirage.workspace.agent.parents import ensure_parents
 from mirage.workspace.agent.types import CodeTool, MCPTool, ToolResult
 from mirage.workspace.code_mode.config import CodeModeLimits
 from mirage.workspace.code_mode.execution import CodeCells, Observation
@@ -249,26 +249,6 @@ def number_lines(
         f"{i + skipped + offset + 1:>6}\t{line}"
         for i, line in enumerate(sliced)
     )
-
-
-async def ensure_parents(vfs: Files, path: str) -> None:
-    """Create the directories a new file needs, parents first.
-
-    Args:
-        vfs (Files): ``ws.vfs`` to create them through.
-        path (str): Virtual path of the file about to be written.
-    """
-    parent = gnu_dirname(path)
-    if parent in ("/", "", "."):
-        return
-    if await vfs.exists(parent):
-        return
-    await ensure_parents(vfs, parent)
-    try:
-        await vfs.mkdir(parent)
-    except OSError:
-        if not await vfs.exists(parent):
-            raise
 
 
 async def missing(vfs: Files, path: str) -> bool:

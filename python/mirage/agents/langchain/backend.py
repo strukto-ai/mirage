@@ -51,7 +51,7 @@ from mirage.commands.builtin.utils.constants import TRUNCATION_NOTICE
 from mirage.io.types import IOResult
 from mirage.utils.path import resolve_path
 from mirage.workspace.agent.io_text import replace_text, with_decision
-from mirage.workspace.agent.operations import ensure_parents
+from mirage.workspace.agent.parents import ensure_parents
 from mirage.workspace.files import Files, reader_of
 from mirage.workspace.workspace import Session, Workspace
 
