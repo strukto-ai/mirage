@@ -1136,12 +1136,14 @@ fn minus(a: &Value, b: &Value) -> Answer {
 }
 
 /// One array subtraction in progress. It stops when the step budget runs
-/// out and goes on at the next drain.
+/// out and goes on at the next drain. Without room for a table, each item of
+/// `from` scans `without`.
 pub(crate) struct Subtracting {
     from: Arc<List>,
     without: Arc<List>,
-    digests: Digests,
+    digests: Option<Digests>,
     at: usize,
+    /// The link to compare with next; 0 once nothing is left to compare.
     against: Option<usize>,
     kept: Vec<Value>,
     comparing: Option<Comparing>,
@@ -1160,13 +1162,17 @@ struct Digests {
 impl Digests {
     const DEPTH: usize = 2;
 
-    fn new(len: usize) -> Self {
+    /// Empty chains for `len` items, or None when they would take more than
+    /// seven eighths of the memory left: comparing needs some, and a run that
+    /// can finish without the chains has to.
+    fn fitting(len: usize) -> Option<Self> {
         let heads = len.next_power_of_two();
-        Self {
-            _charge: Charge::open((heads + len) * std::mem::size_of::<usize>()),
+        let bytes = (heads + len) * std::mem::size_of::<usize>();
+        (bytes <= meter::room() / 8 * 7).then(|| Self {
+            _charge: Charge::open(bytes),
             heads: vec![0; heads],
             next: Vec::with_capacity(len),
-        }
+        })
     }
 
     fn chain(&self, digest: u64) -> usize {
@@ -1193,7 +1199,7 @@ impl Subtracting {
                 Some(Subtracting {
                     from: Arc::clone(from),
                     without: Arc::clone(without),
-                    digests: Digests::new(without.len()),
+                    digests: Digests::fitting(without.len()),
                     at: 0,
                     against: None,
                     kept: Vec::new(),
@@ -1216,14 +1222,17 @@ impl Subtracting {
                 *budget = 0;
                 return None;
             }
-            if let Some(other) = self.without.get(self.digests.next.len()) {
-                self.digests.push(other.digest(Digests::DEPTH, budget));
+            if let Some(digests) = &mut self.digests
+                && let Some(other) = self.without.get(digests.next.len())
+            {
+                digests.push(other.digest(Digests::DEPTH, budget));
                 continue;
             }
             let item = &self.from[self.at];
-            let link = *self
-                .against
-                .get_or_insert_with(|| self.digests.head(item.digest(Digests::DEPTH, budget)));
+            let link = *self.against.get_or_insert_with(|| match &self.digests {
+                Some(digests) => digests.head(item.digest(Digests::DEPTH, budget)),
+                None => self.without.len().min(1),
+            });
             if link > 0 {
                 let other = &self.without[link - 1];
                 if *budget == 0 {
@@ -1238,7 +1247,11 @@ impl Subtracting {
                     self.at += 1;
                     self.against = None;
                 } else {
-                    self.against = Some(self.digests.next[link - 1]);
+                    self.against = Some(match &self.digests {
+                        Some(digests) => digests.next[link - 1],
+                        None if link < self.without.len() => link + 1,
+                        None => 0,
+                    });
                 }
             } else {
                 self.kept.push(item.clone());
@@ -1712,7 +1725,9 @@ enum Containment {
 }
 
 /// An array's wanted item and the search for it. After many misses, the items
-/// that agree with the wanted one on its fields are tried before the rest.
+/// that agree with the wanted one on its fields are tried before the rest, if
+/// the table that finds them fits. One table is dropped before the next is
+/// built, so the two never count together.
 struct ListContainment {
     items: Arc<List>,
     wanted: Arc<List>,
@@ -1763,7 +1778,8 @@ impl ListContainment {
         if self.misses > self.patience {
             self.misses = 0;
             self.patience *= 2;
-            self.digests = Some(Digests::new(self.items.len()));
+            self.digests = None;
+            self.digests = Digests::fitting(self.items.len());
             self.shape = self.at;
             self.link = None;
         }
@@ -3140,39 +3156,73 @@ mod tests {
         for taken in 1..=2 {
             assert!(task.run(&mut 1).is_none());
             assert_eq!(task.at, 0);
-            assert_eq!(task.digests.next.len(), taken);
+            assert_eq!(task.digests.as_ref().unwrap().next.len(), taken);
             assert!(task.kept.is_empty());
         }
     }
 
+    /// The table of 1000 items takes 16192 bytes.
     #[test]
-    fn array_containment_stops_at_the_memory_limit() {
-        let meter = Arc::new(Meter::limited(60000));
-        let _installed = meter::install(&meter);
+    fn array_containment_scans_on_without_room_for_a_table() {
         let numbers = Value::array((0..1000).map(|i| Value::number(f64::from(i))).collect());
-        let last = Value::array(vec![Value::number(999.0); 1000]);
-        let mut task = Containing::begin(&numbers, &last).unwrap();
-        assert!(task.run(&mut { u64::MAX }).is_none());
-        assert!(meter.exceeded());
-        drop((task, numbers, last));
-        assert_eq!(meter.live(), 0);
+        let last = Value::array(vec![Value::number(999.0); 10]);
+        for (limit, digested) in [(16000, false), (22000, true)] {
+            let meter = Arc::new(Meter::limited(limit));
+            let _installed = meter::install(&meter);
+            let mut task = Containing::begin(&numbers, &last).unwrap();
+            let mut peak = 0;
+            let found = loop {
+                if let Some(answer) = task.run(&mut 100) {
+                    break answer.unwrap_or_else(|_| unreachable!());
+                }
+                peak = peak.max(meter.live());
+            };
+            assert!(found.truthy() && !meter.exceeded());
+            assert_eq!(peak > 16000, digested);
+            drop(task);
+            assert_eq!(meter.live(), 0);
+        }
     }
 
+    /// Parts of strings miss every table, so the search builds a second one.
     #[test]
-    fn array_subtraction_stops_at_the_memory_limit() {
-        let meter = Arc::new(Meter::limited(60000));
+    fn array_containment_holds_one_table_at_a_time() {
+        let strings = |suffix: &str| {
+            let text = |i| Value::string(format!("{i:04}{suffix}"));
+            Value::array((0..1000).rev().map(text).collect())
+        };
+        let (items, wanted) = (strings("x"), strings(""));
+        let meter = Arc::new(Meter::limited(24000));
         let _installed = meter::install(&meter);
-        let numbers = Value::array((0..1000).map(|i| Value::number(f64::from(i))).collect());
+        let mut task = Containing::begin(&items, &wanted).unwrap();
+        let (mut patience, mut digested) = (0, false);
+        while task.run(&mut 1000).is_none() {
+            assert!(!meter.exceeded());
+            if let Some(Containment::Array(list)) = task.stack.first() {
+                patience = list.patience;
+                digested = list.digests.is_some();
+            }
+        }
+        assert!(digested && patience >= 4000);
+    }
+
+    /// The table of 1000 items takes 16192 bytes.
+    #[test]
+    fn array_subtraction_scans_on_without_room_for_a_table() {
+        let numbers = Value::array((0..100).map(|i| Value::number(f64::from(i))).collect());
         let nulls = Value::array(vec![Value::Null; 1000]);
-        let args = [Value::Null, numbers, nulls];
-        assert!(!meter.exceeded());
-        let mut task = Subtracting::begin(&args).unwrap();
-        assert!(meter.exceeded());
-        assert!(task.run(&mut { u64::MAX }).is_none());
-        assert!(task.digests.next.is_empty());
-        drop(task);
-        drop(args);
-        assert_eq!(meter.live(), 0);
+        let args = [Value::Null, numbers.clone(), nulls];
+        for (limit, digested) in [(16000, false), (18000, false), (22000, true)] {
+            let meter = Arc::new(Meter::limited(limit));
+            let _installed = meter::install(&meter);
+            let mut task = Subtracting::begin(&args).unwrap();
+            let kept = task.run(&mut { u64::MAX }).unwrap();
+            assert!(kept.unwrap_or_else(|_| unreachable!()).equals(&numbers));
+            assert!(!meter.exceeded());
+            assert_eq!(task.digests.is_some(), digested);
+            drop(task);
+            assert_eq!(meter.live(), 0);
+        }
     }
 
     #[test]
@@ -3247,8 +3297,9 @@ mod tests {
                 .filter(|&at| !without.iter().any(|other| values[at].equals(other)))
                 .collect();
             let args = [Value::Null, array(&values), array(&without)];
-            for budget in [1, 5, u64::MAX] {
+            for (budget, digested) in [(1, true), (5, true), (u64::MAX, true), (5, false)] {
                 let mut task = Subtracting::begin(&args).unwrap();
+                task.digests = task.digests.filter(|_| digested);
                 let kept = loop {
                     if let Some(answer) = task.run(&mut { budget }) {
                         break answer.unwrap_or_else(|_| unreachable!());
