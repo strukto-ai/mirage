@@ -44,6 +44,7 @@ from mirage.auth.oauth.grant import GrantTokenManager
 from mirage.core.api.base import BackendClient
 from mirage.core.mcp.config import MCPConfig
 from mirage.core.mcp.constants import (
+    CLOSE_TIMEOUT,
     CONNECT_TIMEOUT,
     INFLATE_CHUNK,
     INFLATED,
@@ -338,9 +339,9 @@ async def stdio(
     message a line each way, each line held to ``MAX_REPLY`` bytes. Past
     that, every request still unanswered fails with ``REPLY_TOO_LARGE``
     and the transport ends. The command starts when the block opens and
-    stops when it ends, waited on until ``deadline``, or for at most
-    ``TIMEOUT`` without one; a stop still running then goes on in
-    ``_STOPS``, so a provider's stop still reaches its final kill.
+    stops when it ends. Wait at most ``CLOSE_TIMEOUT`` and never past
+    ``deadline``. A late stop runs on in ``_STOPS`` so the provider
+    can still reach its final kill.
 
     Args:
         machine (PipeTransportMixin): the machine that runs it.
@@ -429,11 +430,9 @@ async def stdio(
             stopping = asyncio.create_task(stop())
             _STOPS.add(stopping)
             stopping.add_done_callback(_STOPS.discard)
-            end = (
-                anyio.current_time() + TIMEOUT
-                if deadline is None
-                else deadline
-            )
+            end = anyio.current_time() + CLOSE_TIMEOUT
+            if deadline is not None:
+                end = min(end, deadline)
             with anyio.CancelScope(deadline=end, shield=True) as bounded:
                 await asyncio.shield(stopping)
             if bounded.cancelled_caught:
@@ -493,6 +492,11 @@ class MCPClient(BackendClient):
     ) -> AsyncIterator[Client]:
         """An initialized client, closed when the block ends.
 
+        The session's DELETE gets at most ``CLOSE_TIMEOUT`` per HTTP
+        phase, capped by the time left when the request hook runs.
+        OAuth refresh precedes the hook and has its own 30-second
+        token request timeout.
+
         Args:
             shared (bool): hold every reply to one ``MAX_REPLY`` cap.
             deadline (float | None): the loop time past which a
@@ -526,22 +530,27 @@ class MCPClient(BackendClient):
             return
         assert url is not None
         headers = self.headers()
+
+        async def bounded(request: httpx2.Request) -> None:
+            remaining = (
+                float("inf")
+                if deadline is None
+                else deadline - asyncio.get_running_loop().time()
+            )
+            if remaining <= 0:
+                timeout = 0.0
+            elif request.method == "DELETE":
+                timeout = min(CLOSE_TIMEOUT, remaining)
+            else:
+                return
+            request.extensions["timeout"] = httpx2.Timeout(timeout).as_dict()
+
         hooks: dict[str, list[Callable[..., Awaitable[None]]]] = {
+            "request": [bounded],
             "response": [
                 reply_cap(shared, bool(headers) or self.grant is not None)
-            ]
+            ],
         }
-        if deadline is not None:
-            end = deadline
-
-            async def bounded(request: httpx2.Request) -> None:
-                # Only a request sent past the deadline, the session's end, needs it.
-                if asyncio.get_running_loop().time() >= end:
-                    request.extensions["timeout"] = httpx2.Timeout(
-                        0.0
-                    ).as_dict()
-
-            hooks["request"] = [bounded]
         async with httpx2.AsyncClient(
             headers={"Accept-Encoding": "identity", **headers},
             auth=None if self.grant is None else GrantAuth(self.grant),
@@ -643,6 +652,14 @@ class MCPClient(BackendClient):
         )
 
     async def _own(
+        self,
+        rule: NetworkRule | None,
+        opened: "asyncio.Future[Client]",
+        stop: asyncio.Event,
+    ) -> None:
+        await run_with_network(rule, self._hold(opened, stop))
+
+    async def _hold(
         self, opened: "asyncio.Future[Client]", stop: asyncio.Event
     ) -> None:
         try:
@@ -676,7 +693,7 @@ class MCPClient(BackendClient):
         self._rule, self._stop = rule, asyncio.Event()
         self._opened = asyncio.get_running_loop().create_future()
         self._owner = asyncio.create_task(
-            run_with_network(rule, self._own(self._opened, self._stop)),
+            self._own(rule, self._opened, self._stop),
             context=contextvars.Context(),
         )
         self._owners.add(self._owner)
@@ -735,9 +752,24 @@ class MCPClient(BackendClient):
     async def close(self) -> None:
         """Close the kept client and any dropped one, waiting for their
         owners to let go, then the grant's pool."""
+        if (
+            self._owner is not None
+            and self._opened is not None
+            and not self._opened.done()
+        ):
+            self._opened.set_exception(
+                ConnectionError("the MCP client closed")
+            )
+            self._opened.exception()
+            self._owner.cancel()
         for stop in (self._stop, *self._dropped):
             stop.set()
         self._dropped.clear()
-        await asyncio.gather(*self._owners)
+        results = await asyncio.gather(*self._owners, return_exceptions=True)
+        for result in results:
+            if isinstance(result, BaseException) and not isinstance(
+                result, asyncio.CancelledError
+            ):
+                logger.debug("MCP client close failed: %r", result)
         if self.grant is not None:
             await self.grant.close()

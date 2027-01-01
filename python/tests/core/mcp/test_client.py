@@ -13,7 +13,9 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import asyncio
+import gc
 import gzip
+import warnings
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from urllib.parse import quote
@@ -179,6 +181,72 @@ async def test_a_client_opens_with_the_initialize_handshake():
         methods = [r["mcp"] for r in fake.requests]
     assert "server/discover" not in methods
     assert methods.count("initialize") == 1
+
+
+@pytest.mark.asyncio
+async def test_close_before_the_owner_starts_leaves_no_unobserved_errors():
+    client = MCPClient(MCPConfig(url="http://127.0.0.1:1/mcp"))
+    loop = asyncio.get_running_loop()
+    errors = []
+    previous = loop.get_exception_handler()
+    loop.set_exception_handler(lambda _, context: errors.append(context))
+    try:
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always", RuntimeWarning)
+            async with asyncio.timeout(2):
+                with pytest.raises(
+                    ConnectionError, match="^the MCP client closed$"
+                ):
+                    await asyncio.gather(
+                        client.call_tool("list_items", {}), client.close()
+                    )
+                await client.close()
+            del client
+            gc.collect()
+        assert not [w for w in caught if "never awaited" in str(w.message)]
+        assert not errors
+    finally:
+        loop.set_exception_handler(previous)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("rpc", ["initialize", "notifications/initialized"])
+async def test_close_during_a_hung_handshake(rpc):
+    async with served_mcp() as fake:
+        fake.hung_rpc = rpc
+        client = MCPClient(MCPConfig(**fake.bearer_config()))
+        call = asyncio.create_task(client.call_tool("list_items", {}))
+        try:
+            async with asyncio.timeout(2):
+                await fake.received.wait()
+                await client.close()
+                if rpc == "initialize":
+                    with pytest.raises(
+                        ConnectionError, match="^the MCP client closed$"
+                    ):
+                        await call
+        finally:
+            call.cancel()
+            await asyncio.gather(call, return_exceptions=True)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("listing", [True, False])
+async def test_a_hung_delete_is_bounded_with_or_without_a_deadline(
+    monkeypatch, listing
+):
+    monkeypatch.setattr("mirage.core.mcp.client.CLOSE_TIMEOUT", 0.2)
+    async with served_mcp() as fake:
+        fake.hung_delete = True
+        client = MCPClient(MCPConfig(**fake.bearer_config()))
+        async with asyncio.timeout(2):
+            if listing:
+                _, tools, _ = await client.list_tools()
+                assert tools
+            else:
+                await client.call_tool("list_items", {})
+                await client.close()
+        assert [r["method"] for r in fake.requests].count("DELETE") == 1
 
 
 @pytest.mark.asyncio
@@ -540,6 +608,27 @@ async def test_a_command_a_machine_runs_serves_mcp_over_its_stdio(tmp_path):
         await client.close()
     line = shell_join(["exec", server["command"], *server["args"]])
     assert machine.commands == [line, line]
+
+
+@pytest.mark.asyncio
+async def test_close_bounds_a_hung_stop_and_lets_it_finish(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setattr("mirage.core.mcp.client.CLOSE_TIMEOUT", 0.2)
+    held = asyncio.Event()
+    machine = LocalMachine(held=held)
+    config = MCPConfig(**stdio_server(tmp_path), machine="box")
+    client = MCPClient(config, machine)
+    try:
+        await client.call_tool("shout", {"text": "hi"})
+        async with asyncio.timeout(2):
+            await client.close()
+        assert machine.stopped == 0
+    finally:
+        held.set()
+        async with asyncio.timeout(5):
+            await machine.ended.wait()
+    assert machine.stopped == 1
 
 
 @pytest.mark.asyncio

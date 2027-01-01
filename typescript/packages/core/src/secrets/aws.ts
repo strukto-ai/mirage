@@ -141,6 +141,7 @@ export async function fetchAwsSmSigned(
   config: AWSSMConfig,
   ref: string,
   now: Date = new Date(),
+  signal?: AbortSignal,
 ): Promise<ResolvedSecret> {
   if (ref === '') {
     throw new SecretsError("the 'aws-sm' source needs a ref: the SecretId (name or ARN)")
@@ -180,7 +181,13 @@ export async function fetchAwsSmSigned(
     secretAccessKey: awsSecretAccessKey,
     sessionToken: awsSessionToken,
   })
-  const response = await fetch(url, { method: 'POST', headers, body, redirect: 'manual' })
+  const response = await fetch(url, {
+    method: 'POST',
+    headers,
+    body,
+    redirect: 'manual',
+    ...(signal ? { signal } : {}),
+  })
   const text = await response.text()
   let answer: Record<string, unknown> = {}
   try {

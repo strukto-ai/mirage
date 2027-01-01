@@ -75,6 +75,8 @@ export interface FakeMCP {
   pageDelay: number
   /** A DELETE, which ends an MCP session, is never answered. */
   hungDelete: boolean
+  /** A JSON-RPC method whose POST is never answered. */
+  hungRpc: string | null
   /** Requests are never answered. */
   stalling: boolean
   /** Every request is answered 503. */
@@ -362,6 +364,7 @@ export async function servedMcp(
     pages: null,
     pageDelay: 0,
     hungDelete: false,
+    hungRpc: null,
     stalling: false,
     down: false,
     oversized: {},
@@ -425,6 +428,7 @@ export async function servedMcp(
       if (chunks.length > 0) {
         const message = JSON.parse(Buffer.concat(chunks).toString()) as { method?: string }
         entry.rpc = message.method ?? ''
+        if (entry.rpc === fake.hungRpc) return
       }
       if (fake.expired.has(session)) {
         res.writeHead(404).end('expired')
