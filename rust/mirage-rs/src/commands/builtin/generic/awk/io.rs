@@ -653,7 +653,7 @@ impl Io {
         let Some(request) = self.in_flight.take() else {
             return Err("no request is waiting".into());
         };
-        if let Request::Stat { .. } = request {
+        if let Request::StatUnread { .. } = request {
             // Only a stop asks (`Vm::leaves_unread`): a host that cannot
             // say leaves the file to be read through.
             self.unread.take(&reply);

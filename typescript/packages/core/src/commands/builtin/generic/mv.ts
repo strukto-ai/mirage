@@ -677,7 +677,7 @@ export async function mvGeneric(
     // the destination directory by then).
     let listed: { path: string; kind: FileType }[] | null = null
     if (isPrimitiveMove(move) && srcIsDir && !sourceLink) {
-      await beforeFullWalk(dispatch, src, 'mv')
+      await beforeFullWalk(dispatch, src, 'mv', { directory: true })
       const unlisted: string[] = []
       listed = await walk(move.readdir, stat, src, 'mv', unlisted, undefined, concurrentReads)
       if (unlisted.length > 0) {

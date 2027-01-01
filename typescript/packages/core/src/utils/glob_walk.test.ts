@@ -26,6 +26,7 @@ import {
   hasGlob,
   isWordShaped,
   literalWord,
+  makeResolveGlob,
   markEscapedGlobs,
   markGlobs,
   resolveGlobWith,
@@ -576,4 +577,83 @@ it('checks a fixed last name under every folder of its level together', async ()
   expect(asked).toEqual([[found, '/notion/pages/Roadmap__uuid2/page.md']])
   // The file the batch answered takes no stat; one it left out takes its own.
   expect(stated).toEqual(['/notion/pages/Roadmap__uuid2/page.md'])
+})
+
+// Twin of test_a_listing_is_told_how_many_levels_follow.
+it.each([
+  ['/notion/pages/*', 0, [1]],
+  ['/notion/pages/*', 2, [3]],
+  ['/notion/pages/*/*.md', 0, [2, 1, 1]],
+  ['/notion/pages/*/*.md', 1, [3, 2, 2]],
+  ['/notion/*/Demo_page__uuid1/*.md', 0, [3, 2, 2, 1]],
+])('tells a listing of %s with %i below how many levels follow', async (pattern, below, levels) => {
+  const told: number[] = []
+  const resolve = makeResolveGlob((path, remainingDepth) => {
+    told.push(remainingDepth)
+    return fakeReaddir(null, path)
+  })
+  await resolve([globSpec(pattern, '/notion')], below)
+  expect(told).toEqual(levels)
+})
+
+// Twin of test_several_words_expand_side_by_side.
+it('expands several words side by side', async () => {
+  const started: string[] = []
+  let proceed: () => void = () => undefined
+  const both = new Promise<void>((resolve) => (proceed = resolve))
+  const words = ['/notion/pages/*', '/notion/*', '/notion/pages/R*']
+  const out = await resolveGlobWith(
+    async (_: null, path) => {
+      started.push(path.virtual)
+      if (started.length === 2) proceed()
+      // Only a second word's listing lets the first one go on.
+      await both
+      return fakeReaddir(null, path)
+    },
+    null,
+    words.map((word) => globSpec(word, '/notion')),
+    undefined,
+    -1,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    null,
+    undefined,
+    () => 2,
+  )
+  expect(out.map((p) => p.virtual)).toEqual([
+    '/notion/pages/Demo_page__uuid1',
+    '/notion/pages/Roadmap__uuid2',
+    '/notion/databases',
+    '/notion/pages',
+    '/notion/pages/Roadmap__uuid2',
+  ])
+  expect(started).toHaveLength(3)
+})
+
+// Twin of test_words_take_no_more_calls_at_once_than_the_mount.
+it.each([1, 2, 3])('takes no more than %i calls at once over several words', async (width) => {
+  let underWay = 0
+  let most = 0
+  await resolveGlobWith(
+    async (_: null, path) => {
+      most = Math.max(most, ++underWay)
+      for (let turn = 0; turn < 5; turn++) await Promise.resolve()
+      underWay--
+      return fakeReaddir(null, path)
+    },
+    null,
+    Array.from({ length: 3 }, () => globSpec('/notion/pages/*/*.json', '/notion')),
+    undefined,
+    -1,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    null,
+    undefined,
+    () => width,
+  )
+  expect(most).toBe(width)
 })

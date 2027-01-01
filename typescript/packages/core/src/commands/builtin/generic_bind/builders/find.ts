@@ -19,6 +19,7 @@ import { treeHas, treeMetadataFields } from '../../../../core/generic/find_eval.
 import { facts, findGeneric, streams } from '../../generic/find.ts'
 import { landingRoot, linksOf, mountsOf } from '../../utils/links.ts'
 import {
+  firstRead,
   listsLocally,
   SiblingReads,
   treeWalk,
@@ -208,12 +209,18 @@ export function findWalk(
             (options.maxDepth != null && treeHas(options.tree, ['empty']))
           ))
       const local = targets.some((root) => listsLocally(mounts, root))
+      // A streamed walk, which a reader can end early, is not read ahead of.
+      const streamed = !prunes && streams(options, follow, bounded) && files.answers('walk_tree')
       return new SiblingReads(
         listsAhead && (options.maxDepth != null || !local) ? mounts?.concurrentReads : undefined,
         {
           maxDepth: options.maxDepth ?? null,
           enters: opens,
           whole: subtrees,
+          first:
+            local || streamed
+              ? null
+              : firstRead(files.readTree, mounts, options.maxDepth ?? undefined),
           signal: files.signal,
         },
       )

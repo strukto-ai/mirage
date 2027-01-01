@@ -64,7 +64,7 @@ async def _two_files(path):
     return ["/d/a", "/d/b"]
 
 
-async def _refusing_walks(name, path):
+async def _refusing_walks(name, path, **_):
     assert (name, path.virtual) == ("before_full_walk", "/d")
     raise ValueError(
         "more than 1 files in scope (walk_limit); narrow the path"

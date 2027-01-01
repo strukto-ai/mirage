@@ -42,6 +42,7 @@ from mirage.view.types import (
 )
 from mirage.workspace.planner.constants import LISTINGS_HELD, WALK_ROWS
 from mirage.workspace.planner.types import (
+    FirstRead,
     ReadTree,
     WalkCall,
     WalkFileCharge,
@@ -81,6 +82,34 @@ def _walk_landing(
             "following the links above %s failed: %s", path.virtual, exc
         )
         return None
+
+
+def first_read(
+    read_tree: ReadTree, mounts: MountView | None, depth: int | None = None
+) -> FirstRead:
+    """What a walk of one operand reads first: through ``read_tree``, under
+    the operand's walk limit, ``depth`` levels down.
+
+    Args:
+        read_tree (ReadTree): the walk's ``read_tree``.
+        mounts (MountView | None): the mount boundaries.
+        depth (int | None): the levels the walk takes; None for a walk that
+            gives no number.
+    """
+
+    async def known(path: PathSpec) -> bool:
+        return (
+            mounts is not None
+            and mounts.keeps_stat is not None
+            and await mounts.keeps_stat(path.virtual)
+        )
+
+    return FirstRead(
+        read_tree,
+        lambda path: WalkBudget(path, mounts).listing_limit(path.virtual),
+        known,
+        1 if depth is None else depth,
+    )
 
 
 def lists_locally(mounts: MountView | None, path: PathSpec) -> bool:
@@ -599,6 +628,8 @@ class SiblingReads:
         levels (SiblingReads | None): where ``whole``, what reads ahead
             below an operand whose subtree declines, a level at a time;
             None reads none ahead there.
+        first (FirstRead | None): what the walk reads below the one operand
+            of its line, asked for beside that operand's stat (``stats``).
     """
 
     width: Callable[[str], int] | None
@@ -608,6 +639,7 @@ class SiblingReads:
     whole: bool = False
     by_name: bool = True
     levels: "SiblingReads | None" = None
+    first: FirstRead | None = None
     pending: dict[tuple[int, str], LevelOutcome] = field(default_factory=dict)
     # By operand, then by path component, which sort as the walk opens them:
     # a directory after the one holding it, before that one's next sibling.
@@ -630,6 +662,8 @@ class SiblingReads:
     _depth: int = field(default=1, init=False, repr=False)
     # How many subtrees to hold: one until it answers, then twice as many.
     _room: int = field(default=1, init=False, repr=False)
+    # The walk's own first read, asked for beside its operand's stat.
+    _own: tuple[int, str] | None = field(default=None, init=False, repr=False)
 
     def __post_init__(self) -> None:
         named, self.operands = self.operands, []
@@ -647,7 +681,8 @@ class SiblingReads:
         answered, or its failure raised, when the command comes to it. The
         directories among them are the operands read ahead. A window ends
         where another mount serves the next operand, since that one has its
-        own limit and may be slower to answer.
+        own limit and may be slower to answer. A lone operand's stat goes out
+        with what the walk reads below it (``first``).
 
         Args:
             stat (Callable): the command's stat of an operand.
@@ -658,8 +693,10 @@ class SiblingReads:
             root_of (MountRoot | None): the mount serving a path; None where
                 one serves every operand.
         """
-        if self.width is None or len(paths) < 2:
+        if self.width is None:
             return stat
+        if len(paths) < 2:
+            return self._beside_stat(stat, paths, opens)
         width = self.width
         # By identity: `a` and `a/` name one path and stat apart.
         places = {id(path): place for place, path in enumerate(paths)}
@@ -698,6 +735,64 @@ class SiblingReads:
             row = held.pop(id(path))
             if isinstance(row, BaseException):
                 raise row
+            return row
+
+        return cast(_Stat, answered)
+
+    def _beside_stat(
+        self,
+        stat: _Stat,
+        paths: list[PathSpec],
+        opens: Callable[[str, FileStat], bool] | None,
+    ) -> _Stat:
+        """``stat`` of a line's one operand, with the walk's first read
+        below it asked for at the same time: dropped when the operand turns
+        out to be none the walk opens, and never asked where the stat costs
+        no call, which tells first.
+
+        Args:
+            stat (Callable): the command's stat of an operand.
+            paths (list[PathSpec]): the operand, or none.
+            opens (Callable[[str, FileStat], bool] | None): whether the
+                walk opens the directory, by its virtual path and its row;
+                None for any.
+        """
+        first = self.first
+        if first is None or self.maxdepth == 0 or not paths:
+            return stat
+        operand = paths[0]
+        begun = False
+
+        async def answered(path: PathSpec) -> FileStat | None:
+            nonlocal begun
+            if (
+                begun
+                or path.virtual != operand.virtual
+                or not _answerable(path)
+                or not _answerable(operand)
+                or path.pattern
+            ):
+                return await stat(path)
+            begun = True
+            if await first.known(path):
+                return await stat(path)
+            key = self._own = self._enter(path)
+            self._limit = first.limit(path)
+            self._depth = first.depth
+            self.pending[key] = self._ask(
+                first.read_tree, key, path, first.depth
+            )
+            opened = False
+            try:
+                row = await stat(path)
+                opened = (
+                    row is not None
+                    and row.type is FileType.DIRECTORY
+                    and (opens is None or opens(path.virtual, row))
+                )
+            finally:
+                if not opened and key in self.pending:
+                    self._drop([key])
             return row
 
         return cast(_Stat, answered)
@@ -745,11 +840,15 @@ class SiblingReads:
             path (PathSpec): the directory the walk opens.
             limit (int | None): the most entries to read whole.
         """
+        key = self._enter(path)
+        own = key == self._own and key in self.pending
         ahead = await self.ahead(read_tree, path, limit)
         if ahead is not None:
-            del self.pending[self._enter(path)]
+            del self.pending[key]
             self._fill(read_tree)
             return ahead
+        if own:
+            return None
         return await (
             read_tree(path) if limit is None else read_tree(path, limit=limit)
         )
@@ -843,7 +942,12 @@ class SiblingReads:
 
         async def asked() -> DirectoryLevel:
             if self.whole:
-                found = await _bounded(read_tree, path, limit)
+                # The walk's own first read takes all the walk would.
+                found = await _bounded(
+                    read_tree,
+                    path,
+                    limit if key == self._own else _ahead_bound(limit),
+                )
                 # One of more entries than that has to be read again, so
                 # none is read ahead after it.
                 self._room = 0 if found is None else 2 * self._room
@@ -979,20 +1083,30 @@ def _within(virtual: str, root: str) -> bool:
     return virtual == (base or "/") or virtual.startswith(base + "/")
 
 
+def _ahead_bound(limit: int | None) -> int:
+    """The most entries a subtree is read ahead of the walk with.
+
+    Args:
+        limit (int | None): the walk's own limit.
+    """
+    return WALK_ROWS if limit is None or limit < 0 else min(limit, WALK_ROWS)
+
+
 async def _bounded(
     read_tree: ReadTree, path: PathSpec, limit: int | None
 ) -> dict[str, FileStat] | None:
-    """A subtree read ahead of the walk, None past WALK_ROWS entries, or
-    the fewer the walk would read whole.
+    """A subtree of at most ``limit`` entries read ahead of the walk, None
+    where the read gives way to the walk's own.
 
     Args:
         read_tree (ReadTree): the walk's ``read_tree``.
         path (PathSpec): the operand.
-        limit (int | None): the walk's own limit.
+        limit (int | None): the most entries; None leaves it to the mount.
     """
-    most = WALK_ROWS if limit is None or limit < 0 else min(limit, WALK_ROWS)
     try:
-        return await read_tree(path, limit=most)
+        return await (
+            read_tree(path) if limit is None else read_tree(path, limit=limit)
+        )
     except (WalkDeclinedError, NotADirectoryError):
         return None
 

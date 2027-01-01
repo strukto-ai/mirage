@@ -240,6 +240,7 @@ async def awk_generic(
         cwd,
         shell,
         local=local,
+        mounts=mount_view(vfs),
         keeps_open=True,
     )
     io = IOResult()

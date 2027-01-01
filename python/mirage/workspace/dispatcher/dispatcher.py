@@ -749,6 +749,9 @@ class Dispatcher:
         reuse_listing = (
             name == "stat" and kwargs.pop("reuse_listing", False) is True
         )
+        directory = name == "before_full_walk" and bool(
+            kwargs.pop("directory", False)
+        )
         metadata = kwargs.pop(WALK_METADATA_FIELDS, None)
         depth = kwargs.pop(WALK_REMAINING_DEPTH, None)
         if name == "readdir" and "options" in kwargs:
@@ -808,6 +811,7 @@ class Dispatcher:
         call.fresh = fresh
         call.reuse_probe = fresh and reuse_probe
         call.reuse_listing = fresh and reuse_listing
+        call.directory = directory
         call.seat = seat if name == "write" else None
         if (
             listing
@@ -1446,8 +1450,10 @@ class Dispatcher:
                 # A single backend cannot see nested mounts or judge
                 # each child's stat through the session's policies.
                 result = None
-            elif call.name == "before_full_walk" and not await is_directory(
-                mount, call.path
+            elif (
+                call.name == "before_full_walk"
+                and not call.directory
+                and not await is_directory(mount, call.path)
             ):
                 result = None
             elif call.name == "before_full_walk" and not mount.vfs.supports(

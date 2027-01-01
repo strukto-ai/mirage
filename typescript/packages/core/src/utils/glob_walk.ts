@@ -12,11 +12,12 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import { ConcurrencyLimiter } from '../concurrency/limiter.ts'
 import { callerSignal } from '../context/session_context.ts'
 import { dotglobActive, extglobActive, sessionVisibility } from '../context/session_context.ts'
 import { pathVisible } from './hidden.ts'
 import type { FollowOperands, LinkTargetStat, SessionAccess } from '../view/types.ts'
-import { FileStat, FileType, PathSpec, type ReaddirFn, type StatFn } from '../types.ts'
+import { FileStat, FileType, PathSpec, type StatFn } from '../types.ts'
 import { isEnoent, isEnotdir, isFsError, isRefusal } from '../errors/fs.ts'
 import { GlobLimitError } from '../errors/types.ts'
 import { fnmatch, patternParts } from './fnmatch.ts'
@@ -30,9 +31,16 @@ const logger = getLogger('mirage.utils.glob_walk')
 
 /**
  * A glob resolver, bound to the readdir and stat it walks with: the
- * expansion of each operand, in order. Mirrors Python's `ResolveGlobFn`.
+ * expansion of each operand, in order. `below` says how many levels under
+ * each match the command then lists itself. Mirrors Python's `ResolveGlobFn`.
  */
-export type ResolveGlobFn = (paths: readonly PathSpec[]) => Promise<PathSpec[]>
+export type ResolveGlobFn = (paths: readonly PathSpec[], below?: number) => Promise<PathSpec[]>
+
+/**
+ * One folder's listing for a glob, told how many levels of names the walk
+ * takes from there on, this folder's own first.
+ */
+export type GlobReaddir = (path: PathSpec, remainingDepth: number) => Promise<string[]>
 
 /**
  * Whether a glob names a date range a windowed lister can move to.
@@ -292,7 +300,7 @@ async function isDirectory<A, I>(
 // list means nothing matched -- what a caller merging these matches with
 // another source needs, since only it can tell whether the union is empty.
 export async function resolveGlobWith<A, I>(
-  readdir: (client: A, path: PathSpec, index?: I) => Promise<string[]>,
+  readdir: (client: A, path: PathSpec, index?: I, remainingDepth?: number) => Promise<string[]>,
   client: A,
   paths: readonly PathSpec[],
   index: I | undefined,
@@ -305,15 +313,25 @@ export async function resolveGlobWith<A, I>(
   exactStat?: (client: A, path: PathSpec, index?: I) => Promise<FileStat>,
   concurrentReads?: (directory: string) => number,
   statMany?: (paths: PathSpec[]) => Promise<Map<string, FileStat>>,
+  below = 0,
 ): Promise<PathSpec[]> {
-  const result: PathSpec[] = []
   const vis = sessionVisibility(access)
-  for (const p of paths) {
-    if (p.resolved) {
-      result.push(p)
-      continue
-    }
-    if (p.pattern !== null && p.pattern !== '') {
+  const isGlob = (p: PathSpec): boolean => !p.resolved && p.pattern !== null && p.pattern !== ''
+  // Several words are expanded side by side, their calls together no more than
+  // the mount takes at once.
+  const globs = concurrentReads === undefined ? [] : paths.filter(isGlob)
+  const width =
+    globs.length < 2
+      ? 1
+      : Math.max(1, Math.floor(Math.min(...globs.map((p) => concurrentReads?.(p.virtual) ?? 1))))
+  if (width > 1) {
+    const calls = new ConcurrencyLimiter(width)
+    readdir = within(calls, signal, readdir)
+    exactStat &&= within(calls, signal, exactStat)
+    statMany &&= within(calls, signal, statMany)
+  }
+  const expand = async (p: PathSpec): Promise<PathSpec[]> => {
+    if (isGlob(p)) {
       // A trailing slash asks for directories only, and every match keeps
       // one (`*/` -> `sub/`), the same rule the shell tier applies in
       // workspace/expand/globs.ts. The slash is not part of the spelling
@@ -348,6 +366,7 @@ export async function resolveGlobWith<A, I>(
           exactStat,
           concurrentReads,
           statMany,
+          below,
         )
       ).filter((m) => pathVisible(vis, m.virtual))
       if (dirsOnly) {
@@ -373,7 +392,7 @@ export async function resolveGlobWith<A, I>(
       if (matched.length === 0 && isWordShaped(p)) {
         // The literal is the word after quote removal, so the marks come
         // off here.
-        result.push(
+        return [
           unmarkSpec(
             new PathSpec({
               virtual: p.virtual,
@@ -384,8 +403,7 @@ export async function resolveGlobWith<A, I>(
               rawPath: p.rawPath,
             }),
           ),
-        )
-        continue
+        ]
       }
       if (limit >= 0 && matched.length > limit) {
         throw new GlobLimitError(unmarkGlobs(p.rawPath), limit)
@@ -393,16 +411,31 @@ export async function resolveGlobWith<A, I>(
       // A typed word's matches are the words bash would have put on the
       // line, so a link one names resolves as the name typed would; an
       // internal expansion's matches are left as listed.
-      result.push(
-        ...(follow !== undefined && isWordShaped(p)
-          ? await followMatches(follow, matched)
-          : matched),
-      )
-    } else {
-      result.push(p)
+      return follow !== undefined && isWordShaped(p) ? followMatches(follow, matched) : matched
     }
+    return [p]
+  }
+  const result: PathSpec[] = []
+  for await (const found of globLevel(paths, expand, () => width)) {
+    for (const match of found) result.push(match)
   }
   return result
+}
+
+/** `call`, started once `calls` has room for it. */
+function within<Args extends unknown[], R>(
+  calls: ConcurrencyLimiter,
+  signal: AbortSignal | null,
+  call: (...args: Args) => Promise<R>,
+): (...args: Args) => Promise<R> {
+  return async (...args) => {
+    const release = await calls.acquire(signal ?? undefined)
+    try {
+      return await call(...args)
+    } finally {
+      release()
+    }
+  }
 }
 
 /**
@@ -477,10 +510,12 @@ async function statsTogether(
  * place of a listing per folder, and one a pattern follows is only listed.
  * `statMany` asks the stats of several files together: a fixed last name is
  * checked under every folder of its level in one such call, and a file it
- * leaves out by its own stat.
+ * leaves out by its own stat. Each listing is told how many levels the walk
+ * still takes from there, `below` of them under the matches, so a mount that
+ * can answers the later ones with it.
  */
 export async function expandPattern<A, I>(
-  readdir: (client: A, path: PathSpec, index?: I) => Promise<string[]>,
+  readdir: (client: A, path: PathSpec, index?: I, remainingDepth?: number) => Promise<string[]>,
   client: A,
   path: PathSpec,
   index?: I,
@@ -489,6 +524,7 @@ export async function expandPattern<A, I>(
   exactStat?: (client: A, path: PathSpec, index?: I) => Promise<FileStat>,
   concurrentReads?: (directory: string) => number,
   statMany?: (paths: PathSpec[]) => Promise<Map<string, FileStat>>,
+  below = 0,
 ): Promise<PathSpec[]> {
   const prefix = path.virtual.slice(0, rstripSlash(path.virtual).length - path.vfsPath.length)
   const segments = path.vfsPath === '' ? [] : globParts(path.vfsPath, access)
@@ -576,6 +612,7 @@ export async function expandPattern<A, I>(
             pattern: hasPattern ? seg : null,
           }),
           index,
+          segments.length - first - offset + below,
         )
       } catch (err) {
         // bash skips a directory it cannot open, so a pattern under one
@@ -632,7 +669,7 @@ export async function expandPattern<A, I>(
  * `make_resolve_glob`.
  */
 export function makeResolveGlob(
-  readdir: ReaddirFn,
+  readdir: GlobReaddir,
   limit = -1,
   stat?: StatFn,
   targetStat?: LinkTargetStat,
@@ -643,9 +680,10 @@ export function makeResolveGlob(
   concurrentReads?: (directory: string) => number,
   statMany?: (paths: PathSpec[]) => Promise<Map<string, FileStat>>,
 ): ResolveGlobFn {
-  return async (paths) => {
+  return async (paths, below = 0) => {
     const found = await resolveGlobWith(
-      (_client: null, path: PathSpec) => readdir(path),
+      (_client: null, path: PathSpec, _index?: undefined, remainingDepth = 1) =>
+        readdir(path, remainingDepth),
       null,
       paths,
       undefined,
@@ -658,6 +696,7 @@ export function makeResolveGlob(
       exactStat === undefined ? undefined : (_client: null, path: PathSpec) => exactStat(path),
       concurrentReads,
       statMany,
+      below,
     )
     resolved?.(found)
     return found

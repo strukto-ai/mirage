@@ -41,17 +41,19 @@ const REPORTED_BY_WALK: ReadonlySet<FsCondition> = new Set([
  * rejecting, which becomes the command's own error, `command: message` and
  * its trouble status, `exitCode` (1, or 2 for a command whose 1 says its
  * operands differ), on one mount or across several; any other filesystem
- * error stays one. Mirrors Python's `before_full_walk`.
+ * error stays one. `directory` says the command's own stat found a directory
+ * there, which is then not asked again. Mirrors Python's `before_full_walk`.
  */
 export async function beforeFullWalk(
   dispatch: DispatchFn | undefined,
   path: PathSpec,
   command: string,
-  exitCode = 1,
+  { exitCode = 1, directory = false }: { exitCode?: number; directory?: boolean } = {},
 ): Promise<void> {
   if (dispatch === undefined) return
+  const known = directory ? { directory } : undefined
   try {
-    await dispatch('before_full_walk', PathSpec.fromStrPath(path.virtual))
+    await dispatch('before_full_walk', PathSpec.fromStrPath(path.virtual), [], known)
   } catch (err) {
     const condition = classify(err)
     if (condition !== null && REPORTED_BY_WALK.has(condition)) {

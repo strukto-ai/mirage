@@ -54,7 +54,7 @@ from mirage.commands.builtin.generic.grep import (
     parse_flags as parse_grep_flags,
 )
 from mirage.commands.builtin.generic.grep import search_target_admitted
-from mirage.commands.builtin.grep_select import file_admitted
+from mirage.commands.builtin.grep_select import dir_admitted, file_admitted
 from mirage.commands.builtin.utils.links import dispatch_of, link_view
 from mirage.commands.builtin.utils.paths import (
     dispatch_stat,
@@ -94,6 +94,7 @@ from mirage.core.generic.rewrite import (
     truncate_by_rewrite,
 )
 from mirage.core.ram.client import RAMState
+from mirage.errors.constants import FS_ERRORS
 from mirage.errors.fs import (
     MissingPathError,
     ebusy,
@@ -1171,7 +1172,12 @@ class MountEntry:
             and (
                 grep.skip_directories
                 or grep.skip_devices
-                or not file_admitted(paths[0].raw_path, grep.filters)
+                or not dir_admitted(
+                    paths[0].raw_path, grep.filters, typed=True
+                )
+                or not file_admitted(
+                    paths[0].raw_path, grep.filters, typed=True
+                )
             )
         )
         handlers = await self._pick_handlers(
@@ -2491,6 +2497,23 @@ class MountEntry:
             found[child.rsplit("/", 1)[-1]] = stat
         return found
 
+    async def keeps_stat(self, path: str) -> bool:
+        """Whether the kept listings answer a stat of ``path``, an absence
+        one proves included, so that it asks the backend nothing.
+
+        Args:
+            path (str): the virtual path.
+        """
+        if not self._lists:
+            return False
+        async with self.use():
+            try:
+                row = await self._stored("stat", self._scope(path), self.index)
+            except FS_ERRORS as exc:
+                logger.debug("a kept listing answers %s: %s", path, exc)
+                return True
+            return row is not None
+
     async def _stat(self, index: IndexCacheStore, path: PathSpec) -> FileStat:
         """A stat of ``path`` on this mount, as ``call`` answers one.
 
@@ -3190,7 +3213,8 @@ class MountEntry:
 
         A request for no lines asks for each file's stat alone, so it
         leaves out a path whose stat the stored listings answer, and is
-        not sent when they answer every one. A whole read skips listed
+        not sent when they answer every one. A file this command listed
+        answers with its row. A whole read skips listed
         folders and files sized past the remaining budget. Explicit reads
         also skip names proved absent by a listing this command fetched.
         An older listing cannot rule out a file another client created.
@@ -3214,8 +3238,14 @@ class MountEntry:
         whole = first_lines is None and last_lines is None
         rows_only = first_lines == 0
         absent: dict[str, PathSpec] = {}
+        listed: list[FileEntry | MissingPathError] = []
         room = memory_room()
         inline_bytes = limit if room is None else min(limit, room)
+
+        def fresh(scope: PathSpec) -> bool:
+            return self.index.listed_this_command(
+                folder_of(index_key(self.prefix, scope))
+            )
 
         async def collect() -> list[FileEntry | MissingPathError] | None:
             return await self._read_many(
@@ -3238,9 +3268,7 @@ class MountEntry:
                     except FileNotFoundError:
                         if rows_only:
                             del scopes[path]
-                        elif explicit and self.index.listed_this_command(
-                            folder_of(index_key(self.prefix, scope))
-                        ):
+                        elif explicit and fresh(scope):
                             absent[path] = scope
                         continue
                     if row is None:
@@ -3252,11 +3280,16 @@ class MountEntry:
                         or size > left
                     ):
                         del scopes[path]
+                        if (
+                            rows_only
+                            and row.type == FileType.FILE
+                            and fresh(scope)
+                        ):
+                            listed.append(FileEntry(scope, stat=row))
                     else:
                         left -= size
-            if not scopes:
-                return None
-            return await self._framed(collect)
+            asked = await self._framed(collect) if scopes else None
+            return [*listed, *(asked or ())] if listed else asked
 
     async def _read_many(
         self,

@@ -33,6 +33,19 @@ export type WalkCall<R> = (
   remainingDepth?: number,
 ) => Promise<R>
 
+/**
+ * What a walk reads first below its one operand, so that it can be asked for
+ * beside the operand's own stat: with what, under which entry limit, and how
+ * many levels down the walk goes, undefined for a walk that gives no number.
+ * `known` says the stat costs no call, and nothing is asked before it then.
+ */
+export interface FirstRead {
+  readonly readTree: ReadTree
+  readonly limit: (path: PathSpec) => number | undefined
+  readonly depth?: number | undefined
+  readonly known: (path: PathSpec) => Promise<boolean>
+}
+
 /** The allowance of one walked file across candidate handlers. */
 export interface WalkFileCharge {
   checkOwner: (limit: number) => boolean

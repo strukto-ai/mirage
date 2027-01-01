@@ -22,6 +22,7 @@ import pytest
 
 from mirage import MissingPathError, MountMode, Workspace
 from mirage.types import (
+    DirListing,
     FileEntry,
     FileRead,
     FileSearchQuery,
@@ -29,9 +30,9 @@ from mirage.types import (
     FileType,
     PathSpec,
 )
-from mirage.utils.key_prefix import mounted_path
+from mirage.utils.key_prefix import child_spec, mounted_path
 from mirage.vfs.ram import RAMVFS
-from mirage.vfs.types import FileSearchControls
+from mirage.vfs.types import FileSearchControls, ReadDirOptions
 
 AGENTS = [f"a{i:02}" for i in range(12)]
 AUTOMATIONS = ("x0", "x1")
@@ -115,6 +116,30 @@ class Listed(Rounds):
     read_tree = None
 
 
+class Leveled(Listed):
+    """The same mount, listing as many levels below a folder as the line
+    goes on to read."""
+
+    async def readdir(
+        self, path: PathSpec, *, options: ReadDirOptions = ReadDirOptions()
+    ) -> DirListing:
+        await self._trip(f"readdir:{options.remaining_depth}", path)
+        listed = {"": await RAMVFS.readdir(self, path)}
+        level = [""]
+        for _ in range(1, min(options.remaining_depth, 9)):
+            level = [
+                f"{folder}/{row.name}".lstrip("/")
+                for folder in level
+                for row in listed[folder]
+                if row.type is FileType.DIRECTORY
+            ]
+            for folder in level:
+                listed[folder] = await RAMVFS.readdir(
+                    self, child_spec(path, folder)
+                )
+        return DirListing(listed.pop(""), seeds=listed)
+
+
 class Trees(Rounds):
     async def read_tree(self, path: PathSpec) -> list[FileEntry]:
         await self._trip("read_tree", path)
@@ -176,20 +201,20 @@ class Searched(Trees):
 @pytest.mark.parametrize(
     ("line", "cwd", "listed", "trees", "searched"),
     [
-        ("find /m", "/", (9, 50), (2, 2), (2, 2)),
-        ("find /m -maxdepth 2", "/", (4, 14), (4, 14), (4, 14)),
-        ("tree /m", "/", (9, 50), (2, 2), (2, 2)),
-        ("tree -L 2 /m", "/", (4, 14), (4, 14), (4, 14)),
+        ("find /m", "/", (8, 50), (1, 2), (1, 2)),
+        ("find /m -maxdepth 2", "/", (3, 14), (3, 14), (3, 14)),
+        ("tree /m", "/", (8, 50), (1, 2), (1, 2)),
+        ("tree -L 2 /m", "/", (3, 14), (3, 14), (3, 14)),
         ("tree -L 2 -r /m", "/", (14, 14), (14, 14), (14, 14)),
-        ("du -s /m", "/", (9, 50), (2, 2), (2, 2)),
+        ("du -s /m", "/", (8, 50), (1, 2), (1, 2)),
         ("ls -R /m", "/", (8, 49), (1, 1), (1, 1)),
         ("ls -Rr /m", "/", (49, 49), (1, 1), (1, 1)),
         ("ls -R /m/a00 /m/a01", "/", (4, 8), (1, 2), (1, 2)),
         ("tree /m/a00 /m/a01", "/", (4, 10), (2, 4), (2, 4)),
         ("tree -L 1 /m/a00 /m/a01 /m/a02", "/", (2, 6), (2, 6), (2, 6)),
-        ("find /m -name x0 -prune -o -print", "/", (8, 38), (8, 38), (8, 38)),
-        ("find . -name x0 -prune -o -print", "/m", (9, 39), (9, 39), (9, 39)),
-        ("find /m -name prompt.md -print0", "/", (9, 50), (2, 2), (2, 2)),
+        ("find /m -name x0 -prune -o -print", "/", (7, 38), (7, 38), (7, 38)),
+        ("find . -name x0 -prune -o -print", "/m", (8, 39), (8, 39), (8, 39)),
+        ("find /m -name prompt.md -print0", "/", (8, 50), (1, 2), (1, 2)),
         ("find /m -name prompt.md -quit", "/", (5, 5), (3, 3), (3, 3)),
         ("find /m/* -name prompt.md", "/", (8, 49), (5, 13), (5, 13)),
         ("du -s /m/*", "/", (8, 49), (4, 13), (4, 13)),
@@ -200,8 +225,15 @@ class Searched(Trees):
             (6, 25),
             (6, 25),
         ),
-        ("ls /m/*/automations/x0/config.json", "/", (6, 25), (6, 25), (6, 25)),
+        ("ls /m/*/automations/x0/config.json", "/", (5, 25), (5, 25), (5, 25)),
         ("sort /m/*/AGENT.md", "/", (5, 25), (5, 25), (5, 25)),
+        ("ls /m/a00/AGENT.md", "/", (2, 2), (2, 2), (2, 2)),
+        ("ls -l /m/a00/AGENT.md", "/", (2, 2), (2, 2), (2, 2)),
+        ("ls -la /m/a00/AGENT.md", "/", (1, 3), (1, 3), (1, 3)),
+        ("ls -la /m/a00/automations", "/", (1, 3), (1, 3), (1, 3)),
+        ("ls -la /m/nope", "/", (1, 3), (1, 3), (1, 3)),
+        ("ls -l /m/a00/*", "/", (2, 2), (2, 2), (2, 2)),
+        ("ls /m/a00/automations/x0/*", "/", (1, 1), (1, 1), (1, 1)),
         (
             "nl /m/a00/AGENT.md /m/a01/AGENT.md /m/a02/AGENT.md",
             "/",
@@ -240,9 +272,9 @@ class Searched(Trees):
         ("diff /m/a00/AGENT.md /m/a01/AGENT.md", "/", (2, 4), (2, 4), (2, 4)),
         ("comm /m/a00/AGENT.md /m/a01/AGENT.md", "/", (1, 2), (1, 2), (1, 2)),
         ("grep -r needle /m", "/", (40, 110), (10, 62), (2, 2)),
-        ("rg -l needle /m/a00 /m/a01 /m/a02", "/", (20, 31), (8, 22), (3, 7)),
+        ("rg -l needle /m/a00 /m/a01 /m/a02", "/", (20, 31), (8, 22), (2, 7)),
         ("rg -l needle /m/*/automations", "/", (53, 109), (29, 85), (7, 37)),
-        ("rg -c needle /m/a00", "/", (8, 11), (4, 8), (3, 3)),
+        ("rg -c needle /m/a00", "/", (8, 11), (4, 8), (2, 3)),
         ("grep -rl agent /m", "/", (40, 110), (10, 62), (2, 2)),
         (
             "nl /m/a00/AGENT.md /m/a01/AGENT.md | head -n 1",
@@ -254,7 +286,7 @@ class Searched(Trees):
         ("ls -R /m | head -n 3", "/", (8, 49), (1, 1), (1, 1)),
         ("rg -l needle", "/m", (41, 111), (11, 63), (3, 3)),
         ("rg -l absent", "/m", (41, 111), (11, 63), (4, 4)),
-        ("rg needle", "/m/a03/automations", (7, 11), (5, 9), (4, 5)),
+        ("rg needle", "/m/a03/automations", (7, 11), (5, 9), (3, 5)),
         (
             "printf '"
             + "".join(f"{CONFIG_MD5}  {name}\\n" for name in CONFIGS)
@@ -292,6 +324,33 @@ async def test_a_line_waits_for_its_mount_no_more_than_it_must(
     assert waited == [listed, trees, searched]
 
 
+# A listing says how many levels the line reads from there, so a mount that
+# lists them together is asked once for a glob and for what the command lists
+# below its matches.
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("line", "cwd", "waited"),
+    [
+        ("cat /m/*/automations/x0/config.json", "/", (4, 13)),
+        ("ls /m/*/automations/x0/config.json", "/", (1, 1)),
+        ("ls -d /m/*/*", "/", (1, 1)),
+        ("ls /m/*", "/", (1, 1)),
+        ("find /m/* -name prompt.md", "/", (8, 49)),
+        ("find /m -maxdepth 2", "/", (1, 2)),
+        ("du -s /m/*", "/", (8, 49)),
+        ("rg -l needle /m/*/automations", "/", (49, 85)),
+        ("sort /m/*/AGENT.md", "/", (3, 13)),
+        ("for f in */automations/*; do echo $f; done", "/m", (2, 2)),
+    ],
+)
+async def test_a_mount_that_lists_several_levels_is_asked_once_for_them(
+    line, cwd, waited
+):
+    vfs = Leveled()
+    assert await ran(vfs, line, cwd) == await plain(line, cwd)
+    assert (vfs.rounds, len(vfs.calls)) == waited
+
+
 # A copy or an archive knows every file it reads once its walk is done, so
 # they are read together whatever folder each is in. ``-n`` may leave some
 # at the source, so it reads each as it comes to it.
@@ -299,21 +358,21 @@ async def test_a_line_waits_for_its_mount_no_more_than_it_must(
 @pytest.mark.parametrize(
     ("line", "listed", "trees"),
     [
-        ("cp -r /m/a00 /out", (7, 11), (4, 8)),
-        ("cp -rn /m/a00 /out", (11, 11), (7, 8)),
+        ("cp -r /m/a00 /out", (6, 10), (3, 7)),
+        ("cp -rn /m/a00 /out", (10, 10), (6, 7)),
         (
             "cp /m/a00/AGENT.md /m/a00/automations/x0/prompt.md"
             " /m/a01/automations/x1/config.json /tmp",
             (2, 6),
             (2, 6),
         ),
-        ("mv /m/a00 /out", (7, 11), (4, 8)),
-        ("tar -cf /out.tar /m/a00", (6, 11), (4, 8)),
-        ("tar -cf /out.tar --exclude=prompt.md /m/a00", (6, 9), (4, 6)),
-        ("zip -qr /out.zip /m/a00", (6, 11), (4, 8)),
-        ("cp -r /m/a00 /m/a01 /m/a02 /m/a03 /tmp", (15, 44), (9, 32)),
-        ("tar -cf /out.tar /m/a00 /m/a01 /m/a02 /m/a03", (11, 44), (9, 32)),
-        ("zip -qr /out.zip /m/a00 /m/a01 /m/a02 /m/a03", (11, 44), (9, 32)),
+        ("mv /m/a00 /out", (6, 10), (3, 7)),
+        ("tar -cf /out.tar /m/a00", (5, 10), (2, 7)),
+        ("tar -cf /out.tar --exclude=prompt.md /m/a00", (5, 8), (2, 5)),
+        ("zip -qr /out.zip /m/a00", (5, 10), (2, 7)),
+        ("cp -r /m/a00 /m/a01 /m/a02 /m/a03 /tmp", (13, 40), (7, 28)),
+        ("tar -cf /out.tar /m/a00 /m/a01 /m/a02 /m/a03", (7, 40), (6, 28)),
+        ("zip -qr /out.zip /m/a00 /m/a01 /m/a02 /m/a03", (7, 40), (6, 28)),
     ],
 )
 async def test_a_copy_reads_its_files_together(line, listed, trees):
@@ -502,6 +561,41 @@ async def test_listing_ahead_leaves_a_folders_files_read_together(line):
     code, stdout, _ = await ran(vfs, line)
     assert (code, stdout.count("\n")) == (0, 800)
     assert (vfs.rounds, len(vfs.calls)) == (123, 842)
+
+
+# A line that needs no more of a file ends its read, but for one that may be a
+# pipe, whose writer would meet a closed reader.
+@pytest.mark.asyncio
+@pytest.mark.parametrize("named_pipes", [False, True])
+@pytest.mark.parametrize(
+    ("line", "asks"),
+    [
+        ("sed 1q /m/a00/AGENT.md /m/a01/AGENT.md", False),
+        ("awk '{print; exit}' /m/a00/AGENT.md /m/a01/AGENT.md", False),
+        ("sed -n 2p /m/a00/AGENT.md", True),
+    ],
+)
+async def test_a_line_that_stops_early_reads_no_further(
+    line, asks, named_pipes
+):
+    vfs = Rounds()
+    vfs.named_pipes = named_pipes
+    vfs._store.files["/a00/AGENT.md"] = b"agent a00\n" * 300_000
+    assert await ran(vfs, line) == (0, "agent a00\n", "")
+    assert vfs.calls == ["read /m/a00/AGENT.md"] + (
+        ["stat /m/a00/AGENT.md"] if asks and named_pipes else []
+    )
+
+
+# The listing that matched a glob holds its files' rows, so none is asked for.
+@pytest.mark.asyncio
+@pytest.mark.parametrize("command", ["ls -l", "wc -c", "stat", "du -ab"])
+@pytest.mark.parametrize("batched", [False, True])
+async def test_a_file_the_line_listed_is_not_asked_for_again(command, batched):
+    vfs = Batched() if batched else Rounds()
+    line = f"{command} /m/a00/automations/x0/*"
+    assert (await ran(vfs, line))[0] == 0
+    assert vfs.calls == ["readdir /m/a00/automations/x0"]
 
 
 class Broken(Listed):

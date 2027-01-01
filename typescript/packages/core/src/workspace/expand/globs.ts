@@ -23,6 +23,7 @@ import {
   sessionVisibility,
 } from '../../context/session_context.ts'
 import { YieldBudget } from '../../io/yield_budget.ts'
+import { listingOptions } from '../planner/walk.ts'
 import { walkBound } from '../../policy/builtin/output_cap.ts'
 import type { NamespaceLinks, SessionAccess } from '../../view/types.ts'
 import type { DispatchFn } from '../../runtime/types.ts'
@@ -104,8 +105,17 @@ export function globOptions(session: SessionState): GlobOptions {
 // A directory's entries as the dispatcher lists them, the listing a glob
 // walks: the session's hides, the links and the nested mount roots are the
 // dispatcher's to apply. Mirrors Python's _listing.
-async function listing(dispatch: DispatchFn, path: PathSpec): Promise<string[]> {
-  const [entries] = await dispatch('readdir', path)
+async function listing(
+  dispatch: DispatchFn,
+  path: PathSpec,
+  remainingDepth: number,
+): Promise<string[]> {
+  const [entries] = await dispatch(
+    'readdir',
+    path,
+    [],
+    listingOptions(path, undefined, remainingDepth),
+  )
   return [...(entries as string[])]
 }
 
@@ -120,7 +130,8 @@ async function statOf(dispatch: DispatchFn, path: PathSpec, nofollow = false): P
  * listing and stat, refused past `limit` matches (-1 for any). A mount that
  * lists nothing, or no dispatcher (a registry no workspace wired one into),
  * leaves every word as typed. Each word is keyed below the mount before the
- * walk reads it. Mirrors Python's expand_glob.
+ * walk reads it. `below` is how many levels under the matches the caller goes
+ * on to. Mirrors Python's expand_glob.
  */
 export async function expandGlob(
   dispatch: DispatchFn | null,
@@ -128,11 +139,12 @@ export async function expandGlob(
   paths: readonly PathSpec[],
   limit: number,
   access?: SessionAccess,
+  below = 0,
 ): Promise<PathSpec[]> {
   if (dispatch === null || !mount.answers('readdir')) return [...paths]
   const prefix = rstripSlash(mount.prefix)
   const resolve = makeResolveGlob(
-    (p) => listing(dispatch, p),
+    (p, remainingDepth) => listing(dispatch, p, remainingDepth),
     limit,
     (p) => statOf(dispatch, p),
     undefined,
@@ -152,7 +164,7 @@ export async function expandGlob(
       vfsPath: mountKey(p.virtual, prefix),
       rawPath: p.rawPath,
     })
-    for (const item of await resolve([spec])) out.push(item)
+    for (const item of await resolve([spec], below)) out.push(item)
   }
   return out
 }
@@ -274,7 +286,7 @@ function mergeNamespace(
 // owning that parent rather than the one owning the typed word. It can
 // equally descend through a symlinked directory, so the parent is resolved
 // through the namespace first and the matches are spelled back under the
-// name that was typed.
+// name that was typed. `below` is how many levels the walk takes after it.
 async function levelMatches(
   registry: MountRegistry,
   mount: MountEntry,
@@ -282,6 +294,7 @@ async function levelMatches(
   dirVirtual: string,
   seg: string,
   access?: SessionAccess,
+  below = 0,
 ): Promise<string[]> {
   const real = listingDir(links, dirVirtual)
   const owner = mountOf(registry, real, mount)
@@ -300,7 +313,14 @@ async function levelMatches(
     try {
       // One step of a walk is not the word's expansion, which
       // resolveGlobs limits once the walk is done.
-      const matches = await expandGlob(registry.dispatchFor(access), owner, [spec], -1, access)
+      const matches = await expandGlob(
+        registry.dispatchFor(access),
+        owner,
+        [spec],
+        -1,
+        access,
+        below,
+      )
       // A descent step yields children, so a match that is the parent
       // itself is not one. A backend asked to list a path that is really
       // a file answers with that file, which walked back out as a
@@ -426,6 +446,13 @@ async function walk(
   type Match = [string, string, boolean]
   let level: Match[] = [[head, spelledHead, false]]
   const signal = callerSignal()
+  // The levels the walk surely takes after segment `i`: a `.`, a `..` and a
+  // `**` end what is known of them.
+  const levelsAfter = (i: number): number => {
+    const rest = typed.slice(i + 1)
+    const open = rest.findIndex((seg) => seg === '.' || seg === '..' || (globstar && seg === '**'))
+    return open < 0 ? rest.length : open
+  }
   for (const [i, seg] of typed.entries()) {
     if (i < first || (globstar && seg === '**' && i > first && typed[i - 1] === '**')) continue
     const gathered: Match[] = []
@@ -458,6 +485,7 @@ async function walk(
         `${rstripSlash(dir)}/`,
         seg,
         access,
+        levelsAfter(i),
       )
       return children.map((child) => [
         child,

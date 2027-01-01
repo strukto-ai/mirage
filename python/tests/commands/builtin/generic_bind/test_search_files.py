@@ -904,15 +904,12 @@ async def test_search_builds_one_query_per_distinct_scope_with_shared_terms() ->
         root.patterns = None
 
 
-async def test_rg_keeps_directory_checks_when_max_count_is_zero() -> None:
-    command = "rg -l -m0 --max-filesize 1 transcript /db"
-    db = AdmittingSQLiteVFS()
-    assert await _shell(db, command) == ("", "", 1)
-    [query] = db.admitted
-    assert query.max_filesize is None
-    assert query.should_enter_directory("child")
-    assert not query.should_search_file("a")
-    assert not query.should_search_file("child/b")
+async def test_rg_looks_at_nothing_at_max_count_zero() -> None:
+    # ripgrep 14.1.1: not even at a pattern that does not parse.
+    for command in ("rg -l -m0 transcript /db", "rg --json -m0 '(' /db"):
+        db = AdmittingSQLiteVFS()
+        assert await _shell(db, command) == ("", "", 1)
+        assert not db.admitted
 
 
 async def test_grep_lists_files_without_matches_at_max_count_zero() -> None:

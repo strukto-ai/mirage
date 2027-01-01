@@ -492,6 +492,11 @@ export class Dispatcher implements DispatcherView {
       kwargs = { ...kwargs }
       delete kwargs.admit_only
     }
+    const directory = name === 'before_full_walk' && kwargs?.directory === true
+    if (directory) {
+      kwargs = { ...kwargs }
+      delete kwargs.directory
+    }
     const seat = (kwargs?.batch ?? null) as WriteSeat | null
     if (kwargs !== undefined && 'batch' in kwargs) {
       kwargs = { ...kwargs }
@@ -632,6 +637,7 @@ export class Dispatcher implements DispatcherView {
     call.fresh = name === 'stat' && fresh === true
     call.reuseProbe = call.fresh && reuseProbe === true
     call.reuseListing = call.fresh && reuseListing === true
+    call.directory = directory
     call.seat = name === 'write' ? seat : null
     if (!admitOnly) await this.admission.refuseRename(call)
     if (report) report.path = call.path.virtual
@@ -1427,7 +1433,11 @@ export class Dispatcher implements DispatcherView {
         // A single backend cannot see nested mounts or judge
         // each child's stat through the session's policies.
         result = null
-      } else if (name === 'before_full_walk' && !(await isDirectory(mount, p))) {
+      } else if (
+        name === 'before_full_walk' &&
+        call.directory !== true &&
+        !(await isDirectory(mount, p))
+      ) {
         result = null
       } else if (name === 'before_full_walk' && !vfs.supports(name)) {
         await this.fullWalk.files(mount, call)

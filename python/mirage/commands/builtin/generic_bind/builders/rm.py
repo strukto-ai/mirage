@@ -100,7 +100,9 @@ async def rm(
                     # The mount is asked before anything goes, as for
                     # cp -r: a removal cut short would leave a tree that
                     # looks untouched.
-                    await before_full_walk(dispatch_of(ctx), p, "rm")
+                    await before_full_walk(
+                        dispatch_of(ctx), p, "rm", directory=True
+                    )
                     # -v names each entry before the tree goes in one
                     # call; a tree it cannot list whole goes entry by
                     # entry, as does one on a mount without rm_r, one

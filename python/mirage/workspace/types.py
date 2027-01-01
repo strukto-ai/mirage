@@ -12,7 +12,7 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from collections.abc import Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -63,9 +63,14 @@ class MountRow:
             when the backend accepts byte windows.
         local (bool): the mount lists from its own store (its VFS's
             ``local``), so listing a folder costs no request.
+        named_pipes (bool): a name there may be a pipe another process
+            writes (its VFS's ``named_pipes``).
         keeps_listings (bool): the mount keeps listings past the command
             that fetched them (an index ttl above zero), so a stat it
             answers may come from one as it was then.
+        keeps_stat (Callable[[str], Awaitable[bool]] | None): whether the
+            mount's kept listings answer a stat of a path, which then asks
+            the backend nothing.
         keeps_bodies (bool): the mount serves a file's bytes from the
             workspace's file cache without asking the backend first
             (reads cached under ``read: bounded``), so a read may answer
@@ -93,7 +98,9 @@ class MountRow:
     workspace_limits: Mapping[str, Limit] = field(default_factory=dict)
     calls: frozenset[str] = frozenset()
     local: bool = False
+    named_pipes: bool = False
     keeps_listings: bool = False
+    keeps_stat: Callable[[str], Awaitable[bool]] | None = None
     keeps_bodies: bool = False
     concurrent_reads: int = 1
     pinned: Callable[[str], bool] | None = None

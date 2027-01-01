@@ -865,7 +865,7 @@ async def mv_generic(
             # the mount cannot list is GNU's `cannot access` line, the
             # source and the destination left as they were (GNU has
             # made the destination directory by then).
-            await before_full_walk(dispatch, src, "mv")
+            await before_full_walk(dispatch, src, "mv", directory=True)
             unlisted: list[str] = []
             listed = await walk(
                 move.readdir,

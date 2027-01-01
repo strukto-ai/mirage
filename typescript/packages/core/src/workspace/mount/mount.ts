@@ -32,7 +32,7 @@ import {
   parseFlags as grepFlags,
   searchTargetAdmitted,
 } from '../../commands/builtin/generic/grep.ts'
-import { fileAdmitted } from '../../commands/builtin/grep_select.ts'
+import { dirAdmitted, fileAdmitted } from '../../commands/builtin/grep_select.ts'
 import {
   dispatchStat,
   linkFollow,
@@ -75,14 +75,15 @@ import {
   truncateByRewrite,
 } from '../../core/generic/rewrite.ts'
 import {
+  MissingPathError,
   ebusy,
   enoent,
   enotdir,
   enotsup,
   invalidName,
   isEnoent,
+  isFsError,
   isWalkError,
-  MissingPathError,
 } from '../../errors/fs.ts'
 import { type Egress, withEgress } from '../../io/gateway.ts'
 import { checkMemory, memoryRoom } from '../../io/memory.ts'
@@ -1796,6 +1797,24 @@ export class MountEntry {
   }
 
   /**
+   * Whether the kept listings answer a stat of `path`, an absence one proves
+   * included, so that it asks the backend nothing. Mirrors Python's
+   * `keeps_stat`.
+   */
+  async keepsStat(path: string): Promise<boolean> {
+    if (!this.lists) return false
+    return this.use(async () => {
+      try {
+        return (await this.stored('stat', this.scope(path), this.index)) !== null
+      } catch (err) {
+        if (!isFsError(err)) throw err
+        logger.debug?.(`a kept listing answers ${path}: ${String(err)}`)
+        return true
+      }
+    })
+  }
+
+  /**
    * Whether a kept listing vouches for its children's names only. A folder's
    * version moves when its names change, not when a child is edited in place,
    * so under `fresh` a mount whose listings are checked by folder answers a
@@ -2292,7 +2311,8 @@ export class MountEntry {
       grep !== null &&
       (grep.skipDirectories === true ||
         grep.skipDevices === true ||
-        !fileAdmitted(path.rawPath, grep.filters))
+        !dirAdmitted(path.rawPath, grep.filters, true) ||
+        !fileAdmitted(path.rawPath, grep.filters, true))
     const admit = decides
       ? (entry: FileStat | null): boolean =>
           entry === null || searchTargetAdmitted(grep, path, entry)
@@ -2856,7 +2876,8 @@ export class MountEntry {
    * Collect only requested answers while the mount is held. A request for no
    * lines asks for each file's stat alone, so it leaves out a path whose stat
    * the stored listings answer, and is not sent when they answer every one. A
-   * whole read skips listed folders and files sized past the remaining budget.
+   * file this command listed answers with its row. A whole read skips listed
+   * folders and files sized past the remaining budget.
    * Explicit reads also skip names proved absent by a listing this command
    * fetched. An older listing cannot rule out a file another client created.
    * The VFS gets that budget as `inlineBytes`. An explicit request for bytes
@@ -2875,11 +2896,14 @@ export class MountEntry {
     const whole = options.firstLines === undefined && options.lastLines === undefined
     const rowsOnly = options.firstLines === 0
     const absent = new Map<string, PathSpec>()
+    const listed: FileEntry[] = []
     const room = memoryRoom()
     const inlineBytes = room === null ? limit : Math.min(limit, room)
     return this.use(async () => {
       if (this.lists && (rowsOnly || whole)) {
         let left = inlineBytes
+        const fresh = (scope: PathSpec): boolean =>
+          this.index.listedThisCommand(folderOf(indexKey(this.prefix, scope)))
         for (const [path, scope] of [...scopes]) {
           let row: FileStat | null
           try {
@@ -2887,26 +2911,23 @@ export class MountEntry {
           } catch (err) {
             if (!isEnoent(err)) throw err
             if (rowsOnly) scopes.delete(path)
-            else if (
-              explicit &&
-              this.index.listedThisCommand(folderOf(indexKey(this.prefix, scope)))
-            ) {
-              absent.set(path, scope)
-            }
+            else if (explicit && fresh(scope)) absent.set(path, scope)
             continue
           }
           if (row === null) continue
           const size = row.size ?? 0
-          if (rowsOnly || row.type === FileType.DIRECTORY || size > left) scopes.delete(path)
-          else left -= size
+          if (rowsOnly || row.type === FileType.DIRECTORY || size > left) {
+            scopes.delete(path)
+            if (rowsOnly && row.type === FileType.FILE && fresh(scope))
+              listed.push({ path: scope, stat: row })
+          } else left -= size
         }
       }
-      if (scopes.size === 0) return null
       const asked = [...scopes].flatMap(([path, scope]) =>
         !absent.has(path) && this.spells(path) ? [scope] : [],
       )
-      if (asked.length === 0 && !absent.size) return null
-      return this.framed(async () => {
+      if (asked.length === 0 && !absent.size) return listed.length > 0 ? listed : null
+      const answer = await this.framed(async () => {
         let stream = asked.length
           ? await this.vfs.readMany(asked, { ...options, inlineBytes })
           : null
@@ -2924,6 +2945,7 @@ export class MountEntry {
           explicit && this.vfs.boundedReadAhead,
         )
       })
+      return listed.length > 0 ? [...listed, ...(answer ?? [])] : answer
     })
   }
 

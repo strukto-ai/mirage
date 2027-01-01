@@ -31,6 +31,7 @@ import {
   deferSubtrees,
   dispatchedReadTree,
   dispatchedWalkTree,
+  firstRead,
   listsLocally,
   pagedSubtrees,
   treeWalk,
@@ -1659,6 +1660,61 @@ describe('SiblingReads', () => {
     for (const path of paths) expect((await stated(path)).type).toBe(DIR)
     expect(reads.operands.map((spec) => spec.virtual)).toEqual(['/m/a', '/m/c'])
   })
+
+  it("asks for a lone operand's stat with the walk's first read", async () => {
+    const levels = new Levels({ '/m': ['a/', 'f'], '/m/a': ['leaf'] })
+    let proceed: () => void = () => undefined
+    const asked = new Promise<void>((resolve) => (proceed = resolve))
+    const readTree: ReadTree = (...read) => {
+      proceed()
+      return levels.readTree(...read)
+    }
+    const stat = async (): Promise<FileStat> => {
+      // Only the read below the operand lets its stat go on.
+      await asked
+      return new FileStat({ name: 'm', type: DIR })
+    }
+    const operand = at('/m')
+    const reads = new SiblingReads(() => 4, { first: firstRead(readTree, undefined, 2) })
+    expect((await reads.stats(stat, [operand])(operand)).type).toBe(DIR)
+    expect(await levels.walked(reads, '/m')).toEqual(['/m', '/m/a'])
+    expect(levels.asked).toEqual(['/m', '/m/a'])
+    await reads.close()
+  })
+
+  it.each([
+    [DIR, false, undefined, true, 1],
+    // A read no walk comes for is dropped with the stat's answer.
+    [FILE, false, undefined, true, 1],
+    [null, false, undefined, true, 1],
+    [DIR, false, undefined, false, 1],
+    // A stat that costs no call tells first, and so does a walk that opens
+    // nothing.
+    [DIR, true, undefined, true, 0],
+    [DIR, false, 0, true, 0],
+  ])(
+    'keeps a first read only for a folder the walk opens (%s, kept %s, maxDepth %s, opens %s)',
+    async (type, kept, maxDepth, opens, asked) => {
+      const levels = new Levels({ '/m': ['f'] })
+      const stat = async (path: PathSpec): Promise<FileStat> => {
+        await Promise.resolve()
+        if (type === null) throw enoent(path)
+        return new FileStat({ name: 'm', type })
+      }
+      const operand = at('/m')
+      const mounts = { ...limits({ '/': -1 }), keepsStat: () => Promise.resolve(kept) }
+      const reads = new SiblingReads(() => 4, {
+        ...(maxDepth === undefined ? {} : { maxDepth }),
+        first: firstRead(levels.readTree, mounts),
+      })
+      const stated = reads.stats(stat, [operand], () => opens)(operand)
+      if (type === null) await expect(stated).rejects.toMatchObject({ code: 'ENOENT' })
+      else expect((await stated).type).toBe(type)
+      expect(levels.asked).toHaveLength(asked)
+      expect(reads.pending.size).toBe(asked === 1 && type === DIR && opens ? 1 : 0)
+      await reads.close()
+    },
+  )
 
   /** Operands read whole, each answering `size` entries. */
   class Subtrees {

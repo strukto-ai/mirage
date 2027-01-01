@@ -102,7 +102,9 @@ async def copy_directory(
     if whole_tree:
         if await _copied_whole(run, strategy, src, target):
             return
-        await before_full_walk(run.dispatch, src, "cp")
+        await before_full_walk(
+            run.dispatch, src, "cp", directory=src_kind is FileType.DIRECTORY
+        )
     await _copy_found(run, strategy, src, target, into_itself)
 
 

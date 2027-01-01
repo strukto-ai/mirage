@@ -36,6 +36,7 @@ from mirage.commands.builtin.generic_bind.files import (
     feeds_pipe,
 )
 from mirage.commands.builtin.grep_pushdown import (
+    BesideSearch,
     CompiledHints,
     SearchBinding,
     SearchHints,
@@ -48,6 +49,7 @@ from mirage.commands.builtin.grep_select import (
     excluded_by,
     file_admitted,
 )
+from mirage.commands.builtin.rg_filetypes import selects_types
 from mirage.commands.builtin.rg_glob import IgnoreRules, walk_candidate
 from mirage.commands.builtin.rg_scan import last_rule_name
 from mirage.commands.builtin.types import (
@@ -111,9 +113,11 @@ from mirage.workspace.planner.constants import (
     READ_AHEAD_HELD,
     WALK_ROWS,
 )
+from mirage.workspace.planner.types import ReadTree
 from mirage.workspace.planner.walk import (
     SiblingReads,
     defer_subtrees,
+    first_read,
     lists_locally,
     paged_subtrees,
     tree_walk,
@@ -1778,6 +1782,33 @@ class SearchWalk:
         )
         return self.reads
 
+    def first_listing(
+        self,
+        operand: PathSpec,
+        read_tree: ReadTree,
+        mounts: MountView | None,
+    ) -> SiblingReads | None:
+        """What a listing of every file below one folder reads, asked for
+        beside the folder's own stat; None where the mount lists from its
+        own store.
+
+        Args:
+            operand (PathSpec): the folder.
+            read_tree (ReadTree): what the walk reads with.
+            mounts (MountView | None): the mount boundaries.
+        """
+        if self.reads is not None:
+            return self.reads
+        if mounts is None or lists_locally(mounts, operand):
+            return None
+        self.enabled = True
+        self.reads = SiblingReads(
+            mounts.concurrent_reads,
+            whole=True,
+            first=first_read(read_tree, mounts),
+        )
+        return self.reads
+
     def readers(
         self,
         files: CommandFiles,
@@ -1927,7 +1958,7 @@ def _admitted(
     if (
         f.hidden
         and ignores.empty
-        and not (f.globs or f.iglobs or f.type_selections)
+        and not (f.globs or f.iglobs or selects_types(f))
     ):
         return None
     walk = walk_filter(f, ignores=ignores)
@@ -2177,6 +2208,7 @@ async def search_inputs(
     originals: SearchOriginals | None = None,
     stream: OpenStream | None = None,
     ignores: IgnoreRules | None = None,
+    beside: BesideSearch | None = None,
 ) -> SearchInputs:
     """Bind grep's or rg's walker and matcher to one search of each scope.
 
@@ -2204,7 +2236,7 @@ async def search_inputs(
     reads_all = reads_ahead and not (
         f.filters.file_globs or f.filters.exclude_dir
         if isinstance(f, GrepFlags)
-        else f.globs or f.iglobs or f.type_selections or not rules.empty
+        else f.globs or f.iglobs or selects_types(f) or not rules.empty
     )
     admits = (
         _admitted(f, paths, ctx.cwd.virtual, rules) if reads_ahead else None
@@ -2257,6 +2289,20 @@ async def search_inputs(
                 links_of(ctx),
                 _rule_files(f),
             )
+        lists = (
+            whole
+            and not early
+            and not paged
+            and isinstance(f, RgFlags)
+            and f.list_files
+            and len(paths) == 1
+        )
+        if lists:
+            ahead = walk.first_listing(paths[0], read_tree, mounts_of(ctx))
+        elif whole or early or listing is not None:
+            ahead = None
+        else:
+            ahead = walk.siblings(paths, f, mounts_of(ctx))
         readdir, stat = tree_walk(
             read_tree,
             files.readdir,
@@ -2264,12 +2310,10 @@ async def search_inputs(
             whole,
             subtree_limit=subtree_limit,
             listing_for=listing,
-            reads=(
-                None
-                if whole or early or listing is not None
-                else walk.siblings(paths, f, mounts_of(ctx))
-            ),
+            reads=ahead,
         )
+        if lists and ahead is not None:
+            stat = ahead.stats(stat, paths)
 
         if (
             whole
@@ -2938,4 +2982,17 @@ async def search_inputs(
             ),
         )
         return _folder_by_folder(around, dirs, walk, waiting, ask)
-    return await answered(dirs, dirs[0] if len(paths) == 1 and dirs else None)
+    # A folder only its index may search is not listed before that answers.
+    walkable = [d for d in dirs if d.virtual not in index_only]
+    only = dirs[0] if len(paths) == 1 and dirs else None
+    if beside is None or not walkable:
+        return await answered(dirs, only)
+    also = asyncio.ensure_future(beside(walkable))
+    try:
+        found = await answered(dirs, only)
+    except BaseException:
+        also.cancel()
+        await asyncio.gather(also, return_exceptions=True)
+        raise
+    await also
+    return found

@@ -326,14 +326,19 @@ def stat_operands(
     if mounts is None:
         return stat
     alone = {path.virtual for path in paths if not descends(path)}
+    named = [
+        path
+        for path in paths
+        if path.walk_error is None
+        and (links is None or links.stat_at(path.virtual) is None)
+    ]
+    if len(named) == 1 and named[0].virtual in alone:
+        # Nothing below it is listed, so there is nothing to ask for beside
+        # its stat.
+        return stat
     return reads.stats(
         stat,
-        [
-            path
-            for path in paths
-            if path.walk_error is None
-            and (links is None or links.stat_at(path.virtual) is None)
-        ],
+        named,
         opens=lambda virtual, _: virtual not in alone,
         root_of=mounts.root_of,
     )

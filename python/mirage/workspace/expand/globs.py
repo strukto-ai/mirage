@@ -14,6 +14,7 @@
 
 import dataclasses
 import functools
+import itertools
 import posixpath
 
 from mirage.context import current_caller, session_visibility
@@ -45,6 +46,7 @@ from mirage.view.namespace_view import child_mount_names, namespace_names
 from mirage.view.types import NamespaceLinks
 from mirage.workspace.mount import MountRegistry
 from mirage.workspace.mount.mount import MountEntry
+from mirage.workspace.planner.walk import listing_options
 from mirage.workspace.session import SessionState
 from mirage.workspace.session.state import visible_env
 
@@ -110,7 +112,9 @@ def glob_options(session: SessionState) -> GlobOptions:
     )
 
 
-async def _listing(dispatch: DispatchFn, path: PathSpec) -> list[str]:
+async def _listing(
+    dispatch: DispatchFn, path: PathSpec, *, remaining_depth: int = 1
+) -> list[str]:
     """A directory's entries as the dispatcher lists them, the listing a
     glob walks: the session's hides, the links and the nested mount roots
     are the dispatcher's to apply.
@@ -119,8 +123,11 @@ async def _listing(dispatch: DispatchFn, path: PathSpec) -> list[str]:
         dispatch (DispatchFn): the workspace's dispatcher.
         path (PathSpec): the directory, carrying the segment as its
             pattern.
+        remaining_depth (int): the levels the walk takes from here on.
     """
-    entries, _ = await dispatch("readdir", path)
+    entries, _ = await dispatch(
+        "readdir", path, **listing_options(path, None, remaining_depth)
+    )
     return list(entries)
 
 
@@ -143,6 +150,7 @@ async def expand_glob(
     mount: MountEntry,
     paths: list[PathSpec],
     limit: int,
+    below: int = 0,
 ) -> list[PathSpec]:
     """Expand pattern specs on one mount, one at a time, through the
     dispatcher's listing and stat, refused past ``limit`` matches.
@@ -156,6 +164,8 @@ async def expand_glob(
         mount (MountEntry): the mount owning the words.
         paths (list[PathSpec]): the words, pattern specs among them.
         limit (int): the most matches one word may have; -1 for any.
+        below (int): how many levels under the matches the caller goes on
+            to.
     """
     if dispatch is None or not mount.answers("readdir"):
         return list(paths)
@@ -173,7 +183,12 @@ async def expand_glob(
     for p in paths:
         out.extend(
             await resolve(
-                [dataclasses.replace(p, vfs_path=mount_key(p.virtual, prefix))]
+                [
+                    dataclasses.replace(
+                        p, vfs_path=mount_key(p.virtual, prefix)
+                    )
+                ],
+                below=below,
             )
         )
     return out
@@ -324,6 +339,7 @@ async def _level_matches(
     links: NamespaceLinks | None,
     dir_virtual: str,
     seg: str,
+    below: int = 0,
 ) -> list[str]:
     """One descent step: the dispatcher's listing of the parent's mount,
     matched, plus the namespace's.
@@ -341,6 +357,7 @@ async def _level_matches(
         links (NamespaceLinks | None): the namespace symlink table.
         dir_virtual (str): the parent directory, slash-terminated.
         seg (str): the glob segment being matched.
+        below (int): how many levels the walk takes after this one.
     """
     real = _listing_dir(links, dir_virtual)
     owner = _mount_of(registry, real, mount)
@@ -357,7 +374,9 @@ async def _level_matches(
     try:
         # One step of a walk is not the word's expansion, which
         # resolve_globs limits once the walk is done.
-        matches = await expand_glob(registry.dispatch, owner, [spec], -1)
+        matches = await expand_glob(
+            registry.dispatch, owner, [spec], -1, below
+        )
     except OSError:
         # This parent is not a listable directory; bash skips it during
         # descent. A nested mount root or a link under it is still real.
@@ -488,6 +507,19 @@ async def _walk(
         if globstar and seg == "**" and i > first and typed[i - 1] == "**":
             continue
         gathered: list[tuple[str, str, bool]] = []
+        # The levels the walk surely takes after this segment: a `.`, a `..`
+        # and a `**` end what is known of them.
+        ahead = len(
+            list(
+                itertools.takewhile(
+                    lambda rest: (
+                        rest not in (".", "..")
+                        and not (globstar and rest == "**")
+                    ),
+                    typed[i + 1 :],
+                )
+            )
+        )
 
         async def step(
             entry: tuple[str, str, bool],
@@ -530,7 +562,12 @@ async def _walk(
                         False,
                     )
                     for child in await _level_matches(
-                        registry, mount, links, parent.rstrip("/") + "/", seg
+                        registry,
+                        mount,
+                        links,
+                        parent.rstrip("/") + "/",
+                        seg,
+                        ahead,
                     )
                 )
             return matches

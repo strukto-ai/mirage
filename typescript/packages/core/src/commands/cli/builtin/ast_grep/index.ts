@@ -1043,7 +1043,7 @@ async function execute(
     roots.push(root)
     if (stat.type === FileType.DIRECTORY) {
       directory = true
-      await beforeFullWalk(dispatchOf(ctx), root, 'ast-grep')
+      await beforeFullWalk(dispatchOf(ctx), root, 'ast-grep', { directory })
       continue
     }
     lone.add(root.virtual)

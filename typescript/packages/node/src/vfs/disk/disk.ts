@@ -98,6 +98,7 @@ export class DiskVFS extends VFS {
   override readonly cachesReads: boolean = false
   // byte store: stat() sizes every file from metadata
   override readonly sizesAlwaysKnown: boolean = true
+  override readonly namedPipes: boolean = true
   override readonly indexTtl: number = 60
   // Each folder's listing is stored at the folder's own version (inode and
   // change times, core/disk/fs/listing_version.ts), so a fresh mount re-lists

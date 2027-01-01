@@ -37,6 +37,7 @@ from mirage.workspace.planner.walk import (
     defer_subtrees,
     dispatched_read_tree,
     dispatched_walk_tree,
+    first_read,
     lists_locally,
     paged_subtrees,
     tree_walk,
@@ -1708,6 +1709,72 @@ async def test_an_operand_the_walk_leaves_closed_is_not_read_ahead():
     for path in paths:
         assert (await stated(path)).type is DIR
     assert [spec.virtual for spec in reads.operands] == ["/m/a", "/m/c"]
+
+
+@pytest.mark.asyncio
+async def test_a_lone_operands_stat_goes_out_with_the_walks_first_read():
+    levels = _Levels({"/m": ["a/", "f"], "/m/a": ["leaf"]})
+    asked = asyncio.Event()
+
+    async def read_tree(path, **options):
+        asked.set()
+        return await levels.read_tree(path, **options)
+
+    async def stat(_path):
+        # Only the read below the operand lets its stat go on.
+        await asked.wait()
+        return FileStat(name="m", type=DIR)
+
+    operand = PathSpec.from_str_path("/m")
+    first = first_read(read_tree, _VIEW, 2)
+    async with aclosing(SiblingReads(lambda _: 4, first=first)) as reads:
+        row = await reads.stats(stat, [operand])(operand)
+        assert row is not None and row.type is DIR
+        assert await levels.walked(reads, "/m") == ["/m", "/m/a"]
+    assert levels.asked == ["/m", "/m/a"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("kind", "kept", "maxdepth", "opens", "asked"),
+    [
+        (DIR, False, None, True, 1),
+        # A read no walk comes for is dropped with the stat's answer.
+        (FILE, False, None, True, 1),
+        (None, False, None, True, 1),
+        (DIR, False, None, False, 1),
+        # A stat that costs no call tells first, and so does a walk that
+        # opens nothing.
+        (DIR, True, None, True, 0),
+        (DIR, False, 0, True, 0),
+    ],
+)
+async def test_a_first_read_is_kept_only_for_a_folder_the_walk_opens(
+    kind, kept, maxdepth, opens, asked
+):
+    levels = _Levels({"/m": ["f"]})
+
+    async def keeps_stat(_virtual):
+        return kept
+
+    async def stat(path):
+        await asyncio.sleep(0)
+        if kind is None:
+            raise enoent(path)
+        return FileStat(name="m", type=kind)
+
+    operand = PathSpec.from_str_path("/m")
+    first = first_read(levels.read_tree, replace(_VIEW, keeps_stat=keeps_stat))
+    reads = SiblingReads(lambda _: 4, maxdepth=maxdepth, first=first)
+    async with aclosing(reads):
+        stated = reads.stats(stat, [operand], lambda _virtual, _row: opens)
+        if kind is None:
+            with pytest.raises(FileNotFoundError):
+                await stated(operand)
+        else:
+            assert (await stated(operand)).type is kind
+        assert len(levels.asked) == asked
+        assert len(reads.pending) == (asked and kind is DIR and opens)
 
 
 class _Subtrees:

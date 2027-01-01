@@ -48,9 +48,15 @@ export interface MountRow {
   readonly commandLimits?: ReadonlyMap<string, Limit>
   /** The workspace's, which a command's walk resolves through beside the mount's. */
   readonly workspaceLimits?: Readonly<Record<string, Limit>>
+  /** A name there may be a pipe another process writes (its VFS's
+   * `namedPipes`). */
+  readonly namedPipes?: boolean
   /** The mount keeps listings past the command that fetched them (an index
    * ttl above zero), so a stat it answers may come from one as it was then. */
   readonly keepsListings?: boolean
+  /** Whether the mount's kept listings answer a stat of a path, which then
+   * asks the backend nothing. */
+  readonly keepsStat?: (path: string) => Promise<boolean>
   /** The mount serves a file's bytes from the workspace's file cache without
    * asking the backend first (reads cached under `read: bounded`), so a read
    * may answer bytes older than a stat taken beside it. */

@@ -314,7 +314,7 @@ export async function cpGeneric(
   const trees = new SourceTrees(
     walker ?? ownWalk,
     look,
-    (src) => beforeFullWalk(dispatch, src, 'cp'),
+    (src, directory) => beforeFullWalk(dispatch, src, 'cp', { directory }),
     copies?.links,
     ahead,
     concurrentReads,

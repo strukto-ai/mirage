@@ -69,7 +69,7 @@ export async function readdir(
   }
   const prefix = under(w.p)
   const links = ((options?.metadataFields ?? MetadataFields.ALL) & MetadataFields.NLINK) !== 0
-  if (options !== undefined && (options.remainingDepth ?? 1) > 1 && path.pattern === null) {
+  if (options !== undefined && (options.remainingDepth ?? 1) > 1) {
     const seeds = await seedListings(client, entries, options)
     if (seeds.size > 0) {
       try {

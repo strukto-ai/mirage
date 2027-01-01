@@ -1571,7 +1571,7 @@ def dir_aware_stream(files: CommandFiles, ctx: Context) -> ReadStreamFn:
 
 
 async def resolve_or_empty(
-    files: CommandFiles, paths: Sequence[PathSpec]
+    files: CommandFiles, paths: Sequence[PathSpec], below: int = 0
 ) -> list[PathSpec]:
     """Expand glob operands, or [] when there is nothing to resolve.
 
@@ -1582,8 +1582,9 @@ async def resolve_or_empty(
     Args:
         files (CommandFiles): the command's files.
         paths (Sequence[PathSpec]): Raw path operands (may hold globs).
+        below (int): how many levels under each operand the command lists.
     """
-    return await files.resolve_glob(paths) if paths else []
+    return await files.resolve_glob(paths, below=below) if paths else []
 
 
 def refuse_reveal(

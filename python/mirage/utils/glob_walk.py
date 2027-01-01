@@ -413,6 +413,7 @@ async def expand_pattern(
     concurrent_reads: Callable[[str], int] | None = None,
     stat_many: Callable[[list[PathSpec]], Awaitable[dict[str, FileStat]]]
     | None = None,
+    below: int = 0,
 ) -> list[PathSpec]:
     """Expand a glob PathSpec segment-by-segment via readdir.
 
@@ -423,11 +424,14 @@ async def expand_pattern(
     intermediate match that cannot be listed (a file, or a vanished
     entry) is skipped, matching bash's directories-only descent for
     non-final components. Fixed names in a row are one path: a last one is
-    checked whole, and one a pattern follows is only listed.
+    checked whole, and one a pattern follows is only listed. A listing that
+    is not the walk's last is told how many levels the walk still takes
+    from there, so a mount that can answers the later ones with it.
 
     Args:
-        readdir (Callable): readdir ``readdir(path)`` returning absolute
-            virtual paths.
+        readdir (Callable): readdir ``readdir(path, remaining_depth=n)``
+            returning absolute virtual paths, the number given where it is
+            more than the folder's own level.
         path (PathSpec): unresolved spec whose ``vfs_path`` still
             contains the pattern.
         access (SessionAccess | None): the session's shell options.
@@ -440,6 +444,8 @@ async def expand_pattern(
             together; a fixed last name is checked under every folder of
             its level in one such call, and a file it leaves out by its
             own stat.
+        below (int): how many levels under each match the caller goes on
+            to list.
     """
     prefix = path.virtual[: len(path.virtual.rstrip("/")) - len(path.vfs_path)]
     segments = glob_parts(path.vfs_path, access) if path.vfs_path else []
@@ -517,13 +523,15 @@ async def expand_pattern(
                         parent = child.rpartition("/")[0] or "/"
                     else:
                         return [child] if isinstance(row, FileStat) else []
+                levels = len(segments) - depth + below
                 entries: list[str] = await readdir(
                     PathSpec(
                         virtual=parent,
                         directory=parent,
                         vfs_path=rekey(path.virtual, path.vfs_path, parent),
                         pattern=seg if pattern else None,
-                    )
+                    ),
+                    **({"remaining_depth": levels} if levels > 1 else {}),
                 )
                 return entries
             except (
@@ -567,9 +575,15 @@ async def expand_pattern(
     ]
 
 
+# One folder's listing for a glob, told how many levels of names the walk takes
+# from there on (`remaining_depth`), this folder's own first.
+GlobReaddir = Callable[..., Awaitable[list[str]]]
+
+
 class ResolveGlobFn(Protocol):
     """A glob resolver, bound to the readdir and stat it walks with:
-    ``resolve(paths)``, the expansion of each operand in order.
+    ``resolve(paths)``, the expansion of each operand in order. ``below``
+    says how many levels under each match the command then lists itself.
 
     Named rather than left as `Callable[..., Any]`, because that erasure
     is what let the VFS base declare a wider parameter than any
@@ -577,12 +591,12 @@ class ResolveGlobFn(Protocol):
     """
 
     def __call__(
-        self, paths: Sequence[PathSpec], /
+        self, paths: Sequence[PathSpec], /, below: int = 0
     ) -> Awaitable[list[PathSpec]]: ...
 
 
 def make_resolve_glob(
-    readdir: Callable[..., Any],
+    readdir: GlobReaddir,
     limit: int = -1,
     stat: Callable[..., Any] | None = None,
     target_stat: LinkTargetStat | None = None,
@@ -597,7 +611,8 @@ def make_resolve_glob(
     """Build a glob resolver, ``resolve(paths)``, over a readdir.
 
     Args:
-        readdir (Callable): readdir ``readdir(path)``.
+        readdir (Callable): readdir ``readdir(path, remaining_depth=n)``
+            (``expand_pattern``).
         limit (int): the most matches one pattern may have (the mount's
             ``walk_limit``); -1 for no cap.
         stat (Callable | None): stat ``stat(path)``, which is what lets a
@@ -616,7 +631,9 @@ def make_resolve_glob(
             together, for a fixed last name.
     """
 
-    async def resolve_glob(paths: Sequence[PathSpec], /) -> list[PathSpec]:
+    async def resolve_glob(
+        paths: Sequence[PathSpec], /, below: int = 0
+    ) -> list[PathSpec]:
         found = await resolve_glob_with(
             readdir,
             paths,
@@ -628,6 +645,7 @@ def make_resolve_glob(
             exact_stat,
             concurrent_reads,
             stat_many,
+            below,
         )
         if resolved is not None:
             resolved(found)
@@ -709,6 +727,7 @@ async def resolve_glob_with(
     concurrent_reads: Callable[[str], int] | None = None,
     stat_many: Callable[[list[PathSpec]], Awaitable[dict[str, FileStat]]]
     | None = None,
+    below: int = 0,
 ) -> list[PathSpec]:
     """Shared resolve_glob loop over a backend's readdir.
 
@@ -717,7 +736,9 @@ async def resolve_glob_with(
     unmatched glob word stays the literal (bash with nullglob off: the
     command then errors on it like GNU), and a pattern matching more than
     ``limit`` paths is refused (``GlobLimitError``), not cut short; -1 for
-    no limit. Per-backend glob modules bind their own readdir.
+    no limit. Several words are expanded side by side, their calls together
+    no more than the mount takes at once. Per-backend glob modules bind
+    their own readdir.
 
     The spec shape is how a caller chooses between the two answers, and
     the choice matters because the literal is not distinguishable from a
@@ -729,8 +750,8 @@ async def resolve_glob_with(
     can tell whether the union is empty.
 
     Args:
-        readdir (Callable): readdir ``readdir(path)`` returning absolute
-            virtual paths.
+        readdir (Callable): readdir ``readdir(path, remaining_depth=n)``
+            returning absolute virtual paths (``expand_pattern``).
         paths (Sequence[PathSpec]): specs to resolve.
         limit (int): the most matches one pattern may have; past it the
             glob is refused (``GlobLimitError``), not cut short. -1 for no
@@ -746,13 +767,24 @@ async def resolve_glob_with(
             an internal expansion's matches are left as listed.
         stat_many (Callable | None): the stats of several files asked
             together, for a fixed last name.
+        below (int): how many levels under each match the caller goes on
+            to list.
     """
-    result: list[PathSpec] = []
     vis = session_visibility(access)
-    for p in paths:
-        if p.resolved:
-            result.append(p)
-        elif p.pattern:
+    globs = [p for p in paths if p.pattern and not p.resolved]
+    width = (
+        max(1, min(concurrent_reads(p.virtual) for p in globs))
+        if concurrent_reads is not None and len(globs) > 1
+        else 1
+    )
+    if width > 1:
+        calls = asyncio.Semaphore(width)
+        readdir = _within(calls, readdir)
+        exact_stat = exact_stat and _within(calls, exact_stat)
+        stat_many = stat_many and _within(calls, stat_many)
+
+    async def expand(p: PathSpec) -> list[PathSpec]:
+        if p.pattern and not p.resolved:
             # A trailing slash asks for directories only, and every match
             # keeps one (`*/` -> `sub/`), the same rule the shell tier
             # applies in workspace/expand/globs.py. The slash is not part
@@ -780,6 +812,7 @@ async def resolve_glob_with(
                     exact_stat,
                     concurrent_reads,
                     stat_many,
+                    below,
                 )
                 if path_visible(vis, m.virtual)
             ]
@@ -799,17 +832,36 @@ async def resolve_glob_with(
                 # marks come off here. Dir-shaped specs (PathSpec.dir)
                 # keep the empty result, which is what a caller that has
                 # to merge these matches with another source asks for.
-                result.append(
+                return [
                     _unmark_spec(
                         dataclasses.replace(p, pattern=None, resolved=True)
                     )
-                )
-                continue
+                ]
             if 0 <= limit < len(matched):
                 raise GlobLimitError(unmark_globs(p.raw_path), limit)
             if follow is not None and is_word_shaped(p):
                 matched = await _follow_matches(follow, matched)
-            result.extend(matched)
-        else:
-            result.append(p)
+            return matched
+        return [p]
+
+    result: list[PathSpec] = []
+    async for found in glob_level(paths, expand, lambda _: width):
+        result.extend(found)
     return result
+
+
+def _within(
+    calls: asyncio.Semaphore, call: Callable[..., Awaitable[_Result]]
+) -> Callable[..., Awaitable[_Result]]:
+    """``call``, started once ``calls`` has room for it.
+
+    Args:
+        calls (asyncio.Semaphore): the calls under way.
+        call (Callable): what to call.
+    """
+
+    async def held(*args: Any, **kwargs: Any) -> _Result:
+        async with calls:
+            return await call(*args, **kwargs)
+
+    return held

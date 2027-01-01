@@ -15,7 +15,7 @@
 import { classify } from '../../../../errors/classify.ts'
 import { fsStrerror, isFsError } from '../../../../errors/fs.ts'
 import { posixPhrase } from '../../../../errors/posix.ts'
-import { PathSpec, type FileType, type NativeCopy, type PrimitiveCopy } from '../../../../types.ts'
+import { FileType, PathSpec, type NativeCopy, type PrimitiveCopy } from '../../../../types.ts'
 import { parent } from '../../../../utils/path.ts'
 import { rstripSlash } from '../../../../stdlib/str.ts'
 import { spelledFrom } from '../../utils/paths.ts'
@@ -76,7 +76,7 @@ export async function copyDirectory(
   }
   if (wholeTree) {
     if (await copiedWhole(run, strategy, src, target)) return
-    await beforeFullWalk(run.dispatch, src, 'cp')
+    await beforeFullWalk(run.dispatch, src, 'cp', { directory: srcKind === FileType.DIRECTORY })
   }
   await copyFound(run, strategy, src, target, intoItself)
 }

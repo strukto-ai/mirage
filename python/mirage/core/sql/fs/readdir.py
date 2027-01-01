@@ -67,11 +67,7 @@ async def readdir(
     links = options is None or bool(
         options.metadata_fields & MetadataFields.NLINK
     )
-    if (
-        options is not None
-        and options.remaining_depth > 1
-        and path.pattern is None
-    ):
+    if options is not None and options.remaining_depth > 1:
         seeds = await _seed_listings(client, entries, options)
         if seeds:
             try:
