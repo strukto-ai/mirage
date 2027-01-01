@@ -14,6 +14,7 @@ from fakeredis.aioredis import FakeRedis
 from redis.asyncio import Redis
 from redis.exceptions import ResponseError
 
+from mirage.cache.file.ram import RAMFileCacheStore
 from mirage.cache.index import redis as redis_index
 from mirage.cache.index.config import Evicted, LookupStatus, row_json
 from mirage.cache.index.constants import (
@@ -25,6 +26,7 @@ from mirage.cache.index.constants import (
 )
 from mirage.cache.index.redis import RedisIndexCacheStore
 from mirage.cache.index.scope import command_scope
+from mirage.cache.index.view import IndexView
 from mirage.cache.manager import CacheManager
 from mirage.types import FileChangeKind, FileStat, FileType, PathSpec
 from mirage.utils.ids import SeededIdSource
@@ -1895,6 +1897,34 @@ async def test_a_tree_is_read_in_trips_that_follow_its_rows(
         assert (await store.list_dir("/m/d0")).entries is not None
         assert (await store.get("/m/d0")).entry is not None
         assert trips == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("written", [(), ("/m/d150", "/m/d90", "/m/d3")])
+async def test_a_write_costs_a_gated_tree_one_read_more(
+    rolling_client, trips, written
+):
+    client, prefix = rolling_client
+    store = RedisIndexCacheStore(client=client, key_prefix=prefix)
+
+    async def gate(folder, version):
+        if folder in written:
+            await store.set_dir("/elsewhere", [])
+        return True
+
+    await store.refill_dirs(_tree(200, 300), await store.refill_token())
+    view = IndexView(
+        store,
+        RAMFileCacheStore(),
+        "/m",
+        lambda _: True,
+        may_serve_listing=gate,
+    )
+    trips.clear()
+    tree = await view.stored_tree("/m")
+    assert tree is not None and len(tree) == 500
+    reads = trips.count(("EVAL", redis_index._READ_TREE))
+    assert 3 <= reads <= 3 + len(written)
 
 
 @pytest.mark.asyncio

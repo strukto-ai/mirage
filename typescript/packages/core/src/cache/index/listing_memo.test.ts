@@ -343,6 +343,29 @@ describe('ListingMemo', () => {
     expect(folder.reads).toBe(2)
   })
 
+  // Twin of test_a_listing_read_ahead_stands_as_long_as_a_kept_one.
+  it.each([
+    ['nothing', true],
+    ['a drop by the host', true],
+    ['a listing written', false],
+    ['a row written', false],
+    ['the window', false],
+    ['its expiry', false],
+  ])('a listing read ahead stands as long as a kept one (%s: %s)', (since, stands) => {
+    const listing = { entries: ['/d/a'] }
+    const rows = new Map<string, FileStat>()
+    const expiresAt = WALL + (since === 'the window' ? 60 : LISTING_TRUST_WINDOW / 2)
+    const read = { listing, rows, mark: memo.mark(), expiresAt }
+    expect(memo.stands(read)).toBe(true)
+    expect(memo.stands({ listing, rows })).toBe(true)
+    if (since === 'a drop by the host') memo.dropped('before', 'after')
+    else if (since === 'a listing written') memo.wrote()
+    else if (since === 'a row written') memo.rowWrote('/d/a')
+    else if (since === 'the window') elapsed = LISTING_TRUST_WINDOW
+    else if (since === 'its expiry') elapsed = LISTING_TRUST_WINDOW / 2
+    expect(memo.stands(read)).toBe(stands)
+  })
+
   it.each([false, true])('lets no caller change a later answer (partial=%s)', async (partial) => {
     const folder = new Folder(undefined, partial)
     const field = partial ? 'partialEntries' : 'entries'

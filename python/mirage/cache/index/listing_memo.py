@@ -20,7 +20,7 @@ from dataclasses import dataclass, replace
 from time import monotonic
 from weakref import WeakSet
 
-from mirage.cache.index.config import DirRead, ListResult
+from mirage.cache.index.config import DirRead, ListResult, ReadMark
 from mirage.cache.index.constants import (
     DROPS_KEPT,
     LISTING_TRUST_WINDOW,
@@ -44,17 +44,6 @@ _DROPS_BY_PREFIX: dict[str, list[tuple[int, str, str]]] = {}
 # The open memos on each prefix, which share its write count.
 _HOLDERS_BY_PREFIX: dict[str, WeakSet["ListingMemo"]] = {}
 _PREFIX_LOCK = threading.Lock()
-
-
-@dataclass(frozen=True, slots=True)
-class ReadMark:
-    """Where a read of Redis began: the write counts before it, the time,
-    and the command that made it, None outside one."""
-
-    stamp: int | None
-    writes: int
-    row_writes: int
-    at: float
 
 
 @dataclass
@@ -147,11 +136,29 @@ class ListingMemo:
         with _PREFIX_LOCK:
             _HOLDERS_BY_PREFIX.setdefault(key_prefix, WeakSet()).add(self)
 
-    def _live(self, kept: _Read) -> bool:
+    def _current(
+        self, writes: int, read_at: float, expires_at: float | None
+    ) -> bool:
         return (
-            kept.writes_before == _WRITES_BY_PREFIX[self._key_prefix]
-            and monotonic() - kept.read_at < LISTING_TRUST_WINDOW
-            and self._clock.now() < kept.expires_at
+            writes == _WRITES_BY_PREFIX[self._key_prefix]
+            and monotonic() - read_at < LISTING_TRUST_WINDOW
+            and (expires_at is None or self._clock.now() < expires_at)
+        )
+
+    def _live(self, kept: _Read) -> bool:
+        return self._current(kept.writes_before, kept.read_at, kept.expires_at)
+
+    def stands(self, read: DirRead) -> bool:
+        """Whether a listing read ahead may still be used: for as long as a
+        kept one is served, and while no row has been written either.
+
+        Args:
+            read (DirRead): the listing, with where its read began.
+        """
+        mark = read.mark
+        return mark is None or (
+            self._current(mark.writes, mark.at, read.expires_at)
+            and mark.row_writes == _ROW_WRITES_BY_PREFIX[self._key_prefix]
         )
 
     def allows(self, paths: Sequence[str]) -> bool:

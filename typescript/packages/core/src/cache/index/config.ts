@@ -105,11 +105,29 @@ export interface ListResult {
   window?: boolean
 }
 
-/** A folder's listing, with its children's rows where one read found both. */
+/**
+ * Where a read of Redis began: the write counts before it, the time, and the
+ * command that made it, null outside one.
+ */
+export interface ReadMark {
+  readonly stamp: number | null
+  readonly writes: number
+  readonly rowWrites: number
+  readonly at: number
+}
+
+/**
+ * A folder's listing, with its children's rows where one read found both.
+ *
+ * `mark` and `expiresAt` say how long one read ahead stands; a store that reads
+ * no further than it is asked sets neither.
+ */
 export interface DirRead {
   readonly listing: ListResult
   /** Leaves out a child whose row is not held; null where the rows were not read. */
   readonly rows: Map<string, FileStat> | null
+  readonly mark?: ReadMark
+  readonly expiresAt?: number | null
 }
 
 /** Which listing of a folder an index holds. */

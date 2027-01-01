@@ -1623,8 +1623,11 @@ class RedisIndexCacheStore(IndexCacheStore):
                 self._listings.keep(
                     mark, _text(path), listing, expires_at, rows or {}
                 )
-            read[_text(path)] = DirRead(listing, rows)
+            read[_text(path)] = DirRead(listing, rows, mark, expires_at)
         return read
+
+    def serves_ahead(self, read: DirRead) -> bool:
+        return self._listings.stands(read)
 
     async def held_dirs(self, folders: Sequence[str]) -> dict[str, DirStamp]:
         if not folders:
