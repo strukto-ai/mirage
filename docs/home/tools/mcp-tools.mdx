@@ -35,7 +35,8 @@ tools:
 With the [example functions file](/home/tools/custom#function-files) and
 a Python runtime, `orders quote --weight 2` becomes the tool
 `mcp__orders__quote` with input `{"weight": 2}`. A CLI's long flags are
-the tool's keys, with underscores for dashes.
+the tool's keys, with underscores for dashes. Git's tools also take
+`directory`, the folder they run in.
 
 For a GraphQL query, use its variable names as keys. A variable declared
 as `$teamIds: [ID]` accepts `{"teamIds": ["a", null]}`. Omitting the key

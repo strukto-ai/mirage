@@ -464,6 +464,61 @@ def test_an_option_that_spells_its_boolean_out_is_one_boolean_property() -> (
         listing.line({"draft": "no"})
 
 
+@pytest.mark.asyncio
+async def test_a_tool_runs_in_the_directory_its_cli_has_an_option_for() -> (
+    None
+):
+    ws = Workspace(
+        {"/repo": RAMVFS()}, mode=MountMode.EXEC, machines=[MontyRuntime()]
+    )
+
+    async def call(name: str, given: dict[str, JsonValue]) -> tuple[str, bool]:
+        result = await ws.tools.call(name, given)
+        return result.text, result.is_error
+
+    try:
+        ws.register_cli("git", cli_spec_for("git"), None, mcp=True)
+        ws.register_cli("hf", cli_spec_for("hf"), {"token": "x"}, mcp=True)
+        made = await ws.shell(
+            "mkdir /repo/app; cd /repo/app; git init -q; echo a > a; git add a"
+        )
+        assert await made.stderr_str() == ""
+        directory = "/repo/app"
+        await ws.shell("cd /")
+        assert await call("mcp__git__status", {}) == (
+            "fatal: not a git repository (or any of the parent directories): "
+            ".git",
+            True,
+        )
+        short: dict[str, JsonValue] = {
+            "args": ["--short"],
+            "directory": directory,
+        }
+        assert await call("mcp__git__status", short) == ("A  a", False)
+        text, _ = await call(
+            "mcp__git__commit", {"message": "one", "directory": directory}
+        )
+        assert "] one" in text
+        _, failed = await call("mcp__git__status", {"directory": [directory]})
+        assert failed
+        log = (
+            'await mcp__git__log(args=["--format=%s"], '
+            f'directory="{directory}")'
+        )
+        program = f'print(({log})["content"][0]["text"])'
+        assert (await ws.tools.code_execute("monty", program)).text == "one\n"
+        others = [
+            tool
+            for name, tool in ws.tools.mcp.items()
+            if not name.startswith("mcp__git__")
+        ]
+        assert others
+        for tool in others:
+            assert "directory" not in tool.input_schema.get("properties", {})
+    finally:
+        await ws.close()
+
+
 def test_an_option_that_takes_an_optional_value_keeps_its_words() -> None:
     pretty = CLI(
         spec=CommandSpec(

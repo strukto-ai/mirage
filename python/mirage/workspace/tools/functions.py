@@ -102,6 +102,9 @@ logger = logging.getLogger(__name__)
 # words as typed.
 WORDS_KEY = "args"
 
+# The property of a CLI's tools that says which folder the command runs in.
+DIRECTORY_KEY = "directory"
+
 # Prefix for generated names and disambiguated MCP tools.
 PREFIX = "mcp"
 
@@ -1088,11 +1091,63 @@ def _leaves_of(install: ToolInstall, key: str) -> Iterator[ToolFunction]:
         name = identifier(PREFIX, key, "_".join(path) if path else key)
         words = (head, *path)
         if raw or not takes_properties(leaf):
-            yield ToolFunction(
+            fn = ToolFunction(
                 name, words, leaf.description or "", _WORDS_SCHEMA, typed_words
             )
         else:
-            yield spec_function(name, words, leaf, _parents_of(cli.spec, path))
+            fn = spec_function(name, words, leaf, _parents_of(cli.spec, path))
+        yield fn if raw else _in_directory(fn, cli.spec)
+
+
+def _without_directory(
+    given: Mapping[str, JsonValue],
+) -> dict[str, JsonValue]:
+    return {k: v for k, v in given.items() if k != DIRECTORY_KEY}
+
+
+def _in_directory(fn: ToolFunction, root: CommandSpec) -> ToolFunction:
+    """``fn`` with the folder its command runs in as one more property,
+    where its CLI has an option for that (git's ``-C``): whoever calls
+    tools has no ``cd`` of its own.
+
+    Args:
+        fn (ToolFunction): a subcommand as a function.
+        root (CommandSpec): the grammar of its CLI.
+    """
+    option = next(
+        (one for one in root.arguments if root.operand_base in one.names), None
+    )
+    properties = fn.input_schema.get("properties")
+    shown = properties if isinstance(properties, dict) else {}
+    if option is None or DIRECTORY_KEY in shown:
+        return fn
+
+    def opening(given: Mapping[str, JsonValue]) -> list[str]:
+        words = (
+            fn.words
+            if fn.opening is None
+            else fn.opening(_without_directory(given))
+        )
+        directory = given.get(DIRECTORY_KEY)
+        if directory is None:
+            return list(words)
+        said = _valued(
+            argument_dest(option), _word("str", DIRECTORY_KEY, directory)
+        )
+        return [words[0], *said, *words[1:]]
+
+    return replace(
+        fn,
+        input_schema={
+            **fn.input_schema,
+            "properties": {
+                **shown,
+                DIRECTORY_KEY: _property(option, "str", False),
+            },
+        },
+        lower=lambda given: fn.lower(_without_directory(given)),
+        opening=opening,
+    )
 
 
 def _parents_of(root: CommandSpec, path: tuple[str, ...]) -> list[CommandSpec]:

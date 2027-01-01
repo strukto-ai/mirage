@@ -81,6 +81,9 @@ const DEC = new TextDecoder()
 /** The one property of a subcommand whose arguments no schema states: its words as typed. */
 export const WORDS_KEY = 'args'
 
+/** The property of a CLI's tools that says which folder the command runs in. */
+export const DIRECTORY_KEY = 'directory'
+
 /** Prefix for generated names and disambiguated MCP tools. */
 export const PREFIX = 'mcp'
 
@@ -905,10 +908,47 @@ function* leavesOf(install: ToolInstall, key: string): Generator<ToolFunction> {
   for (const [path, leaf] of leaves(cli.spec)) {
     const name = identifier(PREFIX, key, path.length > 0 ? path.join('_') : key)
     const words = [head, ...path]
-    yield raw || !takesProperties(leaf)
-      ? new ToolFunction(name, words, leaf.description ?? '', WORDS_SCHEMA, typedWords)
-      : specFunction(name, words, leaf, parentsOf(cli.spec, path))
+    const fn =
+      raw || !takesProperties(leaf)
+        ? new ToolFunction(name, words, leaf.description ?? '', WORDS_SCHEMA, typedWords)
+        : specFunction(name, words, leaf, parentsOf(cli.spec, path))
+    yield raw ? fn : inDirectory(fn, cli.spec)
   }
+}
+
+function withoutDirectory(given: Readonly<Record<string, JsonValue>>): Record<string, JsonValue> {
+  return Object.fromEntries(Object.entries(given).filter(([key]) => key !== DIRECTORY_KEY))
+}
+
+/**
+ * `fn` with the folder its command runs in as one more property, where its CLI
+ * has an option for that (git's `-C`): whoever calls tools has no `cd` of its
+ * own. Mirrors Python's `_in_directory`.
+ */
+function inDirectory(fn: ToolFunction, root: CommandSpec): ToolFunction {
+  const option = root.arguments.find(({ names }) => names.includes(root.operandBase ?? ''))
+  const properties = isRecord(fn.inputSchema.properties) ? fn.inputSchema.properties : {}
+  if (option === undefined || Object.hasOwn(properties, DIRECTORY_KEY)) return fn
+  return new ToolFunction(
+    fn.name,
+    fn.words,
+    fn.description,
+    {
+      ...fn.inputSchema,
+      properties: { ...properties, [DIRECTORY_KEY]: property(option, 'str', false) },
+    },
+    (given) => fn.lower(withoutDirectory(given)),
+    (given) => {
+      const [head = '', ...verbs] = fn.opening?.(withoutDirectory(given)) ?? fn.words
+      const directory = given[DIRECTORY_KEY] ?? null
+      if (directory === null) return [head, ...verbs]
+      return [
+        head,
+        ...valued(argumentDest(option), word('str', DIRECTORY_KEY, directory)),
+        ...verbs,
+      ]
+    },
+  )
 }
 
 function parentsOf(root: CommandSpec, path: readonly string[]): CommandSpec[] {
