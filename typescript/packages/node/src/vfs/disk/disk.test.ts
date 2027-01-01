@@ -1104,11 +1104,8 @@ describe('rg under a max depth', () => {
         const result = await ws.shell(`cd /w/d && ${cmd}`)
         expect([result.stdoutText, result.exitCode]).toEqual(['', 1])
       }
-      // grep -m0 looks at no operand.
-      expect(search).toHaveBeenCalledTimes(4)
-      const filter = search.mock.calls.at(-1)?.[1]
-      expect(filter?.shouldEnterDirectory('deep')).toBe(true)
-      expect(filter?.shouldSearchFile('a.txt')).toBe(false)
+      // Under -m0 neither looks at an operand.
+      expect(search).toHaveBeenCalledTimes(3)
     } finally {
       await ws.close()
     }

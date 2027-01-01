@@ -14,6 +14,7 @@
 
 import { findLayout } from '../../../rs/find.ts'
 import { recurses } from '../../../commands/builtin/generic/grep.ts'
+import { runMode } from '../../../commands/builtin/generic/rg.ts'
 import { PROGRAM_FILE_KEYS } from '../../../commands/builtin/constants.ts'
 import type { CLI } from '../../../commands/cli/types.ts'
 import { SPECS } from '../../../commands/spec/index.ts'
@@ -107,7 +108,7 @@ export function defaultCwdOperand(
   const parsed = parseCommand(spec, argv, cwd, cmdName)
   if (parsed.paths().length > 0) return null
   // --type-list reads no path, so there is no cwd to walk.
-  if (cmdName === 'rg' && new FlagView(parseToKwargs(parsed), spec).asBool('type_list')) {
+  if (cmdName === 'rg' && runMode(new FlagView(parseToKwargs(parsed), spec)) === 'type_list') {
     return null
   }
   // The list names the operands in the cwd's place.

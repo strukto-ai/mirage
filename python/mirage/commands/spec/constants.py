@@ -154,6 +154,22 @@ IN_ORDER_OPERANDS = frozenset({"find", "jq", "join", "uniq", "unzip"})
 # --no-recursion d --recursion e` stores d alone and all of e).
 TAPED_OPERANDS = frozenset({"tar"})
 
+# The options that say what a run does, for a program where the last one typed
+# says it, so one that stands in for an operand (``provided_by``) does only
+# while it is the last: the first word after `--files --json` is ripgrep's
+# pattern, and after `--json --files` a path (14.1.1).
+MODE_OPTIONS = {
+    "rg": (
+        "--files",
+        "--type-list",
+        "--json",
+        "--count",
+        "--count-matches",
+        "--files-with-matches",
+        "--files-without-match",
+    ),
+}
+
 # The option words a program's own loop reads by their spelling, so the
 # tape keeps each one where it was typed, as (SPELLED, word) just before
 # the occurrence it spells. bzip2 reads `--fast` and `--best` after every

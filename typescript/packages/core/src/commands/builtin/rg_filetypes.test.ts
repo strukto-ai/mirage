@@ -19,56 +19,65 @@ import { Verdict } from './rg_glob.ts'
 
 describe('FileTypes', () => {
   it('keeps a selected type and drops the rest', () => {
-    const types = new FileTypes([], [['py', false]])
+    const types = new FileTypes([['select', 'py']])
     expect(types.verdict('a.py', false)).toBe(Verdict.WHITELIST)
     expect(types.verdict('a.pyi', false)).toBe(Verdict.WHITELIST)
     expect(types.verdict('a.txt', false)).toBe(Verdict.IGNORE)
   })
 
   it('drops only a negated type', () => {
-    const types = new FileTypes([], [['txt', true]])
+    const types = new FileTypes([['negate', 'txt']])
     expect(types.verdict('a.txt', false)).toBe(Verdict.IGNORE)
     expect(types.verdict('a.py', false)).toBe(Verdict.NONE)
   })
 
   it('lets the last matching selection decide', () => {
     // `-t py -T py` drops every .py file.
-    const types = new FileTypes(
-      [],
-      [
-        ['py', false],
-        ['py', true],
-      ],
-    )
+    const types = new FileTypes([
+      ['select', 'py'],
+      ['negate', 'py'],
+    ])
     expect(types.verdict('a.py', false)).toBe(Verdict.IGNORE)
   })
 
   it('never speaks for a directory', () => {
-    expect(new FileTypes([], [['py', false]]).verdict('py', true)).toBe(Verdict.NONE)
+    expect(new FileTypes([['select', 'py']]).verdict('py', true)).toBe(Verdict.NONE)
   })
 
   it('refuses an unknown type', () => {
-    expect(() => new FileTypes([], [['nosuch', false]])).toThrow(
+    expect(() => new FileTypes([['select', 'nosuch']])).toThrow(
       'rg: unrecognized file type: nosuch',
     )
   })
 
   it('selects every type for all', () => {
-    const types = new FileTypes([], [['all', false]])
+    const types = new FileTypes([['select', 'all']])
     expect(types.verdict('a.rs', false)).toBe(Verdict.WHITELIST)
     expect(types.verdict('noext', false)).toBe(Verdict.IGNORE)
   })
 
   it('extends with --type-add and copies with include', () => {
-    const types = new FileTypes([['add', 'foo:*.md']], [['foo', false]])
+    const types = new FileTypes([
+      ['add', 'foo:*.md'],
+      ['select', 'foo'],
+    ])
     expect(types.verdict('c.md', false)).toBe(Verdict.WHITELIST)
-    const included = new FileTypes([['add', 'foo:include:py,md']], [['foo', false]])
+    const included = new FileTypes([
+      ['add', 'foo:include:py,md'],
+      ['select', 'foo'],
+    ])
     expect(included.verdict('b.py', false)).toBe(Verdict.WHITELIST)
     expect(included.verdict('c.md', false)).toBe(Verdict.WHITELIST)
   })
 
   it('empties a type with --type-clear before it is selected', () => {
-    expect(() => new FileTypes([['clear', 'py']], [['py', false]])).toThrow()
+    expect(
+      () =>
+        new FileTypes([
+          ['clear', 'py'],
+          ['select', 'py'],
+        ]),
+    ).toThrow()
   })
 })
 
@@ -88,14 +97,11 @@ describe('typeListing', () => {
   it('sorts names and globs', () => {
     // ripgrep 14.1.1: `--type-add 'zz:*.zz' --type-add 'zz:*.yy'` lists
     // `zz: *.yy, *.zz`, and an added glob joins a built-in type.
-    const types = new FileTypes(
-      [
-        ['add', 'zz:*.zz'],
-        ['add', 'zz:*.yy'],
-        ['add', 'py:*.zz'],
-      ],
-      [],
-    )
+    const types = new FileTypes([
+      ['add', 'zz:*.zz'],
+      ['add', 'zz:*.yy'],
+      ['add', 'py:*.zz'],
+    ])
     const listing = typeListing(types.definitions)
     expect(listing).toContain('zz: *.yy, *.zz')
     expect(listing).toContain('py: *.py, *.pyi, *.zz')
@@ -103,13 +109,10 @@ describe('typeListing', () => {
   })
 
   it('sorts by code point, an astral glob after a private-use one', () => {
-    const types = new FileTypes(
-      [
-        ['add', 'zz:*.\u{1F600}'],
-        ['add', 'zz:*.\uE000'],
-      ],
-      [],
-    )
+    const types = new FileTypes([
+      ['add', 'zz:*.\u{1F600}'],
+      ['add', 'zz:*.\uE000'],
+    ])
     expect(typeListing(types.definitions)).toContain('zz: *.\uE000, *.\u{1F600}')
   })
 })

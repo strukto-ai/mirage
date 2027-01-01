@@ -130,6 +130,41 @@
         "stdout": "/data/rgorder/b.y\n/data/rgorder/b.y\n",
         "stderr": ""
       }
+    },
+    {
+      "id": "rg_reads_its_type_options_in_order",
+      "seq": 120000182,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "nextcloud",
+        "tidb-filesystem",
+        "box"
+      ],
+      "command": "mkdir -p /data/rgo; cd /data/rgo; printf 'a NEEDLE b NEEDLE\\nfoo\\nbar NEEDLE\\nbaz\\n' > two.txt; printf 'x NEEDLE\\ny NEEDLE\\nno\\nz NEEDLE\\n' > run.txt; rg --sort path -l --type-add 'foo:*.txt' -t foo NEEDLE run.txt two.txt; rg -l -t all --type-clear txt NEEDLE run.txt; echo rc=$?; rg -l --type-clear txt -t all NEEDLE . ; echo rc=$?; rg --type-clear txt --type-add 'txt:*.md' --type-list | grep ^txt",
+      "expect": {
+        "exit": 0,
+        "stdout": "run.txt\ntwo.txt\nrc=2\nrc=1\ntxt: *.md\n",
+        "stderr": "rg: unrecognized file type: txt\n"
+      },
+      "flags": [
+        "t",
+        "type-add",
+        "type-clear"
+      ]
     }
   ]
 }

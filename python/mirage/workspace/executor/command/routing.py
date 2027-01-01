@@ -19,6 +19,7 @@ from collections.abc import Callable, Sequence
 from mirage.commands.builtin.constants import PROGRAM_FILE_KEYS
 from mirage.commands.builtin.generic.awk import is_assignment
 from mirage.commands.builtin.generic.grep import recurses
+from mirage.commands.builtin.generic.rg import run_mode
 from mirage.commands.builtin.utils.paths import dot_refusal
 from mirage.commands.builtin.utils.stream import attached_stat, stdin_target
 from mirage.commands.cli.types import CLI
@@ -129,9 +130,11 @@ def default_cwd_operand(
     parsed = parse_command(spec, argv, cwd, cmd_name)
     if parsed.paths():
         return None
-    if cmd_name == "rg" and FlagView(
-        parse_to_kwargs(parsed), spec=spec
-    ).as_bool("type_list"):
+    if (
+        cmd_name == "rg"
+        and run_mode(FlagView(parse_to_kwargs(parsed), spec=spec))
+        == "type_list"
+    ):
         # --type-list reads no path, so there is no cwd to walk.
         return None
     if (

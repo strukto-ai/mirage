@@ -65,8 +65,10 @@ def stream_config(patterns: list[str], f: RgFlags) -> dict[str, JsonValue]:
         "heading": f.heading,
         "passthru": f.passthru,
         "stop_on_nonmatch": f.stop_on_nonmatch,
-        "stats": f.stats,
-        "json": f.json,
+        # Under -q --json prints no records, and its summary counts a file
+        # as --stats does.
+        "stats": f.stats or (f.json and f.quiet),
+        "json": f.json and not f.quiet,
         "max_columns": f.max_columns,
         "max_count": f.max_count,
         "context_after": f.context_after,

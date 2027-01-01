@@ -14,7 +14,7 @@ from collections.abc import (
 from contextlib import suppress
 from dataclasses import replace
 from functools import partial
-from typing import TypedDict, TypeVar, assert_never, cast
+from typing import Literal, TypedDict, TypeVar, assert_never, cast
 
 from mirage.commands.builtin.constants import NOTHING_SEARCHED
 from mirage.commands.builtin.grep_pattern import (
@@ -31,7 +31,11 @@ from mirage.commands.builtin.grep_pushdown import (
 from mirage.commands.builtin.grep_scan import exit_code_for
 from mirage.commands.builtin.grep_select import excluded_by
 from mirage.commands.builtin.look_ahead import look_ahead
-from mirage.commands.builtin.rg_filetypes import FileTypes, type_listing
+from mirage.commands.builtin.rg_filetypes import (
+    FileTypes,
+    selects_types,
+    type_listing,
+)
 from mirage.commands.builtin.rg_glob import (
     DirRules,
     IgnoreRules,
@@ -49,6 +53,7 @@ from mirage.commands.builtin.rg_scan import (
     on_other_mount,
     open_error_line,
     os_error_text,
+    root_parents,
     root_stack,
     walk_error_line,
     walk_haystacks,
@@ -164,6 +169,27 @@ MAPPED_PATHS = 10
 # The synthetic cwd operand's spelling (routing.CWD_DEFAULT_RAW["rg"]):
 # a line that named no path at all.
 IMPLICIT_CWD = ""
+# The options that name a run's mode, of which the last counts.
+_MODES = (
+    "count",
+    "count_matches",
+    "files_with_matches",
+    "files_without_match",
+    "json",
+    "files",
+    "type_list",
+)
+# What the first, the second and the third -u stand for.
+_UNRESTRICTED = ("no_ignore", "hidden", "binary")
+# The kinds of ignore file --no-ignore drops, each by its own option too.
+_IGNORE_KINDS = ("dot", "exclude", "global", "parent", "vcs")
+# What each option on file types does to the ones named before it.
+_TYPE_CHANGES: dict[str, Literal["clear", "add", "select", "negate"]] = {
+    "type_clear": "clear",
+    "type_add": "add",
+    "type": "select",
+    "type_not": "negate",
+}
 # The options whose values mirage-rs reads, with the switches that decide
 # among them.
 SCANNED = (
@@ -274,7 +300,48 @@ def filename_flag(fl: FlagView) -> str | None:
     return _last(fl, "with_filename", "no_filename")
 
 
-def _binary_mode_of(fl: FlagView, unrestricted: int) -> str:
+def run_mode(fl: FlagView) -> str | None:
+    """What the run prints or lists: the last option that names a mode, as
+    in ripgrep 14.1.1, where one that searches takes over from --files or
+    --type-list as they do from it. --no-json takes back --json alone. None
+    for the matching lines.
+
+    Args:
+        fl (FlagView): rg's spec-bound flags.
+    """
+    mode = None
+    for name in fl.typed_order(*_MODES, "no_json"):
+        if fl.as_bool(name):
+            if name != "no_json":
+                mode = name
+            elif mode == "json":
+                mode = None
+    return mode
+
+
+def _spelled_out(fl: FlagView, *names: str) -> list[str]:
+    """Which of ``names`` the line set, in the order typed, each -u as the
+    option it stands for: the first is --no-ignore, the second --hidden and
+    the third --binary (ripgrep 14.1.1).
+
+    Args:
+        fl (FlagView): the flag view.
+        names (str): the dests of one last-wins group.
+    """
+    found: list[str] = []
+    given = 0
+    for name, value in fl.occurrences(*names, "unrestricted"):
+        if name != "unrestricted":
+            if value is not False:
+                found.append(name)
+            continue
+        most = max(given + 1, value if isinstance(value, int) else 0)
+        found.extend(n for n in _UNRESTRICTED[given:most] if n in names)
+        given = most
+    return found
+
+
+def _binary_mode_of(fl: FlagView) -> str:
     """How rg treats a binary file: the last word of its group decides.
 
     ``text`` under -a, which searches every byte as text; ``binary``
@@ -284,18 +351,32 @@ def _binary_mode_of(fl: FlagView, unrestricted: int) -> str:
 
     Args:
         fl (FlagView): the flag view.
-        unrestricted (int): how many -u the line gave.
     """
-    mode = "auto"
-    for name in fl.typed_order(
-        "text", "no_text", "binary", "no_binary", "unrestricted"
+    said = _spelled_out(fl, "text", "no_text", "binary", "no_binary")
+    return said[-1] if said and not said[-1].startswith("no_") else "auto"
+
+
+def _ignored_kinds(fl: FlagView) -> dict[str, bool]:
+    """Whether the walk reads each kind of ignore file, by the last option
+    that says: each --no-ignore-KIND drops its own, and --no-ignore drops
+    them all, as --ignore takes every one back (14.1.1). --ignore-file's are
+    none of them.
+
+    Args:
+        fl (FlagView): the flag view.
+    """
+    reads = dict.fromkeys(_IGNORE_KINDS, True)
+    for name in _spelled_out(
+        fl,
+        "no_ignore",
+        "ignore",
+        *(f"no_ignore_{kind}" for kind in _IGNORE_KINDS),
+        *(f"ignore_{kind}" for kind in _IGNORE_KINDS),
     ):
-        if name == "unrestricted":
-            if unrestricted >= 3 and mode == "auto":
-                mode = "binary"
-        else:
-            mode = {"text": "text", "binary": "binary"}.get(name, "auto")
-    return mode
+        kind = name.removeprefix("no_").removeprefix("ignore").strip("_")
+        for each in (kind,) if kind else _IGNORE_KINDS:
+            reads[each] = not name.startswith("no_")
+    return reads
 
 
 def parse_flags(fl: FlagView) -> RgFlags:
@@ -304,8 +385,8 @@ def parse_flags(fl: FlagView) -> RgFlags:
     Options that override one another are read in line order, the last
     one winning as it does in ripgrep: -i/-s/-S, -w/-x, -n/-N, -H/-I,
     every option and its --no- negation, --hidden/--no-hidden/-uu, the
-    output modes -c/--count-matches/-l/--files-without-match,
-    --heading/--no-heading, --passthru and the context options,
+    modes (``run_mode``), --heading/--no-heading, --passthru and the
+    context options,
     --sort/--sortr/--sort-files/--no-sort-files, and
     --context-separator/--no-context-separator.
 
@@ -322,13 +403,7 @@ def parse_flags(fl: FlagView) -> RgFlags:
     values = cast(RgValues, scanned("rg", fl.texts(*SCANNED)))
     case = _last(fl, "ignore_case", "case_sensitive", "smart_case")
     bounds = _last(fl, "word_regexp", "line_regexp")
-    listing = _last(
-        fl,
-        "count",
-        "count_matches",
-        "files_with_matches",
-        "files_without_match",
-    )
+    mode = run_mode(fl)
     # -p turns on --heading and -n, each overridden by a later negation.
     numbers = _last(fl, "line_number", "no_line_number", "pretty")
     vimgrep = fl.as_bool("vimgrep")
@@ -336,39 +411,16 @@ def parse_flags(fl: FlagView) -> RgFlags:
     column = columns == "column" if columns is not None else vimgrep
     # --json prints its own records: no heading or separators, and line
     # numbers unless -N turned them off.
-    json_records = _last(fl, "json", "no_json") == "json"
-    unrestricted = fl.as_int("unrestricted") or 0
-    binary_mode = _binary_mode_of(fl, unrestricted)
+    json_records = mode == "json"
+    binary_mode = _binary_mode_of(fl)
     mmap = _last(fl, "mmap", "no_mmap")
-    hidden = False
-    for name in fl.typed_order("hidden", "no_hidden", "unrestricted"):
-        if name == "hidden":
-            hidden = fl.as_bool(name)
-        elif name == "no_hidden":
-            hidden = not fl.as_bool(name) and hidden
-        elif unrestricted >= 2:
-            hidden = True
-    # -u is --no-ignore; each --no-ignore-* drops its own kind and
-    # --no-ignore drops every file, never --ignore-file's (14.1.1).
-    no_ignore = False
-    for name in fl.typed_order("no_ignore", "ignore", "unrestricted"):
-        if name == "no_ignore":
-            no_ignore = fl.as_bool(name) or no_ignore
-        elif name == "ignore":
-            no_ignore = not fl.as_bool(name) and no_ignore
-        elif unrestricted >= 1:
-            no_ignore = True
-
-    def reads(off: str, on: str) -> bool:
-        return not no_ignore and _last(fl, off, on) != off
-
-    vcs = reads("no_ignore_vcs", "ignore_vcs")
+    reads = _ignored_kinds(fl)
     ignore_sources = IgnoreSources(
-        vcs=vcs,
-        exclude=vcs and reads("no_ignore_exclude", "ignore_exclude"),
-        dot=reads("no_ignore_dot", "ignore_dot"),
+        vcs=reads["vcs"],
+        exclude=reads["vcs"] and reads["exclude"],
+        dot=reads["dot"],
         custom=".rgignore",
-        parents=reads("no_ignore_parent", "ignore_parent"),
+        parents=reads["parent"],
         require_git=_last(fl, "no_require_git", "require_git")
         != "no_require_git",
         bom=False,
@@ -376,19 +428,18 @@ def parse_flags(fl: FlagView) -> RgFlags:
     )
     separator = values["context_separator"]
     path_separator = values["path_separator"]
+    # --pre with a command turns off the -z before it, and -z the --pre. One
+    # with none preprocesses nothing.
+    command = fl.as_str("pre") or None
+    zips = ("search_zip", "no_search_zip", *(("pre",) if command else ()))
     globs = []
     for option, glob in fl.texts("glob", "glob_not"):
         if option == "glob_not":
             glob = glob[1:] if glob.startswith("!") else "!" + glob
         globs.append(glob)
-    selections = [
-        (value, name == "type_not")
-        for name, value in fl.occurrences("type", "type_not")
-        if isinstance(value, str)
-    ]
     changes: list[TypeChange] = [
-        ("clear" if name == "type_clear" else "add", value)
-        for name, value in fl.occurrences("type_clear", "type_add")
+        (_TYPE_CHANGES[name], value)
+        for name, value in fl.occurrences(*_TYPE_CHANGES)
         if isinstance(value, str)
     ]
     return RgFlags(
@@ -420,17 +471,16 @@ def parse_flags(fl: FlagView) -> RgFlags:
         )
         == "max_columns_preview",
         null=fl.as_bool("null"),
-        # One line terminator, the last of the three typed: NUL, CRLF
-        # or LF (ripgrep 14.1.1).
-        null_data=_last(fl, "null_data", "crlf", "no_crlf") == "null_data",
+        # One line terminator: --null-data and --crlf take each other's
+        # place, and --no-crlf takes back --crlf alone (ripgrep 14.1.1).
+        null_data=_last(fl, "null_data", "crlf") == "null_data",
         crlf=_last(fl, "null_data", "crlf", "no_crlf") == "crlf",
         multiline=_last(fl, "multiline", "no_multiline", "stop_on_nonmatch")
         == "multiline",
         stats=_last(fl, "stats", "no_stats") == "stats",
-        search_zip=_last(fl, "search_zip", "no_search_zip") == "search_zip",
-        # --pre with no command, or after --no-pre, preprocesses nothing.
-        pre=(fl.as_str("pre") or None)
-        if _last(fl, "pre", "no_pre") == "pre"
+        search_zip=_last(fl, *zips) == "search_zip",
+        pre=command
+        if _last(fl, "pre", "no_pre", "search_zip") == "pre"
         else None,
         pre_globs=tuple(fl.as_list("pre_glob")),
         json=json_records,
@@ -440,14 +490,14 @@ def parse_flags(fl: FlagView) -> RgFlags:
         if path_separator is None
         else text_view(path_separator),
         quiet=fl.as_bool("quiet"),
-        count_only=listing == "count",
-        count_matches=listing == "count_matches",
+        count_only=mode == "count",
+        count_matches=mode == "count_matches",
         include_zero=_last(fl, "include_zero", "no_include_zero")
         == "include_zero",
-        files_only=listing == "files_with_matches",
-        files_without_match=listing == "files_without_match",
-        list_files=fl.as_bool("files"),
-        type_list=fl.as_bool("type_list"),
+        files_only=mode == "files_with_matches",
+        files_without_match=mode == "files_without_match",
+        list_files=mode == "files",
+        type_list=mode == "type_list",
         with_filename=filename_flag(fl) == "with_filename",
         no_filename=filename_flag(fl) == "no_filename",
         # --vimgrep prints a location per line, so it never heads a group.
@@ -473,8 +523,7 @@ def parse_flags(fl: FlagView) -> RgFlags:
         )
         == "glob_case_insensitive",
         type_changes=tuple(changes),
-        type_selections=tuple(selections),
-        hidden=hidden,
+        hidden=_spelled_out(fl, "hidden", "no_hidden")[-1:] == ["hidden"],
         ignore_sources=ignore_sources,
         max_depth=values["max_depth"],
         max_filesize=values["max_filesize"],
@@ -509,7 +558,7 @@ def rg_type_listing(f: RgFlags) -> tuple[bytes, IOResult] | None:
     """
     if not f.type_list:
         return None
-    types = FileTypes(f.type_changes, f.type_selections)
+    types = FileTypes(f.type_changes)
     return format_records(type_listing(types.definitions)), IOResult()
 
 
@@ -533,9 +582,7 @@ def walk_filter(
     """
     return WalkFilter(
         Overrides(f.globs, f.iglobs, f.glob_case_insensitive),
-        types
-        if types is not None
-        else FileTypes(f.type_changes, f.type_selections),
+        types if types is not None else FileTypes(f.type_changes),
         f.hidden,
         f.max_depth,
         f.max_filesize,
@@ -622,6 +669,7 @@ class _DispatchReader:
         self._vfs = vfs
         self._walk_root = walk_root
         self._retained_read = retained_read
+        self._listed: dict[str, asyncio.Future[frozenset[str] | None]] = {}
 
     def scope_root(self, path: str) -> str:
         """The root of the mount the walk started on.
@@ -664,12 +712,28 @@ class _DispatchReader:
             logger.debug("no ignore file at %s: %s", path, exc)
             return None
 
+    async def list_ahead(self, dirs: Sequence[str]) -> None:
+        """List ``dirs`` together, ahead of the walk that asks for their
+        ``names``.
+
+        Args:
+            dirs (Sequence[str]): the directories' virtual paths.
+        """
+        for dir_ in dirs:
+            if dir_ not in self._listed:
+                self._listed[dir_] = asyncio.ensure_future(self._list(dir_))
+        await asyncio.gather(*self._listed.values(), return_exceptions=True)
+
     async def names(self, dir_: str) -> frozenset[str] | None:
         """A directory's entry names, None when it cannot be listed.
 
         Args:
             dir_ (str): the directory's virtual path.
         """
+        ahead = self._listed.get(dir_)
+        return await (self._list(dir_) if ahead is None else ahead)
+
+    async def _list(self, dir_: str) -> frozenset[str] | None:
         try:
             entries, _ = await self._vfs.dispatch("readdir", to_pathspec(dir_))
         except StoreError:
@@ -686,7 +750,7 @@ def ignore_reader(
     vfs: Files | None,
     walk_root: str | None = None,
     retained_read: Callable[[PathSpec], Awaitable[bytes | None]] | None = None,
-) -> IgnoreReader | None:
+) -> _DispatchReader | None:
     """How a walk reads ignore files, None without the session's files.
 
     Args:
@@ -766,7 +830,7 @@ def filters_files(f: RgFlags) -> bool:
     Args:
         f (RgFlags): the parsed flags.
     """
-    return bool(f.globs or f.iglobs or f.type_selections)
+    return bool(f.globs or f.iglobs or selects_types(f))
 
 
 def fifo_stat(path: str) -> FileStat:
@@ -900,7 +964,7 @@ async def rg_generic(
     f = parse_flags(fl)
     if (listing := rg_type_listing(f)) is not None:
         return listing
-    types = FileTypes(f.type_changes, f.type_selections)
+    types = FileTypes(f.type_changes)
     notes: list[str] = []
     walk = walk_filter(
         f,
@@ -922,8 +986,9 @@ async def rg_generic(
             "rg", texts, fl, operand_stream, RG_NO_PATTERN
         )
         # -f files that hold no pattern leave ripgrep nothing to search for,
-        # so it reads no operand, whatever the output mode (14.1.1).
-        if not patterns:
+        # as -m 0 does, so it reads no operand, whatever the output mode
+        # (14.1.1).
+        if not patterns or f.max_count == 0:
             return None, IOResult(exit_code=1)
         pat = open_rg(patterns, f)
 
@@ -933,6 +998,35 @@ async def rg_generic(
         retained_read = None
         unpruned = None
         upcoming: NextReads | None = None
+        mounts = mounts_of(ctx)
+        concurrent_reads = mounts.concurrent_reads if mounts else None
+
+        async def retained(path: PathSpec) -> bytes | None:
+            return None if retained_read is None else await retained_read(path)
+
+        reader = ignore_reader(ctx.vfs, ctx.walk_root, retained)
+
+        async def above(folders: Sequence[PathSpec]) -> None:
+            """List the folders above those searched, which the walk reads
+            ignore files by, beside the searches, where a mount takes all of
+            them at once.
+
+            Args:
+                folders (Sequence[PathSpec]): the folders being searched.
+            """
+            if reader is None or concurrent_reads is None:
+                return
+            dirs = {
+                dir_
+                for folder in folders
+                for dir_ in root_parents(
+                    folder.virtual, f.ignore_sources, reader
+                )
+            }
+            most = min(concurrent_reads(folder.virtual) for folder in folders)
+            if len(folders) + len(dirs) <= most:
+                await reader.list_ahead(sorted(dirs))
+
         if binding is not None:
             hints = (
                 compiled_hints(pat.stream)
@@ -954,6 +1048,7 @@ async def rg_generic(
                 originals,
                 pat.stream if pat and not fl.as_paths("ignore_file") else None,
                 walk.ignores,
+                above,
             )
             read, readdir, stat = inputs.read, inputs.readdir, inputs.stat
             settled = inputs.settled
@@ -972,7 +1067,6 @@ async def rg_generic(
         # A walk over several mounts hands a file it found over as the
         # operand of a run, and the line did not name that one.
         named = ctx.walk_root in (None, paths[0].virtual)
-        mounts = mounts_of(ctx)
 
         # Named operands use the dispatcher's listing errors. Only the walk
         # wrapper can answer empty for a separately searched mount.
@@ -1018,7 +1112,6 @@ async def rg_generic(
         # the fan-out that would search the mount itself is off too.
         boundary = mounts if f.one_file_system else None
         stopped: set[str] = set()
-        concurrent_reads = mounts.concurrent_reads if mounts else None
 
         def files_found(
             readdir_fn: Callable[[str], Awaitable[list[str]]],
@@ -1038,7 +1131,7 @@ async def rg_generic(
                 boundary,
                 link_resolver(ctx),
                 stopped,
-                ignore_reader(ctx.vfs, ctx.walk_root, retained_read),
+                reader,
                 notes,
                 operand_readdir=readdir_fn,
                 settled=settled,
@@ -1446,21 +1539,6 @@ async def _settled(
             io.limit_exit_code = 0 if selected else 1
 
 
-def json_summary(f: RgFlags) -> bool:
-    """Whether --json writes its records and the summary: only for the
-    printing modes, -c and -l printing as they do without it.
-
-    Args:
-        f (RgFlags): the parsed flags.
-    """
-    return f.json and not (
-        f.count_only
-        or f.count_matches
-        or f.files_only
-        or f.files_without_match
-    )
-
-
 def runs_parallel(f: RgFlags) -> bool:
     """Whether ripgrep searches more than one path on its parallel
     searcher: -j1 and a sort hold it to one thread.
@@ -1486,13 +1564,13 @@ def _opens(f: RgFlags, binary: bool) -> bool:
 
 def printed_path(path: str, f: RgFlags) -> str:
     """A path as ripgrep prints it, every ``/`` spelled as
-    --path-separator asks.
+    --path-separator asks, but for --json.
 
     Args:
         path (str): the path.
         f (RgFlags): the parsed flags.
     """
-    if f.path_separator is None:
+    if f.path_separator is None or f.json:
         return path
     return path.replace("/", f.path_separator)
 
@@ -1926,7 +2004,7 @@ async def _search_all(
     progressive = not (f.stats or f.json or (f.search_zip and defer_summary))
     printed = selected = skipped = before = cut = False
     searched = 0
-    records = json_summary(f)
+    records = f.json
     totals = Totals()
     started = time.perf_counter()
     say = _speaker(f, notes, warnings, io)
@@ -2066,7 +2144,7 @@ async def _search_all(
                                 "elapsed": elapsed,
                             },
                         )
-                elif f.quiet and tally.selected and not damaged:
+                elif f.quiet and not damaged:
                     totals.add(tally, 0, elapsed)
             elif chunks:
                 if not printed:
@@ -2164,7 +2242,7 @@ def facts(fl: FlagView, operands: Sequence[str | PathSpec]) -> LineFacts:
         operands (Sequence[str | PathSpec]): the line's operands.
     """
     walks = not (
-        fl.as_bool("type_list")
+        run_mode(fl) == "type_list"
         or _last(fl, "one_file_system", "no_one_file_system")
         == "one_file_system"
     )

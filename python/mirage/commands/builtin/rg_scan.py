@@ -447,6 +447,23 @@ def _dirs_above(dir_: str, top: str) -> list[str]:
     return above
 
 
+def root_parents(
+    root: str, sources: IgnoreSources, reader: IgnoreReader
+) -> list[str]:
+    """The directories above the walk ``root`` is in whose listing its
+    ignore stack reads (``root_stack``), from its mount root down.
+
+    Args:
+        root (str): the walk's root.
+        sources (IgnoreSources): which files the walk reads.
+        reader (IgnoreReader): how they are read.
+    """
+    repos = sources.vcs and sources.require_git
+    if not (sources.parents or repos):
+        return []
+    return _dirs_above(reader.walk_root(root), reader.scope_root(root))
+
+
 async def root_stack(
     root: str,
     sources: IgnoreSources,
@@ -473,12 +490,7 @@ async def root_stack(
             several of them is read once.
     """
     start = reader.walk_root(root)
-    repos = sources.vcs and sources.require_git
-    above = (
-        _dirs_above(start, reader.scope_root(root))
-        if sources.parents or repos
-        else []
-    )
+    above = root_parents(root, sources, reader)
     walked = _dirs_above(root, start) if sources.vcs or sources.dot else []
     held = {} if held is None else held
     for dir_ in above:

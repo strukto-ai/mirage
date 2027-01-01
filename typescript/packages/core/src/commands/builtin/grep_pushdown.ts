@@ -149,7 +149,14 @@ export interface SearchInputs {
   readonly next?: NextReads | undefined
 }
 
-/** Select readers and lend the matcher while checking an ordered prefix. */
+/** What a walk also needs of the folder operands. */
+export type BesideSearch = (folders: readonly PathSpec[]) => Promise<void>
+
+/**
+ * Select readers and lend the matcher while checking an ordered prefix.
+ * `beside` is called with the folder operands as their mounts are asked, for
+ * what the walk also needs of each, and waited for with the answers.
+ */
 export interface SearchBinding {
   readonly lookup: SearchLookup
   readonly inputs: (
@@ -159,6 +166,7 @@ export interface SearchBinding {
     originals: SearchOriginals | null,
     stream: OpenStream | null,
     ignores: IgnoreRules | null,
+    beside?: BesideSearch,
   ) => Promise<SearchInputs>
 }
 

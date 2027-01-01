@@ -3,6 +3,7 @@ from collections.abc import Callable, Sequence
 from mirage.commands.builtin.constants import PROGRAM_FILE_KEYS
 from mirage.commands.builtin.generic.grep import parse_flags as grep_flags
 from mirage.commands.builtin.generic.rg import parse_flags as rg_flags
+from mirage.commands.builtin.generic.rg import run_mode
 from mirage.commands.builtin.grep_pattern import (
     pattern_lines,
     pattern_origins,
@@ -109,7 +110,7 @@ def program_files(name: str, flags: dict[str, FlagValue]) -> list[PathSpec]:
         flags (dict[str, FlagValue]): spec-bound flags with PATH values.
     """
     fl = FlagView(flags, spec=SPECS[name])
-    if name == "rg" and (fl.as_bool("files") or fl.as_bool("type_list")):
+    if name == "rg" and run_mode(fl) in ("files", "type_list"):
         return []
     files = fl.as_paths(PROGRAM_FILE_KEYS[name])
     return [*files, *fl.as_paths("exclude_from")] if name == "grep" else files

@@ -819,10 +819,8 @@ async def test_rg_under_a_max_depth_scans_no_deeper_than_the_walk(tmp_path):
         for cmd in ("grep -rm0 needle .", "rg -m0 needle ."):
             result = await ws.shell(f"cd /w/d && {cmd}")
             assert (result.stdout, result.exit_code) == (b"", 1)
-        # grep -m0 looks at no operand.
-        assert len(admitted) == 4
-        assert admitted[-1].should_enter_directory("deep")
-        assert not admitted[-1].should_search_file("a.txt")
+        # Under -m0 neither looks at an operand.
+        assert len(admitted) == 3
     finally:
         await ws.close()
 

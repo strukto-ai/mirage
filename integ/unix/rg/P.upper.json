@@ -1498,6 +1498,41 @@
         "n",
         "a"
       ]
+    },
+    {
+      "id": "rg_P_dot_star_starts_where_a_line_it_reads_does",
+      "seq": 120000190,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "nextcloud",
+        "tidb-filesystem",
+        "box"
+      ],
+      "command": "export LC_ALL=C.UTF-8; mkdir -p /data/rgo; cd /data/rgo; printf 'a NEEDLE b NEEDLE\\nfoo\\nbar NEEDLE\\nbaz\\n' > two.txt; printf 'x NEEDLE\\ny NEEDLE\\nno\\nz NEEDLE\\n' > run.txt; printf 'caf\\351 NEEDLE na\\357ve\\nplain NEEDLE\\n' > l.txt; rg -a -P '.*NEEDLE' l.txt; echo --; rg -a -P -c '.{0,30}NEEDLE' l.txt; rg -a -P -c '.*NEEDLE|zzz' l.txt; rg -P -o '.*?E' two.txt | head -n 3",
+      "expect": {
+        "exit": 0,
+        "stdout": "plain NEEDLE\n--\n2\n2\na NE\nE\nDLE\n",
+        "stderr": ""
+      },
+      "flags": [
+        "P",
+        "a",
+        "o"
+      ]
     }
   ]
 }

@@ -105,6 +105,44 @@
         "l",
         "i"
       ]
+    },
+    {
+      "id": "rg_the_last_mode_typed_wins",
+      "seq": 120000183,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "mkdir -p /data/rgo; cd /data/rgo; printf 'a NEEDLE b NEEDLE\\nfoo\\nbar NEEDLE\\nbaz\\n' > two.txt; printf 'x NEEDLE\\ny NEEDLE\\nno\\nz NEEDLE\\n' > run.txt; rg -l --count-matches NEEDLE two.txt; rg --count-matches -l NEEDLE two.txt; rg --files -c NEEDLE two.txt; rg -l --files | sort; rg --type-list --count-matches NEEDLE -g two.txt; rg --json -c NEEDLE two.txt; rg -c --json -q NEEDLE two.txt | grep -c summary",
+      "expect": {
+        "exit": 0,
+        "stdout": "3\ntwo.txt\n2\nrun.txt\ntwo.txt\ntwo.txt:3\n2\n1\n",
+        "stderr": ""
+      },
+      "flags": [
+        "l",
+        "c",
+        "files",
+        "json"
+      ]
     }
   ]
 }

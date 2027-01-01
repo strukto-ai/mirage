@@ -311,7 +311,7 @@ def _parse_line(
     typed_dests = list(flags)
     env_dests = _fill_absent(flags, cs, env)
     _check_filled(scan, typed_dests)
-    slots = _supplied_slots(cs, flags, len(scan.raw_args))
+    slots = _supplied_slots(cs, flags, len(scan.raw_args), scan.program)
     args = _classify_operands(
         scan, slots, builtin and cmd_name in constants.STDIN_SCRIPT_COMMANDS
     )
@@ -442,21 +442,31 @@ def _check_filled(scan: Scan, typed_dests: list[str]) -> None:
 
 
 def _supplied_slots(
-    cs: CompiledSpec, flags: Mapping[str, ParsedFlagValue], count: int
+    cs: CompiledSpec,
+    flags: Mapping[str, ParsedFlagValue],
+    count: int,
+    program: str,
 ) -> list[Argument]:
     """The operand slots this line's operands go to, in order. A flag that
-    stands in for a slot (``provided_by``) leaves it out, and an optional
-    slot takes only a word no required slot needs.
+    stands in for a slot (``provided_by``) leaves it out, one of a program's
+    ``MODE_OPTIONS`` only as the last of them typed, and an optional slot
+    takes only a word no required slot needs.
 
     Args:
         cs (CompiledSpec): compiled spec tables.
         flags (Mapping[str, ParsedFlagValue]): the parsed flag bag.
         count (int): how many operands the line carries.
+        program (str): the builtin whose own grammar this is, else empty.
     """
+    modes = {cs.dest_of(n) for n in constants.MODE_OPTIONS.get(program, ())}
+    overridden = [name for name in flags if name in modes][:-1]
     slots = [
         op
         for op in cs.positional
-        if not any(cs.dest_of(name) in flags for name in op.provided_by)
+        if not any(
+            (dest := cs.dest_of(name)) in flags and dest not in overridden
+            for name in op.provided_by
+        )
     ]
     required = sum(positional_required(op) for op in slots) + (
         cs.rest is not None and positional_required(cs.rest)

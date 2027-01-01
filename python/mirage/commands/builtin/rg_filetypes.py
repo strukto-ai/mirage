@@ -16,7 +16,7 @@ import re
 from collections.abc import Sequence
 
 from mirage.commands.builtin.rg_glob import Verdict, compile_glob
-from mirage.commands.builtin.types import TypeChange, TypeSelection
+from mirage.commands.builtin.types import RgFlags, TypeChange
 from mirage.commands.errors import UsageError
 from mirage.utils.generated.rg_types import DEFAULT_TYPES
 
@@ -83,39 +83,35 @@ class FileTypes:
     type matches is dropped.
 
     Args:
-        changes (Sequence[TypeChange]): the --type-clear and
-            --type-add values in line order, each as ``("clear", name)``
-            or ``("add", definition)``.
-        selections (Sequence[TypeSelection]): the -t and -T names in
-            line order, each with whether it negates (-T).
+        changes (Sequence[TypeChange]): the --type-clear, --type-add, -t
+            and -T values in line order, each as ``("clear", name)``,
+            ``("add", definition)``, ``("select", name)`` or ``("negate",
+            name)``. ``all`` selects the types that stand where it is
+            typed, so clearing one later leaves a name no type has.
 
     Raises:
         UsageError: a definition is malformed, a selected type does not
             exist, or a selected glob does not compile.
     """
 
-    def __init__(
-        self,
-        changes: Sequence[TypeChange],
-        selections: Sequence[TypeSelection],
-    ) -> None:
+    def __init__(self, changes: Sequence[TypeChange]) -> None:
         defs = {name: list(globs) for name, globs in DEFAULT_TYPES.items()}
+        selections: list[tuple[str, bool]] = []
         for kind, value in changes:
             if kind == "clear":
                 defs.pop(value, None)
-            else:
+            elif kind == "add":
                 add_definition(defs, value)
+            else:
+                names = list(defs) if value == ALL_TYPES else [value]
+                selections.extend((name, kind == "negate") for name in names)
         self.definitions = defs
         self._selected = any(not negated for _, negated in selections)
         globs: list[tuple[re.Pattern[str], bool]] = []
         for name, negated in selections:
-            if name == ALL_TYPES:
-                chosen = [g for gs in defs.values() for g in gs]
-            elif name in defs:
-                chosen = defs[name]
-            else:
+            if name not in defs:
                 raise UsageError(f"rg: unrecognized file type: {name}")
-            globs.extend((compile_glob(g), negated) for g in chosen)
+            globs.extend((compile_glob(g), negated) for g in defs[name])
         self._globs = tuple(globs)
 
     def verdict(self, name: str, is_dir: bool) -> Verdict:
@@ -134,6 +130,15 @@ class FileTypes:
         if last is None:
             return Verdict.IGNORE if self._selected else Verdict.NONE
         return Verdict.IGNORE if last else Verdict.WHITELIST
+
+
+def selects_types(f: RgFlags) -> bool:
+    """Whether a -t or -T selects files by their type.
+
+    Args:
+        f (RgFlags): parsed flags.
+    """
+    return any(kind in ("select", "negate") for kind, _ in f.type_changes)
 
 
 def type_listing(defs: dict[str, list[str]]) -> list[str]:

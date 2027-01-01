@@ -12,7 +12,7 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from typing import Literal
 
@@ -155,6 +155,10 @@ async def list_folder(folder: str) -> FolderSearch:
     return FolderWalk(None)
 
 
+# What a walk also needs of the folder operands.
+BesideSearch = Callable[[Sequence[PathSpec]], Awaitable[None]]
+
+
 @dataclass(frozen=True, slots=True)
 class SearchInputs:
     """What a grep or rg walk reads through once its search is bound.
@@ -188,7 +192,14 @@ class SearchInputs:
 
 @dataclass(frozen=True, slots=True)
 class SearchBinding:
-    """Select readers and lend the matcher while checking an ordered prefix."""
+    """Select readers and lend the matcher while checking an ordered prefix.
+
+    Args:
+        lookup (SearchLookup): how the operands' mounts are searched.
+        inputs (Callable): binds the search. Its last argument is called with
+            the folder operands as their mounts are asked, for what the walk
+            also needs of each, and waited for with the answers.
+    """
 
     lookup: SearchLookup
     inputs: Callable[
@@ -199,6 +210,7 @@ class SearchBinding:
             SearchOriginals | None,
             OpenStream | None,
             IgnoreRules | None,
+            BesideSearch | None,
         ],
         Awaitable[SearchInputs],
     ]

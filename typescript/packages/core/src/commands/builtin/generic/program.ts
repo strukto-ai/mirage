@@ -1,6 +1,6 @@
 import { patternLines, patternOrigins, typedPatterns } from '../grep_pattern.ts'
 import { parseFlags as grepFlags } from './grep.ts'
-import { parseFlags as rgFlags } from './rg.ts'
+import { parseFlags as rgFlags, runMode } from './rg.ts'
 import { UsageError } from '../../errors.ts'
 import { osErrorText } from '../rg_scan.ts'
 import { dispatchStat } from '../utils/paths.ts'
@@ -77,7 +77,7 @@ export async function readProgramFile(
  */
 export function programFiles(name: string, bag: Record<string, FlagValue>): PathSpec[] {
   const fl = new FlagView(bag, specOf(name))
-  if (name === 'rg' && (fl.asBool('files') || fl.asBool('type_list'))) return []
+  if (name === 'rg' && ['files', 'type_list'].includes(runMode(fl) ?? '')) return []
   const files = fl.asPaths(PROGRAM_FILE_KEYS[name] ?? 'f')
   return name === 'grep' ? [...files, ...fl.asPaths('exclude_from')] : files
 }

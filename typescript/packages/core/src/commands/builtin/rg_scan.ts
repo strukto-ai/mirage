@@ -279,6 +279,16 @@ function dirsAbove(dir: string, top: string): string[] {
 }
 
 /**
+ * The directories above the walk `root` is in whose listing its ignore stack
+ * reads (`rootStack`), from its mount root down. Mirrors Python's
+ * `root_parents`.
+ */
+export function rootParents(root: string, sources: IgnoreSources, reader: IgnoreReader): string[] {
+  const repos = sources.vcs && sources.requireGit
+  return sources.parents || repos ? dirsAbove(reader.walkRoot(root), reader.scopeRoot(root)) : []
+}
+
+/**
  * The ignore stack above `root`, up to its mount root. With
  * parents off a repository above still counts, so a `.gitignore` below it
  * applies, as the ignore crate keeps its parents' `.git` while it drops
@@ -298,8 +308,7 @@ export async function rootStack(
   held = new Map<string, Promise<DirRules | null>>(),
 ): Promise<IgnoreStack> {
   const start = reader.walkRoot(root)
-  const repos = sources.vcs && sources.requireGit
-  const above = sources.parents || repos ? dirsAbove(start, reader.scopeRoot(root)) : []
+  const above = rootParents(root, sources, reader)
   const walked = sources.vcs || sources.dot ? dirsAbove(root, start) : []
   const [parents, passed] = await Promise.all([
     Promise.all(

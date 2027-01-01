@@ -16,14 +16,14 @@ import { FlagView } from '../../../spec/flag_view.ts'
 import { specOf } from '../../../spec/builtins.ts'
 import { searchBinding } from '../search.ts'
 
-import { facts, rgGeneric } from '../../generic/rg.ts'
+import { facts, rgGeneric, runMode } from '../../generic/rg.ts'
 import { MetadataFields } from '../../../../types.ts'
 import type { CommandFn } from '../../../types.ts'
 import type { GenericCommand } from '../adapter.ts'
 import { commandFiles, resolveOrEmpty } from '../files.ts'
 
 function metadataFields(flags: FlagView): MetadataFields {
-  if (!flags.asBool('files')) return MetadataFields.ALL
+  if (runMode(flags) !== 'files') return MetadataFields.ALL
   let fields: MetadataFields = MetadataFields.BASIC
   for (const [name, value] of flags.occurrences('max_filesize', 'sort', 'sortr')) {
     if (name === 'max_filesize') fields |= MetadataFields.SIZE

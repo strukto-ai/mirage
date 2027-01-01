@@ -13,7 +13,11 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 
-from mirage.commands.builtin.generic.rg import facts, rg_generic
+from mirage.commands.builtin.generic.rg import (
+    facts,
+    rg_generic,
+    run_mode,
+)
 from mirage.commands.builtin.generic_bind.adapter import GenericCommand
 from mirage.commands.builtin.generic_bind.files import command_files
 from mirage.commands.builtin.generic_bind.search import search_binding
@@ -26,7 +30,7 @@ from mirage.types import MetadataFields, PathSpec
 
 
 def _metadata_fields(flags: FlagView) -> MetadataFields:
-    if not flags.as_bool("files"):
+    if run_mode(flags) != "files":
         return MetadataFields.ALL
     fields = MetadataFields.BASIC
     for name, value in flags.occurrences("max_filesize", "sort", "sortr"):

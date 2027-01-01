@@ -302,8 +302,8 @@ class NextReads:
     room: Callable[[], bool]
 
 
-TypeChange = tuple[Literal["clear", "add"], str]
-TypeSelection = tuple[str, bool]
+# The --type-clear, --type-add, -t and -T values in line order.
+TypeChange = tuple[Literal["clear", "add", "select", "negate"], str]
 
 
 @dataclass(frozen=True, slots=True)
@@ -312,8 +312,8 @@ class RgFlags:
 
     parse_flags resolves mutually overriding options in command-line order.
     max_depth counts children at depth 1. null terminates filenames;
-    null_data selects NUL-delimited records. type_changes preserves add/clear
-    order; type_selections pairs each type name with an exclusion bit.
+    null_data selects NUL-delimited records. type_changes keeps --type-add,
+    --type-clear, -t and -T in the order typed.
     threads is -j, None when the line left ripgrep to pick. text is -a,
     which turns binary detection off; binary is -a, --binary or -uuu,
     which also searches the files a walk would skip as binary. encoding is
@@ -365,7 +365,6 @@ class RgFlags:
     iglobs: tuple[str, ...]
     glob_case_insensitive: bool
     type_changes: tuple[TypeChange, ...]
-    type_selections: tuple[TypeSelection, ...]
     hidden: bool
     ignore_sources: IgnoreSources
     max_depth: int | None

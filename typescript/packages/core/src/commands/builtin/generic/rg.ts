@@ -58,7 +58,7 @@ import {
   type SearchInputs,
 } from '../grep_pushdown.ts'
 import { exitCodeFor } from '../grep_scan.ts'
-import { FileTypes, typeListing } from '../rg_filetypes.ts'
+import { FileTypes, selectsTypes, typeListing } from '../rg_filetypes.ts'
 import {
   type IgnoreSources,
   type DirRules,
@@ -78,6 +78,7 @@ import {
   WalkFilter,
   onOtherMount,
   openErrorLine,
+  rootParents,
   rootStack,
   walkErrorLine,
   walkHaystacks,
@@ -109,7 +110,7 @@ import type { Files } from '../../../workspace/files.ts'
 import { getLogger } from '../../../utils/log.ts'
 import { NOTHING_SEARCHED } from '../constants.ts'
 import { GzipDataError } from '../../../utils/errors.ts'
-import type { EnterFolder, TypeChange, TypeSelection, RgFlags, Tally } from '../types.ts'
+import type { EnterFolder, TypeChange, RgFlags, Tally } from '../types.ts'
 
 const logger = getLogger('mirage.commands.builtin.generic.rg')
 
@@ -133,6 +134,27 @@ const MAPPED_PATHS = 10
 // The synthetic cwd operand's spelling (routing's CWD_DEFAULT_RAW.rg): a
 // line that named no path at all.
 const IMPLICIT_CWD = ''
+// The options that name a run's mode, of which the last counts.
+const MODES = [
+  'count',
+  'count_matches',
+  'files_with_matches',
+  'files_without_match',
+  'json',
+  'files',
+  'type_list',
+]
+// What the first, the second and the third -u stand for.
+const UNRESTRICTED = ['no_ignore', 'hidden', 'binary']
+// The kinds of ignore file --no-ignore drops, each by its own option too.
+const IGNORE_KINDS = ['dot', 'exclude', 'global', 'parent', 'vcs']
+// What each option on file types does to the ones named before it.
+const TYPE_CHANGES: ReadonlyMap<string, TypeChange[0]> = new Map([
+  ['type_clear', 'clear'],
+  ['type_add', 'add'],
+  ['type', 'select'],
+  ['type_not', 'negate'],
+])
 // The options whose values mirage-rs reads, with the switches that decide
 // among them.
 const SCANNED = [
@@ -229,26 +251,71 @@ export function filenameFlag(fl: FlagView): string | null {
 // -uuu, which searches what a walk would skip but still reports a binary
 // match by its notice; `auto` otherwise, and after --no-text or --no-binary.
 // Mirrors Python's binary_mode.
-function binaryModeOf(fl: FlagView, unrestricted: number): 'auto' | 'binary' | 'text' {
-  let mode: 'auto' | 'binary' | 'text' = 'auto'
-  for (const name of fl.typedOrder('text', 'no_text', 'binary', 'no_binary', 'unrestricted')) {
-    if (name === 'unrestricted') {
-      if (unrestricted >= 3 && mode === 'auto') mode = 'binary'
-    } else {
-      mode = name === 'text' ? 'text' : name === 'binary' ? 'binary' : 'auto'
-    }
+function binaryModeOf(fl: FlagView): 'auto' | 'binary' | 'text' {
+  const said = spelledOut(fl, 'text', 'no_text', 'binary', 'no_binary').at(-1)
+  return said === 'text' || said === 'binary' ? said : 'auto'
+}
+
+/**
+ * What the run prints or lists: the last option that names a mode, as in
+ * ripgrep 14.1.1, where one that searches takes over from --files or
+ * --type-list as they do from it. --no-json takes back --json alone. null for
+ * the matching lines. Mirrors Python's `run_mode`.
+ */
+export function runMode(fl: FlagView): string | null {
+  let mode: string | null = null
+  for (const name of fl.typedOrder(...MODES, 'no_json')) {
+    if (!fl.asBool(name)) continue
+    if (name !== 'no_json') mode = name
+    else if (mode === 'json') mode = null
   }
   return mode
+}
+
+/**
+ * Which of `names` the line set, in the order typed, each -u as the option it
+ * stands for: the first is --no-ignore, the second --hidden and the third
+ * --binary (ripgrep 14.1.1). Mirrors Python's `_spelled_out`.
+ */
+function spelledOut(fl: FlagView, ...names: string[]): string[] {
+  const found: string[] = []
+  let given = 0
+  for (const [name, value] of fl.occurrences(...names, 'unrestricted')) {
+    if (name !== 'unrestricted') {
+      if (value !== false) found.push(name)
+      continue
+    }
+    const most = Math.max(given + 1, typeof value === 'number' ? value : 0)
+    found.push(...UNRESTRICTED.slice(given, most).filter((each) => names.includes(each)))
+    given = most
+  }
+  return found
+}
+
+/**
+ * Whether the walk reads each kind of ignore file, by the last option that
+ * says: each --no-ignore-KIND drops its own, and --no-ignore drops them all,
+ * as --ignore takes every one back (14.1.1). --ignore-file's are none of them.
+ * Mirrors Python's `_ignored_kinds`.
+ */
+function ignoredKinds(fl: FlagView): ReadonlyMap<string, boolean> {
+  const reads = new Map(IGNORE_KINDS.map((kind) => [kind, true]))
+  const names = IGNORE_KINDS.flatMap((kind) => [`no_ignore_${kind}`, `ignore_${kind}`])
+  for (const name of spelledOut(fl, 'no_ignore', 'ignore', ...names)) {
+    const kind = /^(?:no_)?ignore_?(.*)$/.exec(name)?.[1] ?? ''
+    for (const each of kind === '' ? IGNORE_KINDS : [kind]) reads.set(each, !name.startsWith('no_'))
+  }
+  return reads
 }
 
 /**
  * Convert the raw flag bag into RgFlags, the only string-keyed reads.
  * Options that override one another are read in line order, the last one
  * winning as it does in ripgrep: -i/-s/-S, -w/-x, -n/-N, -H/-I, every option
- * and its --no- negation, --hidden/--no-hidden/-uu, the output modes
- * -c/--count-matches/-l/--files-without-match, --heading/--no-heading,
- * --passthru and the context options, --sort/--sortr/--sort-files/
- * --no-sort-files, and --context-separator/--no-context-separator. Every
+ * and its --no- negation, --hidden/--no-hidden/-uu, the modes (`runMode`),
+ * --heading/--no-heading, --passthru and the context options, --sort/--sortr/
+ * --sort-files/--no-sort-files, and
+ * --context-separator/--no-context-separator. Every
  * value is read by mirage-rs (`RgValues`), and one ripgrep refuses throws its
  * words. Mirrors Python's `parse_flags`.
  */
@@ -256,7 +323,7 @@ export function parseFlags(fl: FlagView): RgFlags {
   const values = scanned('rg', fl.texts(...SCANNED)) as unknown as RgValues
   const caseMode = last(fl, 'ignore_case', 'case_sensitive', 'smart_case')
   const bounds = last(fl, 'word_regexp', 'line_regexp')
-  const listing = last(fl, 'count', 'count_matches', 'files_with_matches', 'files_without_match')
+  const mode = runMode(fl)
   // -p turns on --heading and -n, each overridden by a later negation.
   const numbers = last(fl, 'line_number', 'no_line_number', 'pretty')
   const vimgrep = fl.asBool('vimgrep')
@@ -264,33 +331,22 @@ export function parseFlags(fl: FlagView): RgFlags {
   const column = columns !== null ? columns === 'column' : vimgrep
   // --json prints its own records: no heading or separators, and line
   // numbers unless -N turned them off.
-  const jsonRecords = last(fl, 'json', 'no_json') === 'json'
-  const preCommand = last(fl, 'pre', 'no_pre') === 'pre' ? (fl.asStr('pre') ?? '') : ''
-  const unrestricted = fl.asInt('unrestricted') ?? 0
-  const binaryMode = binaryModeOf(fl, unrestricted)
+  const jsonRecords = mode === 'json'
+  // --pre with a command turns off the -z before it, and -z the --pre. One
+  // with none preprocesses nothing.
+  const typedPre = fl.asStr('pre') ?? ''
+  const command = typedPre === '' ? null : typedPre
+  const zips = ['search_zip', 'no_search_zip', ...(command === null ? [] : ['pre'])]
+  const binaryMode = binaryModeOf(fl)
   const mmap = last(fl, 'mmap', 'no_mmap')
-  let hidden = false
-  for (const name of fl.typedOrder('hidden', 'no_hidden', 'unrestricted')) {
-    if (name === 'hidden') hidden = fl.asBool(name)
-    else if (name === 'no_hidden') hidden = !fl.asBool(name) && hidden
-    else if (unrestricted >= 2) hidden = true
-  }
-  // -u is --no-ignore; each --no-ignore-* drops its own kind and --no-ignore
-  // drops every file, never --ignore-file's (14.1.1).
-  let noIgnore = false
-  for (const name of fl.typedOrder('no_ignore', 'ignore', 'unrestricted')) {
-    if (name === 'no_ignore') noIgnore = fl.asBool(name) || noIgnore
-    else if (name === 'ignore') noIgnore = !fl.asBool(name) && noIgnore
-    else if (unrestricted >= 1) noIgnore = true
-  }
-  const reads = (off: string, on: string): boolean => !noIgnore && last(fl, off, on) !== off
-  const vcs = reads('no_ignore_vcs', 'ignore_vcs')
+  const kinds = ignoredKinds(fl)
+  const reads = (kind: string): boolean => kinds.get(kind) === true
   const ignoreSources: IgnoreSources = {
-    vcs,
-    exclude: vcs && reads('no_ignore_exclude', 'ignore_exclude'),
-    dot: reads('no_ignore_dot', 'ignore_dot'),
+    vcs: reads('vcs'),
+    exclude: reads('vcs') && reads('exclude'),
+    dot: reads('dot'),
     custom: '.rgignore',
-    parents: reads('no_ignore_parent', 'ignore_parent'),
+    parents: reads('parent'),
     requireGit: last(fl, 'no_require_git', 'require_git') !== 'no_require_git',
     bom: false,
     parentsByName: true,
@@ -302,13 +358,10 @@ export function parseFlags(fl: FlagView): RgFlags {
     if (option === 'glob_not') globs.push(glob.startsWith('!') ? glob.slice(1) : `!${glob}`)
     else globs.push(glob)
   }
-  const selections: TypeSelection[] = []
-  for (const [name, value] of fl.occurrences('type', 'type_not')) {
-    if (typeof value === 'string') selections.push([value, name === 'type_not'])
-  }
   const changes: TypeChange[] = []
-  for (const [name, value] of fl.occurrences('type_clear', 'type_add')) {
-    if (typeof value === 'string') changes.push([name === 'type_clear' ? 'clear' : 'add', value])
+  for (const [name, value] of fl.occurrences(...TYPE_CHANGES.keys())) {
+    const kind = TYPE_CHANGES.get(name)
+    if (typeof value === 'string' && kind !== undefined) changes.push([kind, value])
   }
   return {
     engine: values.engine,
@@ -332,27 +385,26 @@ export function parseFlags(fl: FlagView): RgFlags {
     maxColumnsPreview:
       last(fl, 'max_columns_preview', 'no_max_columns_preview') === 'max_columns_preview',
     null: fl.asBool('null'),
-    // One line terminator, the last of the three typed: NUL, CRLF or LF
-    // (ripgrep 14.1.1).
-    nullData: last(fl, 'null_data', 'crlf', 'no_crlf') === 'null_data',
+    // One line terminator: --null-data and --crlf take each other's place, and
+    // --no-crlf takes back --crlf alone (ripgrep 14.1.1).
+    nullData: last(fl, 'null_data', 'crlf') === 'null_data',
     crlf: last(fl, 'null_data', 'crlf', 'no_crlf') === 'crlf',
     multiline: last(fl, 'multiline', 'no_multiline', 'stop_on_nonmatch') === 'multiline',
     stats: last(fl, 'stats', 'no_stats') === 'stats',
-    searchZip: last(fl, 'search_zip', 'no_search_zip') === 'search_zip',
-    // --pre with no command, or after --no-pre, preprocesses nothing.
-    pre: preCommand === '' ? null : preCommand,
+    searchZip: last(fl, ...zips) === 'search_zip',
+    pre: last(fl, 'pre', 'no_pre', 'search_zip') === 'pre' ? command : null,
     preGlobs: fl.asList('pre_glob'),
     json: jsonRecords,
     multilineDotall: last(fl, 'multiline_dotall', 'no_multiline_dotall') === 'multiline_dotall',
     pathSeparator: pathSeparator === null ? null : textView(pathSeparator),
     quiet: fl.asBool('quiet'),
-    countOnly: listing === 'count',
-    countMatches: listing === 'count_matches',
+    countOnly: mode === 'count',
+    countMatches: mode === 'count_matches',
     includeZero: last(fl, 'include_zero', 'no_include_zero') === 'include_zero',
-    filesOnly: listing === 'files_with_matches',
-    filesWithoutMatch: listing === 'files_without_match',
-    listFiles: fl.asBool('files'),
-    typeList: fl.asBool('type_list'),
+    filesOnly: mode === 'files_with_matches',
+    filesWithoutMatch: mode === 'files_without_match',
+    listFiles: mode === 'files',
+    typeList: mode === 'type_list',
     withFilename: filenameFlag(fl) === 'with_filename',
     noFilename: filenameFlag(fl) === 'no_filename',
     // --vimgrep prints a location per line, so it never heads a group.
@@ -373,8 +425,7 @@ export function parseFlags(fl: FlagView): RgFlags {
     globCaseInsensitive:
       last(fl, 'glob_case_insensitive', 'no_glob_case_insensitive') === 'glob_case_insensitive',
     typeChanges: changes,
-    typeSelections: selections,
-    hidden,
+    hidden: spelledOut(fl, 'hidden', 'no_hidden').at(-1) === 'hidden',
     ignoreSources,
     maxDepth: values.max_depth,
     maxFilesize: values.max_filesize,
@@ -404,7 +455,7 @@ export function walkFilter(
 ): WalkFilter {
   return new WalkFilter(
     new Overrides(f.globs, f.iglobs, f.globCaseInsensitive),
-    types ?? new FileTypes(f.typeChanges, f.typeSelections),
+    types ?? new FileTypes(f.typeChanges),
     f.hidden,
     f.maxDepth,
     f.maxFilesize,
@@ -474,6 +525,8 @@ export class RgResult extends IOResult {
 // Read ignore files through the dispatcher and bound parent discovery.
 // Mirrors Python's _DispatchReader.
 class DispatchReader implements IgnoreReader {
+  private readonly listed = new Map<string, Promise<ReadonlySet<string> | null>>()
+
   constructor(
     private readonly vfs: Files,
     private readonly start: string | undefined,
@@ -504,7 +557,17 @@ class DispatchReader implements IgnoreReader {
     }
   }
 
-  async names(dir: string): Promise<ReadonlySet<string> | null> {
+  /** List `dirs` together, ahead of the walk that asks for their `names`. */
+  async listAhead(dirs: readonly string[]): Promise<void> {
+    for (const dir of dirs) if (!this.listed.has(dir)) this.listed.set(dir, this.list(dir))
+    await Promise.allSettled(this.listed.values())
+  }
+
+  names(dir: string): Promise<ReadonlySet<string> | null> {
+    return this.listed.get(dir) ?? this.list(dir)
+  }
+
+  private async list(dir: string): Promise<ReadonlySet<string> | null> {
     try {
       const [entries] = await this.vfs.dispatch('readdir', toPathspec(dir))
       return new Set((entries as string[]).map((entry) => gnuBasename(rstripSlash(entry) || entry)))
@@ -526,7 +589,7 @@ export function ignoreReader(
   vfs: Files | undefined,
   walkRoot?: string,
   retainedRead?: SearchInputs['retainedRead'],
-): IgnoreReader | null {
+): DispatchReader | null {
   return vfs === undefined ? null : new DispatchReader(vfs, walkRoot, retainedRead)
 }
 
@@ -585,7 +648,7 @@ export async function mapsAhead<T>(
 
 // Whether -g, --iglob, -t or -T filter the files a walk searches.
 export function filtersFiles(f: RgFlags): boolean {
-  return f.globs.length > 0 || f.iglobs.length > 0 || f.typeSelections.length > 0
+  return f.globs.length > 0 || f.iglobs.length > 0 || selectsTypes(f)
 }
 
 // A stdin operand's stat: a stream, never a directory to walk.
@@ -635,7 +698,7 @@ export function isImplicitCwd(path: PathSpec): boolean {
 
 export function rgTypeListing(f: RgFlags): CommandFnResult | null {
   if (!f.typeList) return null
-  const types = new FileTypes(f.typeChanges, f.typeSelections)
+  const types = new FileTypes(f.typeChanges)
   return [formatRecords(typeListing(types.definitions)), new IOResult()]
 }
 
@@ -685,7 +748,7 @@ export async function rgGeneric(
   const f = parseFlags(fl)
   const listing = rgTypeListing(f)
   if (listing !== null) return listing
-  const types = new FileTypes(f.typeChanges, f.typeSelections)
+  const types = new FileTypes(f.typeChanges)
   const notes: string[] = []
   const walk = walkFilter(
     f,
@@ -704,9 +767,9 @@ export async function rgGeneric(
       return [null, new IOResult({ exitCode: 2, stderr: encodeText(error) })]
     }
     if (patterns === null) return usage(RG_NO_PATTERN)
-    // -f files that hold no pattern leave ripgrep nothing to search for, so it
-    // reads no operand, whatever the output mode (14.1.1).
-    if (patterns.length === 0) return [null, new IOResult({ exitCode: 1 })]
+    // -f files that hold no pattern leave ripgrep nothing to search for, as
+    // -m 0 does, so it reads no operand, whatever the output mode (14.1.1).
+    if (patterns.length === 0 || f.maxCount === 0) return [null, new IOResult({ exitCode: 1 })]
     pat = await openRg(patterns, f)
   }
   try {
@@ -715,6 +778,21 @@ export async function rgGeneric(
     let unpruned: SearchInputs['unpruned']
     let next: SearchInputs['next']
     let enter: EnterFolder = listFolder
+    const mounts = mountsOf(ctx)
+    const reader = ignoreReader(ctx.vfs, ctx.walkRoot, (path) =>
+      retainedRead === undefined ? Promise.resolve(null) : retainedRead(path),
+    )
+    // The listings of the folders above those searched, which the walk reads
+    // ignore files by, go out beside the searches, where a mount takes all of
+    // them at once.
+    const above = async (folders: readonly PathSpec[]): Promise<void> => {
+      if (reader === null) return
+      const dirs = new Set(folders.flatMap((d) => rootParents(d.virtual, f.ignoreSources, reader)))
+      const most = Math.min(...folders.map((d) => mounts?.concurrentReads?.(d.virtual) ?? 1))
+      if (folders.length + dirs.size <= most) {
+        await reader.listAhead([...dirs].sort(compareCodePoints))
+      }
+    }
     if (binding !== undefined) {
       const hints =
         pat !== null &&
@@ -731,6 +809,7 @@ export async function rgGeneric(
         originals,
         pat !== null && fl.asPaths('ignore_file').length === 0 ? pat.stream : null,
         walk.ignores,
+        above,
       )
       read = inputs.read
       readdir = inputs.readdir
@@ -755,7 +834,6 @@ export async function rgGeneric(
     // A walk over several mounts hands a file it found over as the operand of
     // a run, and the line did not name that one.
     const named = ctx.walkRoot === undefined || ctx.walkRoot === first.virtual
-    const mounts = mountsOf(ctx)
     // Named operands use the dispatcher's listing errors. Only the walk
     // wrapper can answer empty for a separately searched mount.
     const operandReaddir = (p: string): Promise<string[]> => readdir(toPathspec(p))
@@ -815,7 +893,7 @@ export async function rgGeneric(
         boundary,
         linkResolver(ctx),
         stopped,
-        ignoreReader(ctx.vfs, ctx.walkRoot, retainedRead),
+        reader,
         notes,
         {
           operandReaddir: readdirFn,
@@ -1152,12 +1230,6 @@ async function* settled(
   }
 }
 
-// Whether --json writes its records and the summary: only for the printing
-// modes, -c and -l printing as they do without it.
-export function jsonSummary(f: RgFlags): boolean {
-  return f.json === true && !(f.countOnly || f.countMatches || f.filesOnly || f.filesWithoutMatch)
-}
-
 // Whether ripgrep searches more than one path on its parallel searcher: -j1
 // and a sort hold it to one thread.
 export function runsParallel(f: RgFlags): boolean {
@@ -1172,9 +1244,11 @@ function opens(f: RgFlags, binary: boolean): boolean {
   return runsParallel(f) || !binary
 }
 
-// A path as ripgrep prints it, every `/` spelled as --path-separator asks.
+// A path as ripgrep prints it, every `/` spelled as --path-separator asks, but
+// for --json.
 export function printedPath(path: string, f: RgFlags): string {
-  return f.pathSeparator === null ? path : path.replaceAll('/', f.pathSeparator)
+  if (f.pathSeparator === null || f.json === true) return path
+  return path.replaceAll('/', f.pathSeparator)
 }
 
 // The separator between two files' output, none for --files, which searches
@@ -1525,7 +1599,7 @@ async function* searchAll(
   let cut = false
   let searched = 0
   const listingOrCount = f.countOnly || f.countMatches || f.filesOnly || f.filesWithoutMatch
-  const records = jsonSummary(f)
+  const records = f.json === true
   const totals = new Totals()
   const started = performance.now()
   const say = speaker(f, notes, warnings, io)
@@ -1655,7 +1729,7 @@ async function* searchAll(
               elapsed,
             })
           }
-        } else if (f.quiet && tally.selected && !damaged) {
+        } else if (f.quiet && !damaged) {
           totals.add(tally, 0, elapsed)
         }
       } else if (chunks.length > 0) {
@@ -1736,7 +1810,7 @@ export function labelFlags(bag: Readonly<Record<string, FlagValue>>): Record<str
  */
 export function facts(fl: FlagView, _operands: readonly (string | PathSpec)[]): LineFacts {
   const walks = !(
-    fl.asBool('type_list') ||
+    runMode(fl) === 'type_list' ||
     last(fl, 'one_file_system', 'no_one_file_system') === 'one_file_system'
   )
   return new LineFacts({
