@@ -25,7 +25,6 @@ import type { LsIndicator, LsLinkMode } from '../../../types.ts'
 import { type FileEntry, FileStat, FileType, MountMode, PathSpec } from '../../../types.ts'
 import { mountedPath, mountKey } from '../../../utils/key_prefix.ts'
 import { rstripSlash } from '../../../stdlib/str.ts'
-import * as width from '../../../utils/width.ts'
 import { concat } from '../../../stdlib/bytes.ts'
 import { MachineVFS } from '../../../vfs/machine/machine.ts'
 import { RAMVFS } from '../../../vfs/ram/ram.ts'
@@ -45,9 +44,11 @@ import {
   LS_MINOR_PROBLEM,
   LS_OK,
   lsGeneric,
+  nameWidths,
   parseFlags,
   sortByVersion,
   typeIndicator,
+  type ShortRow,
 } from './ls.ts'
 
 const DEC = new TextDecoder()
@@ -201,18 +202,12 @@ const readdir = (p: PathSpec): Promise<string[]> => {
 }
 
 describe('lsGeneric', () => {
-  it('measures each name once under -1a --sort=width', async () => {
-    const measured = vi.spyOn(width, 'textWidth')
-    try {
-      const [out, io] = await drained(
-        lsGeneric([spec('/')], ctx({ all: true, args_1: true, sort: 'width' }), readdir, stat),
-      )
-      expect(DEC.decode(out)).toBe('.\n..\napple.txt\nBanana.txt\nCHERRY.txt\n')
-      expect([io.exitCode, DEC.decode(await materialize(io.stderr))]).toEqual([LS_OK, ''])
-      expect(measured).toHaveBeenCalledTimes(5)
-    } finally {
-      measured.mockRestore()
-    }
+  it('sorts a folder by the width of its names', async () => {
+    const [out, io] = await drained(
+      lsGeneric([spec('/')], ctx({ all: true, args_1: true, sort: 'width' }), readdir, stat),
+    )
+    expect(DEC.decode(out)).toBe('.\n..\napple.txt\nBanana.txt\nCHERRY.txt\n')
+    expect([io.exitCode, DEC.decode(await materialize(io.stderr))]).toEqual([LS_OK, ''])
   })
 
   it.each([
@@ -907,7 +902,8 @@ describe('lsGeneric option values', () => {
     [{ classify: 'never' }, 'none'],
     [{ classify: 'always', p: true }, 'slash'],
     [{ p: true, indicator_style: 'c' }, 'classify'],
-    [{ file_type: true, classify: 'no' }, 'none'],
+    [{ file_type: true, classify: 'no' }, 'file-type'],
+    [{ p: true, classify: 'auto' }, 'slash'],
   ])('the last indicator spelling wins (%o)', (flags, indicator) => {
     expect(parseFlags(view(flags)).indicator).toBe(indicator)
   })
@@ -1175,12 +1171,28 @@ describe('ls formats, quoting and ignore patterns', () => {
   })
 
   it('lays rows out in columns, across or with commas', async () => {
-    const rows = ['aaaa', 'bbbb', 'cccc', 'dddd']
+    const rows = ['aaaa', 'bbbb', 'cccc', 'dddd'].map((name): ShortRow => ['', name, ''])
     expect(await laidOut(rows, 'vertical', 22, 8)).toEqual(['aaaa  cccc', 'bbbb  dddd'])
     expect(await laidOut(rows, 'horizontal', 22, 8)).toEqual(['aaaa  bbbb  cccc', 'dddd'])
     expect(await laidOut(rows, 'commas', 17, 8)).toEqual(['aaaa, bbbb, cccc,', 'dddd'])
-    expect(await laidOut(rows, 'single-column', 22, 8)).toEqual(rows)
-    expect(await laidOut(['a\udcffb'], 'vertical', null, 8)).toEqual(['a\udcffb'])
+    const marked: ShortRow[] = [
+      ['4 ', 'a', '/'],
+      ['8 ', 'b', ''],
+    ]
+    expect(await laidOut(marked, 'single-column', 22, 8)).toEqual(['4 a/', '8 b'])
+    expect(await laidOut([['', 'a\udcffb', '']], 'vertical', null, 8)).toEqual(['a\udcffb'])
+  })
+
+  it('counts a name the locale cannot print as ls counts it', async () => {
+    // coreutils 9.7: -1 in UTF-8, its printable ASCII elsewhere.
+    const names = ['größe λ', 'tab\tname', 'a\udcffb']
+    expect(await nameWidths(names)).toEqual([7, -1, -1])
+    expect(await nameWidths(names, null, false)).toEqual([4, 7, 2])
+    expect(await nameWidths(['a b', 'c'], (name) => `'${name}'`)).toEqual([5, 3])
+    const wide = ['x'.repeat(20), 'sub', 'tab\tname', 'with space']
+    const rows = wide.map((name): ShortRow => ['', name, ''])
+    // The second column is too wide before the name that counts as -1.
+    expect(await laidOut(rows, 'vertical', 24, 8)).toEqual(wide)
   })
 
   const listing = (
@@ -1985,6 +1997,37 @@ it.each([
   ['ls -T x -w y --nope', '', "ls: invalid tab size: 'x'\n", 2],
   ['ls -w x --nope', '', "ls: invalid line width: 'x'\n", 2],
   ['ls -w x --sort=bogus', '', "ls: invalid line width: 'x'\n", 2],
+  [
+    "touch 'a b' c; ls -C --zero | tr '\\0' @; echo; ls --zero -C | tr '\\0' @; ls -Q --zero | tr '\\0' @; echo; ls --zero -Q | tr '\\0' @",
+    'a b@c@\na b  c@a b@c@\n"a b"@"c"@',
+    '',
+    0,
+  ],
+  ["touch a b; ls -q --zero -m | tr '\\0' @; ls -l --zero | wc -l", 'a, b@0\n', '', 0],
+  [
+    'mkdir d; touch f; ls -p --classify=never; ls --file-type --classify=auto; ls -p -F',
+    'd/\nf\nd/\nf\nd/\nf\n',
+    '',
+    0,
+  ],
+  [
+    "touch $'t\\tb' c x~; LC_ALL=C.UTF-8 ls -C -w 40; LC_ALL=C ls -C -w 40; ls -C -w 40",
+    'c  t\tb    x~\nc  t\tb  x~\nc  t\tb  x~\n',
+    '',
+    0,
+  ],
+  [
+    "touch $'t\\tab' a größe; LC_ALL=C.UTF-8 ls --sort=width; LC_ALL=C ls --sort=width",
+    't\tab\na\ngröße\na\ngröße\nt\tab\n',
+    '',
+    0,
+  ],
+  [
+    'touch aaaa bb cccc d; ls -s -m | tail -n 1 | tr -d 0-9; ls -C -w 12 -F; ls -x -w 12',
+    ' aaaa,  bb,  cccc,  d\naaaa  cccc\nbb    d\naaaa  bb\ncccc  d\n',
+    '',
+    0,
+  ],
 ])('answers %s as GNU coreutils does', async (line, stdout, stderr, status) => {
   const ws = new Workspace({ '/data': new RAMVFS() }, { mode: MountMode.WRITE })
   try {

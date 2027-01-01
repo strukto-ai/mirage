@@ -14,6 +14,7 @@
 
 import re
 from collections.abc import AsyncGenerator, Mapping
+from typing import overload
 
 from mirage.io.yield_budget import YieldBudget
 
@@ -146,7 +147,19 @@ def join_bytes(text: str) -> str:
     return decode_text(encode_text(text))
 
 
-def utf8_locale(env: Mapping[str, str] | None, unset: bool = False) -> bool:
+@overload
+def utf8_locale(
+    env: Mapping[str, str] | None, unset: bool = False
+) -> bool: ...
+
+
+@overload
+def utf8_locale(env: Mapping[str, str] | None, unset: None) -> bool | None: ...
+
+
+def utf8_locale(
+    env: Mapping[str, str] | None, unset: bool | None = False
+) -> bool | None:
     """Whether the environment names a UTF-8 locale, as setlocale reads it.
 
     POSIX takes the character type from the first of ``LC_ALL``,
@@ -160,13 +173,13 @@ def utf8_locale(env: Mapping[str, str] | None, unset: bool = False) -> bool:
     for one it lacks. Any other codeset reads as the C locale.
 
     With none of the three set, glibc runs in the C locale; ``unset``
-    is what a command answers there instead. ``cut``, ``fold`` and
-    ``wc`` count UTF-8 characters with no locale set, as they always
+    is what a command answers there instead. ``cut``, ``fold``, ``ls``
+    and ``wc`` count UTF-8 characters with no locale set, as they always
     have here; every other command counts bytes, as GNU does.
 
     Args:
         env (Mapping[str, str] | None): the command's environment.
-        unset (bool): the answer when no locale variable is set.
+        unset (bool | None): the answer when no locale variable is set.
     """
     for name in LOCALE_VARS:
         value = (env or {}).get(name, "")

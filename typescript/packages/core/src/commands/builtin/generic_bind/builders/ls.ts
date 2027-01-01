@@ -23,7 +23,7 @@ import {
 } from '../../generic/ls.ts'
 import { specOf } from '../../../spec/builtins.ts'
 import { FlagView } from '../../../spec/flag_view.ts'
-import { isFsError } from '../../../../errors/fs.ts'
+import { isEnotdir, isFsError } from '../../../../errors/fs.ts'
 import { OutputStream } from '../../../../io/stream.ts'
 import { getLogger } from '../../../../utils/log.ts'
 import {
@@ -32,13 +32,66 @@ import {
   SiblingReads,
   treeWalk,
 } from '../../../../workspace/planner/walk.ts'
-import { MetadataFields, type FileStat, type PathSpec } from '../../../../types.ts'
+import { FileType, MetadataFields, type FileStat, type PathSpec } from '../../../../types.ts'
+import type { LinkView, MountView } from '../../../../view/types.ts'
+import type { ReadTree } from '../../../../workspace/planner/types.ts'
 import type { CommandFn } from '../../../types.ts'
 import type { GenericCommand } from '../adapter.ts'
-import { commandFiles, resolveOrEmpty } from '../files.ts'
+import { commandFiles, resolveOrEmpty, type CommandFiles } from '../files.ts'
 import { linksOf, mountsOf } from '../../utils/links.ts'
 
 const logger = getLogger('mirage.commands.builtin.generic_bind.builders.ls')
+
+/**
+ * The row of a file operand that needs no listing to tell it from a
+ * directory: the command's batch holds it, or a listing its mount keeps.
+ * Mirrors Python's `_file_row`.
+ */
+async function fileRow(
+  files: CommandFiles,
+  mounts: MountView | undefined,
+  path: PathSpec,
+): Promise<FileStat | null> {
+  const held = await files.batchStat(path)
+  if (
+    held !== null ||
+    path.dotted !== null ||
+    path.walkError !== null ||
+    (await mounts?.keepsStat?.(path.virtual)) !== true
+  )
+    return held
+  const row = await files.stat(path)
+  return row.type === FileType.DIRECTORY ? null : row
+}
+
+/**
+ * `readdir` and `readTree` of operands not stat'ed first: a file that is no
+ * directory to one is not asked of the other. A link gives way to `readdir`,
+ * which follows it. Mirrors Python's `_listed_once`.
+ */
+function listedOnce(
+  readTree: ReadTree | undefined,
+  readdir: CommandFiles['readdir'],
+  links: LinkView | undefined,
+): [CommandFiles['readdir'], ReadTree | undefined] {
+  if (readTree === undefined) return [readdir, undefined]
+  const refused = new Map<string, unknown>()
+  return [
+    (path, ...rest) => {
+      const refusal = refused.get(path.virtual)
+      if (!refused.delete(path.virtual)) return readdir(path, ...rest)
+      return Promise.reject(refusal as Error)
+    },
+    async (path, ...rest) => {
+      try {
+        return await readTree(path, ...rest)
+      } catch (error) {
+        if (isEnotdir(error) && !links?.statAt(path.virtual)) refused.set(path.virtual, error)
+        throw error
+      }
+    },
+  ]
+}
 
 const listing =
   (program: string): CommandFn =>
@@ -49,7 +102,8 @@ const listing =
     const files = commandFiles(ctx, paths, {
       metadataFields: typesOnly ? MetadataFields.BASIC : MetadataFields.ALL,
     })
-    const resolved = await resolveOrEmpty(files, paths)
+    // ls lists what its words match, so their listings can come with theirs.
+    const resolved = await resolveOrEmpty(files, paths, flags.listDir || flags.recursive ? 0 : 1)
     const metadata = statNeeded(flags)
     // -d already stats each operand. Directory filters favor listing first.
     // Keep true stat batches and the fast path for plain file operands.
@@ -97,9 +151,10 @@ const listing =
         linksOf(ctx),
       )
     }
+    const [listed, levels] = listedOnce(readTree, files.readdir, linksOf(ctx))
     const [readdir, stat] = treeWalk<string[], FileStat>(
-      readTree,
-      files.readdir,
+      levels,
+      listed,
       files.stat,
       whole,
       files.signal,
@@ -112,7 +167,7 @@ const listing =
       result = await lsGeneric(resolved, ctx, readdir, stat, {
         flags,
         program,
-        batchStat: files.batchStat,
+        batchStat: (path) => fileRow(files, mounts, path),
       })
     } catch (error) {
       await reads?.close()

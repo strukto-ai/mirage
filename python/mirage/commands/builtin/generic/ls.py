@@ -1,3 +1,4 @@
+import asyncio
 import errno
 import functools
 import logging
@@ -58,7 +59,12 @@ from mirage.errors.types import (
 from mirage.io.types import ByteSource, IOResult
 from mirage.rs import open_stream
 from mirage.rs.scan import loop_refused, scan, scanned
-from mirage.shell.bytes import decode_text, encode_text, text_view
+from mirage.shell.bytes import (
+    decode_text,
+    encode_text,
+    text_view,
+    utf8_locale,
+)
 from mirage.types import (
     LINK_TARGET_KEY,
     FileStat,
@@ -81,7 +87,6 @@ from mirage.utils.path import respell_one
 from mirage.utils.quote import quote_name
 from mirage.utils.stat_view import content_size
 from mirage.utils.timezone import zone_from_env
-from mirage.utils.width import text_width
 from mirage.view.namespace_view import followed_stat
 from mirage.view.types import ChildMounts, LinkView, MountView, StatPath
 from mirage.workspace.planner.walk import SiblingReads, WalkBudget
@@ -91,12 +96,18 @@ logger = logging.getLogger(__name__)
 LS_OK = 0
 LS_MINOR_PROBLEM = 1
 LS_FAILURE = 2
+# A listing that shows `.` and `..`, with their rows asked for beside it.
+_DOTTED = 3
 # The width and tab stops a listing in columns takes when nothing names
 # them.
 LINE_WIDTH = 80
 TAB_SIZE = 8
 # How a name prints under the line's quoting style.
 Quote = Callable[[str], str]
+# The columns ls counts each name as, which --sort=width compares.
+Widths = Callable[[Sequence[str]], list[int]]
+# What a short row prints: what leads the name, the name and its mark.
+ShortRow = tuple[str, str, str]
 
 
 @dataclass(frozen=True, slots=True)
@@ -124,6 +135,7 @@ class LsFlags:
     notices: tuple[str, ...] = ()
     zero: bool = False
     dired: bool = False
+    utf8: bool | None = True
 
 
 # The three spellings of a command-line link policy; the last one wins.
@@ -179,6 +191,7 @@ _SCANNED = (
     "quote_name",
     "hide_control_chars",
     "show_control_chars",
+    "zero",
     "width",
     "tabsize",
 )
@@ -523,6 +536,7 @@ def parse_flags(
         notices=values.warnings,
         zero=fl.as_bool("zero"),
         dired=fl.as_bool("dired"),
+        utf8=utf8_locale(env, unset=None),
     )
 
 
@@ -662,9 +676,10 @@ def format_simple(
     columns: LsColumns = formatting.DEFAULT_COLUMNS,
     names: list[str] | None = None,
     human: bool = False,
-) -> list[str]:
-    """Short rows: the name, the indicator style's mark, and
-    ``-i``/``-s``/``-Z``'s lead.
+    aligned: bool = True,
+) -> list[ShortRow]:
+    """Short rows: ``-i``/``-s``/``-Z``'s lead, the name, and the
+    indicator style's mark.
 
     Args:
         entries (list[FileStat]): the rows.
@@ -673,12 +688,17 @@ def format_simple(
         names (list[str] | None): the name per row when the caller
             decorated it (``--hyperlink``), else the row's own.
         human (bool): ``-h``, which scales the ``-s`` column.
+        aligned (bool): whether the ``-s`` column lines up.
     """
-    leads = formatting.ls_prefixes(entries, columns, human, context=True)
+    leads = formatting.ls_prefixes(
+        entries, columns, human, context=True, aligned=aligned
+    )
     return [
-        leads[i]
-        + (names[i] if names is not None else e.name)
-        + type_indicator(e, indicator)
+        (
+            leads[i],
+            names[i] if names is not None else e.name,
+            type_indicator(e, indicator),
+        )
         for i, e in enumerate(entries)
     ]
 
@@ -826,29 +846,70 @@ def ignored(patterns: Sequence[str], name: str) -> bool:
     return any(fnmatch(name, pattern, period=True) for pattern in patterns)
 
 
+def _column_lines(
+    rows: list[ShortRow], config: dict[str, JsonValue]
+) -> list[str]:
+    """mirage-rs's answer over short rows, a line each.
+
+    Args:
+        rows (list[ShortRow]): the rendered rows.
+        config (dict[str, JsonValue]): what it is asked of them.
+    """
+    stream = open_stream("ls_columns", config)
+    parts = (encode_text(part) + b"\0" for row in rows for part in row)
+    out = stream.feed(b"".join(parts)) + stream.finish()
+    return decode_text(out).split("\n")[:-1]
+
+
 def laid_out(
-    rows: list[str], layout: LsFormat, width: int | None, tabsize: int
+    rows: list[ShortRow],
+    layout: LsFormat,
+    width: int | None,
+    tabsize: int,
+    utf8: bool | None = True,
 ) -> list[str]:
     """Short rows as their format lays them out: in ``-C`` or ``-x``
     columns or ``-m``'s comma list by mirage-rs, else one to a line.
 
     Args:
-        rows (list[str]): the rendered rows.
+        rows (list[ShortRow]): the rendered rows.
         layout (LsFormat): the format.
         width (int | None): the line width, None for no limit.
         tabsize (int): the tab stops, 0 for spaces only.
+        utf8 (bool | None): whether the locale is a UTF-8 one, None where
+            nothing names one.
     """
     if layout in (LsFormat.SINGLE_COLUMN, LsFormat.VERBOSE) or not rows:
-        return rows
-    stream = open_stream(
-        "ls_columns",
-        {"format": layout.value, "width": width, "tabsize": tabsize},
+        return ["".join(row) for row in rows]
+    return _column_lines(
+        rows,
+        {
+            "format": layout.value,
+            "width": width,
+            "tabsize": tabsize,
+            "utf8": utf8,
+        },
     )
-    out = bytearray(
-        stream.feed(b"".join(encode_text(row) + b"\0" for row in rows))
+
+
+def name_widths(
+    names: Sequence[str],
+    quote: Quote | None = None,
+    utf8: bool | None = True,
+) -> list[int]:
+    """The columns ls counts each name as, which ``--sort=width`` compares.
+
+    Args:
+        names (Sequence[str]): the names.
+        quote (Quote | None): how a name prints, None for as it is.
+        utf8 (bool | None): whether the locale is a UTF-8 one, None where
+            nothing names one.
+    """
+    shown = names if quote is None else [quote(name) for name in names]
+    lines = _column_lines(
+        [("", name, "") for name in shown], {"format": "widths", "utf8": utf8}
     )
-    out += stream.finish()
-    return decode_text(bytes(out)).split("\n")[:-1]
+    return [int(line) for line in lines]
 
 
 def _extension_of(name: str) -> str:
@@ -882,7 +943,7 @@ def _order_rows(
     *,
     time_kind: LsTimeKind = LsTimeKind.MTIME,
     group_dirs_first: bool = False,
-    quote: Quote | None = None,
+    widths: Widths = name_widths,
 ) -> list[int]:
     """Indices of ``rows`` in GNU ls order.
 
@@ -903,8 +964,7 @@ def _order_rows(
         reverse (bool): Whether `-r` is in effect.
         time_kind (LsTimeKind): Which timestamp `-t` compares.
         group_dirs_first (bool): `--group-directories-first`.
-        quote (Quote | None): how a name prints, whose
-            width `--sort=width` compares; None for as it is.
+        widths (Widths): what `--sort=width` compares.
     """
     if sort_by is LsSortBy.NONE:
         order = list(range(len(rows)))
@@ -915,11 +975,7 @@ def _order_rows(
         if sort_by is LsSortBy.EXTENSION:
             order.sort(key=lambda i: _extension_of(rows[i].name))
         elif sort_by is LsSortBy.WIDTH:
-            order.sort(
-                key=lambda i: text_width(
-                    rows[i].name if quote is None else quote(rows[i].name)
-                )
-            )
+            order.sort(key=widths([row.name for row in rows]).__getitem__)
         elif sort_by is not LsSortBy.NAME:
             # -t and -S list newest/largest first.
             order.sort(
@@ -942,7 +998,7 @@ def sort_stats(
     *,
     time_kind: LsTimeKind = LsTimeKind.MTIME,
     group_dirs_first: bool = False,
-    quote: Quote | None = None,
+    widths: Widths = name_widths,
 ) -> list[FileStat]:
     if sort_by is LsSortBy.NONE:
         return entries.copy()
@@ -954,7 +1010,7 @@ def sort_stats(
             reverse,
             time_kind=time_kind,
             group_dirs_first=group_dirs_first,
-            quote=quote,
+            widths=widths,
         )
     ]
 
@@ -1214,6 +1270,22 @@ async def _stat_entries(
     return stats, warnings
 
 
+async def _beside(
+    listing: Awaitable[list[str]], dots: Awaitable[None]
+) -> list[str]:
+    """A listing, with the rows of its ``.`` and ``..`` asked for beside it:
+    both are in once it answers or fails.
+
+    Args:
+        listing (Awaitable[list[str]]): the directory's listing.
+        dots (Awaitable[None]): what asks for the rows.
+    """
+    names, _ = await asyncio.gather(listing, dots, return_exceptions=True)
+    if isinstance(names, BaseException):
+        raise names
+    return names
+
+
 async def probe_operand(
     path: PathSpec,
     *,
@@ -1231,12 +1303,14 @@ async def probe_operand(
     time_kind: LsTimeKind = LsTimeKind.MTIME,
     group_dirs_first: bool = False,
     stat_needed: bool = True,
-    quote: Quote | None = None,
+    widths: Widths = name_widths,
     spell: Callable[[str], str] | None = None,
     budget: WalkBudget | None = None,
     ignore: Sequence[str] = (),
     stdin: ByteSource | None = None,
     batch_stat: Callable[[PathSpec], Awaitable[FileStat | None]] | None = None,
+    ask_dots: Callable[[PathSpec], Awaitable[None]] | None = None,
+    dot_row: Callable[[PathSpec], FileStat | None] | None = None,
 ) -> tuple[Operand, list[LsWarning]]:
     """List one directory and report whether it turned out to be one.
 
@@ -1263,8 +1337,7 @@ async def probe_operand(
         group_dirs_first (bool): ``--group-directories-first``.
         stat_needed (bool): the listing uses entry metadata. See
             ``stat_needed``.
-        quote (Quote | None): how a name prints, for
-            ``--sort=width``; None for as it is.
+        widths (Widths): what ``--sort=width`` compares.
         spell (Callable[[str], str] | None): a path below the operand as
             the operand spelled it; None at the operand itself.
         budget (WalkBudget | None): under ``-R``, the entries the walk
@@ -1278,6 +1351,12 @@ async def probe_operand(
             holds for a path, asked before its listing: a file there
             needs none, and a path the batch found missing fails as the
             listing would.
+        ask_dots (Callable | None): asks for the ``.`` and ``..`` the
+            listing shows beside it, and answers once both are in, a
+            failure kept for where their rows print; None where the
+            listing shows neither.
+        dot_row (Callable | None): the ``.`` asked for so, which is the
+            directory's own row, or its failure raised; None for none.
     """
     # The operand is quoted as typed; a directory below it as the operand
     # spelled it.
@@ -1286,7 +1365,14 @@ async def probe_operand(
         spell = functools.partial(
             respell_one, original=path.virtual, raw=path.raw_path
         )
-    own_stat = functools.partial(followed_stat, stat, links if deref else None)
+
+    async def own_stat(p: PathSpec) -> FileStat:
+        # The `.` asked for beside the listing is the same row.
+        row = None if deref or dot_row is None else dot_row(p)
+        if row is not None:
+            return row
+        return await followed_stat(stat, links if deref else None, p)
+
     warnings: list[LsWarning] = []
     structure_only = False
     if path.walk_error is None and (command_line_arg or not deref):
@@ -1301,8 +1387,11 @@ async def probe_operand(
         held = None if batch_stat is None else await batch_stat(path)
         if held is not None:
             return Operand(path, _as_operand(held, path), []), warnings
-        names = await (
+        listing = (
             readdir(path) if limit is None else readdir(path, limit=limit)
+        )
+        names = await (
+            listing if ask_dots is None else _beside(listing, ask_dots(path))
         )
     except (OSError, ValueError) as exc:
         if isinstance(exc, DotWalkError):
@@ -1407,7 +1496,7 @@ async def probe_operand(
         reverse,
         time_kind=time_kind,
         group_dirs_first=group_dirs_first,
-        quote=quote,
+        widths=widths,
     )
     return Operand(path, None, [(path, entries)]), warnings
 
@@ -1489,7 +1578,7 @@ async def _sort_operands(
     reverse: bool,
     stat: StatFn,
     time_kind: LsTimeKind = LsTimeKind.MTIME,
-    quote: Quote | None = None,
+    widths: Widths = name_widths,
 ) -> list[Operand]:
     keys = await each_operand(
         operands, functools.partial(_operand_key, sort_by=sort_by, stat=stat)
@@ -1497,7 +1586,7 @@ async def _sort_operands(
     return [
         operands[i]
         for i in _order_rows(
-            keys, sort_by, reverse, time_kind=time_kind, quote=quote
+            keys, sort_by, reverse, time_kind=time_kind, widths=widths
         )
     ]
 
@@ -1767,9 +1856,12 @@ def _render_group(
             columns=flags.columns,
             names=names,
             human=flags.human,
+            aligned=flags.layout is not LsFormat.COMMAS,
         )
         results.extend(
-            laid_out(rows, flags.layout, flags.width, flags.tabsize)
+            laid_out(
+                rows, flags.layout, flags.width, flags.tabsize, flags.utf8
+            )
         )
 
 
@@ -1841,6 +1933,23 @@ def heading(
     return f"{shown}:"
 
 
+def _operands_at_once(
+    paths: Sequence[PathSpec], mounts: MountView | None, calls: int
+) -> int:
+    """How many operands are probed at once, each with ``calls`` calls: as
+    many as every mount that holds one takes.
+
+    Args:
+        paths (Sequence[PathSpec]): the operands.
+        mounts (MountView | None): the mount boundaries.
+        calls (int): the calls one probe makes together.
+    """
+    if not paths or mounts is None or mounts.concurrent_reads is None:
+        return OPERAND_CONCURRENCY
+    most = min(mounts.concurrent_reads(path.virtual) for path in paths)
+    return max(1, most // calls)
+
+
 async def ls(
     paths: list[PathSpec],
     *,
@@ -1866,6 +1975,7 @@ async def ls(
         else None
     )
     quote = quote_of(flags)
+    widths = functools.partial(name_widths, quote=quote, utf8=flags.utf8)
     lines = _Lines(
         flags.zero, flags.dired and long and not flags.hyperlink, flags.quoting
     )
@@ -1907,7 +2017,7 @@ async def ls(
                 flags.reverse,
                 time_kind=flags.time_kind,
                 group_dirs_first=flags.group_dirs_first,
-                quote=quote,
+                widths=widths,
             )
             rows = [rows[i] for i in order]
             row_hrefs = [row_hrefs[i] for i in order]
@@ -1929,7 +2039,66 @@ async def ls(
             program,
         )
 
+    # The `.` and `..` rows asked for beside the listing they top.
+    dot_rows: dict[tuple[str, str], FileStat | None | BaseException] = {}
+
+    async def dot_stat(directory: PathSpec, name: str) -> FileStat | None:
+        """The stat of a directory's ``.`` or ``..``, None for one another
+        mount holds.
+
+        GNU stats a parent across mounts. Here the synthetic row avoids
+        contacting another backend to list this directory.
+
+        Args:
+            directory (PathSpec): the directory being listed.
+            name (str): ``.`` or ``..``.
+        """
+        target = posixpath.normpath(posixpath.join(directory.virtual, name))
+        prefix = mount_prefix_of(directory.virtual, directory.vfs_path)
+        if not (
+            mounts.root_of(directory.virtual) == mounts.root_of(target)
+            if mounts is not None
+            else stat_path is not None or under_path(target, prefix)
+        ):
+            return None
+        if stat_path is not None:
+            return await stat_path(target)
+        return await stat(
+            PathSpec(
+                virtual=target,
+                directory=target,
+                vfs_path=rekey(directory.virtual, directory.vfs_path, target),
+            )
+        )
+
+    async def ask_dots(directory: PathSpec) -> None:
+        if (
+            mounts is None
+            or mounts.concurrent_reads is None
+            or mounts.concurrent_reads(directory.virtual) < _DOTTED
+        ):
+            return
+        names = [n for n in (".", "..") if not ignored(flags.ignore, n)]
+        rows = await asyncio.gather(
+            *(dot_stat(directory, name) for name in names),
+            return_exceptions=True,
+        )
+        for name, row in zip(names, rows, strict=True):
+            dot_rows[directory.virtual, name] = row
+
+    def dot_row(directory: PathSpec) -> FileStat | None:
+        asked = (directory.virtual, ".")
+        if asked not in dot_rows:
+            return None
+        row = dot_rows[asked]
+        if row is None:
+            raise enoent(directory)
+        if isinstance(row, BaseException):
+            raise row
+        return row
+
     needed = stat_needed(flags)
+    dotted = flags.show_dot_entries and needed
     # For names-only -a, let with_dots sort all rows together. A recursive
     # walk needs the original rows sorted for descent.
     probe = functools.partial(
@@ -1949,10 +2118,12 @@ async def ls(
         time_kind=flags.time_kind,
         group_dirs_first=flags.group_dirs_first,
         stat_needed=needed,
-        quote=quote,
+        widths=widths,
         ignore=flags.ignore,
         stdin=stdin,
         batch_stat=batch_stat,
+        ask_dots=ask_dots if dotted else None,
+        dot_row=dot_row,
     )
     operands: list[Operand] = []
     budgets: dict[int, WalkBudget] = {}
@@ -1964,12 +2135,17 @@ async def ls(
         operand, p_ws = await probe(p, budget=budget)
         return operand, p_ws, budget
 
-    # The operands are probed together, OPERAND_CONCURRENCY at once, and
-    # reported in operand order. Under -R a probe may read its operand's
-    # whole subtree into the walk's cache, which keeps only the subtree a
-    # depth-first walk is in, so there the operands go one at a time.
+    # The operands are probed together, as many as their mounts take at
+    # once, and reported in operand order. Under -R a probe may read its
+    # operand's whole subtree into the walk's cache, which keeps only the
+    # subtree a depth-first walk is in, so there the operands go one at a
+    # time.
     for operand, p_ws, budget in await each_operand(
-        paths, probed, 1 if flags.recursive else OPERAND_CONCURRENCY
+        paths,
+        probed,
+        1
+        if flags.recursive
+        else _operands_at_once(paths, mounts, _DOTTED if dotted else 1),
     ):
         warnings.extend(p_ws)
         if budget is not None:
@@ -1982,7 +2158,7 @@ async def ls(
             reverse=flags.reverse,
             stat=stat,
             time_kind=flags.time_kind,
-            quote=quote,
+            widths=widths,
         )
 
     async def below(
@@ -2063,10 +2239,8 @@ async def ls(
     async def with_dots(
         dir_spec: PathSpec, entries: list[FileStat], found: list[LsWarning]
     ) -> list[FileStat]:
-        """Add dot rows, keeping ``..`` synthetic across mount boundaries.
-
-        GNU stats a parent across mounts. Here the synthetic row avoids
-        contacting another backend to list this directory.
+        """Add dot rows, keeping ``..`` synthetic across mount boundaries
+        (``dot_stat``).
 
         Args:
             dir_spec (PathSpec): directory being listed.
@@ -2074,36 +2248,24 @@ async def ls(
             found (list[LsWarning]): warnings from this listing.
         """
         dots = []
-        prefix = mount_prefix_of(dir_spec.virtual, dir_spec.vfs_path)
         for name in (".", ".."):
             if ignored(flags.ignore, name):
                 continue
-            target = posixpath.normpath(posixpath.join(dir_spec.virtual, name))
             row = FileStat(name=name, type=FileType.DIRECTORY)
-            if needed and (
-                mounts.root_of(dir_spec.virtual) == mounts.root_of(target)
-                if mounts is not None
-                else stat_path is not None or under_path(target, prefix)
-            ):
+            if needed:
                 try:
-                    if stat_path is not None:
-                        found_row = await stat_path(target)
+                    if (dir_spec.virtual, name) in dot_rows:
+                        found_row = dot_rows.pop((dir_spec.virtual, name))
+                        if isinstance(found_row, BaseException):
+                            raise found_row
                     else:
-                        found_row = await stat(
-                            PathSpec(
-                                virtual=target,
-                                directory=target,
-                                vfs_path=rekey(
-                                    dir_spec.virtual,
-                                    dir_spec.vfs_path,
-                                    target,
-                                ),
-                            ),
-                        )
+                        found_row = await dot_stat(dir_spec, name)
                     if found_row is not None:
                         row = replace(found_row, name=name)
                 except (OSError, ValueError) as exc:
-                    logger.debug("ls: stat %s: %r", target, exc)
+                    logger.debug(
+                        "ls: stat %s/%s: %r", dir_spec.virtual, name, exc
+                    )
                     row = _entry_row(name, stat_failed=True)
                     found.append(
                         LsWarning(
@@ -2118,7 +2280,7 @@ async def ls(
             flags.reverse,
             time_kind=flags.time_kind,
             group_dirs_first=flags.group_dirs_first,
-            quote=quote,
+            widths=widths,
         )
 
     async def pieces() -> AsyncGenerator[bytes | LsWarning, None]:
