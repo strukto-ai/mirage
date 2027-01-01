@@ -39,6 +39,7 @@ import {
   fail,
   fieldsOf,
   fileMeta,
+  formFields,
   holderOf,
   messageJson,
   nowSeconds,
@@ -338,12 +339,49 @@ function workspace(ctx: Ctx): { id: string; name: string } {
 
 // The workspace's own address, which a message's permalink is under. A name is
 // written as a host's label is, `Acme_Corp` as `acme-corp`.
-export function workspaceUrl(ctx: Ctx): string {
+function workspaceUrl(ctx: Ctx): string {
   const label = workspace(ctx)
     .name.toLowerCase()
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/-$/, '')
   return `https://${label}.slack.com`
+}
+
+// The link to a message, which names the thread it is in.
+export function permalinkOf(ctx: Ctx, channel: string, ts: string, thread: string | null): string {
+  const link = `${workspaceUrl(ctx)}/archives/${channel}/p${ts.replace('.', '')}`
+  return thread ? `${link}?thread_ts=${thread}` : link
+}
+
+// The refusal of a call that lacks an argument, null when it has them all. Live
+// Slack answered this on 2026-12-31, not the `missing_argument` its docs name.
+function lacking(args: URLSearchParams, names: string[]): Reply | null {
+  const messages = names
+    .filter((name) => !args.has(name))
+    .map((name) => `[ERROR] missing required field: ${name}`)
+  if (messages.length === 0) return null
+  const body = { ok: false, error: 'invalid_arguments', response_metadata: { messages } }
+  return { status: 200, body }
+}
+
+// The link to one message. Into a thread it also names the channel, which a
+// search's link does not.
+export async function chatGetPermalink(ctx: Ctx): Promise<Reply> {
+  const args = formFields(ctx)
+  const refusal = lacking(args, ['channel', 'message_ts'])
+  if (refusal !== null) return refusal
+  const channel = args.get('channel') ?? ''
+  const ts = args.get('message_ts') ?? ''
+  if (await hiddenFrom(ctx, await personOf(ctx), channel)) return fail('channel_not_found')
+  const m = await messageAt(ctx.sql, nowSeconds(ctx), ctx.tenant, channel, ts)
+  if (m === null) return fail('message_not_found')
+  const said = await threadOf(ctx.sql, nowSeconds(ctx), ctx.tenant, channel, ts)
+  const thread = said.some((other) => other.ts !== ts) ? ts : m.threadTs
+  const link = permalinkOf(ctx, channel, ts, thread)
+  return {
+    status: 200,
+    body: { ok: true, channel, permalink: thread ? `${link}&cid=${channel}` : link },
+  }
 }
 
 // Who holds the token, and the workspace URL every later call is made under.
@@ -490,6 +528,21 @@ export async function usersInfo(ctx: Ctx): Promise<Reply> {
   }
   const row = await userById(ctx.sql, ctx.tenant, id)
   if (row === null) return fail('user_not_found')
+  return { status: 200, body: { ok: true, user: userJson(row, nowSeconds(ctx)) } }
+}
+
+// The active user an email names, in any letter case, as live Slack finds one. A
+// deactivated one is not found, as its docs say. Many a row has an empty email,
+// which names no one.
+export async function usersLookupByEmail(ctx: Ctx): Promise<Reply> {
+  const args = formFields(ctx)
+  const refusal = lacking(args, ['email'])
+  if (refusal !== null) return refusal
+  const email = (args.get('email') ?? '').toLowerCase()
+  const row = (await users(ctx.sql, ctx.tenant)).find(
+    (user) => !user.deleted && user.email !== '' && user.email.toLowerCase() === email,
+  )
+  if (row === undefined) return fail('users_not_found')
   return { status: 200, body: { ok: true, user: userJson(row, nowSeconds(ctx)) } }
 }
 

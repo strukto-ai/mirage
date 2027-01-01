@@ -783,6 +783,45 @@
       }
     },
     {
+      "id": "sl_permalink_of_a_message_and_its_thread",
+      "seq": 110000547,
+      "targets": [
+        "cli-slack"
+      ],
+      "command": "ts=$(slack api chat.postMessage channel=C2 text='trellis up' | jq -r .ts); link() { slack api chat.getPermalink channel=C2 message_ts=$1 | jq -r '.channel, .permalink' | sed -E \"s|^https://[a-z0-9-]+\\.slack\\.com|slack|; s/p${ts/./}/pROOT/; s/$ts/ROOT/; s/p[0-9]+/pREPLY/\"; }; link $ts; reply=$(slack api chat.postMessage channel=C2 thread_ts=$ts text='trellis down' | jq -r .ts); link $reply; link $ts",
+      "expect": {
+        "exit": 0,
+        "stdout": "C2\nslack/archives/C2/pROOT\nC2\nslack/archives/C2/pREPLY?thread_ts=ROOT&cid=C2\nC2\nslack/archives/C2/pROOT?thread_ts=ROOT&cid=C2\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "sl_permalink_refusals",
+      "seq": 110000548,
+      "targets": [
+        "cli-slack"
+      ],
+      "command": "slack api chat.getPermalink channel=C404 message_ts=1763805556.000194; slack api chat.getPermalink channel=C2 message_ts=1.000000; slack api chat.getPermalink channel=C2",
+      "expect": {
+        "exit": 1,
+        "stdout": "{\"ok\":false,\"error\":\"channel_not_found\"}{\"ok\":false,\"error\":\"message_not_found\"}{\"ok\":false,\"error\":\"invalid_arguments\",\"response_metadata\":{\"messages\":[\"[ERROR] missing required field: message_ts\"]}}",
+        "stderr": "The following error was returned by the chat.getPermalink Slack API method\n\nchannel_not_found\nThe following error was returned by the chat.getPermalink Slack API method\n\nmessage_not_found\nThe following error was returned by the chat.getPermalink Slack API method\n\ninvalid_arguments\n"
+      }
+    },
+    {
+      "id": "sl_user_by_email",
+      "seq": 110000549,
+      "targets": [
+        "cli-slack"
+      ],
+      "command": "slack api users.lookupByEmail email=marcus@kestrel.example.com | jq -r .user.id; slack api users.lookupByEmail email=iris@kestrel.example.com; slack api users.lookupByEmail email=nobody@kestrel.example.com; slack api users.lookupByEmail",
+      "expect": {
+        "exit": 1,
+        "stdout": "U8\n{\"ok\":false,\"error\":\"users_not_found\"}{\"ok\":false,\"error\":\"users_not_found\"}{\"ok\":false,\"error\":\"invalid_arguments\",\"response_metadata\":{\"messages\":[\"[ERROR] missing required field: email\"]}}",
+        "stderr": "The following error was returned by the users.lookupByEmail Slack API method\n\nusers_not_found\nThe following error was returned by the users.lookupByEmail Slack API method\n\nusers_not_found\nThe following error was returned by the users.lookupByEmail Slack API method\n\ninvalid_arguments\n"
+      }
+    },
+    {
       "id": "sl_sends_a_byte_that_is_not_utf8_as_text",
       "seq": 28160076,
       "targets": [

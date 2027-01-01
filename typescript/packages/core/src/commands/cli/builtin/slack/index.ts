@@ -29,6 +29,11 @@ const METHODS: Readonly<Record<string, readonly [string, boolean, string]>> = {
     true,
     'channel=C0123 scheduled_message_id=Q0123',
   ],
+  'chat.getPermalink': [
+    'Get a link to a message',
+    false,
+    'channel=C0123 message_ts=1712345678.123456',
+  ],
   'chat.postMessage': [
     'Post a message to a channel or thread',
     true,
@@ -90,6 +95,7 @@ const METHODS: Readonly<Record<string, readonly [string, boolean, string]>> = {
   'search.messages': ['Search messages', false, 'query="in:general release" count=10'],
   'users.info': ['Get a user', false, 'user=U0123'],
   'users.list': ['List users', false, 'limit=20'],
+  'users.lookupByEmail': ['Find a user by email', false, 'email=ana@example.com'],
 }
 
 const GLOBAL_OPTIONS = [

@@ -2148,6 +2148,115 @@ async function main(): Promise<void> {
       [alone, await threadLinks('rootword'), await threadLinks('rootword from:<@U1>')],
       [[''], [`?thread_ts=${root}`, `?thread_ts=${root}`], [`?thread_ts=${root}`]],
     )
+    const linkTo = async (token: string, channel: JsonValue, ts: JsonValue): Promise<JsonValue> => {
+      const at = { channel: String(channel), message_ts: String(ts) }
+      const reply = await form(token, 'chat.getPermalink', at)
+      return reply.permalink ?? reply.error!
+    }
+    const pathOf = (ts: JsonValue): string => `p${String(ts).replace('.', '')}`
+    const plain = (await speak(ana, 'C1', 'permaword')).ts!
+    const archive = `https://${PEOPLE}.slack.com/archives/C1`
+    eq(
+      'a permalink answers its channel and the link a search gives',
+      [
+        await form(ana, 'chat.getPermalink', { channel: 'C1', message_ts: String(plain) }),
+        (
+          ((await ask(ana, 'search.messages', { query: 'permaword' })).messages as Json)
+            .matches as Json[]
+        )[0]!.permalink!,
+      ],
+      [
+        { ok: true, channel: 'C1', permalink: `${archive}/${pathOf(plain)}` },
+        `${archive}/${pathOf(plain)}`,
+      ],
+    )
+    const answered = (
+      await send(ben, 'chat.postMessage', { channel: 'C1', text: 'yes', thread_ts: plain })
+    ).ts!
+    const inThread = `?thread_ts=${String(plain)}&cid=C1`
+    eq(
+      'a permalink into a thread names the thread and the channel, for its first message too',
+      [await linkTo(ana, 'C1', answered), await linkTo(ana, 'C1', plain)],
+      [`${archive}/${pathOf(answered)}${inThread}`, `${archive}/${pathOf(plain)}${inThread}`],
+    )
+    const hidden = (await speak(ana, 'C2', 'between us')).ts!
+    const aside = (await speak(ana, dm, 'just you')).ts!
+    eq(
+      'a permalink is for who sees the conversation, and a public channel needs no joining',
+      [
+        await linkTo(ben, 'C2', hidden),
+        await linkTo(ben, dm, aside),
+        await linkTo(cam, 'C2', hidden),
+        await linkTo(cam, dm, aside),
+        await linkTo(bot, dm, aside),
+        await linkTo(cam, 'C404', hidden),
+        await linkTo(ana, 'C3', '1.000000'),
+      ],
+      [
+        `https://${PEOPLE}.slack.com/archives/C2/${pathOf(hidden)}`,
+        `https://${PEOPLE}.slack.com/archives/${String(dm)}/${pathOf(aside)}`,
+        ...Array<string>(4).fill('channel_not_found'),
+        'message_not_found',
+      ],
+    )
+    const lookup = async (email: string): Promise<JsonValue> => {
+      const reply = await form(ana, 'users.lookupByEmail', { email })
+      return reply.error ?? (reply.user as Json).id!
+    }
+    await addUsers([
+      { id: 'U8', name: 'old dee', realName: 'Old Dee', email: 'gone@x.com', deleted: true },
+      { id: 'U9', name: 'was eve', realName: 'Was Eve', email: 'eve@x.com', deleted: true },
+      { id: 'UA', name: 'eve', realName: 'Eve', email: 'eve@x.com' },
+    ])
+    eq(
+      'an email finds its active user, in any letter case, and never a deactivated one',
+      [
+        await lookup('dee@x.com'),
+        await lookup('Dee@X.com'),
+        await lookup('eve@x.com'),
+        await lookup('gone@x.com'),
+        await lookup('nobody@x.com'),
+      ],
+      ['U7', 'U7', 'UA', 'users_not_found', 'users_not_found'],
+    )
+    eq(
+      'a user found by email is the one users.info answers',
+      (await form(ana, 'users.lookupByEmail', { email: 'dee@x.com' })).user!,
+      await who('U7'),
+    )
+    const lacking = (...names: string[]): Json => ({
+      ok: false,
+      error: 'invalid_arguments',
+      response_metadata: {
+        messages: names.map((name) => `[ERROR] missing required field: ${name}`),
+      },
+    })
+    // As live Slack answers both, 2026-12-31.
+    eq(
+      'every missing argument is named, a JSON body holds none, and an empty one is not found',
+      [
+        await form(ana, 'chat.getPermalink', { message_ts: String(plain) }),
+        await form(ana, 'chat.getPermalink', { channel: 'C404' }),
+        await form(ana, 'chat.getPermalink', {}),
+        await send(ana, 'chat.getPermalink', { channel: 'C1', message_ts: plain }),
+        await linkTo(ana, '', plain),
+        await linkTo(ana, 'C1', ''),
+        await form(ana, 'users.lookupByEmail', {}),
+        await send(ana, 'users.lookupByEmail', { email: 'dee@x.com' }),
+        await lookup(''),
+      ],
+      [
+        lacking('channel'),
+        lacking('message_ts'),
+        lacking('channel', 'message_ts'),
+        lacking('channel', 'message_ts'),
+        'channel_not_found',
+        'message_not_found',
+        lacking('email'),
+        lacking('email'),
+        'users_not_found',
+      ],
+    )
     const boss = `xoxp-${PEOPLE}.U7`
     const theirs = await speak(ben, 'C1', 'by ben')
     const direct = await speak(ben, await opened(ben, 'U7'), 'to dee')

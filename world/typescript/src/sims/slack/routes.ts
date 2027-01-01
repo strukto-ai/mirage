@@ -23,6 +23,7 @@ import {
 import {
   apiTest,
   authTest,
+  chatGetPermalink,
   clientUserBoot,
   conversationsHistory,
   conversationsInfo,
@@ -37,6 +38,7 @@ import {
   tokenError,
   usersInfo,
   usersList,
+  usersLookupByEmail,
 } from './reads.ts'
 import { searchAll, searchFiles, searchMessages } from './search.ts'
 import { fail } from './wire.ts'
@@ -75,6 +77,8 @@ export function slackRoutes(): Route[] {
     route('POST', '/api/chat.postMessage', postMessage, { write: true }),
     route('POST', '/api/chat.update', chatUpdate, { write: true }),
     route('POST', '/api/chat.delete', chatDelete, { write: true }),
+    route('GET', '/api/chat.getPermalink', chatGetPermalink),
+    route('POST', '/api/chat.getPermalink', chatGetPermalink),
     route('POST', '/api/chat.scheduleMessage', scheduleMessage, { write: true }),
     route('POST', '/api/chat.scheduledMessages.list', scheduledList),
     route('POST', '/api/chat.deleteScheduledMessage', scheduledDelete, { write: true }),
@@ -112,6 +116,8 @@ export function slackRoutes(): Route[] {
     route('POST', '/api/users.list', usersList),
     route('GET', '/api/users.info', usersInfo),
     route('POST', '/api/users.info', usersInfo),
+    route('GET', '/api/users.lookupByEmail', usersLookupByEmail),
+    route('POST', '/api/users.lookupByEmail', usersLookupByEmail),
     route('GET', '/api/search.all', searchAll),
     route('POST', '/api/search.all', searchAll),
     route('GET', '/api/search.messages', searchMessages),

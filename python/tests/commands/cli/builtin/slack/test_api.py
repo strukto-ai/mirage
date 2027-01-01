@@ -243,6 +243,25 @@ async def test_typed_body_and_search_token(workspace, slack_workspace):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("verb", ["", "-X GET "])
+async def test_link_to_a_message_and_find_a_user_by_email(workspace, verb):
+    linked = await workspace.shell(
+        f"slack api chat.getPermalink {verb}"
+        "channel=C1 message_ts=1762214460.000001"
+    )
+    assert linked.exit_code == 0
+    answer = json.loads(await linked.stdout_str())
+    assert answer["channel"] == "C1"
+    assert "/archives/C1/p1762214460000001" in answer["permalink"]
+    found = await workspace.shell(
+        f"slack api users.lookupByEmail {verb}email=ana@example.com"
+    )
+    assert found.exit_code == 0
+    user = json.loads(await found.stdout_str())["user"]
+    assert (user["id"], user["name"]) == ("U1", "ana")
+
+
+@pytest.mark.asyncio
 async def test_reserve_upload_and_complete(workspace, slack_workspace):
     reserve = await workspace.shell(
         "slack api files.getUploadURLExternal filename=reply.wav length=4"

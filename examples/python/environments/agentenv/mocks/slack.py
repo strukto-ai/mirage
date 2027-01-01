@@ -26,6 +26,7 @@ READS = frozenset(
     {
         "api.test",
         "auth.test",
+        "chat.getPermalink",
         "chat.scheduledMessages.list",
         "conversations.history",
         "conversations.info",
@@ -40,6 +41,7 @@ READS = frozenset(
         "search.messages",
         "users.info",
         "users.list",
+        "users.lookupByEmail",
     }
 )
 Row = Mapping[str, Any]
