@@ -20,6 +20,7 @@ from mirage.io.yield_budget import YieldBudget
 from mirage.rs.stream import close_stream, open_stream
 from mirage.shell.bytes import encode_text
 from mirage.shell.voice import shell_voice
+from mirage.workspace.session.budget import env_exhausted, env_limit
 
 
 async def printf_output(
@@ -111,7 +112,8 @@ async def run_printf(
     posix: bool = False,
     utf8: bool = False,
 ) -> tuple[bytes, bytes, int]:
-    """``printf_output`` collected whole, for ``printf -v``.
+    """``printf_output`` collected whole, for ``printf -v``: no more of it
+    than a variable may hold.
 
     Args:
         fmt (str): Format text, including shell byte escapes.
@@ -121,9 +123,16 @@ async def run_printf(
         utf8 (bool): Read quoted numeric constants as UTF-8 characters.
     """
     io = IOResult()
+    output: list[bytes] = []
+    limit = env_limit()
+    size = 0
     async with aclosing(
         printf_output(fmt, args, io, program, posix, utf8, shell_voice())
     ) as parts:
-        output = b"".join([part async for part in parts])
+        async for part in parts:
+            size += len(part)
+            if limit is not None and size > limit:
+                raise env_exhausted(limit + 1, limit)
+            output.append(part)
     stderr = io.stderr if isinstance(io.stderr, bytes) else b""
-    return output, stderr, io.exit_code
+    return b"".join(output), stderr, io.exit_code
