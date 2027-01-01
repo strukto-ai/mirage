@@ -20,6 +20,8 @@ from mirage.commands.builtin.utils.strftime import (
     gnu_strftime,
     strftime_stream,
 )
+from mirage.io.errors import MemoryExhausted
+from mirage.io.memory import MemoryBudget, run_with_memory
 
 MOMENT = datetime(2026, 1, 1, 0, 0, 1, 123456)
 ZONED = datetime(1970, 1, 1, tzinfo=timezone(timedelta(hours=5, minutes=30)))
@@ -412,3 +414,15 @@ async def test_streams_formats_across_character_and_directive_boundaries():
     parts = [part async for part in strftime_stream(MOMENT, fmt)]
     expected = "x" * 16383 + "𐂀\udcff2026" + "é" * 20000 + "+00:00"
     assert b"".join(parts) == expected.encode("utf-8", "surrogateescape")
+
+
+@pytest.mark.asyncio
+async def test_a_field_wider_than_the_memory_left_is_refused():
+    async def rendered(width: int) -> int:
+        return len(gnu_strftime(MOMENT, f"%{width}Y"))
+
+    budget = MemoryBudget(1 << 20, lambda: 0)
+    assert await run_with_memory(budget, rendered(1 << 19)) == 1 << 19
+    with pytest.raises(MemoryExhausted):
+        await run_with_memory(budget, rendered(1 << 30))
+    assert await rendered(1 << 21) == 1 << 21

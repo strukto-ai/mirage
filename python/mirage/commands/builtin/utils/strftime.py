@@ -16,6 +16,7 @@ import math
 from datetime import datetime, timezone
 
 from mirage.commands.builtin.utils.stream import stream_output
+from mirage.io.memory import check_memory
 from mirage.io.stream import OutputStream
 from mirage.rs.stream import open_stream
 from mirage.shell.bytes import decode_text, encode_text, encode_text_chunks
@@ -69,6 +70,7 @@ def gnu_strftime(
     The host supplies one timezone reading, including the epoch and offset;
     Rust owns the calendar, directives and padding. A naive moment uses the
     local zone. Git can restore whole Gregorian cycles to an extended year.
+    A field wider than the workspace has memory for is refused.
 
     Args:
         dt (datetime): the moment being rendered.
@@ -80,8 +82,12 @@ def gnu_strftime(
     stream = open_stream("strftime", _config(dt, years, nanosecond))
     stream.feed(encode_text(fmt))
     parts = [stream.finish()]
+    size = 0
     while stream.busy():
-        parts.append(stream.drain())
+        part = stream.drain()
+        size += len(part)
+        check_memory(size)
+        parts.append(part)
     return decode_text(b"".join(parts))
 
 
