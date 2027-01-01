@@ -17,6 +17,7 @@ from datetime import datetime
 from typing import Any, cast
 
 from mirage.cache.index.config import (
+    DirRead,
     Evicted,
     ListResult,
     LookupResult,
@@ -263,6 +264,10 @@ class RAMIndexCacheStore(IndexCacheStore):
     ) -> FileStat | None:
         tag, row = self.rs.stored_stat(key, *self._raw(), [], self.clock.now())
         return stat_row(tag, row, key, proves)
+
+    def serves_ahead(self, read: DirRead) -> bool:
+        # To read again is one call here, so a gated walk always does.
+        return False
 
     async def stored_tree(
         self, key: str, limit: int | None = None, *, level: bool = False

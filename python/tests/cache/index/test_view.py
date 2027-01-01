@@ -1240,11 +1240,17 @@ async def test_a_tree_serves_nothing_its_mount_does_not_own(
         ("the host drops its caches", {"sub": None, "sub/x": "x"}),
     ],
 )
+@pytest.mark.parametrize("asked", ["/data", "/data/sub"])
+@pytest.mark.parametrize("kept", [False, True])
 async def test_a_tree_opens_each_folder_as_it_is_by_then(
-    kind, meanwhile, found
+    kind, meanwhile, found, asked, kept
 ):
+    """Whether it happens as the gate is asked of the folder above or of the
+    folder itself, and whether the command has walked the tree before."""
+    acting = False
+
     async def gate(folder: str, version: str | None) -> bool:
-        if folder != "/data":
+        if folder != asked or not acting:
             return True
         if meanwhile == "a child is observed":
             await view.invalidate_missing(["/data/sub/new"])
@@ -1272,10 +1278,39 @@ async def test_a_tree_opens_each_folder_as_it_is_by_then(
             may_serve_listing=gate,
         )
         async with command_scope():
+            if kept:
+                assert await view.stored_tree("/data") is not None
+            acting = True
             tree = await view.stored_tree("/data")
         assert (
             tree and {path: row.fingerprint for path, row in tree.items()}
         ) == found
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("kind", ["ram", "fake-redis", "redis"])
+async def test_a_tree_serves_no_version_its_gate_was_not_asked_about(kind):
+    asked: list[str | None] = []
+
+    async def gate(folder: str, version: str | None) -> bool:
+        asked.append(version)
+        if version == "v1":
+            await store.set_dir(folder, [("new", _row("new"))], version="v2")
+        return True
+
+    async with _store(kind, 600) as store:
+        await store.set_dir("/data", [("old", _row("old"))], version="v1")
+        view = IndexView(
+            store,
+            RAMFileCacheStore(),
+            "/data",
+            _owns_all,
+            may_serve_listing=gate,
+        )
+        assert await view.stored_tree("/data") is None
+        tree = await view.stored_tree("/data")
+        assert tree is not None and set(tree) == {"new"}
+        assert asked == ["v1", "v2"]
 
 
 @pytest.mark.asyncio

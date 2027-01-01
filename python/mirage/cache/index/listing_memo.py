@@ -303,7 +303,12 @@ class ListingMemo:
             if row is None:
                 return None
             rows[child] = _copied(row)
-        return DirRead(_answer(kept.listing, None, kept), rows)
+        return DirRead(
+            _answer(kept.listing, None, kept),
+            rows,
+            ReadMark(stamp, kept.writes_before, kept.row_writes, kept.read_at),
+            kept.expires_at,
+        )
 
     def _drop_rewritten(self, kept: _Read) -> None:
         """Drop the rows of a kept listing written since they were read.

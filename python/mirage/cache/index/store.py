@@ -509,10 +509,11 @@ class IndexCacheStore:
         return True
 
     def serves_ahead(self, read: DirRead) -> bool:
-        """Whether a listing read ahead stands as its folder is opened.
+        """Whether what was read of a folder stands, asked as the walk opens
+        it and once the listing gate has answered.
 
         False once something written here since may have changed it. A store
-        that reads no further than it is asked holds none that could.
+        that cannot tell serves what it read.
 
         Args:
             read (DirRead): what ``read_dirs`` answered of the folder.
@@ -553,18 +554,34 @@ class IndexCacheStore:
         pending = [key]
         ahead: dict[str, DirRead] = {}
         while pending:
-            read = ahead.pop(pending[-1], None)
+            folder = pending[-1]
+            read = ahead.pop(folder, None)
             if read is None or not self.serves_ahead(read):
                 ahead = await self.read_dirs(pending[-TREE_READ_PAGE:])
-                read = ahead.pop(pending[-1], None)
-            folder = pending.pop()
-            if read is None or read.listing.window:
-                return None
-            children = read.listing.entries
-            if children is None or not await self.serves_listing(
-                folder, read.listing.version
+                read = ahead.pop(folder, None)
+            if (
+                read is None
+                or read.listing.window
+                or read.listing.entries is None
+                or not await self.serves_listing(folder, read.listing.version)
             ):
                 return None
+            if not self.serves_ahead(read):
+                # The gate answered for a version, so what is read again may
+                # be served where that has not moved.
+                version = read.listing.version
+                ahead = await self.read_dirs(pending[-TREE_READ_PAGE:])
+                read = ahead.pop(folder, None)
+                if (
+                    read is None
+                    or read.listing.window
+                    or read.listing.version != version
+                ):
+                    return None
+            children = read.listing.entries
+            if children is None:
+                return None
+            pending.pop()
             if limit is not None:
                 self._check_tree_limit(len(found) + len(children) > limit)
             for child in children:
