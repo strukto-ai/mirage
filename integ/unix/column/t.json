@@ -184,6 +184,171 @@
       "flags": [
         "t"
       ]
+    },
+    {
+      "id": "column_repeats_its_header_a_page_at_a_time",
+      "seq": 120000165,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "for i in 1 2 3 4 5 6 7; do echo \"r$i v\"; done | LINES=3 column -t -e -N a,b; seq 30 | sed 's/$/ v/' | column -t -e -N a,b | grep -n a",
+      "expect": {
+        "exit": 0,
+        "stdout": "a   b\nr1  v\nr2  v\nr3  v\na   b\nr4  v\nr5  v\nr6  v\na   b\nr7  v\n1:a   b\n26:a   b\n",
+        "stderr": ""
+      },
+      "flags": [
+        "t",
+        "e",
+        "N"
+      ]
+    },
+    {
+      "id": "column_refuses_the_first_option_that_clashes",
+      "seq": 120000166,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "column -t -x </dev/null; column -J -t -x </dev/null; column -x -J -N a </dev/null; column -t -N a -C name=b </dev/null; column -c x -t -x </dev/null; column -t -O a -H b -R c </dev/null; printf 'a b\\n' | column -t -W x -E y; echo rc=$?",
+      "expect": {
+        "exit": 0,
+        "stdout": "rc=1\n",
+        "stderr": "column: mutually exclusive arguments: --table --fillrows\ncolumn: mutually exclusive arguments: --json --fillrows\ncolumn: mutually exclusive arguments: --json --fillrows\ncolumn: mutually exclusive arguments: --table-column --table-columns\ncolumn: invalid columns argument: 'x'\ncolumn: undefined column name 'y'\n"
+      },
+      "flags": [
+        "t",
+        "x",
+        "J",
+        "N",
+        "C"
+      ]
+    },
+    {
+      "id": "column_wraps_to_the_left_and_cuts_rather_than_wraps",
+      "seq": 120000167,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "printf 'aaaaaaaaaaaaaaaaaaaa bb\\nx y\\n' | column -t -c 9 -W 1 -T 1; printf 'apple pie\\nbanana\\nfig bell xyz\\n' | column -t -R 0 | cat -A; printf 'a b c dddd\\n' | column -t -m -c 30 -N one,two,three,four | cat -A",
+      "expect": {
+        "exit": 0,
+        "stdout": "aaaaa  bb\nx      y\n apple   pie  $\nbanana        $\n   fig  bell  xyz$\none    two    three    four   $\na      b      c        dddd   $\n",
+        "stderr": ""
+      },
+      "flags": [
+        "t",
+        "W",
+        "T",
+        "R",
+        "m"
+      ]
+    },
+    {
+      "id": "column_narrows_a_table_too_wide_in_turns",
+      "seq": 120000191,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "table() { printf 'aaaaaaaaaaaaaaaaaaaa bbbbbbbbbb cc\\naa bb cc\\naa b c\\n' | column -t -o '|' \"$@\"; }; table -c 30 -T 1; table -c 30 -T 1,2; table -c 20 -T 1,2 -N a,bbbbbb,c; table -c 24 -W 2 -E 1; table -c 40 -m | cat -A",
+      "expect": {
+        "exit": 0,
+        "stdout": "aaaaaaaaaaaaaaa|bbbbbbbbbb|cc\naa             |bb        |cc\naa             |b         |c\naaaaaaaaaaaaaaa|bbbbbbbbbb|cc\naa             |bb        |cc\naa             |b         |c\na        |bbbbbb |c\naaaaaaaaa|bbbbbbb|cc\naa       |bb     |cc\naa       |b      |c\naaaaaaaaaaaaaaaaaaaa\n            |bbbbbbbb|cc\n            |bb      |\naa          |bb      |cc\naa          |b       |c\naaaaaaaaaaaaaaaaaaaa  |bbbbbbbbbb  |cc  $\naa                    |bb          |cc  $\naa                    |b           |c   $\n",
+        "stderr": ""
+      },
+      "flags": [
+        "t",
+        "o",
+        "c",
+        "T",
+        "N",
+        "W",
+        "E",
+        "m"
+      ]
     }
   ]
 }
