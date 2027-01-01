@@ -158,6 +158,11 @@ impl Default for Charge {
     }
 }
 
+/// The bytes the run may still take; all of them when nothing is metered.
+pub(crate) fn room() -> usize {
+    current().map_or(usize::MAX, |meter| meter.limit.saturating_sub(meter.live()))
+}
+
 pub(crate) fn exceeded() -> bool {
     CURRENT.with(|cell| cell.borrow().as_ref().is_some_and(|meter| meter.exceeded()))
 }
