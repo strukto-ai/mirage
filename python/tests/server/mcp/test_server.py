@@ -22,9 +22,11 @@ from mirage.commands.cli.mcp.types import MCPTool as NativeMCPTool
 from mirage.commands.types import Context
 from mirage.core.api.base import ConfigClient
 from mirage.runtime.python.monty import MontyRuntime
-from mirage.server.mcp.server import MirageMcpServer
+from mirage.server.mcp.server import MirageMcpServer, listed_tools
 from mirage.server.vfs_calls import VFS_CALLS
 from mirage.types import JsonValue, PathSpec
+from mirage.workspace.agent.descriptions import SHELL_DESCRIPTION
+from mirage.workspace.agent.operations import MirageToolOperations
 from mirage.workspace.agent.types import MCPTool, ToolResult
 from mirage.workspace.tools.constants import MCP_TOOL_NAMES
 
@@ -609,6 +611,28 @@ async def test_the_tool_list_is_read_on_every_request():
     server = MirageMcpServer(ws, session_id="late")
     ws.create_session("late", profile={"mounts": {"/": "read"}})
     assert "write" not in [t.name for t in await list_tools(server)]
+
+
+class _Apart(MirageToolOperations):
+    @property
+    def shell_description(self) -> str:
+        return "Each call has a shell of its own."
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("all_calls", [False, True])
+async def test_the_tool_table_says_what_shell_tells_the_model(
+    workspace, all_calls
+):
+    async def told(ops: MirageToolOperations) -> Tool:
+        tools = await listed_tools(ops, all_calls=all_calls)
+        return next(tool for tool in tools if tool.name == "shell")
+
+    assert (await told(workspace.tools)).description == SHELL_DESCRIPTION
+    session = await workspace.session(workspace.default_session_id)
+    own = await told(_Apart(session))
+    assert own.description == "Each call has a shell of its own."
+    assert own.input_schema["required"] == ["command"]
 
 
 @pytest.mark.asyncio

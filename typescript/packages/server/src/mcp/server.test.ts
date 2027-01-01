@@ -15,6 +15,8 @@
 import { Client, InMemoryTransport } from '@modelcontextprotocol/client'
 import { SessionProfile } from '@struktoai/mirage-core/policy/profile'
 import { MontyRuntime } from '@struktoai/mirage-core/runtime/python/monty/index'
+import { SHELL_DESCRIPTION } from '@struktoai/mirage-core/workspace/agent/descriptions'
+import { MirageToolOperations } from '@struktoai/mirage-core/workspace/agent/operations'
 import { MCP_TOOL_NAMES } from '@struktoai/mirage-core/workspace/tools/constants'
 import { MountMode } from '@struktoai/mirage-core/types'
 import { RAMVFS } from '@struktoai/mirage-core/vfs/ram/ram'
@@ -619,6 +621,28 @@ def cancel():
       protocolOutput.mockRestore()
       await client.close()
       await server.close()
+      await workspace.close()
+    }
+  })
+
+  it('tells the model of `shell` what its tool table says', async () => {
+    const workspace = mkWs()
+    class Apart extends MirageToolOperations {
+      override get shellDescription() {
+        return 'Each call has a shell of its own.'
+      }
+    }
+    try {
+      const session = await workspace.session(workspace.defaultSessionId)
+      for (const allCalls of [false, true]) {
+        const told = async (operations: MirageToolOperations) =>
+          (await listedTools(operations, allCalls)).find((tool) => tool.name === 'shell')
+        expect((await told(workspace.tools))?.description).toBe(SHELL_DESCRIPTION)
+        const { description, inputSchema } = (await told(new Apart(session))) ?? {}
+        expect(description).toBe('Each call has a shell of its own.')
+        expect(inputSchema?.required).toEqual(['command'])
+      }
+    } finally {
       await workspace.close()
     }
   })

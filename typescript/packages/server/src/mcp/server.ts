@@ -326,7 +326,11 @@ export async function listedTools(
           description: code.description,
           inputSchema: code.inputSchema as { type: 'object' },
         }
-      : { ...tool, inputSchema: tool.inputSchema as { type: 'object' } },
+      : {
+          ...tool,
+          ...(tool.name === 'shell' ? { description: operations.shellDescription } : {}),
+          inputSchema: tool.inputSchema as { type: 'object' },
+        },
   )
   const reserved = new Set([...TOOLS, ...tools].map((tool) => tool.name))
   for (const tool of operations.mcp.values()) {
