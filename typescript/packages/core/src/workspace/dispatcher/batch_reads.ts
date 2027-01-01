@@ -344,6 +344,7 @@ export class BatchReads {
         for (const p of paths) {
           if (
             fitsReadAhead(entries.get(p.virtual) ?? stats.get(p.virtual) ?? null, batched) &&
+            !manager.heldAhead(p) &&
             !(await manager.isCached(p))
           ) {
             wanted.push(p)
@@ -366,7 +367,7 @@ export class BatchReads {
         )
         const fills = wanted.map((p) =>
           together
-            ? manager.fill(p, () => answered(answers, p.virtual))
+            ? manager.fill(p, () => answered(answers, p.virtual), undefined, { ahead: true })
             : fillAlone(manager, mount, p, limiter, view.access),
         )
         if (together) {
@@ -477,7 +478,7 @@ export class BatchReads {
     }
     if (result === null || result instanceof SearchCursor) return result
     if (this.namespace.tryMountFor(scope) !== mount) return null
-    return this.heldBatch(answer, result, call.view)
+    return await this.heldBatch(answer, result, call.view)
   }
 
   /**
@@ -486,12 +487,12 @@ export class BatchReads {
    * earlier files go unread, so a row that breaks the index's promise cannot
    * be repaired and fails the search.
    */
-  private heldBatch(
+  private async heldBatch(
     answer: SearchAnswer,
     result: readonly (FileEntry | MissingPathError)[],
     view: DispatcherView,
     after?: PageOrder,
-  ): FileBatch | null {
+  ): Promise<FileBatch | null> {
     const { call, mount, explicit, scope, prefix, version, links, count, searcher, covering } =
       answer
     const { policyGeneration } = answer
@@ -784,9 +785,16 @@ export class BatchReads {
 
     if (explicit && held.size === 0) return null
     const paths = new Set<string>()
+    const found: string[] = []
     for (const [virtual, entry] of held) {
-      if (!(entry instanceof MissingPathError)) paths.add(virtual)
+      if (entry instanceof MissingPathError) continue
+      paths.add(virtual)
+      const described = entry?.stat !== undefined || entry?.content !== undefined
+      if (described && unchangedWithinScope(virtual)) found.push(virtual)
     }
+    // What a search found is there, whichever of it the walk reads, so no
+    // stored listing may leave it out. A batch read observes its own rows.
+    if (!explicit) await mount.observeHits(found)
     return new FileBatch(
       paths,
       candidatesCurrent,
@@ -975,8 +983,6 @@ export class BatchReads {
       },
     )
     if (result === null || !current(path)) return null
-    await mount.observeBatchHit(path)
-    if (!current(path)) return null
     if (answer instanceof Uint8Array) {
       await setMountContext(() => {
         record(name, call.path.virtual, mount.vfs.name, answer.byteLength, startOp(), {

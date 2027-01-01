@@ -31,6 +31,7 @@ import {
 import { ManualClock } from '../../../utils/clock.ts'
 import { mountedPath, normalize } from '../../../utils/key_prefix.ts'
 import { VFS } from '../../../vfs/base.ts'
+import { RAMVFS } from '../../../vfs/ram/ram.ts'
 import type { FileSearchControls, Handed } from '../../../vfs/types.ts'
 import { Workspace } from '../../../workspace/workspace/workspace.ts'
 import { compareCodePoints } from '../../../stdlib/str.ts'
@@ -155,6 +156,46 @@ interface SearchRow {
   size: number
   content: Uint8Array | null
 }
+
+// Twin of test_a_mount_raises_what_its_searches_may_carry.
+it.each([
+  [null, null, 'rg -l apple /m', [1 << 20]],
+  [8 << 20, null, 'rg -l apple /m', [8 << 20]],
+  [8 << 20, null, 'grep -rl apple /m', [8 << 20]],
+  [0, null, 'rg -l apple /m', [0]],
+  // Shared among the folders of a mount a line names, and by no other mount's.
+  [8 << 20, null, 'rg -l apple /m/a /m/b', [4 << 20, 4 << 20]],
+  [8 << 20, null, 'rg -l apple /m/a /usual', [8 << 20, 1 << 20]],
+  // Never more than the workspace may hold.
+  [8 << 20, 2 << 20, 'rg -l apple /m', 2 << 20],
+])('hands a search %s bytes of %s by %s', async (raised, maxMemory, line, handed) => {
+  const budgets: number[] = []
+  class Budgeted extends RAMVFS {
+    override searchFiles(
+      ...[, , { inlineBytes }]: Parameters<VFS['searchFiles']>
+    ): Promise<AsyncIterable<FileEntry> | null> {
+      budgets.push(inlineBytes)
+      return Promise.resolve(null)
+    }
+  }
+  const mount = new Budgeted()
+  mount.searchInlineBytes = raised
+  for (const folder of ['/a', '/b']) mount.store.dirs.add(folder)
+  const ws = new Workspace(
+    { '/m': mount, '/usual': new Budgeted() },
+    maxMemory === null ? {} : { maxMemory },
+  )
+  try {
+    await ws.shell(line)
+    if (typeof handed === 'number') {
+      expect(budgets).toHaveLength(1)
+      expect(budgets[0]).toBeLessThanOrEqual(handed)
+      expect(budgets[0]).toBeGreaterThan(1 << 20)
+    } else expect(budgets).toEqual(handed)
+  } finally {
+    await ws.close()
+  }
+})
 
 class IndexedSQLiteVFS extends SQLiteVFS {
   override readonly searchCoversTree: boolean

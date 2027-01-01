@@ -12,6 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import { endsCaller } from '../../../../context/session_context.ts'
 import { backupControl, backupTarget } from '../../../../commands/builtin/utils/backup.ts'
 import { DEFAULT_BACKUP_SUFFIX } from '../../../../commands/builtin/utils/constants.ts'
 import {
@@ -818,6 +819,7 @@ async function attemptLink(
       try {
         await dispatch('rename', linkSpec, [backup])
       } catch (err) {
+        if (endsCaller(err)) throw err
         errors.push(`ln: cannot backup '${typed}': ${fsStrerror(err) ?? String(err)}\n`)
         return
       }

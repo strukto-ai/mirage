@@ -314,6 +314,16 @@ export abstract class IndexCacheStore {
    */
   abstract invalidate(): Promise<void>
 
+  /**
+   * Mark every entry stale to the commands that begin after this, for a host
+   * that drops its caches and names no change. One already running keeps the
+   * listings it has, and any it is waiting for, as it would with no cache at
+   * all. A store that cannot tell its readers apart expires them for all.
+   */
+  outdate(): Promise<void> {
+    return this.invalidate()
+  }
+
   abstract clear(): Promise<void>
 
   /**

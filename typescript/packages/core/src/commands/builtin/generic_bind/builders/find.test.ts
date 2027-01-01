@@ -124,6 +124,25 @@ it.each([ReadPolicy.BOUNDED, ReadPolicy.FRESH])(
   },
 )
 
+it.each(['echo hi > /note.txt', 'echo hi > /dev/null', 'mkdir /d', 'touch /t; chmod 600 /t'])(
+  'hands the depth on after %s',
+  async (before) => {
+    const vfs = new DepthCatalog()
+    const ws = new Workspace({ '/': [new RAMVFS(), MountMode.WRITE], '/db': vfs })
+    try {
+      expect((await ws.shell(before)).exitCode).toBe(0)
+      const result = await ws.shell('find /db -maxdepth 2 -type d')
+      expect(DEC.decode(result.stdout)).toBe('/db\n/db/a\n/db/a/child\n/db/b\n/db/c\n/db/c/child\n')
+      expect(vfs.depths()).toEqual([
+        ['/db', 2],
+        ['/db/c', 1],
+      ])
+    } finally {
+      await ws.close()
+    }
+  },
+)
+
 it('keeps a warm root and passes frame depth to sibling misses', async () => {
   const vfs = new DepthCatalog()
   const ws = new Workspace({ '/db': vfs }, { index: { ttl: 600 } })

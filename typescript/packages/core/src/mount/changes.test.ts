@@ -138,6 +138,24 @@ describe('RecentChanges', () => {
     expect(changes.reachedSince(count, ['/data/f'])).toBe(false)
   })
 
+  // Twin of test_a_hosts_own_drop_is_waited_out_and_reaches_no_reader.
+  it.each(['/', '/data'])("counts a host's own drop at %s for a machine alone", async (path) => {
+    const clock = new ManualClock()
+    const changes = new RecentChanges(clock, 1)
+    changes.note('/data/g')
+    const count = changes.count
+    clock.advance(0.5)
+    changes.note(path, true)
+    expect(changes.count).toBe(count)
+    expect(changes.reachedSince(0, ['/data/f'])).toBe(false)
+    expect(changes.reachedSince(0, ['/data/g'])).toBe(true)
+    await changes.waitOut(SERVED, 'box')
+    expect(clock.monotonic()).toBe(1.5)
+    changes.note('/data/f')
+    expect(changes.reachedSince(0, ['/other'])).toBe(false)
+    expect(changes.reachedSince(count, ['/data/f'])).toBe(true)
+  })
+
   it.each(['/data/link', '/other/real'])('reaches both spellings %s', (spelling) => {
     const clock = new ManualClock()
     const changes = new RecentChanges(clock, 1)

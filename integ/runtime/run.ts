@@ -1099,23 +1099,29 @@ export function nativeLogs(ws: Workspace): string[][] {
     )
 }
 
+interface Judge {
+  judgeHeld(call: { path: PathSpec }, ...rest: unknown[]): Promise<unknown>
+}
+
 function writeOnBatchHit(
   ws: Workspace,
   prefix: string,
   files: Record<string, string | null>,
 ): void {
-  const mount = ws.mount(prefix)
-  const observe = mount.observeBatchHit.bind(mount)
   const pending = new Map(
     Object.entries(files).map(([key, text]) => [norm(`${prefix}/${key}`), text]),
   )
-  mount.observeBatchHit = async (path) => {
-    await observe(path)
-    const text = pending.get(path.virtual)
-    if (text === undefined) return
-    pending.delete(path.virtual)
-    if (text === null) await ws.dispatch('unlink', path.virtual)
-    else await ws.dispatch('write', path.virtual, [ENC.encode(text)])
+  const { cached } = (ws as unknown as { dispatcher: { cached: Judge } }).dispatcher
+  const judge = cached.judgeHeld.bind(cached)
+  cached.judgeHeld = async (call, ...rest) => {
+    const answer = await judge(call, ...rest)
+    const { virtual } = call.path
+    const text = pending.get(virtual)
+    if (text === undefined) return answer
+    pending.delete(virtual)
+    if (text === null) await ws.dispatch('unlink', virtual)
+    else await ws.dispatch('write', virtual, [ENC.encode(text)])
+    return answer
   }
 }
 

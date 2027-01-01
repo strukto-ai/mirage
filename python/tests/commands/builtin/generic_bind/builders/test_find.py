@@ -298,6 +298,35 @@ async def test_find_reuses_only_the_complete_descendant_listings(read):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
+    "before",
+    [
+        "echo hi > /note.txt",
+        "echo hi > /dev/null",
+        "mkdir /d",
+        "touch /t; chmod 600 /t",
+    ],
+)
+async def test_find_hands_the_depth_on_after_a_write_elsewhere(before):
+    provider = DepthRAM(seed=True)
+    with Workspace(
+        {
+            "/": Mount(RAMVFS(), mode=MountMode.WRITE),
+            "/m": Mount(provider, index=IndexConfig(ttl=600)),
+        }
+    ) as ws:
+        assert (await ws.shell(before)).exit_code == 0
+        output = await ws.shell("find /m/d -maxdepth 2")
+    assert output.stdout == (
+        b"/m/d\n/m/d/a\n/m/d/a/deep\n/m/d/b\n/m/d/c\n/m/d/c/deep\n"
+    )
+    assert [(path, opts.remaining_depth) for path, opts in provider.asked] == [
+        ("/m/d", 2),
+        ("/m/d/c", 1),
+    ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
     "line, ttl",
     [
         ("ls /m/d", 600),

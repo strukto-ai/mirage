@@ -1059,6 +1059,8 @@ async function searchBatches(
     endsAt: ((path: PathSpec) => boolean) | undefined
     /** The fewest answers the allowance is shared among. */
     sharing: number
+    /** What the mount serving a folder raises its allowance to; null for the usual one. */
+    inlineBytes: ((path: string) => number | null) | undefined
   },
 ): Promise<Map<string, FileBatch | SearchCursor>> {
   const scopes = new Map(dirs.filter((d) => searchScope(d, links)).map((d) => [d.virtual, d]))
@@ -1072,14 +1074,16 @@ async function searchBatches(
   )
   const batches = new Map<string, FileBatch | SearchCursor>()
   if (scopes.size === 0) return batches
-  const budget = Math.min(READ_AHEAD_BYTES, memoryRoom() ?? READ_AHEAD_BYTES)
-  const allowance = options.redirected
-    ? 0
-    : Math.floor(budget / Math.max(scopes.size, options.sharing))
+  const room = memoryRoom() ?? Infinity
+  const among = Math.max(scopes.size, options.sharing)
+  const allowance = (scope: PathSpec): number =>
+    options.redirected
+      ? 0
+      : Math.floor(Math.min(options.inlineBytes?.(scope.virtual) ?? READ_AHEAD_BYTES, room) / among)
   const ask = async (scope: PathSpec): Promise<[string, FileBatch | SearchCursor | null]> => {
     const prune = pruneScopes.has(scope.virtual) && !readsBinary
     const batch = await asked(files, scope, queryFor(scope), settled, {
-      inline_bytes: allowance,
+      inline_bytes: allowance(scope),
       prune,
       pageFiles: prune ? options.pageFiles : undefined,
       endsAt: options.endsAt,
@@ -1968,6 +1972,7 @@ async function searchInputs(
               queryFor: (scope) =>
                 queryFor(f, paths, ctx.cwd.virtual, excluded, terms, originals, scope),
               concurrentReads: mounts?.concurrentReads,
+              inlineBytes: mounts?.searchInlineBytes,
             },
           ),
         )

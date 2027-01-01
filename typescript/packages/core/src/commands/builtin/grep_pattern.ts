@@ -12,6 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import { endsCaller } from '../../context/session_context.ts'
 import { materialize } from '../../io/types.ts'
 import { RegexError } from '../../rs/errors.ts'
 import { LineRegex, type LineSyntax } from '../../rs/regex.ts'
@@ -119,6 +120,7 @@ export async function patternList(
     try {
       fileData = await materialize(stream(file))
     } catch (err) {
+      if (endsCaller(err)) throw err
       const msg = err instanceof Error ? err.message : String(err)
       return { patterns: null, error: `${name}: ${file.rawPath}: ${msg}\n` }
     }

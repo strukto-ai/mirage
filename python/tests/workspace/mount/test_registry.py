@@ -904,8 +904,11 @@ async def test_a_fresh_mount_never_serves_its_clients_kept_answers():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "drop, by", [("outdate", None), ("invalidate", BackendClient())]
+)
 async def test_a_read_in_flight_keeps_nothing_after_every_mount_drops(
-    monkeypatch,
+    monkeypatch, drop, by
 ):
     # The read began before the write and lands once the file cache is
     # cleared, while an earlier mount is still dropping. Its own mount was
@@ -926,21 +929,21 @@ async def test_a_read_in_flight_keeps_nothing_after_every_mount_drops(
         await fetch_may_end.wait()
         return b"old"
 
-    invalidate = earlier.index_store.invalidate
+    dropped = getattr(earlier.index_store, drop)
 
-    async def held_invalidate() -> None:
+    async def held_drop() -> None:
         dropping_a.set()
         await drop_may_end.wait()
-        await invalidate()
+        await dropped()
 
-    monkeypatch.setattr(earlier.index_store, "invalidate", held_invalidate)
+    monkeypatch.setattr(earlier.index_store, drop, held_drop)
     reading = asyncio.create_task(
         reading_mount.cache_manager.fill(
             PathSpec.from_str_path("/b/x.txt"), old_bytes
         )
     )
     await fetched.wait()
-    dropping = asyncio.create_task(registry.drop_caches())
+    dropping = asyncio.create_task(registry.drop_caches(by))
     await dropping_a.wait()
     fetch_may_end.set()
     await asyncio.sleep(0.01)

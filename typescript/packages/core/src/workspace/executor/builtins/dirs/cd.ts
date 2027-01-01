@@ -12,6 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import { endsCaller } from '../../../../context/session_context.ts'
 import { shellVoice } from '../../../../shell/voice.ts'
 import { linkView } from '../../../../commands/builtin/utils/links.ts'
 import { dispatchStat, dotRefusal } from '../../../../commands/builtin/utils/paths.ts'
@@ -167,6 +168,7 @@ export async function handleCd(
       const [s] = await dispatch('stat', scope)
       stat = s as { type?: string } | null
     } catch (exc) {
+      if (endsCaller(exc)) throw exc
       if (isEnoent(exc)) {
         notFound = true
       } else {

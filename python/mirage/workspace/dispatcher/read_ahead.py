@@ -76,5 +76,7 @@ async def fill_alone(
     """
     async with limiter.acquire():
         await manager.fill(
-            path, functools.partial(mount.call, "read", path.virtual)
+            path,
+            functools.partial(mount.call, "read", path.virtual),
+            ahead=True,
         )

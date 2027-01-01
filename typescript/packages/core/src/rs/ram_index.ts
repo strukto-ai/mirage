@@ -15,10 +15,10 @@
 /**
  * A mount view's terms on reading its store: the prefix (null for a store
  * read raw), whether the mount still owns it, the nested mounts' prefixes,
- * whether the store is unverified, and whether the listing gate is asked.
- * Mirrors Python's Terms.
+ * whether the store is unverified, whether the listing gate is asked, and
+ * what the reader is served from (`RAMIndex.outdate`). Mirrors Python's Terms.
  */
-export type Terms = readonly [string | null, boolean, readonly string[], boolean, boolean]
+export type Terms = readonly [string | null, boolean, readonly string[], boolean, boolean, number]
 /**
  * The listing gate's answers so far: each folder, the stamp of the listing
  * it was asked about, and whether that listing may serve. Mirrors Python's
@@ -35,8 +35,8 @@ export type StoredRow<T> =
   | readonly [typeof Stored.ROW, T]
   | readonly [typeof Stored.ASK, readonly [string, string | null, number]]
 
-/** The terms of a store read raw: every key owned, every listing served. */
-export const RAW: Terms = [null, true, [], false, false]
+/** The terms of a store read raw: every key owned, every live listing served. */
+export const RAW: Terms = [null, true, [], false, false, 0]
 
 /** What a store's listings answer a read with. Mirrors Python's Stored. */
 export const Stored = { PASS: 0, ROW: 1, ABSENT: 2, ASK: 3, OVER: 4 } as const

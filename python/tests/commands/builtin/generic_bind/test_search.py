@@ -16,7 +16,7 @@ import asyncio
 import errno
 import posixpath
 import re
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 
 import pytest
 
@@ -53,6 +53,20 @@ TREE = {
     "/d/w.bin": b"ada in a blob\n",
     "/d/z.txt": b"\0noise\n",
 }
+
+
+def _on_hit(
+    monkeypatch, ws: Workspace, act: Callable[[str], Awaitable[None]]
+) -> None:
+    """Run ``act`` on the path of each hit a search serves, just before."""
+    judge = ws._dispatcher._cached.judge_held
+
+    async def judged(call, *args, **kwargs):
+        answer = await judge(call, *args, **kwargs)
+        await act(call.path.virtual)
+        return answer
+
+    monkeypatch.setattr(ws._dispatcher._cached, "judge_held", judged)
 
 
 async def _no_answer(path, query, index=NULL_INDEX):
@@ -1518,6 +1532,43 @@ class OrderedRAM(RAMVFS):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("command", ["rg -l", "grep -rl"])
+@pytest.mark.parametrize("paged", [False, True])
+async def test_a_search_tells_the_index_of_its_hits_together(
+    command, paged, monkeypatch
+):
+    db = OrderedRAM()
+    db.search_limit = 100
+    db.search_in_walk_order = paged
+    names = [f"/f{at:02}" for at in range(30)]
+    db._store.files.update(dict.fromkeys(names[:-1], b"needle\n"))
+    db.local = False
+    ws = Workspace({"/db": db}, mode=MountMode.WRITE)
+    try:
+        assert (await ws.shell("ls /db")).exit_code == 0
+        db._store.files[names[-1]] = b"needle\n"
+        index = ws.mount("/db").index_store
+        observe, told = index.invalidate_missing, []
+
+        async def observed(paths):
+            told.append(set(paths))
+            return await observe(paths)
+
+        monkeypatch.setattr(index, "invalidate_missing", observed)
+        result = await ws.shell(f"{command} needle /db | sort")
+        printed = (await result.stdout_str()).split()
+        assert printed == [f"/db{name}" for name in names]
+        assert told[0] >= set(printed)
+        # Not one call a hit, whatever else the walk looks at.
+        assert len(told) < 4
+        # The listing left the new file out.
+        listed = await ws.shell("ls /db")
+        assert (await listed.stdout_str()).split()[-1] == names[-1][1:]
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("command", ["rg -q", "grep -rq"])
 @pytest.mark.parametrize(
     "write,sibling,expected",
@@ -1535,19 +1586,16 @@ async def test_quiet_search_rechecks_siblings_when_the_first_hit_changes(
     db.search_limit = 2
     db._store.files.update({"/a": b"needle\n", "/b": sibling})
     ws = Workspace({"/db": db}, mode=MountMode.WRITE)
-    mount = ws.registry.mount_for("/db")
-    observe = mount.observe_batch_hit
     changed = False
 
-    async def replace_match(path: PathSpec) -> None:
+    async def replace_match(path: str) -> None:
         nonlocal changed
-        await observe(path)
-        if not changed and path.virtual == "/db/a":
+        if not changed and path == "/db/a":
             changed = True
             assert db.yielded[0] == "/a"
             assert (await ws.shell(write)).exit_code == 0
 
-    monkeypatch.setattr(mount, "observe_batch_hit", replace_match)
+    _on_hit(monkeypatch, ws, replace_match)
     try:
         result = await ws.shell(f"{command} --no-messages needle /db")
         assert changed
@@ -1813,15 +1861,12 @@ async def _two_folders(
                 await on_second_ask()
 
     db.on_ask = note
-    mount = ws.registry.mount_for("/db")
-    observe = mount.observe_batch_hit
 
-    async def observed(path):
-        await observe(path)
-        if path.virtual == f"/db/a/{len(first)}":
+    async def served(path):
+        if path == f"/db/a/{len(first)}":
             await on_hit(ws, asked)
 
-    monkeypatch.setattr(mount, "observe_batch_hit", observed)
+    _on_hit(monkeypatch, ws, served)
     try:
         await ws.shell("mkdir -p /db/a /db/b")
         for at, content in enumerate(first, 1):

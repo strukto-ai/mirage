@@ -358,6 +358,14 @@ export class VFS<A extends BackendClient = BackendClient> {
    */
   searchLimit: number | null = null
   /**
+   * The most bytes of files a line's searches of this mount may hand over with
+   * their hits (`inlineBytes`), split among the folders it searches; a file
+   * past it is read again (`readMany`, else `read`). Null for 1 MiB. Raise it
+   * where a search has read the files anyway: the bytes count toward
+   * `maxMemory`, which bounds them too.
+   */
+  searchInlineBytes: number | null = null
+  /**
    * Extensions whose `read` is a rendering rather than the stored bytes,
    * each to the name of the method that renders it, which takes `read`'s
    * arguments, window included. A rendered read is never served from or

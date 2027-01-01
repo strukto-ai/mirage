@@ -26,6 +26,7 @@ import {
   callerSignal,
   currentCaller,
   effectivePathMode,
+  endsCaller,
   explaining,
   liveCallers,
   liveSessions,
@@ -1137,15 +1138,16 @@ export class Dispatcher implements DispatcherView {
    * directory, probed as this dispatcher's caller. The probes are the
    * dispatcher's own, no call of the command's, so its path rules do not
    * judge them; the caller's hides do. A policy's refusal is the dispatcher's
-   * own answer rather than a store's, so it stands, and a dry run asks the
-   * gates only, so it probes nothing. Mirrors Python's
-   * Dispatcher._read_hit_a_dir.
+   * own answer rather than a store's, so it stands, and so does the end of a
+   * stopped line's read. A dry run asks the gates only, so it probes nothing.
+   * Mirrors Python's Dispatcher._read_hit_a_dir.
    */
   private async readHitADir(path: PathSpec, err: unknown): Promise<boolean> {
     if (
       this.explaining() !== null ||
       err instanceof PolicyDenied ||
       err instanceof PolicyError ||
+      endsCaller(err) ||
       isConfirmedMissing(err, path)
     ) {
       return false

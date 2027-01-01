@@ -281,6 +281,9 @@ class MountView:
     walk_limit: Callable[[str], int] | None = None
     # Only mounts with an explicit default for grouped candidates set it.
     search_limit: Callable[[str], int | None] | None = None
+    # The bytes a line's searches of the mount serving a path may carry (its
+    # VFS's ``search_inline_bytes``), None for the usual budget.
+    search_inline_bytes: Callable[[str], int | None] | None = None
     # The name patterns a recursive grep or rg leaves unread under a path:
     # its mount's ``exclude`` for the command running.
     exclude: Callable[[str], tuple[str, ...]] | None = None

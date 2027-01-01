@@ -582,9 +582,11 @@ it.each(['every', 'one'])('unmount drains index invalidation (%s)', async (kind)
     resume = resolve
   })
   const index = ws.mount('/data').indexStore
-  const invalidate = index.invalidate.bind(index)
+  // A host that drops every cache itself only outdates the listings.
+  const drop = kind === 'every' ? 'outdate' : 'invalidate'
+  const invalidate = index[drop].bind(index)
   let invalidated = false
-  vi.spyOn(index, 'invalidate').mockImplementation(async () => {
+  vi.spyOn(index, drop).mockImplementation(async () => {
     enter()
     await release
     expect(vfs.isClosed).toBe(false)

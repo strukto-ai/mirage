@@ -16,6 +16,7 @@ import { currentCaller } from '../../context/session_context.ts'
 import { describe, expect, it, vi } from 'vitest'
 import { setCurrentSession } from '../../context/session_context.ts'
 import { MountEntry } from '../mount/mount.ts'
+import { Mount } from '../mount/spec.ts'
 import { render } from '../../test-utils.ts'
 import type { IndexCacheStore } from '../../cache/index/store.ts'
 import { CommandAnswers } from '../../core/api/responses.ts'
@@ -24,8 +25,8 @@ import { RAMVFS } from '../../vfs/ram/ram.ts'
 import type { Policy } from '../../policy/base.ts'
 import { followedDay } from '../../core/time_range.ts'
 import { sliceWindow } from '../../utils/ranges.ts'
-import type { PathSpec } from '../../types.ts'
-import { FileStat, FileType, MountMode, ReadPolicy } from '../../types.ts'
+import { publishRead } from '../../cache/context.ts'
+import { FileStat, FileType, MountMode, PathSpec, ReadPolicy } from '../../types.ts'
 import { Workspace } from '../workspace/workspace.ts'
 import { StandInRAM } from '../../../tests/workspace/fixtures/dispatched.ts'
 
@@ -555,6 +556,61 @@ it.each(['/data/file', '/unmounted'])(
       expect(call).not.toHaveBeenCalled()
     } finally {
       call.mockRestore()
+      await ws.close()
+    }
+  },
+)
+
+// Twin of test_a_command_reads_what_it_read_ahead_before_a_newer_copy.
+it.each([
+  [ReadPolicy.BOUNDED, 'v1', 'old'],
+  [ReadPolicy.BOUNDED, 'v2', 'old'],
+  [ReadPolicy.FRESH, 'v1', 'old'],
+  [ReadPolicy.FRESH, 'v2', 'new'],
+])(
+  'reads what a command read ahead before a newer copy, %s at %s',
+  async (policy, now, expected) => {
+    const reads: string[] = []
+    class Stamped extends RAMVFS {
+      override readonly cachesReads = true
+      override readonly readRevalidatable = true
+      override stat(): Promise<FileStat> {
+        return Promise.resolve(
+          new FileStat({ name: 'f', type: FileType.FILE, size: 7, fingerprint: now }),
+        )
+      }
+      override read(...args: Parameters<RAMVFS['read']>): ReturnType<RAMVFS['read']> {
+        reads.push(args[0].virtual)
+        return super.read(...args)
+      }
+    }
+    const vfs = new Stamped()
+    vfs.store.files.set('/f', ENC.encode('backend'))
+    const ws = new Workspace(
+      { '/data': new Mount(vfs, { read: { policy, ttl: 600 } }) },
+      { cache: {} },
+    )
+    const path = PathSpec.fromStrPath('/data/f', 'f')
+    try {
+      const manager = ws.registry.mountFor('/data/f').cacheManager
+      if (manager === null) throw new Error('the mount keeps no reads')
+      await commandScope(async () => {
+        const ahead = (): Promise<Uint8Array> => {
+          const old = ENC.encode('old')
+          publishRead('/data/f', old, 'v1')
+          return Promise.resolve(old)
+        }
+        await manager.fill(path, ahead, undefined, { ahead: true })
+        await manager.drop(true, true)
+        // Another command's read, since the drop.
+        await ws.cache.set('/data/f', ENC.encode('new'), { fingerprint: 'v2' })
+        const served = (await ws.dispatch('read', '/data/f')) as Uint8Array
+        expect(DEC.decode(served)).toBe(expected)
+      })
+      expect(reads).toEqual([])
+      // The newer copy is there for the next command, whatever this one got.
+      expect(DEC.decode((await ws.cache.get('/data/f')) ?? undefined)).toBe('new')
+    } finally {
       await ws.close()
     }
   },

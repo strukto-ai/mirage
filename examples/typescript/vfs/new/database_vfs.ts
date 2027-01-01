@@ -15,6 +15,7 @@
 import { DatabaseSync } from "node:sqlite";
 import {
   VFS,
+  DirListing,
   eisdir,
   enoent,
   enotdir,
@@ -27,7 +28,6 @@ import {
   type FileSearchQuery,
   type ReadDirOptions,
 } from "@struktoai/mirage-node";
-import { DirListing } from "@struktoai/mirage-core/types";
 
 const db = new DatabaseSync(":memory:");
 // This fixed catalog includes every directory. Only directories have a null body.

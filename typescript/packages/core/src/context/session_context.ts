@@ -12,7 +12,8 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { eacces, enoent, enotsup, erofs } from '../errors/fs.ts'
+import { eacces, enoent, enotsup, erofs, isAborting } from '../errors/fs.ts'
+import { CommandTimeoutError } from '../errors/types.ts'
 import type { IOResult, OpenedStat, OpReport } from '../io/types.ts'
 import type { OpRecord } from '../observe/record.ts'
 import type {
@@ -46,7 +47,7 @@ import type { SessionState } from '../workspace/session/session.ts'
 import { getLogger } from '../utils/log.ts'
 import type { ListingRead, RedirectRunner } from './types.ts'
 import { ENOENT_REASON, DEFAULT_UMASK } from './constants.ts'
-import { mergeSignals } from '../stdlib/asyncio.ts'
+import { hasAborted, mergeSignals } from '../stdlib/asyncio.ts'
 
 const logger = getLogger('mirage.context.session_context')
 
@@ -622,6 +623,20 @@ export function callerSignal(evaluation?: EvaluationContext): AbortSignal | unde
         : undefined,
     line ?? (lines.size === 1 ? [...lines][0] : undefined),
   )
+}
+
+/**
+ * Whether `err` is the stop of the line its caller runs in, which a catch
+ * passes on, and not a request the backend gave up by itself, which it reports
+ * like any failure. Where async context does not isolate tasks and no signal is
+ * known to be the caller's, an abort counts as the stop. Python raises the stop
+ * past such a catch.
+ */
+export function endsCaller(err: unknown): boolean {
+  if (err instanceof CommandTimeoutError) return true
+  if (!isAborting(err)) return false
+  const signal = callerSignal()
+  return signal === undefined ? !asyncContextIsolatesTasks : hasAborted(signal)
 }
 
 // Bound while what a stopped run wrote lands, apart from the caller, which

@@ -168,7 +168,9 @@ class CachedReads:
         file, and git reads pack indexes this way. slice_window is the
         same helper the ranged read op falls back to, so warm and cold
         agree. A window pinned to a version is answered only by a copy
-        of that version.
+        of that version. What the command read ahead answers before the
+        cached copy, which a host may have dropped or another command
+        replaced since.
 
         Args:
             call (Call): the admitted op.
@@ -182,22 +184,16 @@ class CachedReads:
             or call.name not in DISPATCH_READ_OPS
         ):
             return None
-        held = await self._cache.get_versioned(call.path.virtual)
-        cached = held[0] if held is not None else None
-        pinned = call.kwargs.get("version")
+        held = await self._held(call, mount)
         if (
-            cached is None
-            or (pinned is not None and held is not None and held[1] != pinned)
-            or _retracted(call.path.virtual)
-            or not await self._reconciler.may_serve_cached(
-                mount, call.path.virtual
-            )
+            held is None
             or call.renders_read(mount)
             or mount.retiring
             or self._namespace.try_mount_for(call.path.virtual) is not mount
         ):
             return None
         offset, size = call.window
+        cached, token = held
         served = slice_window(cached, offset, size)
         # Nothing crossed the network, and neither a gate nor a hard cap
         # leaves the caller able to tell: without the stamp a refused
@@ -213,7 +209,7 @@ class CachedReads:
                     "ram",
                     len(served),
                     start_op(),
-                    fingerprint=held[1] if held is not None else None,
+                    fingerprint=token,
                 )
             ]
             if call.stream:
@@ -222,6 +218,37 @@ class CachedReads:
                 return observed
             observe_reads(call, mount, delivered=bool(result))
         return result
+
+    async def _held(
+        self, call: Call, mount: MountEntry
+    ) -> tuple[bytes, str | None] | None:
+        """The bytes that may answer a read, with their token: what the
+        command read ahead, else the cached copy; None to read the backend.
+
+        Args:
+            call (Call): the admitted op.
+            mount (MountEntry): the mount serving its path.
+        """
+        path = call.path.virtual
+        manager = mount.cache_manager
+        ahead = None if manager is None else manager.take_ahead(call.path)
+        pinned = call.kwargs.get("version")
+        if (
+            ahead is not None
+            and pinned in (None, ahead[1])
+            and not _retracted(path)
+            and await self._reconciler.may_serve_ahead(mount, path, ahead[1])
+        ):
+            return ahead
+        cached = await self._cache.get_versioned(path)
+        if (
+            cached is None
+            or pinned not in (None, cached[1])
+            or _retracted(path)
+            or not await self._reconciler.may_serve_cached(mount, path)
+        ):
+            return None
+        return cached
 
     def filler(self, call: Call, mount: MountEntry) -> CacheManager | None:
         """The cache manager a cold read fills, or None to keep nothing.

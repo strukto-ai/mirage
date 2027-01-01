@@ -127,16 +127,17 @@ export class IndexView extends IndexCacheStore {
 
   /**
    * This view's terms on reading a RAM store: its prefix, whether the mount
-   * still owns it, the nested mounts, whether the store is unverified, and
-   * whether a listing gate is asked.
+   * still owns it, the nested mounts, whether the store is unverified,
+   * whether a listing gate is asked, and what the caller is served from.
    */
-  private terms(): Terms {
+  private terms(store: RAMIndexCacheStore): Terms {
     return [
       this.prefix,
       this.owns(this.prefix),
       this.excludedPrefixes(),
       this.unverified,
       this.mayServeListing !== undefined,
+      store.since(),
     ]
   }
 
@@ -146,12 +147,13 @@ export class IndexView extends IndexCacheStore {
    * reading again with its answer.
    */
   private async read<T>(
+    store: RAMIndexCacheStore,
     read: (terms: Terms, served: Served, now: number) => StoredRow<T>,
   ): Promise<StoredRow<T>> {
     const served: Served = []
     for (;;) {
       const answer = await this.fence(() =>
-        Promise.resolve(read(this.terms(), served, this.clock.now())),
+        Promise.resolve(read(this.terms(store), served, this.clock.now())),
       )
       const gate = this.mayServeListing
       if (answer[0] !== Stored.ASK || gate === undefined) return answer
@@ -163,7 +165,7 @@ export class IndexView extends IndexCacheStore {
   override async storedListing(key: string, glob = false): Promise<string[] | null> {
     const store = this.ram()
     if (store === null) return super.storedListing(key, glob)
-    const answer = await this.read((terms, served, now) =>
+    const answer = await this.read(store, (terms, served, now) =>
       store.rs.storedListing(key, glob, terms, served, now),
     )
     return answer[0] === Stored.ROW ? answer[1] : null
@@ -175,7 +177,7 @@ export class IndexView extends IndexCacheStore {
   ): Promise<FileStat | null> {
     const store = this.ram()
     if (store === null) return super.storedStat(key, proves)
-    const answer = await this.read((terms, served, now) =>
+    const answer = await this.read(store, (terms, served, now) =>
       store.rs.storedStat(key, terms, served, now),
     )
     return statRow(answer, key, proves)
@@ -191,7 +193,7 @@ export class IndexView extends IndexCacheStore {
     const store = this.ram()
     if (store === null || this.mayServeListing !== undefined)
       return super.storedTree(key, limit, level)
-    const answer = await this.read((terms, served, now) =>
+    const answer = await this.read(store, (terms, served, now) =>
       store.rs.storedTree(key, terms, served, now, limit, level),
     )
     this.checkTreeLimit(answer[0] === Stored.OVER)
@@ -239,7 +241,7 @@ export class IndexView extends IndexCacheStore {
     const store = this.ram()
     if (store !== null)
       return this.fence(() => {
-        const [prefix, owned, nested] = this.terms()
+        const [prefix, owned, nested] = this.terms(store)
         return Promise.resolve(store.rs.getMany([...new Set(vfsPaths)], prefix, owned, nested))
       })
     return this.fence(async () => {

@@ -16,7 +16,9 @@ import { describe, expect, it } from 'vitest'
 import { FileStat, FileType } from '../../types.ts'
 import { ManualClock } from '../../utils/clock.ts'
 import { LookupStatus } from './config.ts'
+import { DROPS_KEPT } from './constants.ts'
 import { ListingCheckStore, RAMIndexCacheStore } from './ram.ts'
+import { commandScope } from './scope.ts'
 
 function mkEntry(id: string, name: string): FileStat {
   return new FileStat({ name, type: FileType.FILE, fingerprint: id })
@@ -219,5 +221,63 @@ describe('RAMIndexCacheStore', () => {
       { path: '/d/sub', folder: true },
       { path: '/d/a', folder: false },
     ])
+  })
+})
+
+async function listed(): Promise<RAMIndexCacheStore> {
+  const store = new RAMIndexCacheStore({ ttl: 60 })
+  await store.setDir('/d', [['a', mkEntry('a', 'a')]])
+  return store
+}
+
+describe('a listing the host dropped', () => {
+  const EXPIRED = { status: LookupStatus.EXPIRED }
+  // Twin of test_a_dropped_listing_serves_the_command_that_was_running.
+  it('serves the command that was running, and no other', async () => {
+    const store = await listed()
+    await commandScope(async () => {
+      const token = await store.refillToken()
+      await store.outdate()
+      expect((await store.listDir('/d')).entries).toEqual(['/d/a'])
+      expect(await store.storedListing('/d')).toEqual(['/d/a'])
+      expect((await store.storedStat('/d/a'))?.name).toBe('a')
+      expect((await store.storedTree('/d'))?.size).toBe(1)
+      // One that was on its way is this command's too.
+      await store.refillDir('/e', [['b', mkEntry('b', 'b')]], token)
+      expect((await store.listDir('/e')).entries).toEqual(['/e/b'])
+      await commandScope(async () => {
+        for (const folder of ['/d', '/e']) expect(await store.listDir(folder)).toEqual(EXPIRED)
+        expect(await store.storedStat('/d/a')).toBeNull()
+        expect(await store.storedTree('/d')).toBeNull()
+      })
+    })
+    for (const folder of ['/d', '/e']) expect(await store.listDir(folder)).toEqual(EXPIRED)
+  })
+
+  // Twin of test_a_change_drops_a_listing_for_the_running_command_too.
+  it('is gone for the running command too once something changes', async () => {
+    const store = await listed()
+    await commandScope(async () => {
+      await store.outdate()
+      await store.addEntry('/d/b', mkEntry('b', 'b'))
+      expect((await store.listDir('/d')).entries).toEqual(['/d/a', '/d/b'])
+      await store.invalidate()
+      expect(await store.listDir('/d')).toEqual(EXPIRED)
+    })
+  })
+
+  // Twin of test_a_command_is_served_from_the_last_drop_before_it.
+  it('serves a command from the last drop before it, however many follow', async () => {
+    const store = await listed()
+    await store.outdate()
+    await commandScope(async () => {
+      expect(await store.listDir('/d')).toEqual(EXPIRED)
+      await store.setDir('/d', [['b', mkEntry('b', 'b')]])
+      for (let i = 0; i < DROPS_KEPT; i += 1) await store.outdate()
+      expect((await store.listDir('/d')).entries).toEqual(['/d/b'])
+      // Past those it tells apart, it lists again rather than serve a wrong one.
+      await store.outdate()
+      expect(await store.listDir('/d')).toEqual(EXPIRED)
+    })
   })
 })

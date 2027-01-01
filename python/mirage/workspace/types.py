@@ -52,6 +52,8 @@ class MountRow:
             for no cap.
         search_limit (int | None): backend limit for indexed candidates,
             or None to share the walk limit.
+        search_inline_bytes (int | None): the mount VFS's
+            ``search_inline_bytes``, None for the usual budget.
         command_limits (Mapping[str, Limit]): the mount's own command
             limits.
         workspace_limits (Mapping[str, Limit]): the workspace's, which
@@ -85,6 +87,7 @@ class MountRow:
     unsearchable: tuple[str, ...] = ()
     walk_limit: int = -1
     search_limit: int | None = None
+    search_inline_bytes: int | None = None
     command_limits: Mapping[str, Limit] = field(default_factory=dict)
     workspace_limits: Mapping[str, Limit] = field(default_factory=dict)
     calls: frozenset[str] = frozenset()

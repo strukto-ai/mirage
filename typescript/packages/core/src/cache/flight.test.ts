@@ -17,7 +17,7 @@ import { CHUNK_SIZE, SPOOL_MEMORY_LIMIT } from '../io/constants.ts'
 import { MemoryExhausted } from '../io/errors.ts'
 import { MemoryBudget, runWithMemory } from '../io/memory.ts'
 import { setSpoolFactory } from '../io/spool.ts'
-import { StreamFlight } from './flight.ts'
+import { ReadAhead, StreamFlight } from './flight.ts'
 
 const enc = (text: string): Uint8Array => new TextEncoder().encode(text)
 const dec = (bytes: Uint8Array): string => new TextDecoder().decode(bytes)
@@ -269,4 +269,24 @@ describe('StreamFlight', () => {
     expect(left.length).toBeGreaterThan(0)
     expect(shared.joinable).toBe(false)
   })
+})
+
+// Twin of test_what_is_read_ahead_is_held_until_it_is_read.
+it('holds what is read ahead until it is read, changed or crowded out', () => {
+  const ahead = new ReadAhead()
+  ahead.hold('/a', enc('a'), 'token', 1)
+  expect([ahead.holds('/a', 1), ahead.holds('/a', 2), ahead.holds('/b', 1)]).toEqual([
+    true,
+    false,
+    false,
+  ])
+  expect(ahead.take('/a', 1)).toEqual([enc('a'), 'token'])
+  expect(ahead.take('/a', 1)).toBeNull()
+  ahead.hold('/a', enc('a'), null, 1)
+  expect(ahead.take('/a', 2)).toBeNull()
+  const half = new Uint8Array(1 << 19)
+  for (const key of ['/a', '/b', '/b', '/c']) ahead.hold(key, half, null, 2)
+  expect(['/a', '/b', '/c'].map((key) => ahead.holds(key, 2))).toEqual([false, true, true])
+  ahead.hold('/d', new Uint8Array((1 << 20) + 1), null, 2)
+  expect(['/b', '/c', '/d'].map((key) => ahead.holds(key, 2))).toEqual([false, false, false])
 })

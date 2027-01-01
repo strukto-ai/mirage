@@ -74,7 +74,9 @@ class RecentChanges:
     def __init__(self, clock: Clock, window: float) -> None:
         self._clock = clock
         self._window = window
-        self._changes: deque[tuple[float, str | None, str, int]] = deque()
+        self._changes: deque[tuple[float, str | None, str, int, bool]] = (
+            deque()
+        )
         self._watchers: set[Callable[[str, str | None], None]] = set()
         self._count = 0
         self._expired: dict[str, tuple[int, int]] = {}
@@ -86,17 +88,21 @@ class RecentChanges:
         """How many changes have been noted so far."""
         return self._count
 
-    def note(self, path: str) -> None:
+    def note(self, path: str, dropped: bool = False) -> None:
         """Record a change at ``path``, made by ``SERVED_BY``'s machine.
 
         Args:
             path (str): the virtual path changed; ``/`` for every mount.
+            dropped (bool): the host dropped its caches there and names no
+                change: a machine lets go of what it holds, and a reader
+                keeps what it has asked for.
         """
         now = self._clock.monotonic()
         self._expire(now)
         by = SERVED_BY.get()
-        self._count += 1
-        self._changes.append((now, by, path, self._count))
+        if not dropped:
+            self._count += 1
+        self._changes.append((now, by, path, self._count, dropped))
         for watcher in list(self._watchers):
             watcher(path, by)
 
@@ -105,10 +111,10 @@ class RecentChanges:
     ) -> bool:
         """Whether a change noted after the first ``count`` reached one of
         ``paths``: it is the path, a directory above it or a file below
-        it. Expired changes keep their newest sequence per path. Past
-        the bound, the oldest merges into the deepest directory it shares
-        with another, and one that shares only the root counts against
-        every path.
+        it. A host's own drop is no change. Expired changes keep their
+        newest sequence per path. Past the bound, the oldest merges into
+        the deepest directory it shares with another, and one that shares
+        only the root counts against every path.
 
         Args:
             count (int): ``count`` as the reader took it.
@@ -129,10 +135,10 @@ class RecentChanges:
                 for p in wanted
             )
 
-        for _, _, path, number in reversed(self._changes):
+        for _, _, path, number, dropped in reversed(self._changes):
             if number <= count:
                 return False
-            if reached(path):
+            if not dropped and reached(path):
                 return True
         return any(
             number > count and reached(path)
@@ -182,7 +188,7 @@ class RecentChanges:
         last = max(
             (
                 at
-                for at, by, path, _ in self._changes
+                for at, by, path, _, _ in self._changes
                 if by != machine
                 and any(
                     at >= since and overlaps(path, prefix)
@@ -196,8 +202,9 @@ class RecentChanges:
 
     def _expire(self, now: float) -> None:
         while self._changes and self._changes[0][0] <= now - self._window:
-            _, _, path, number = self._changes.popleft()
-            self._retain_expired(path.rstrip("/"), number)
+            _, _, path, number, dropped = self._changes.popleft()
+            if not dropped:
+                self._retain_expired(path.rstrip("/"), number)
 
     def _retain_expired(self, path: str, number: int) -> None:
         if not path or len(path) > EXPIRED_PATH_BYTES:

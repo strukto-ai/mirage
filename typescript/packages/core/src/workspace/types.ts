@@ -34,6 +34,7 @@ export interface MountRow {
   readonly unsearchable?: readonly string[]
   readonly walkLimit?: number
   readonly searchLimit?: number | null
+  readonly searchInlineBytes?: number | null
   readonly concurrentReads?: number
   /** Mirrors `VFS.local`: the mount lists from its own store, so a listing costs no request. */
   readonly local?: boolean

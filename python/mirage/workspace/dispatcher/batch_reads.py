@@ -414,6 +414,7 @@ class BatchReads:
                     if fits_read_ahead(
                         entries.get(p.virtual) or stats.get(p.virtual), batched
                     )
+                    and not manager.held_ahead(p)
                     and not await manager.is_cached(p)
                 ]
                 if not wanted:
@@ -433,6 +434,7 @@ class BatchReads:
                         manager.fill(
                             p,
                             functools.partial(answered, answers, p.virtual),
+                            ahead=True,
                         )
                         if together
                         else fill_alone(manager, mount, p, limiter)
@@ -583,9 +585,9 @@ class BatchReads:
             return result
         if self._namespace.try_mount_for(scope) is not mount:
             return None
-        return self._held_batch(answer, result)
+        return await self._held_batch(answer, result)
 
-    def _held_batch(
+    async def _held_batch(
         self,
         answer: SearchAnswer,
         rows: Sequence[FileEntry | MissingPathError],
@@ -943,6 +945,16 @@ class BatchReads:
 
         if explicit and not held:
             return None
+        # What a search found is there, whichever of it the walk reads, so no
+        # stored listing may leave it out. A batch read observes its own rows.
+        if not explicit:
+            await mount.observe_hits(
+                virtual
+                for virtual, entry in held.items()
+                if isinstance(entry, FileEntry)
+                and (entry.stat is not None or entry.content is not None)
+                and unchanged_within_scope(virtual)
+            )
         paths = dict.fromkeys(
             name
             for name, entry in held.items()
@@ -1134,9 +1146,6 @@ class BatchReads:
                 call, answer, current=still_current, prepare=as_served
             )
             if result is None or not current(path):
-                return None
-            await mount.observe_batch_hit(path)
-            if not current(path):
                 return None
             if isinstance(answer, bytes):
                 recording = set_mount_context(mount.mount_id)

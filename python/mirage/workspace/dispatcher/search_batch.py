@@ -545,7 +545,9 @@ class SearchCursor:
     def __init__(
         self,
         pages: AsyncIterator[SearchPage],
-        hold: Callable[[Sequence[FileEntry], PageOrder], FileBatch | None],
+        hold: Callable[
+            [Sequence[FileEntry], PageOrder], Awaitable[FileBatch | None]
+        ],
     ) -> None:
         # Set once the index has sent all it has, or is closed.
         self.answered = asyncio.Event()
@@ -568,7 +570,7 @@ class SearchCursor:
         closes the index."""
         try:
             page = await anext(self._pages, SearchPage([], True))
-            self._page = self._hold(page.rows, self._order)
+            self._page = await self._hold(page.rows, self._order)
         except BaseException:
             await self.aclose()
             raise

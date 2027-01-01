@@ -1338,6 +1338,82 @@ async def test_listing_fill_leaves_waiting_reader_to_fetch_and_cache_live_bytes(
 
 
 @pytest.mark.asyncio
+async def test_a_hosts_drop_leaves_a_command_what_it_asked_for():
+    cache = RAMFileCacheStore()
+    manager = CacheManager(cache, RAMIndexCacheStore(ttl=600), "/data/", True)
+    path, row = _spec("/data/a"), FileStat(name="a", type=FileType.FILE)
+    fetch = _Fetches(b"old", b"new")
+
+    async def later() -> bytes:
+        async with command_scope():
+            return await manager.fill(path, fetch)
+
+    async with command_scope():
+        manager.note_probed(path, row)
+        reading = asyncio.ensure_future(manager.fill(path, fetch, ahead=True))
+        await asyncio.sleep(0)
+        await manager.drop(outside=True)
+        joining = asyncio.ensure_future(manager.fill(path, fetch))
+        await asyncio.sleep(0)
+        other = asyncio.ensure_future(later())
+        await asyncio.sleep(0)
+        fetch.release.set()
+        assert await reading == await joining == b"old"
+        assert await other == b"new"
+        assert await cache.get("/data/a") == b"new"
+        assert manager.probed_stat(path) is row
+        assert manager.held_ahead(path)
+        async with command_scope():
+            assert not manager.held_ahead(path)
+            assert manager.take_ahead(path) is None
+        assert manager.take_ahead(path) == (b"old", None)
+        assert manager.take_ahead(path) is None
+    assert fetch.calls == 2
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("changed", [False, True])
+async def test_a_command_holds_what_it_read_ahead_by_another_fetch(changed):
+    manager = CacheManager(
+        RAMFileCacheStore(), RAMIndexCacheStore(ttl=600), "/data/", True
+    )
+    path, fetch = _spec("/data/a"), _Fetches(b"body")
+    reading = asyncio.ensure_future(manager.fill(path, fetch))
+    await asyncio.sleep(0)
+    async with command_scope():
+        joining = asyncio.ensure_future(manager.fill(path, fetch, ahead=True))
+        await asyncio.sleep(0)
+        if changed:
+            await manager.drop()
+        fetch.release.set()
+        assert await reading == await joining == b"body"
+        await manager.drop(outside=True)
+        held = manager.take_ahead(path)
+        assert held == (None if changed else (b"body", None))
+    assert fetch.calls == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("in_flight", [False, True])
+async def test_a_change_takes_from_a_command_what_it_read_ahead(in_flight):
+    manager = CacheManager(
+        RAMFileCacheStore(), RAMIndexCacheStore(ttl=600), "/data/", True
+    )
+    path, fetch = _spec("/data/a"), _Fetches(b"old")
+    async with command_scope():
+        reading = asyncio.ensure_future(manager.fill(path, fetch, ahead=True))
+        await asyncio.sleep(0)
+        if in_flight:
+            await manager.drop()
+        fetch.release.set()
+        await reading
+        if not in_flight:
+            await manager.drop()
+        assert not manager.held_ahead(path)
+        assert manager.take_ahead(path) is None
+
+
+@pytest.mark.asyncio
 async def test_a_joined_fill_carries_the_token_its_fetch_kept():
     manager = CacheManager(
         RAMFileCacheStore(), RAMIndexCacheStore(ttl=600), "/data/", True

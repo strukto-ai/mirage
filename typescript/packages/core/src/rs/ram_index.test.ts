@@ -87,7 +87,7 @@ describe('RAMIndex', () => {
     const name = '\ud800-\udcff-😀'
     const row = { name }
     index.setDir('/d', [[name, row, false]], null, false, true, [], null, null, 0)
-    expect(index.listDir('/d', null, 1)[1]).toEqual([`/d/${name}`])
+    expect(index.listDir('/d', null, 1, 0)[1]).toEqual([`/d/${name}`])
     expect(index.get(`/d/${name}`)).toBe(row)
     expect(index.storedTree('/d', RAW, [], 1)).toEqual([Stored.ROW, new Map([[name, row]])])
     expect(index.invalidateMissing([`/d/${name}`], 1)).toBe(false)
@@ -95,11 +95,35 @@ describe('RAMIndex', () => {
     expect(index.storedTree('/d', RAW, [], 1)).toEqual([Stored.PASS, null])
   })
 
+  // Twin of test_an_outdated_listing_serves_only_who_was_there_before.
+  it('serves an outdated listing only to a reader that was there before', () => {
+    const [index, rows] = store()
+    const token = String(index.refillToken())
+    const since = index.outdate()
+    const after: Terms = [null, true, [], false, false, since]
+    // The keys a reader was served are kept decoded, by the listing's stamp.
+    expect(index.storedListing('/m', false, RAW, [], 1)[0]).toBe(Stored.ROW)
+    expect(index.storedListing('/m', false, after, [], 1)).toEqual([Stored.PASS, null])
+    expect(index.storedListing('/m', false, RAW, [], 1)[0]).toBe(Stored.ROW)
+    expect(index.storedStat('/m/f', RAW, [], 1)).toEqual([Stored.ROW, rows.f])
+    expect(index.storedStat('/m/f', after, [], 1)).toEqual([Stored.PASS, null])
+    expect(index.storedTree('/m', after, [], 1, 9, true)).toEqual([Stored.PASS, null])
+    expect([index.listDir('/m', null, 1, 0)[0], index.listDir('/m', null, 1, since)[0]]).toEqual([
+      2, 1,
+    ])
+    // A fetch that was in flight lands as one from before.
+    index.setDir('/e', [['x', rows.f, false]], null, false, true, [], null, token, 1)
+    expect(index.storedStat('/e/x', RAW, [], 1)).toEqual([Stored.ROW, rows.f])
+    expect(index.storedStat('/e/x', after, [], 1)).toEqual([Stored.PASS, null])
+    index.addEntry('/m/new', rows.f, false, null, 1, since)
+    expect(index.storedStat('/m/new', after, [], 1)).toEqual([Stored.ROW, rows.f])
+  })
+
   it('owns nothing below a nested mount nor once retired', () => {
     const [index] = store()
-    const terms: Terms = ['/m', true, ['/m/n'], false, false]
+    const terms: Terms = ['/m', true, ['/m/n'], false, false, 0]
     expect(index.storedListing('/m', false, terms, [], 1)).toEqual([Stored.ROW, ['/m/d', '/m/f']])
-    const gone: Terms = ['/m', false, [], false, false]
+    const gone: Terms = ['/m', false, [], false, false, 0]
     expect(index.storedStat('/m/f', gone, [], 1)).toEqual([Stored.PASS, null])
   })
 
@@ -112,9 +136,9 @@ describe('RAMIndex', () => {
       Stored.ROW,
       ['/m/d', '/m/f', '/m/n'],
     ])
-    const nested: Terms = ['/m', true, ['/m/f'], false, false]
+    const nested: Terms = ['/m', true, ['/m/f'], false, false, 0]
     expect(index.storedListing('/m', false, nested, [], 2)).toEqual([Stored.ROW, ['/m/d', '/m/n']])
-    const gated: Terms = ['/m', true, [], false, true]
+    const gated: Terms = ['/m', true, [], false, true, 0]
     expect(index.storedListing('/m', false, gated, [], 2)[0]).toBe(Stored.ASK)
     expect(index.storedListing('/m', false, RAW, [], 60)[0]).toBe(Stored.PASS)
     index.setDir('/m', [['f', rows.f, false]], null, false, false, [], 'v1', null, 60)
@@ -126,7 +150,7 @@ describe('RAMIndex', () => {
 
   it('asks the gate of a listing, then serves or refuses it', () => {
     const [index, rows] = store()
-    const terms: Terms = ['/m', true, [], false, true]
+    const terms: Terms = ['/m', true, [], false, true, 0]
     const asked = index.storedStat('/m/f', terms, [], 1)
     if (asked[0] !== Stored.ASK) throw new Error('a gated listing is asked about')
     const [folder, version, stamp] = asked[1]
@@ -137,7 +161,7 @@ describe('RAMIndex', () => {
 
   it('lets a verdict lapse once its listing is replaced', () => {
     const [index, rows] = store()
-    const terms: Terms = ['/m', true, [], false, true]
+    const terms: Terms = ['/m', true, [], false, true, 0]
     const asked = index.storedStat('/m/f', terms, [], 1)
     if (asked[0] !== Stored.ASK) throw new Error('a gated listing is asked about')
     const stamp = asked[1][2]

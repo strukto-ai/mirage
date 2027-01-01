@@ -13,6 +13,7 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import asyncio
+import contextvars
 import gzip
 from collections.abc import AsyncIterator, Iterator
 from contextlib import contextmanager
@@ -448,6 +449,36 @@ async def test_a_glob_read_warms_the_operands_after_it():
     warmed = [f"/r{name}" for name in names[1:]]
     assert vfs.reads == ["/r/f00"]
     assert vfs.batches == [warmed[:8], warmed[8:]]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("in_flight", [True, False])
+async def test_a_batch_read_ahead_outlives_a_hosts_drop(in_flight):
+    names = [f"/f{i:02}" for i in range(12)]
+    outside, drops = contextvars.copy_context(), []
+
+    class DroppedRAM(BatchedRAM):
+        async def batch_read(self, paths, limit):
+            bodies = await super().batch_read(paths, limit)
+            drops.append(
+                asyncio.create_task(ws.registry.drop_caches(), context=outside)
+            )
+            if in_flight:
+                await drops[-1]
+            return bodies
+
+    vfs = DroppedRAM()
+    vfs._store.files.update({name: b"x\n" for name in names})
+    warmed = [f"/r{name}" for name in names[1:]]
+    with Workspace({"/r/": vfs}, cache=CacheConfig()) as ws:
+        out = await ws.shell("cat /r/f*")
+        assert await out.stdout_str() == "x\n" * 12
+        assert vfs.reads == ["/r/f00"]
+        assert vfs.batches == [warmed[:8], warmed[8:]]
+        # The next command asks for all of them again.
+        await asyncio.gather(*drops)
+        await ws.shell("cat /r/f*")
+        assert [name for batch in vfs.batches[2:] for name in batch] == warmed
 
 
 @pytest.mark.asyncio
@@ -1369,3 +1400,37 @@ async def test_read_ahead_keeps_only_the_window_it_is_in():
         assert ahead.next.names == [path.virtual for path in window[2:]]
         assert ahead.stats.keys() <= {path.virtual for path in window}
         assert list(ahead.specs) == ahead.operands.names == ["/r/list"]
+
+
+@pytest.mark.asyncio
+async def test_a_stopped_read_leaves_its_batch_to_no_one():
+    # The batch ends with the read that began it, and a read that waited
+    # for the batch reads its own file.
+    a, b, c = (_path(f"/r/{name}") for name in "abc")
+    begun = asyncio.Event()
+    ended = asyncio.Event()
+
+    async def inner(
+        name: str, path: PathSpec, **options: Any
+    ) -> tuple[Any, IOResult]:
+        if name == "batch_read":
+            begun.set()
+            try:
+                await asyncio.Event().wait()
+            finally:
+                ended.set()
+        if path is a:
+            await asyncio.Event().wait()
+        return path.virtual.encode(), IOResult()
+
+    ahead = ReadAhead(inner, [a, b, c])
+    first = asyncio.create_task(ahead.dispatch("read", a))
+    await begun.wait()
+    second = asyncio.create_task(ahead.dispatch("read", b))
+    await asyncio.sleep(0)
+    first.cancel()
+    await asyncio.wait([first])
+    assert first.cancelled()
+    assert (await second)[0] == b"/r/b"
+    assert ended.is_set()
+    assert not ahead.reading

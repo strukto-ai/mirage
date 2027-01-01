@@ -17,6 +17,7 @@ import functools
 import json
 from collections.abc import Awaitable, Callable, Coroutine, Sequence
 from datetime import datetime, timedelta, timezone
+from itertools import batched
 from typing import Any, Concatenate, ParamSpec, TypeVar, cast
 
 try:
@@ -44,6 +45,7 @@ from mirage.cache.index.config import (
 from mirage.cache.index.constants import (
     CHILDREN_PREFIX,
     DEFAULT_KEY_PREFIX,
+    DROPS_KEPT,
     ENTRY_PREFIX,
     FOLDERS_PREFIX,
     FRESH_PREFIX,
@@ -137,6 +139,15 @@ _PATH_REGISTRY = (
     + """
 local function track(registry, prefixes, paths)
   for _, path in ipairs(paths) do redis.call('ZADD', registry, 0, path) end
+end
+-- The registry holds its empty-string sentinel once a scan has found every
+-- path with a key: a new one may stand in for one Redis evicted. Only what
+-- removes or probes a subtree asks, so an index that removes no folder never
+-- scans the server.
+local function need_registry(registry)
+  if not redis.call('ZSCORE', registry, '') then
+    error('MIRAGE_INDEX_REGISTRY_MISSING')
+  end
 end
 local function prune(registry, prefixes, path)
   for _, prefix in ipairs(prefixes) do
@@ -294,17 +305,45 @@ local function write_listing(prefix, path, listing, raw)
   redis.call('HSET', meta, unpack(fields))
   number_children(listed, folders, listing.entries, listing.folders)
 end
+-- A listing's generation is the index's when its fetch began and its
+-- folder's. This is it with the folder's next one, nil where the folder has
+-- moved on without it. The index's stays, so a listing from before a host's
+-- drop is still one from before it.
+local function moved_on(generation, directory, replacement)
+  local began, held = string.match(generation, '^(.*):([^:]*)$')
+  if directory and held == directory then return began .. ':' .. replacement end
+  return nil
+end
 local function publish_listing(
-  prefix, path, listing, raw, global_key, directory_key, replacement)
+  prefix, path, listing, raw, directory_key, replacement)
   if replacement ~= '' then
-    local current = redis.call('GET', global_key)
-    local directory = redis.call('GET', directory_key)
-    if current and directory and listing.generation == current .. ':' .. directory then
-      listing.generation = current .. ':' .. replacement
-    end
+    listing.generation = moved_on(listing.generation,
+      redis.call('GET', directory_key), replacement) or listing.generation
     redis.call('SET', directory_key, replacement)
   end
   write_listing(prefix, path, listing, raw)
+end
+-- Which child each of a folder's latest changes was to, so a change to one
+-- is not held against another that was on its way: 'at:' numbers the
+-- folder's generations, 'child:' the latest change to one. It tells
+-- nothing once the folder moves on any other way, or ten seconds on.
+local function changed(log, before, after, child)
+  if not before or redis.call('HGET', log, 'last') ~= before
+      or redis.call('HLEN', log) > 4096 then
+    redis.call('DEL', log)
+    if before then redis.call('HSET', log, 'at:' .. before, 0) end
+  end
+  local count = redis.call('HINCRBY', log, 'count', 1)
+  redis.call('HSET', log,
+    'last', after, 'at:' .. after, count, 'child:' .. child, count)
+  redis.call('PEXPIRE', log, 10000)
+end
+-- Whether the folder changed in no more than its other children since.
+local function spared(log, began, now, child)
+  local seen = redis.call('HMGET', log,
+    'last', 'at:' .. began, 'child:' .. child)
+  return seen[1] == now and seen[2]
+    and tonumber(seen[3] or 0) <= tonumber(seen[2])
 end
 local function unsettle(meta)
   redis.call('HSET', meta, 'partial', '1', 'window', '0')
@@ -344,7 +383,7 @@ for offset = 1, #listing.entries, 128 do
       or (row ~= false and is_dir(cjson.decode(row)))) and 1 or 0
   end
 end
-publish_listing(ARGV[2], ARGV[4], listing, ARGV[1], KEYS[2], KEYS[3], ARGV[6])
+publish_listing(ARGV[2], ARGV[4], listing, ARGV[1], KEYS[2], ARGV[6])
 remember_directory(ARGV[2], ARGV[3], ARGV[4])
 return 1
 """
@@ -374,11 +413,17 @@ local directory = redis.call('GET', KEYS[3])
 intact(ARGV[7], path)
 local fields = redis.call('HMGET', meta,
   'generation', 'expires_at', 'buried', 'sorted')
-local live = fields[1] and current and directory
-  and fields[1] == current .. ':' .. directory
-  and tonumber(ARGV[5]) < tonumber(fields[2])
+local kept = fields[1] and moved_on(fields[1], directory, ARGV[6])
+local live = false
+for _, began in ipairs(cjson.decode(ARGV[8])) do
+  live = live or kept == began .. ':' .. ARGV[6]
+end
+live = live and tonumber(ARGV[5]) < tonumber(fields[2])
 local fresh = cjson.decode(ARGV[4])
-if not current or not directory or fresh.generation ~= current .. ':' .. directory then
+local changes = KEYS[2] .. '-changes:' .. path
+local index, began = string.match(fresh.generation, '^(.*):([^:]*)$')
+if not directory or index ~= current or (began ~= directory
+    and not spared(changes, began, directory, ARGV[3])) then
   redis.call('SET', KEYS[5], ARGV[6])
   if live then
     if redis.call('ZSCORE', listed, ARGV[3]) then
@@ -387,20 +432,22 @@ if not current or not directory or fresh.generation ~= current .. ':' .. directo
       redis.call('SREM', folders, ARGV[3])
     end
     unsettle(meta)
-    redis.call('HSET', meta, 'generation', current .. ':' .. ARGV[6])
+    redis.call('HSET', meta, 'generation', kept)
     redis.call('SET', KEYS[3], ARGV[6])
+    changed(changes, directory, ARGV[6], ARGV[3])
   end
   return 0
 end
 local old = redis.call('GET', ARGV[1])
 redis.call('SET', KEYS[3], ARGV[6])
+changed(changes, directory, ARGV[6], ARGV[3])
 local folder = cjson.decode(ARGV[2]).type == 'directory' and 1 or 0
 local turned = old and cjson.decode(old).type == 'directory' and folder == 0
 if turned then bury(KEYS[4], ARGV[3], 1) end
 redis.call('SET', ARGV[1], ARGV[2])
 if fields[1] then
   if live then
-    redis.call('HSET', meta, 'generation', current .. ':' .. ARGV[6])
+    redis.call('HSET', meta, 'generation', kept)
     if turned then unsettle(meta) end
     local buried = fields[3] == '1'
     if redis.call('ZSCORE', listed, ARGV[3]) then
@@ -464,13 +511,11 @@ return {0, ARGV[1]}
 _DELETE_PATHS = (
     _LISTING_HISTORY
     + """
-if not redis.call('ZSCORE', KEYS[1], '') then
-  error('MIRAGE_INDEX_REGISTRY_MISSING')
-end
 local prefixes = {ARGV[1], ARGV[2], ARGV[3], ARGV[4]}
 local removed = cjson.decode(ARGV[5])
 local excluded = cjson.decode(ARGV[7])
 local root, lower, upper = path_range(ARGV[6])
+need_registry(KEYS[1])
 local page = tonumber(ARGV[9])
 local after = ARGV[8] == '' and '[' .. lower or '(' .. ARGV[8]
 local paths = redis.call('ZRANGEBYLEX', KEYS[1], after, '(' .. upper,
@@ -526,6 +571,8 @@ return {0, #paths == page and paths[#paths] or ''}
 # How many observed paths the index keeps for the refills in flight; past
 # that the oldest is forgotten and a token taken before it is refused.
 _OBSERVED_PATHS = 4096
+# How many observed paths one script takes, which holds up the server.
+_OBSERVED_PAGE = 1024
 
 # The observations a refill in flight is checked against: a hash with the
 # epoch, the count of paths observed and the count below which a token is
@@ -533,9 +580,10 @@ _OBSERVED_PATHS = 4096
 # which holds the epoch too, at 0 (a path starts with a slash, an epoch
 # never does). Losing either key, as Redis may evict one,
 # starts a new epoch that no earlier token carries. A refill token is the
-# epoch and the count when its listing was fetched; the listing is kept
-# unless a path observed below its folder since then sits under a child it
-# leaves out, or below a child it lists as a file.
+# epoch and the count when its listing was fetched, after the index's
+# generation then; the listing is kept unless a path observed below its
+# folder since then sits under a child it leaves out, or below a child it
+# lists as a file.
 _OBSERVATIONS = """
 local function observations(state, log, fresh)
   local epoch = redis.call('HGET', state, 'epoch')
@@ -546,7 +594,23 @@ local function observations(state, log, fresh)
   redis.call('ZADD', log, 0, fresh)
   return fresh
 end
-local function refill_holds(generation, token, folder, listing)
+local function refill_holds(generation, token, folder, listing, meta)
+  -- One fetched before a host's drop gives way to one fetched after it,
+  -- however many drops came since: the index's generations, newest first,
+  -- tell which of the two is older. Where they name neither any more, the one
+  -- held stays.
+  local began = string.match(listing.generation, '^(.*):[^:]*$')
+  local held = redis.call('HGET', meta, 'generation') or ''
+  local index, directory = string.match(held, '^(.*):([^:]*)$')
+  if index and index ~= began and began ~= redis.call('GET', generation)
+      and directory == redis.call('GET', generation .. ':' .. folder) then
+    local newer = false
+    for _, drop in ipairs(redis.call('LRANGE', generation .. '-drops', 0, -1)) do
+      newer = drop == began
+      if newer or drop == index then break end
+    end
+    if not newer then return false end
+  end
   local state, log = generation .. '-observations', generation .. '-observed'
   local epoch, count = string.match(token, '^(.*):(%d+)$')
   if not epoch or observations(state, log, nil) ~= epoch then return false end
@@ -580,7 +644,9 @@ _REFILL_TOKEN = (
     _OBSERVATIONS
     + """
 local epoch = observations(KEYS[1], KEYS[2], ARGV[1])
-return epoch .. ':' .. redis.call('HGET', KEYS[1], 'count')
+redis.call('SET', KEYS[3], ARGV[2], 'NX')
+return redis.call('GET', KEYS[3]) .. ' ' .. epoch .. ':'
+  .. redis.call('HGET', KEYS[1], 'count')
 """
 )
 
@@ -590,29 +656,39 @@ _DELETE_ENTRY = (
 local prefixes = {ARGV[1], ARGV[2], ARGV[3], ARGV[4]}
 local path = string.sub(KEYS[2], #ARGV[2] + 1)
 track(KEYS[1], prefixes, {path})
-local current = redis.call('GET', KEYS[4])
-local directory = redis.call('GET', KEYS[5])
-local old = redis.call('GET', KEYS[6])
+local directory = redis.call('GET', KEYS[4])
+local old = redis.call('GET', KEYS[5])
 if (old and is_dir(cjson.decode(old)))
   or redis.call('EXISTS', ARGV[2] .. ARGV[5]) == 1 then
   bury(KEYS[3], ARGV[5], 1)
 end
 local meta, listed, folders = listing_keys(ARGV[2], path)
 if intact(ARGV[2], path) then
-  local generation = redis.call('HGET', meta, 'generation')
+  local kept = moved_on(
+    redis.call('HGET', meta, 'generation'), directory, ARGV[6])
   bury_listing(ARGV[2], KEYS[3], path)
   redis.call('ZREM', listed, ARGV[5])
   redis.call('SREM', folders, ARGV[5])
-  if current and directory and generation == current .. ':' .. directory then
-    redis.call('HSET', meta, 'generation', current .. ':' .. ARGV[6])
-  end
+  if kept then redis.call('HSET', meta, 'generation', kept) end
   unsettle(meta)
 end
-redis.call('SET', KEYS[5], ARGV[6])
-redis.call('DEL', KEYS[6])
+redis.call('SET', KEYS[4], ARGV[6])
+changed(string.sub(ARGV[4], 1, -2) .. '-changes:' .. path,
+  directory, ARGV[6], ARGV[5])
+redis.call('DEL', KEYS[5])
 prune(KEYS[1], prefixes, ARGV[5])
 """
 )
+
+# A new generation for the index, answering the one it had.
+_RENEW_INDEX = """
+local before = redis.call('GET', KEYS[1])
+redis.call('SET', KEYS[1], ARGV[1])
+local drops = KEYS[1] .. '-drops'
+redis.call('LPUSH', drops, ARGV[1])
+redis.call('LTRIM', drops, 0, tonumber(ARGV[2]) - 1)
+return before or ''
+"""
 
 _WRITE_LISTING = (
     _LISTING_HISTORY
@@ -620,7 +696,8 @@ _WRITE_LISTING = (
     + """
 local next = cjson.decode(ARGV[1])
 local path = string.sub(KEYS[1], #ARGV[3] + 1)
-if ARGV[8] ~= '' and not refill_holds(KEYS[4], ARGV[8], path, next) then
+if ARGV[8] ~= '' and not refill_holds(
+    KEYS[4], ARGV[8], path, next, KEYS[1]) then
   return nil
 end
 track(KEYS[3], {ARGV[2], ARGV[3], ARGV[4], ARGV[5]}, {path})
@@ -640,7 +717,7 @@ for i = 9, #ARGV, 2 do
   redis.call('SET', ARGV[2] .. ARGV[i], ARGV[i + 1])
   redis.call('ZADD', KEYS[3], 0, ARGV[i])
 end
-publish_listing(ARGV[3], path, next, ARGV[1], KEYS[4], KEYS[5], ARGV[7])
+publish_listing(ARGV[3], path, next, ARGV[1], KEYS[5], ARGV[7])
 remember_directory(ARGV[3], ARGV[4], path)
 return 1
 """
@@ -652,11 +729,9 @@ _SWAP_LISTING = (
     + """
 local fetched = cjson.decode(ARGV[1])
 if ARGV[8] ~= '' and not refill_holds(
-    KEYS[4], ARGV[8], string.sub(KEYS[1], #ARGV[3] + 1), fetched) then
+    KEYS[4], ARGV[8], string.sub(KEYS[1], #ARGV[3] + 1), fetched,
+    KEYS[1]) then
   return nil
-end
-if not redis.call('ZSCORE', KEYS[3], '') then
-  error('MIRAGE_INDEX_REGISTRY_MISSING')
 end
 local prefixes = {ARGV[2], ARGV[3], ARGV[4], ARGV[5]}
 local path = string.sub(KEYS[1], #ARGV[3] + 1)
@@ -664,7 +739,6 @@ track(KEYS[3], prefixes, {path})
 local _, listed, folders = listing_keys(ARGV[3], path)
 local listing = intact(ARGV[3], path) and redis.call('ZRANGE', listed, 1, -1) or {}
 local tomb = redis.call('ZRANGE', KEYS[2], 0, -1, 'WITHSCORES')
-redis.call('DEL', KEYS[2])
 local excluded = cjson.decode(ARGV[6])
 local function protected(child)
   for _, prefix in ipairs(excluded) do
@@ -679,7 +753,7 @@ for i = 9, #ARGV, 2 do
   named[ARGV[i]] = is_dir(cjson.decode(ARGV[i + 1]))
 end
 local seen, gone, flags = {}, {}, {}
-local function drop(child, buried)
+local function judge(child, buried)
   if seen[child] or protected(child) then
     return
   end
@@ -690,8 +764,6 @@ local function drop(child, buried)
     return
   end
   seen[child] = true
-  redis.call('DEL', ARGV[2] .. child)
-  prune(KEYS[3], prefixes, child)
   gone[#gone + 1] = child
   flags[#flags + 1] = folder and 1 or 0
 end
@@ -702,16 +774,22 @@ for i = 1, #tomb, 2 do
   end
 end
 for _, child in ipairs(listing) do
-  drop(child, buried[child] == true
+  judge(child, buried[child] == true
     or redis.call('SISMEMBER', folders, child) == 1)
 end
 for i = 1, #tomb, 2 do
-  if tomb[i] ~= '' then drop(tomb[i], buried[tomb[i]]) end
+  if tomb[i] ~= '' then judge(tomb[i], buried[tomb[i]]) end
 end
-for i = 9, #ARGV, 2 do drop(ARGV[i], false) end
+for i = 9, #ARGV, 2 do judge(ARGV[i], false) end
 local roots = {}
 for i, child in ipairs(gone) do
   if flags[i] == 1 then roots[#roots + 1] = child end
+end
+if #roots > 0 then need_registry(KEYS[3]) end
+redis.call('DEL', KEYS[2])
+for _, child in ipairs(gone) do
+  redis.call('DEL', ARGV[2] .. child)
+  prune(KEYS[3], prefixes, child)
 end
 local function remove(child)
   if protected(child) then return end
@@ -729,7 +807,7 @@ for i = 9, #ARGV, 2 do
   redis.call('ZADD', KEYS[3], 0, ARGV[i])
 end
 publish_listing(
-  ARGV[3], path, fetched, ARGV[1], KEYS[4], KEYS[5], ARGV[7])
+  ARGV[3], path, fetched, ARGV[1], KEYS[5], ARGV[7])
 remember_directory(ARGV[3], ARGV[4], path)
 return {gone, flags}
 """
@@ -781,20 +859,19 @@ _INVALIDATE_MISSING = (
     + _OBSERVATIONS
     + """
 local changed = false
-local current = redis.call('GET', KEYS[3])
-observations(KEYS[2], KEYS[5], ARGV[3])
+observations(KEYS[2], KEYS[4], ARGV[3])
 for i = 4, #ARGV do
   local path = ARGV[i]
-  redis.call('ZADD', KEYS[5], redis.call('HINCRBY', KEYS[2], 'count', 1), path)
+  redis.call('ZADD', KEYS[4], redis.call('HINCRBY', KEYS[2], 'count', 1), path)
   local folder = string.match(path, '^(.*)/[^/]+$')
   if folder == '' then folder = '/' end
   local meta, listed = listing_keys(KEYS[1], folder)
   if intact(KEYS[1], folder) then
     local fields = redis.call('HMGET', meta,
       'generation', 'expires_at', 'partial', 'window')
-    local directory = redis.call('GET', KEYS[4] .. folder)
-    if current and directory
-        and fields[1] == current .. ':' .. directory
+    local directory = redis.call('GET', KEYS[3] .. folder)
+    if directory
+        and string.match(fields[1], '[^:]*$') == directory
         and tonumber(fields[2]) > tonumber(ARGV[1])
         and fields[3] ~= '1' and fields[4] ~= '1'
         and not redis.call('ZSCORE', listed, path) then
@@ -804,10 +881,10 @@ for i = 4, #ARGV do
     end
   end
 end
-local extra = redis.call('ZCARD', KEYS[5]) - 1 - tonumber(ARGV[2])
+local extra = redis.call('ZCARD', KEYS[4]) - 1 - tonumber(ARGV[2])
 if extra > 0 then
-  local last = redis.call('ZRANGE', KEYS[5], extra, extra, 'WITHSCORES')
-  redis.call('ZREMRANGEBYRANK', KEYS[5], 1, extra)
+  local last = redis.call('ZRANGE', KEYS[4], extra, extra, 'WITHSCORES')
+  redis.call('ZREMRANGEBYRANK', KEYS[4], 1, extra)
   redis.call('HSET', KEYS[2], 'below', last[2])
 end
 return changed and 1 or 0
@@ -1140,9 +1217,8 @@ class RedisIndexCacheStore(IndexCacheStore):
                         )
                         pipe.eval(
                             _SEED_LISTING,
-                            3,
+                            2,
                             self._children_key(vfs_path),
-                            self._generation_key,
                             f"{self._directory_generation_prefix}{vfs_path}",
                             listing.model_dump_json(),
                             self._children_prefix,
@@ -1248,6 +1324,7 @@ class RedisIndexCacheStore(IndexCacheStore):
             str(now.timestamp()),
             self._ids.uuid7(),
             self._children_prefix,
+            json.dumps(self._listings.served(generation)),
         )
         await pipe.execute()
 
@@ -1330,7 +1407,11 @@ class RedisIndexCacheStore(IndexCacheStore):
         if (
             current is None
             or directory is None
-            or _text(generation) != f"{_text(current)}:{_text(directory)}"
+            or _text(generation)
+            not in [
+                f"{began}:{_text(directory)}"
+                for began in self._listings.served(_text(current))
+            ]
             or self.clock.now() >= expires_at
         ):
             return ListResult(status=LookupStatus.EXPIRED), None
@@ -1375,7 +1456,11 @@ class RedisIndexCacheStore(IndexCacheStore):
         now = datetime.fromtimestamp(self.clock.now(), timezone.utc)
         prefix = "/" if vfs_path == "/" else vfs_path + "/"
 
-        generation = await self._generation(self._generation_key)
+        # A refill's listing is of the generation its fetch began in.
+        began, space, token = (refill or "").rpartition(" ")
+        generation = (
+            began if space else await self._generation(self._generation_key)
+        )
         directory_generation = await self._generation(
             f"{self._directory_generation_prefix}{vfs_path}"
         )
@@ -1417,7 +1502,7 @@ class RedisIndexCacheStore(IndexCacheStore):
                     self._directory_generation_prefix,
                     "[]",
                     self._ids.uuid7(),
-                    refill or "",
+                    token,
                     *(value for row in rows for value in row),
                 ],
             )
@@ -1443,7 +1528,7 @@ class RedisIndexCacheStore(IndexCacheStore):
                     self._directory_generation_prefix,
                     json.dumps([p.rstrip("/") for p in excluded]),
                     self._ids.uuid7(),
-                    refill or "",
+                    token,
                     *(value for row in rows for value in row),
                 ],
             ),
@@ -1479,9 +1564,11 @@ class RedisIndexCacheStore(IndexCacheStore):
             Awaitable[str | bytes],
             self._client.eval(
                 _REFILL_TOKEN,
-                2,
+                3,
                 self._generation_key + "-observations",
                 self._generation_key + "-observed",
+                self._generation_key,
+                self._ids.uuid7(),
                 self._ids.uuid7(),
             ),
         )
@@ -1503,25 +1590,26 @@ class RedisIndexCacheStore(IndexCacheStore):
             paths
         ):
             return False
+        changed = False
         try:
-            changed = bool(
-                await cast(
-                    Awaitable[int],
-                    self._client.eval(
-                        _INVALIDATE_MISSING,
-                        5,
-                        self._children_prefix,
-                        self._generation_key + "-observations",
-                        self._generation_key,
-                        self._directory_generation_prefix,
-                        self._generation_key + "-observed",
-                        self.clock.now(),
-                        _OBSERVED_PATHS,
-                        self._ids.uuid7(),
-                        *paths,
-                    ),
+            for page in batched(paths, _OBSERVED_PAGE):
+                changed |= bool(
+                    await cast(
+                        Awaitable[int],
+                        self._client.eval(
+                            _INVALIDATE_MISSING,
+                            4,
+                            self._children_prefix,
+                            self._generation_key + "-observations",
+                            self._directory_generation_prefix,
+                            self._generation_key + "-observed",
+                            self.clock.now(),
+                            _OBSERVED_PATHS,
+                            self._ids.uuid7(),
+                            *page,
+                        ),
+                    )
                 )
-            )
         except BaseException:
             self._listings.wrote()
             raise
@@ -1539,7 +1627,6 @@ class RedisIndexCacheStore(IndexCacheStore):
                 self._paths_key,
                 self._children_key(folder),
                 self._tombstone_prefix + folder,
-                self._generation_key,
                 f"{self._directory_generation_prefix}{folder}",
                 self._entry_key(vfs_path),
             ],
@@ -1644,7 +1731,38 @@ class RedisIndexCacheStore(IndexCacheStore):
         await self._flush_seed()
         # One atomic generation change expires all listings without racing
         # another client's refill or resurrecting a concurrently removed path.
-        await self._client.set(self._generation_key, self._ids.uuid7())
+        await self._renew(self._ids.uuid7())
+
+    @_counts_listing_write
+    async def outdate(self) -> None:
+        """A new generation expires the listings for every reader but this
+        process's running commands, which know the one it replaced
+        (``ListingMemo.served``). A refill in flight is kept, as of the generation it
+        began in."""
+        await self._flush_seed()
+        after = self._ids.uuid7()
+        before = await self._renew(after)
+        if before:
+            self._listings.dropped(before, after)
+
+    async def _renew(self, generation: str) -> str:
+        """Give the index a new generation, answering the one it had, ``""``
+        for none.
+
+        Args:
+            generation (str): the new one.
+        """
+        before = await cast(
+            Awaitable[str | bytes],
+            self._client.eval(
+                _RENEW_INDEX,
+                1,
+                self._generation_key,
+                generation,
+                DROPS_KEPT,
+            ),
+        )
+        return _text(before)
 
     @_counts_listing_write
     async def clear(self) -> None:

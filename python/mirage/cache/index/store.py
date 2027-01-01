@@ -484,6 +484,16 @@ class IndexCacheStore:
         """
         raise NotImplementedError
 
+    async def outdate(self) -> None:
+        """Mark every entry stale to the commands that begin after this.
+
+        For a host that drops its caches and names no change. A command
+        already running keeps the listings it has, and any it is waiting
+        for, as it would with no cache at all. A store that cannot tell its
+        readers apart expires them for all.
+        """
+        await self.invalidate()
+
     async def clear(self) -> None:
         raise NotImplementedError
 

@@ -14,11 +14,11 @@
 
 import type { BackendClient } from '../../core/api/base.ts'
 import { ListingBodies } from '../../core/api/responses.ts'
-import type { Caller } from '../../context/session_context.ts'
 import { mutationLock } from '../../cache/file/io.ts'
 import type { FileCacheMixin } from '../../cache/file/mixin.ts'
 import type { Evicted, IndexConfig } from '../../cache/index/config.ts'
 import { buildIndex } from '../../cache/index/factory.ts'
+import { commandStarted } from '../../cache/index/scope.ts'
 import type { IndexCacheStore } from '../../cache/index/store.ts'
 import { CacheManager } from '../../cache/manager.ts'
 import { STAGED_LIMIT } from '../../cache/staged/constants.ts'
@@ -29,6 +29,8 @@ import { GENERIC_COMMANDS } from '../../commands/builtin/generic_bind/factory.ts
 import { leafOptions, walk } from '../../commands/cli/walk.ts'
 import { parseCommand } from '../../commands/spec/parser.ts'
 import {
+  type Caller,
+  currentCaller,
   effectivePathMode,
   sessionVisibility,
   strongestModeUnder,
@@ -55,6 +57,7 @@ import type { CodeMode, DispatchFn } from '../../runtime/types.ts'
 import {
   type Ceilings,
   DEFAULT_READ_SPEC,
+  FileChangeKind,
   Limit,
   MountMode,
   PathSpec,
@@ -69,6 +72,7 @@ import { pathVisible } from '../../utils/hidden.ts'
 import { type IdSource, SystemIdSource } from '../../utils/ids.ts'
 import { mountKey } from '../../utils/key_prefix.ts'
 import { normDir } from '../../utils/path.ts'
+import { asyncContextIsolatesTasks } from '../../stdlib/contextvars.ts'
 import { rstripSlash, stripSlash, compareCodePoints } from '../../stdlib/str.ts'
 import type { VFS } from '../../vfs/base.ts'
 import { BinViewVFS } from '../../vfs/bin/bin.ts'
@@ -235,15 +239,27 @@ export class MountRegistry {
    * case that matters. Every mount the write may have reached drops what it
    * keeps (`MountEntry.dropCaches`). A write verb is rare next to reads, and
    * the cost is one cold listing on a mount's next read, never a wrong
-   * answer. Mirrors Python's `MountRegistry.drop_caches`.
+   * answer. A host that drops them itself, outside any line, says what later
+   * commands may be served and names no change: one already running keeps the
+   * answers it has asked for, as a program keeps what it has read, and none of
+   * them is kept for another command. Where async context does not isolate
+   * tasks, a host's call reads as the command's that is running, so every call
+   * that names no client counts as the host's there; a runtime's own goes
+   * through `settle`. Mirrors Python's `MountRegistry.drop_caches`.
    *
    * @param by the client that wrote, whose `reaches` names the mounts it may
    *   have changed; null for every mount.
    */
   async dropCaches(by: BackendClient | null = null): Promise<void> {
+    const within =
+      asyncContextIsolatesTasks && (currentCaller().session !== null || commandStarted() !== null)
+    await this.dropReached(by, by === null && !within)
+  }
+
+  private async dropReached(by: BackendClient | null, outside: boolean): Promise<void> {
     const mounts = this.allMounts()
     const reached = mounts.filter((m) => by === null || (by.reaches?.(m.vfs.client) ?? true))
-    for (const mount of reached) this.changes.note(mount.prefix)
+    for (const mount of reached) this.changes.note(mount.prefix, outside)
     const cache = this.cacheStore
     // Every mount: one clear of the file cache, not a scan per mount.
     const every = cache !== null && reached.length === mounts.length
@@ -252,11 +268,13 @@ export class MountRegistry {
       // before the write keeps nothing on any mount, as each mount's own drop
       // retires and evicts in one step.
       await mutationLock(cache, async () => {
-        for (const mount of reached) mount.cacheManager?.retire()
+        for (const mount of reached) {
+          mount.cacheManager?.retire(null, FileChangeKind.UNKNOWN, outside)
+        }
         await cache.clear()
       })
     }
-    for (const mount of reached) await mount.dropCaches(!every)
+    for (const mount of reached) await mount.dropCaches(!every, outside)
   }
 
   /**
@@ -278,8 +296,8 @@ export class MountRegistry {
     await runtime.settle()
     if (runtime.fileEffectsDispatched) return
     const machine = runtime.machine
-    if (machine === null) await this.dropCaches()
-    else await SERVED_BY.run(machine.name, () => this.dropCaches())
+    if (machine === null) await this.dropReached(null, false)
+    else await SERVED_BY.run(machine.name, () => this.dropReached(null, false))
   }
 
   /**
@@ -923,6 +941,7 @@ export class MountRegistry {
         unsearchable: vfs.unsearchable,
         walkLimit: vfs.walkLimit,
         searchLimit: vfs.searchLimit,
+        searchInlineBytes: vfs.searchInlineBytes,
         concurrentReads: Math.max(1, vfs.concurrentReads),
         local: vfs.local,
         soleWriter: vfs.soleWriter,

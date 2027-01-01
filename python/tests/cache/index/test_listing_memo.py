@@ -393,3 +393,18 @@ async def test_a_row_write_refetches_that_row_alone(memo):
         assert await memo.row("/d/b", fetch) is not None
         assert await memo.row("/d/a", fetch) is not None
     assert calls == [["/d/a", "/d/b"], ["/d/a"]]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("reversed_replies", [False, True])
+async def test_drops_link_up_in_whichever_order_redis_answered(
+    memo, reversed_replies
+):
+    memo.dropped("old", "g0")
+    drops = [("g0", "g1"), ("g1", "g2")]
+    async with command_scope():
+        for drop in reversed(drops) if reversed_replies else drops:
+            memo.dropped(*drop)
+        assert memo.served("g2") == ["g2", "g1", "g0"]
+        assert memo.served("g1") == ["g1", "g0"]
+    assert memo.served("g2") == ["g2"]

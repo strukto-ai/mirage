@@ -23,6 +23,7 @@ import {
   command,
   CommandSpec,
   ContentType,
+  DirListing,
   eisdir,
   enoent,
   enotdir,
@@ -36,7 +37,6 @@ import {
   Workspace,
 } from "@struktoai/mirage-node";
 import { type ByteSource, materialize } from "@struktoai/mirage-core/io/types";
-import { DirListing } from "@struktoai/mirage-core/types";
 import { mountedPath } from "@struktoai/mirage-core/utils/key_prefix";
 import { rstripSlash } from "@struktoai/mirage-core/stdlib/str";
 

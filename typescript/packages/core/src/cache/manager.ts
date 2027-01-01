@@ -16,6 +16,7 @@ import {
   bindCaller,
   type Caller,
   callerSignal,
+  type CommandKey,
   currentCaller,
   liveCallers,
   callerIterator,
@@ -32,10 +33,10 @@ import { captureRead, publishRead } from './context.ts'
 import { latestFingerprint, mutationLock } from './file/io.ts'
 import { drainBudget, type FileCacheMixin } from './file/mixin.ts'
 import { Unshared } from './errors.ts'
-import { Fill, StreamFlight } from './flight.ts'
+import { Fill, ReadAhead, StreamFlight } from './flight.ts'
 import type { Evicted } from './index/config.ts'
 import { CHECKED_LIMIT, LISTING_TRUST_WINDOW, PROBED_LIMIT } from './index/constants.ts'
-import { commandStarted, soleCommandStarted, tick } from './index/scope.ts'
+import { commandKey, commandStarted, soleCommandStarted, tick } from './index/scope.ts'
 import type { IndexCacheStore } from './index/store.ts'
 import { IndexView } from './index/view.ts'
 import { type Measured, OwnRead } from './types.ts'
@@ -88,12 +89,15 @@ export class CacheManager {
   readonly cachesReads: boolean
   private readonly ownsPath: (path: string) => boolean
   private readGeneration = 0
+  // The read generation the last change began: every drop but a host's own,
+  // which names none.
+  private changed = 0
   private view: IndexView | null = null
   // Folder to the tick, the monotonic millisecond and the command stamp of
   // its listing's last write, by any view of this mount, shared or lock-held.
   private readonly written = new Map<string, [number, number, number | null]>()
   // Cache key to what the freshness probe got from the backend: its command
-  // identity, the read generation then, and the stat.
+  // identity, the last change by then, and the stat.
   private readonly probed = new Map<string, [number, number, FileStat]>()
   // What a listing version check covers (the mount root or a folder) to the
   // version the backend answered, the tick taken just before it was sent and
@@ -108,6 +112,7 @@ export class CacheManager {
   private readonly fills = new Map<string, Fill>()
   private readonly streams = new Map<string, Opening>()
   private readonly orders = new Map<string, ReadOrder>()
+  private readonly ahead = new WeakMap<CommandKey, ReadAhead>()
 
   constructor(
     fileCache: FileCacheMixin | null,
@@ -170,11 +175,14 @@ export class CacheManager {
    *
    * @param bodies drop the bodies too; false when the caller clears the whole
    *   file cache itself.
+   * @param outside the host dropped them, outside any line, and names no
+   *   change: a command already running keeps its listings and its probes.
    */
-  drop(bodies = true): Promise<void> {
+  drop(bodies = true, outside = false): Promise<void> {
     return this.mutation(async () => {
-      this.retire()
-      if (this.ownsPath(this.prefix || '/')) await this.index?.invalidate()
+      this.retire(null, FileChangeKind.UNKNOWN, outside)
+      if (this.ownsPath(this.prefix || '/'))
+        await (outside ? this.index?.outdate() : this.index?.invalidate())
       if (!bodies || !this.cachesReads || this.fileCache === null) return
       await this.fileCache.remove(this.prefix || '/', { subtree: true })
     })
@@ -189,10 +197,19 @@ export class CacheManager {
    *
    * @param key the path that changed; null when the drop names none.
    * @param kind how it changed.
+   * @param outside the host's own drop, which names no change: a probe's
+   *   answer stays, since only the command that probed is served it.
    */
-  retire(key: string | null = null, kind: FileChangeKind = FileChangeKind.UNKNOWN): void {
+  retire(
+    key: string | null = null,
+    kind: FileChangeKind = FileChangeKind.UNKNOWN,
+    outside = false,
+  ): void {
     this.readGeneration += 1
-    this.probed.clear()
+    if (!outside) {
+      this.changed = this.readGeneration
+      this.probed.clear()
+    }
     this.forget?.(key === null ? null : mountKey(key, this.prefix), kind)
   }
 
@@ -394,16 +411,16 @@ export class CacheManager {
     if (started === null) return
     const key = this.cacheKey(path)
     this.probed.delete(key)
-    this.probed.set(key, [started, this.readGeneration, stat])
+    this.probed.set(key, [started, this.changed, stat])
     if (this.probed.size > PROBED_LIMIT) {
       const oldest = this.probed.keys().next().value
       if (oldest !== undefined) this.probed.delete(oldest)
     }
   }
 
-  /** Mutation generation, captured before a freshness probe starts. */
+  /** The last change so far, captured before a probe or a listing starts. */
   get generation(): number {
-    return this.readGeneration
+    return this.changed
   }
 
   /**
@@ -423,7 +440,7 @@ export class CacheManager {
     const started = commandStarted()
     if (probed === undefined || started === null) return null
     const [stamp, generation, stat] = probed
-    if (stamp !== started || generation !== this.readGeneration) return null
+    if (stamp !== started || generation !== this.changed) return null
     return stat
   }
 
@@ -437,7 +454,7 @@ export class CacheManager {
     const key = this.cacheKey(path)
     return this.mutation(async () => {
       const index = this.lockedIndex()
-      if (generation !== this.readGeneration || !this.ownsPath(key) || index === null) return
+      if (generation !== this.changed || !this.ownsPath(key) || index === null) return
       await index.replaceIfUnchanged(key, predecessor, entry)
     })
   }
@@ -626,13 +643,14 @@ export class CacheManager {
 
   /**
    * Whether a cold read in progress may answer another reader: only one that
-   * no write has retired since it began, and under the `fresh` read policy only one
-   * sent after the reader's command started, since one sent before may
-   * predate a change the command must see. Mirrors Python's `_joinable`.
+   * no write has retired since it began, and under the `fresh` read policy, or
+   * past a host's own drop, only one sent after the reader's command started,
+   * since one sent before may predate a change the command must see. Mirrors
+   * Python's `_joinable`.
    */
   private joinable(generation: number, sent: number, fresh: boolean): boolean {
-    if (generation !== this.readGeneration) return false
-    if (!fresh) return true
+    if (generation < this.changed) return false
+    if (!fresh && generation === this.readGeneration) return true
     const started = commandStarted()
     return started !== null && sent > started
   }
@@ -657,12 +675,18 @@ export class CacheManager {
    * @param options.fresh the mount reads under the `fresh` policy.
    * @param options.joined told the bytes and token when another read
    *   answered this one.
+   * @param options.ahead the running command has yet to read the file: its
+   *   bytes are held for that read, which a host's drop leaves them to.
    */
   async fill<T>(
     path: PathSpec,
     fetch: () => Promise<T>,
     keep?: () => boolean,
-    options: { fresh?: boolean; joined?: (data: Uint8Array, token: string | null) => void } = {},
+    options: {
+      fresh?: boolean
+      joined?: (data: Uint8Array, token: string | null) => void
+      ahead?: boolean
+    } = {},
   ): Promise<T> {
     const key = this.cacheKey(path)
     const held = this.fills.get(key)
@@ -671,6 +695,7 @@ export class CacheManager {
         const [data, token] = await abortable(held.answer, callerSignal())
         publishRead(key, data, token)
         options.joined?.(data, token)
+        if (options.ahead === true) this.holdAhead(key, data, token, held.generation)
         return data as T
       } catch (err) {
         if (!(err instanceof Unshared)) throw err
@@ -700,6 +725,7 @@ export class CacheManager {
           : latestFingerprint(records?.slice(start), key)
       await this.keep(key, data, () => token, this.admits(key, flight.sent, generation, keep))
       flight.done(data, token)
+      if (options.ahead === true) this.holdAhead(key, data, token, generation)
       return data
     } catch (err) {
       flight.fail(isAborting(err) ? new Unshared() : err)
@@ -708,6 +734,29 @@ export class CacheManager {
       this.endFill(key, flight.sent)
       if (this.fills.get(key) === flight) this.fills.delete(key)
     }
+  }
+
+  /** Hold a file the running command read ahead, unless something changed while it was read. */
+  private holdAhead(key: string, data: Uint8Array, token: string | null, generation: number): void {
+    const command = commandKey()
+    if (command === null || generation < this.changed) return
+    const ahead = this.ahead.get(command) ?? new ReadAhead()
+    this.ahead.set(command, ahead)
+    ahead.hold(key, data, token, this.changed)
+  }
+
+  /** Whether the running command has read `path` ahead and has yet to read it. */
+  heldAhead(path: PathSpec): boolean {
+    const command = commandKey()
+    if (command === null) return false
+    return this.ahead.get(command)?.holds(this.cacheKey(path), this.changed) === true
+  }
+
+  /** What the running command read ahead of `path`, with its token, for its read of it. */
+  takeAhead(path: PathSpec): [Uint8Array, string | null] | null {
+    const command = commandKey()
+    if (command === null) return null
+    return this.ahead.get(command)?.take(this.cacheKey(path), this.changed) ?? null
   }
 
   /**
@@ -996,7 +1045,7 @@ export class CacheManager {
     this.retire(key, kind)
     const started = commandStarted()
     if (probed !== null && started !== null) {
-      this.probed.set(key, [started, this.readGeneration, probed])
+      this.probed.set(key, [started, this.changed, probed])
     }
     if (this.cachesReads && this.fileCache !== null) await this.fileCache.remove(key)
     if (kind === FileChangeKind.UNKNOWN) {

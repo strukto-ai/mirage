@@ -23,6 +23,7 @@ from mirage import (
     BackendClient,
     CommandSpec,
     ContentType,
+    DirListing,
     FileStat,
     FileType,
     IOResult,
@@ -34,7 +35,6 @@ from mirage import (
     register_vfs,
 )
 from mirage.io.types import ByteSource, materialize
-from mirage.types import DirListing
 from mirage.utils.key_prefix import mounted_path
 
 # A whole custom backend in one script: a VFS whose methods answer

@@ -1206,6 +1206,69 @@ describe('concurrent cold reads of one file', () => {
     expect(await cache.get('/data/a')).toEqual(ENC.encode('live'))
   })
 
+  // Twin of test_a_hosts_drop_leaves_a_command_what_it_asked_for.
+  it("are left by a host's drop to the command that asked for them", async () => {
+    const [manager, cache] = managed()
+    const fetch = new Fetches(['old', 'new'], 'token')
+    const read = (ahead = false): Promise<Uint8Array> =>
+      manager.fill(spec(), fetch.fetch, undefined, { ahead })
+    await commandScope(async () => {
+      const row = file('a')
+      manager.noteProbed(spec(), row)
+      const reading = read(true)
+      await manager.drop(true, true)
+      const joining = read()
+      const later = commandScope(() => read())
+      fetch.release.open()
+      expect(DEC.decode(await reading)).toBe('old')
+      expect(DEC.decode(await joining)).toBe('old')
+      expect(DEC.decode(await later)).toBe('new')
+      expect(DEC.decode((await cache.get('/data/a')) ?? new Uint8Array())).toBe('new')
+      expect(manager.probedStat(spec())).toBe(row)
+      expect(manager.heldAhead(spec())).toBe(true)
+      await commandScope(() => {
+        expect(manager.heldAhead(spec())).toBe(false)
+        expect(manager.takeAhead(spec())).toBeNull()
+        return Promise.resolve()
+      })
+      expect(manager.takeAhead(spec())).toEqual([ENC.encode('old'), 'token'])
+      expect(manager.takeAhead(spec())).toBeNull()
+    })
+    expect(fetch.calls).toBe(2)
+  })
+
+  // Twin of test_a_command_holds_what_it_read_ahead_by_another_fetch.
+  it.each([false, true])("are held from another reader's fetch, changed: %s", async (changed) => {
+    const [manager] = managed()
+    const fetch = new Fetches(['body'])
+    const reading = manager.fill(spec(), fetch.fetch)
+    await commandScope(async () => {
+      const joining = manager.fill(spec(), fetch.fetch, undefined, { ahead: true })
+      if (changed) await manager.drop()
+      fetch.release.open()
+      expect(DEC.decode(await reading)).toBe('body')
+      expect(DEC.decode(await joining)).toBe('body')
+      await manager.drop(true, true)
+      expect(manager.takeAhead(spec())).toEqual(changed ? null : [ENC.encode('body'), null])
+    })
+    expect(fetch.calls).toBe(1)
+  })
+
+  // Twin of test_a_change_takes_from_a_command_what_it_read_ahead.
+  it.each([false, true])('are given up at a change, one in flight: %s', async (inFlight) => {
+    const [manager] = managed()
+    const fetch = new Fetches(['old'])
+    await commandScope(async () => {
+      const reading = manager.fill(spec(), fetch.fetch, undefined, { ahead: true })
+      if (inFlight) await manager.drop()
+      fetch.release.open()
+      await reading
+      if (!inFlight) await manager.drop()
+      expect(manager.heldAhead(spec())).toBe(false)
+      expect(manager.takeAhead(spec())).toBeNull()
+    })
+  })
+
   it('hand a joiner the token its fetch kept', async () => {
     const [manager] = managed()
     const fetch = new Fetches(['payload'], 'etag')

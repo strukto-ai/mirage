@@ -77,6 +77,7 @@ def client():
     value.mget = AsyncMock(return_value=[])
     value.set = AsyncMock()
     value.delete = AsyncMock()
+    value.eval = AsyncMock()
     value.get = AsyncMock(
         return_value=(b'{"name":"a.txt","type":"file","fingerprint":"a"}')
     )
@@ -764,6 +765,8 @@ async def test_subtree_eviction_finishes_before_a_newer_listing(
     child = FileStat(name="new", type=FileType.FILE, fingerprint="new")
     await first.set_dir("/d", [("sub", folder)])
     await first.set_dir("/d/sub", [("new", child)])
+    # Has the registry complete, so the swap needs no second script.
+    assert await first.holds_subtree("/d")
     evaluate = client.eval
     interleave = True
 
@@ -823,8 +826,10 @@ end}
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("evicted", ["paths", "generation"])
+@pytest.mark.parametrize("written", ["/unrelated", "/d"])
 async def test_subtree_eviction_recovers_an_evicted_path_registry(
-    rolling_client,
+    rolling_client, evicted, written
 ):
     client, prefix = rolling_client
     store = RedisIndexCacheStore(client=client, key_prefix=prefix)
@@ -835,7 +840,11 @@ async def test_subtree_eviction_recovers_an_evicted_path_registry(
     await store.set_dir("/d/sub/buried", [("child", child)])
     await store.invalidate_dir("/d/sub/buried")
     await client.delete(prefix + "mirage:idx:paths")
+    if evicted == "generation":
+        await client.delete(prefix + "mirage:idx:generation")
+    # The next write begins a registry, which leaves these out.
     await store.put("/unrelated", child)
+    await store.put(written, child if written == "/unrelated" else folder)
     await store.set_dir("/d", [])
     assert (await store.get("/d/sub/unlisted/deep")).entry is None
     assert not await client.exists(
@@ -888,6 +897,63 @@ async def test_registry_prefix_invalidation_accepts_trailing_slashes(
     ).status == LookupStatus.NOT_FOUND
     assert (await store.get("/literal[1]/nested/child")).entry is not None
     assert (await store.get("/literal[1]sibling/child")).entry is not None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("first", ["set_dir", "add_entry", "put", "outdate"])
+async def test_a_new_prefix_scans_for_no_earlier_paths(
+    rolling_client, monkeypatch, first
+):
+    client, prefix = rolling_client
+    store = RedisIndexCacheStore(client=client, key_prefix=f"{prefix}new:")
+    scanned = []
+    scan = client.scan
+
+    async def counted(*args, **kwargs):
+        scanned.append(kwargs)
+        return await scan(*args, **kwargs)
+
+    monkeypatch.setattr(client, "scan", counted)
+    row = FileStat(name="a", type=FileType.FILE, fingerprint="a")
+    await store.invalidate_entry("/d/a")
+    if first == "set_dir":
+        await store.set_dir("/d", [("a", row)])
+    elif first == "outdate":
+        await store.outdate()
+    else:
+        await getattr(store, first)("/d/a", row)
+    await store.set_dir("/d", [("a", row)])
+    await store.set_dir("/d", [])
+    assert (await store.get("/d/a")).entry is None
+    assert scanned == []
+    # The first folder to go needs every path below it, and no later one.
+    sub = FileStat(name="sub", type=FileType.DIRECTORY)
+    await store.set_dir("/d", [("sub", sub)])
+    await store.set_dir("/d", [])
+    scans = len(scanned)
+    assert scans > 0
+    await store.set_dir("/d", [("sub", sub)])
+    await store.set_dir("/d", [])
+    assert len(scanned) == scans
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("generation", [False, True])
+async def test_a_prefix_drop_recovers_an_evicted_path_registry(
+    rolling_client, generation
+):
+    client, prefix = rolling_client
+    store = RedisIndexCacheStore(client=client, key_prefix=prefix)
+    row = FileStat(name="f", type=FileType.FILE, fingerprint="f")
+    # The folder itself has no listing that could tell of what is below it.
+    await store.set_dir("/d/sub", [("f", row)])
+    await client.delete(prefix + "mirage:idx:paths")
+    if generation:
+        await client.delete(prefix + "mirage:idx:generation")
+    await store.put("/unrelated", row)
+    await store.invalidate_prefix("/d")
+    assert (await store.get("/d/sub/f")).entry is None
+    assert (await store.get("/unrelated")).entry is not None
 
 
 @pytest.mark.asyncio
@@ -1164,6 +1230,7 @@ async def test_the_subtree_probe_reads_one_registry_page_per_script(
     client, prefix = rolling_client
     store = RedisIndexCacheStore(client=client, key_prefix=prefix)
     await _buried(store, REGISTRY_PAGE + 12)
+    assert not await store.holds_subtree("/x/dir")
     evaluate = client.eval
     probes = []
 
@@ -1538,12 +1605,20 @@ async def test_delayed_authoritative_add_preserves_a_newer_publication(
     assert inserted
     assert (await writer.get(f"/dir/{peer_name}")).entry == new
     listing = await writer.list_dir("/dir")
-    assert listing.entries is None
-    assert listing.partial_entries == ([] if peer_name == "a" else ["/dir/b"])
+    # A sibling the peer added says nothing of this one.
+    kept = publication == "add" and peer_name == "b"
+    both = ["/dir/a", "/dir/b"]
+    # A folder that turned into a file leaves its parent's listing partial.
+    if kept and not own_listing:
+        assert listing.entries == both
+    else:
+        assert listing.entries is None
+        left = [] if peer_name == "a" else ["/dir/b"]
+        assert listing.partial_entries == (both if kept else left)
     assert listing.version is None
     assert not listing.window
-    assert await writer.stored_stat("/dir/a") is None
-    if own_listing:
+    assert await writer.stored_stat("/dir/a") == (old if kept else None)
+    if own_listing and not kept:
         assert (await writer.list_dir("/dir/a")).status in {
             LookupStatus.EXPIRED,
             LookupStatus.NOT_FOUND,
@@ -1612,7 +1687,10 @@ async def test_generation_tokens_are_drawn_from_the_id_source():
         await store.invalidate()
         expected = SeededIdSource(5)
         assert await client.get(f"ids:{GENERATION_KEY}") == expected.uuid7()
-        assert await store.refill_token() == f"{expected.uuid7()}:0"
+        epoch, unused = expected.uuid7(), expected.uuid7()
+        generation = await client.get(f"ids:{GENERATION_KEY}")
+        assert generation != unused
+        assert await store.refill_token() == f"{generation} {epoch}:0"
     finally:
         await client.aclose()
 

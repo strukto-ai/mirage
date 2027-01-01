@@ -25,6 +25,7 @@ from mirage.cache.file.mixin import FileCacheMixin
 from mirage.cache.index import NULL_INDEX, IndexCacheStore, IndexConfig
 from mirage.cache.index.config import Evicted
 from mirage.cache.index.factory import build_index
+from mirage.cache.index.scope import command_started
 from mirage.cache.manager import CacheManager
 from mirage.cache.staged.constants import STAGED_LIMIT
 from mirage.cache.staged.stage import Stage, StagedRoom
@@ -35,6 +36,7 @@ from mirage.commands.cli.walk import leaf_options, walk
 from mirage.commands.spec import parse_command
 from mirage.context import (
     Caller,
+    current_caller,
     effective_path_mode,
     session_visibility,
     strongest_mode_under,
@@ -306,14 +308,36 @@ class MountRegistry:
         write verb is rare next to reads, and the cost is one cold listing
         on a mount's next read, never a wrong answer.
 
+        A host that drops them itself, outside any line, says what later
+        commands may be served and names no change: one already running
+        keeps the answers it has asked for, as a program keeps what it has
+        read, and none of them is kept for another command.
+
         Args:
             by (BackendClient | None): the client that wrote, whose ``reaches``
                 names the mounts it may have changed; None for every mount.
         """
+        outside = (
+            by is None
+            and current_caller().session is None
+            and command_started() is None
+        )
+        await self._drop_reached(by, outside)
+
+    async def _drop_reached(
+        self, by: BackendClient | None, outside: bool
+    ) -> None:
+        """Drop what the mounts ``by`` reaches keep.
+
+        Args:
+            by (BackendClient | None): the client that wrote, None for every
+                mount.
+            outside (bool): a host dropped them, outside any line.
+        """
         mounts = self.mounts()
         reached = [m for m in mounts if by is None or by.reaches(m.vfs.client)]
         for mount in reached:
-            self.changes.note(mount.prefix)
+            self.changes.note(mount.prefix, dropped=outside)
         cache = self._file_cache
         # Every mount: one clear of the file cache, not a scan per mount.
         every = cache is not None and len(reached) == len(mounts)
@@ -324,10 +348,10 @@ class MountRegistry:
             async with mutation_lock(cache):
                 for mount in reached:
                     if mount.cache_manager is not None:
-                        mount.cache_manager.retire()
+                        mount.cache_manager.retire(outside=outside)
                 await cache.clear()
         for mount in reached:
-            await mount.drop_caches(bodies=not every)
+            await mount.drop_caches(bodies=not every, outside=outside)
 
     async def settle(self, runtime: Runtime[Any]) -> None:
         """Land a runtime's writes when its line ends, however it ended,
@@ -355,7 +379,7 @@ class MountRegistry:
             machine = runtime.machine
             token = SERVED_BY.set(None if machine is None else machine.name)
             try:
-                await self.drop_caches()
+                await self._drop_reached(None, outside=False)
             finally:
                 SERVED_BY.reset(token)
 
@@ -1477,6 +1501,7 @@ class MountRegistry:
                 unsearchable=m.vfs.unsearchable,
                 walk_limit=m.vfs.walk_limit,
                 search_limit=m.vfs.search_limit,
+                search_inline_bytes=m.vfs.search_inline_bytes,
                 command_limits=m.command_limits,
                 workspace_limits=self.command_limits,
                 calls=m.calls,

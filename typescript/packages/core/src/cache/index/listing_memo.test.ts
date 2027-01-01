@@ -379,4 +379,20 @@ describe('ListingMemo', () => {
     })
     expect(held(memo)).toEqual(['/next'])
   })
+
+  // Twin of test_drops_link_up_in_whichever_order_redis_answered.
+  it.each([false, true])('links drops up in either order of replies: %s', async (reversed) => {
+    memo.dropped('old', 'g0')
+    const drops: [string, string][] = [
+      ['g0', 'g1'],
+      ['g1', 'g2'],
+    ]
+    await commandScope(() => {
+      for (const [before, after] of reversed ? drops.reverse() : drops) memo.dropped(before, after)
+      expect(memo.served('g2')).toEqual(['g2', 'g1', 'g0'])
+      expect(memo.served('g1')).toEqual(['g1', 'g0'])
+      return Promise.resolve()
+    })
+    expect(memo.served('g2')).toEqual(['g2'])
+  })
 })

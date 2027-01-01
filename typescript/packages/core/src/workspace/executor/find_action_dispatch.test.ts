@@ -1009,3 +1009,23 @@ describe('-ok asks before it reads the answer', () => {
     expect(io.exitCode).toBe(0)
   })
 })
+
+it('writes the other -fprint files past one its backend gave up', async () => {
+  class GivesUp extends RAMVFS {
+    override write(...args: Parameters<RAMVFS['write']>): Promise<void> {
+      const [path, data] = args
+      if (path.virtual === '/d/one' && data instanceof Uint8Array && data.length > 0)
+        return Promise.reject(new DOMException('gave up', 'AbortError'))
+      return super.write(...args)
+    }
+  }
+  const ws = new Workspace({ '/d': new GivesUp() }, { mode: MountMode.WRITE })
+  try {
+    await ws.shell('mkdir /d/in; touch /d/in/a')
+    const io = await ws.shell('find /d/in -name a -fprint /d/one -fprint /d/two; cat /d/two')
+    expect(io.stdoutText).toBe('/d/in/a\n')
+    expect(io.stderrText).toMatch(/^find: '\/d\/one': .*gave up\n$/)
+  } finally {
+    await ws.close()
+  }
+})

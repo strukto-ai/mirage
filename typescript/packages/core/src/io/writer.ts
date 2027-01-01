@@ -52,7 +52,7 @@ export class ByteWriter {
   }
 
   async abort(): Promise<void> {
-    this.pipe.end(new Error('Write aborted'))
+    this.pipe.end(new DOMException('Write aborted', 'AbortError'))
     await this.task
     this.pipe.closeReader()
   }

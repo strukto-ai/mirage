@@ -20,6 +20,7 @@ from contextlib import closing
 
 from mirage import (
     VFS,
+    DirListing,
     FileEntry,
     FileRead,
     FileStat,
@@ -29,7 +30,6 @@ from mirage import (
     ReadDirOptions,
     Workspace,
 )
-from mirage.types import DirListing
 
 # This fixed catalog includes every directory. Only directories have a null body.
 CATALOG = """

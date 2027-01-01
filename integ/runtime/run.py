@@ -1086,21 +1086,22 @@ def _native_logs(ws: Workspace) -> list[list[str]]:
 def _write_on_batch_hit(
     ws: Workspace, prefix: str, files: dict[str, str | None]
 ) -> None:
-    mount = ws.mount(prefix)
-    observe = mount.observe_batch_hit
+    cached = ws._dispatcher._cached
+    judge = cached.judge_held
     pending = {norm(f"{prefix}/{key}"): text for key, text in files.items()}
 
-    async def replace_hit(path: PathSpec) -> None:
-        await observe(path)
-        if path.virtual not in pending:
-            return
-        text = pending.pop(path.virtual)
-        if text is None:
-            await ws.dispatch("unlink", path)
-        else:
-            await ws.dispatch("write", path, data=text.encode())
+    async def replace_hit(call, *args, **kwargs):
+        answer = await judge(call, *args, **kwargs)
+        path = call.path
+        if path.virtual in pending:
+            text = pending.pop(path.virtual)
+            if text is None:
+                await ws.dispatch("unlink", path)
+            else:
+                await ws.dispatch("write", path, data=text.encode())
+        return answer
 
-    mount.observe_batch_hit = replace_hit
+    cached.judge_held = replace_hit
 
 
 class SizelessRAMVFS(RAMVFS):

@@ -1359,7 +1359,9 @@ async def test_unmount_drains_service_index_invalidation(monkeypatch, kind):
     ws = Workspace({"/data": vfs})
     entered, release = asyncio.Event(), asyncio.Event()
     index = ws.mount("/data").index_store
-    invalidate = index.invalidate
+    # A host that drops every cache itself only outdates the listings.
+    drop = "outdate" if kind == "every" else "invalidate"
+    invalidate = getattr(index, drop)
     invalidated = []
 
     async def delayed_invalidate():
@@ -1369,7 +1371,7 @@ async def test_unmount_drains_service_index_invalidation(monkeypatch, kind):
         await invalidate()
         invalidated.append(True)
 
-    monkeypatch.setattr(index, "invalidate", delayed_invalidate)
+    monkeypatch.setattr(index, drop, delayed_invalidate)
     updating = asyncio.create_task(
         ws._registry.drop_caches()
         if kind == "every"

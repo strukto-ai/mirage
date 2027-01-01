@@ -320,3 +320,22 @@ it.each([
     await ws.close()
   }
 })
+
+/** A mount that gives its own requests up, with no line stopped. */
+class GivesUp extends RAMVFS {
+  override stat(): Promise<never> {
+    return Promise.reject(new DOMException('gave up', 'AbortError'))
+  }
+}
+
+it('tries the next CDPATH entry past a request its backend gave up', async () => {
+  const good = new RAMVFS()
+  const ws = new Workspace({ '/bad': new GivesUp(), '/good': good }, { mode: MountMode.WRITE })
+  try {
+    await ws.shell('mkdir /good/sub')
+    const io = await ws.shell('CDPATH=/bad:/good; cd sub; echo $?; pwd')
+    expect([io.stdoutText, io.stderrText]).toEqual(['/good/sub\n0\n/good/sub\n', ''])
+  } finally {
+    await ws.close()
+  }
+})

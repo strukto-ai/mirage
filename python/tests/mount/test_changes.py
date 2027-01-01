@@ -70,6 +70,25 @@ async def test_only_a_change_reaching_a_served_prefix_is_waited_out(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("path", ["/", "/data"])
+async def test_a_hosts_own_drop_is_waited_out_and_reaches_no_reader(path):
+    clock = ManualClock()
+    changes = RecentChanges(clock, 1)
+    changes.note("/data/g")
+    count = changes.count
+    clock.advance(0.5)
+    changes.note(path, dropped=True)
+    assert changes.count == count
+    assert not changes.reached_since(0, ["/data/f"])
+    assert changes.reached_since(0, ["/data/g"])
+    await changes.wait_out({"/data": 0.0}, "box")
+    assert clock.monotonic() == 1.5
+    changes.note("/data/f")
+    assert not changes.reached_since(0, ["/other"])
+    assert changes.reached_since(count, ["/data/f"])
+
+
+@pytest.mark.asyncio
 async def test_a_change_older_than_the_window_is_not_waited_out():
     clock = ManualClock()
     changes = RecentChanges(clock, 1)

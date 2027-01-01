@@ -94,6 +94,7 @@ if TYPE_CHECKING:
     from mirage.tools.sources import CLITool, GraphQLTool, MCPTool, OpenAPITool
     from mirage.types import (
         ContentType,
+        DirListing,
         DriftPolicy,
         FileEntry,
         FileRead,
@@ -200,6 +201,7 @@ _EXPORTS: dict[str, tuple[str, ...]] = {
         "ReadSpec",
         "WritePolicy",
         "ContentType",
+        "DirListing",
         "DriftPolicy",
         "FileType",
         "Limit",
@@ -313,6 +315,7 @@ _EXPORTS: dict[str, tuple[str, ...]] = {
 }
 
 __all__ = [
+    "DirListing",
     "SearchMode",
     "SearchSyntax",
     "ShellExecution",

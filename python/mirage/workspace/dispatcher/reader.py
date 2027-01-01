@@ -459,6 +459,10 @@ class NamespaceReader:
                 row.search_limit if bound < 0 else min(bound, row.search_limit)
             )
 
+        def search_inline_bytes(virtual: str) -> int | None:
+            row = owner(virtual)
+            return None if row is None else row.search_inline_bytes
+
         def exclude(virtual: str) -> tuple[str, ...]:
             row = owner(virtual)
             if row is None:
@@ -500,6 +504,7 @@ class NamespaceReader:
             unsearchable=unsearchable,
             walk_limit=walk_limit,
             search_limit=search_limit,
+            search_inline_bytes=search_inline_bytes,
             exclude=exclude,
             concurrent_reads=concurrent_reads,
             local=local,

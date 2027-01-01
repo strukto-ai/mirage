@@ -17,16 +17,21 @@ import type { IndexCacheStore } from './store.ts'
 
 const locks = new WeakMap<IndexCacheStore, KeyLock>()
 
-/** Serialize an in-process refresh and its lookup for one index scope. */
+/**
+ * Serialize an in-process refresh and its lookup for one index scope. `signal`
+ * takes a caller that is stopped while it waits out of the line; Python cancels
+ * its task.
+ */
 export function indexLock<T>(
   index: IndexCacheStore,
   path: string,
   fn: () => Promise<T>,
+  signal?: AbortSignal,
 ): Promise<T> {
   let lock = locks.get(index)
   if (lock === undefined) {
     lock = new KeyLock()
     locks.set(index, lock)
   }
-  return lock.withLock(path, fn)
+  return lock.withLock(path, fn, signal)
 }

@@ -22,7 +22,7 @@ import pytest
 import pytest_asyncio
 
 from mirage.cache.index import LookupStatus
-from mirage.cache.index.config import row_json
+from mirage.cache.index.config import ListResult, row_json
 from mirage.cache.index.redis import _READ_LISTING, RedisIndexCacheStore
 from mirage.cache.index.scope import command_scope
 from mirage.cache.index.store import IndexCacheStore
@@ -180,6 +180,8 @@ NOT_COUNTING = {
 }
 
 READS = {
+    # What it expires depends on the reader: tests of its own below.
+    "outdate",
     "refill_token",
     "ttl",
     "clock",
@@ -507,3 +509,192 @@ async def test_observation_token_eviction_cannot_revive_an_old_refill(
     fresh = await store.refill_token()
     assert fresh != ticket
     assert await store.refill_dir("/dir", listed, fresh) == []
+
+
+EXPIRED = ListResult(status=LookupStatus.EXPIRED)
+
+
+@pytest.mark.asyncio
+async def test_a_dropped_listing_serves_the_command_that_was_running(
+    store, peer
+):
+    await store.set_dir("/d", LISTED)
+    async with command_scope():
+        token = await store.refill_token()
+        await store.outdate()
+        assert (await store.list_dir("/d")).entries == ["/d/a", "/d/b"]
+        assert (await store.list_dir("/d", "/d/a")).entries == ["/d/a"]
+        assert (await store.stored_stat("/d/a")).name == "a"
+        # One that was on its way is this command's too.
+        assert await store.refill_dir("/e", LISTED, token) == []
+        assert (await store.list_dir("/e")).entries == ["/e/a", "/e/b"]
+        for folder in ("/d", "/e"):
+            async with command_scope():
+                assert await store.list_dir(folder) == EXPIRED
+                assert await peer.list_dir(folder) == EXPIRED
+    for folder in ("/d", "/e"):
+        assert await store.list_dir(folder) == EXPIRED
+
+
+@pytest.mark.asyncio
+async def test_a_drop_reaches_every_mounts_store_on_the_prefix(store, peer):
+    await store.set_dir("/d", LISTED)
+    async with command_scope():
+        for mount in (store, peer, store):
+            await mount.outdate()
+        for mount in (store, peer):
+            assert (await mount.list_dir("/d")).entries == ["/d/a", "/d/b"]
+    for mount in (store, peer):
+        assert await mount.list_dir("/d") == EXPIRED
+
+
+@pytest.mark.asyncio
+async def test_a_dropped_listing_follows_the_changes_to_it(store, peer):
+    await store.set_dir("/d", LISTED)
+    async with command_scope():
+        await store.outdate()
+        await store.add_entry("/d/c", _row("c"))
+        listed = await store.list_dir("/d")
+        assert listed.entries == ["/d/a", "/d/b", "/d/c"]
+        await store.outdate()
+        await peer.invalidate_entry("/d/a")
+        left = await store.list_dir("/d", "/d/b")
+        assert left.partial_entries == ["/d/b"]
+        assert (await store.list_dir("/d", "/d/a")).partial_entries == []
+        async with command_scope():
+            assert await store.list_dir("/d") == EXPIRED
+            await store.add_entry("/d/e", _row("e"))
+            assert (await store.list_dir("/d")).partial_entries == ["/d/e"]
+        # What the newer command left is the newest there is.
+        assert (await store.list_dir("/d")).partial_entries == ["/d/e"]
+
+
+@pytest.mark.asyncio
+async def test_children_that_change_at_once_all_stay_listed(store, peer):
+    await store.set_dir("/d", LISTED)
+    await asyncio.gather(
+        *(
+            store.add_entry(f"/d/{name}", _row(f"new-{name}"))
+            for name in "abcd"
+        ),
+        *(peer.add_entry(f"/d/{name}", _row(name)) for name in "ef"),
+    )
+    listed = await store.list_dir("/d")
+    assert listed.entries == [f"/d/{name}" for name in "abcdef"]
+    assert (await store.stored_stat("/d/b")).fingerprint == "new-b"
+    await asyncio.gather(
+        store.add_entry("/d/g", _row("g")), peer.invalidate_entry("/d/a")
+    )
+    assert (await store.stored_stat("/d/g")).name == "g"
+    assert (await store.get("/d/a")).entry is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("method", ["invalidate_entry", "invalidate_dir"])
+async def test_an_add_gives_way_to_a_change_of_its_own_child(
+    store, peer, method, monkeypatch
+):
+    await store.set_dir("/d", LISTED)
+    pipeline = store._client.pipeline
+
+    def late(*args, **kwargs):
+        pipe = pipeline(*args, **kwargs)
+        execute = pipe.execute
+
+        async def after_a_change():
+            await peer.add_entry("/d/b", _row("b"))
+            changed = "/d" if method == "invalidate_dir" else "/d/a"
+            await getattr(peer, method)(changed)
+            return await execute()
+
+        pipe.execute = after_a_change
+        return pipe
+
+    monkeypatch.setattr(store._client, "pipeline", late)
+    await store.add_entry("/d/a", _row("stale"))
+    monkeypatch.undo()
+    entry = (await store.get("/d/a")).entry
+    assert entry is None or entry.fingerprint != "stale"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("who", ["store", "peer"])
+async def test_a_change_drops_what_a_host_had_outdated(store, peer, who):
+    await store.set_dir("/d", LISTED)
+    async with command_scope():
+        await store.outdate()
+        await (store if who == "store" else peer).invalidate()
+        await store.outdate()
+        assert await store.list_dir("/d") == EXPIRED
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("partial", [False, True])
+async def test_an_older_fetch_never_replaces_one_from_after_the_drop(
+    store, peer, partial
+):
+    async with command_scope():
+        old = await store.refill_token()
+        await store.outdate()
+        fresh = await store.refill_token()
+        new = [("c", _row("c"))]
+        assert await store.refill_dir("/d", new, fresh) is not None
+        late = await store.refill_dir("/d", LISTED, old, partial=partial)
+        assert late is None
+        assert (await store.list_dir("/d")).entries == ["/d/c"]
+        assert (await peer.list_dir("/d")).entries == ["/d/c"]
+        # Nor once another drop came after both.
+        await peer.outdate()
+        late = await store.refill_dir("/d", LISTED, old, partial=partial)
+        assert late is None
+        assert (await store.list_dir("/d")).entries == ["/d/c"]
+    assert await peer.list_dir("/d") == EXPIRED
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("lost", ["trimmed", "evicted"])
+async def test_an_older_fetch_gives_way_where_the_drops_are_forgotten(
+    store, lost
+):
+    drops = f"{store._generation_key}-drops"
+    old = await store.refill_token()
+    await store.outdate()
+    new = [("c", _row("c"))]
+    fresh = await store.refill_token()
+    assert await store.refill_dir("/d", new, fresh) is not None
+    await store.outdate()
+    if lost == "trimmed":
+        await store._client.ltrim(drops, 0, 0)
+    else:
+        await store._client.delete(drops)
+    assert await store.refill_dir("/d", LISTED, old) is None
+    # One fetched since is the newest, whatever is held.
+    now = await store.refill_token()
+    assert await store.refill_dir("/d", LISTED, now) is not None
+    assert (await store.list_dir("/d")).entries == ["/d/a", "/d/b"]
+
+
+@pytest.mark.asyncio
+async def test_many_paths_are_observed_a_page_at_a_time(store, monkeypatch):
+    await store.set_dir("/z", LISTED)
+    run, sent = store._client.eval, []
+
+    async def counted(script, count, *args):
+        sent.append(len(args))
+        return await run(script, count, *args)
+
+    monkeypatch.setattr(store._client, "eval", counted)
+    seen = [f"/d/{at:04}" for at in range(1500)] + ["/z/new"]
+    assert await store.invalidate_missing(seen)
+    assert [size > 1000 for size in sent] == [True, False]
+    monkeypatch.undo()
+    assert await store.list_dir("/z") == EXPIRED
+
+
+@pytest.mark.asyncio
+async def test_an_outdated_listing_that_leaves_a_path_out_is_expired(store):
+    await store.set_dir("/d", LISTED)
+    async with command_scope():
+        await store.outdate()
+        assert await store.invalidate_missing(["/d/new"])
+        assert await store.list_dir("/d") == EXPIRED

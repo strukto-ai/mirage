@@ -15,7 +15,7 @@
 import { enoent } from '../../errors/fs.ts'
 import { FileStat, FileType } from '../../types.ts'
 import type { Clock } from '../../utils/clock.ts'
-import { RAW, Stored, type StoredRow } from '../../rs/ram_index.ts'
+import { RAW, Stored, type StoredRow, type Terms } from '../../rs/ram_index.ts'
 import {
   LookupStatus,
   rowJson,
@@ -23,6 +23,8 @@ import {
   type ListResult,
   type LookupResult,
 } from './config.ts'
+import { DROPS_KEPT } from './constants.ts'
+import { commandStarted, tick } from './scope.ts'
 import { IndexCacheStore } from './store.ts'
 import { RAMIndex } from '../../rs/wasm/ram_index.ts'
 
@@ -61,6 +63,10 @@ function rowsOf(entries: readonly (readonly [string, FileStat])[]): [string, Fil
  */
 export class RAMIndexCacheStore extends IndexCacheStore {
   readonly rs: RAMIndex<FileStat>
+  // The host's drops, oldest first: the tick each came at, and what a command
+  // begun after it is served from.
+  private readonly drops: [number, number][] = []
+  private forgotten = 0
 
   /**
    * @param options.rows the most rows held before a write sheds the folders
@@ -111,6 +117,7 @@ export class RAMIndexCacheStore extends IndexCacheStore {
       entry.type === FileType.DIRECTORY,
       stamp(expiredAt),
       this.clock.now(),
+      this.since(),
     )
     return Promise.resolve()
   }
@@ -130,6 +137,7 @@ export class RAMIndexCacheStore extends IndexCacheStore {
       vfsPath,
       child ?? null,
       this.clock.now(),
+      this.since(),
     )
     if (status === 0) return Promise.resolve({ status: LookupStatus.NOT_FOUND })
     if (status === 1) return Promise.resolve({ status: LookupStatus.EXPIRED })
@@ -205,13 +213,38 @@ export class RAMIndexCacheStore extends IndexCacheStore {
     return Promise.resolve()
   }
 
+  override outdate(): Promise<void> {
+    this.drops.push([tick(), this.rs.outdate()])
+    if (this.drops.length > DROPS_KEPT) this.forgotten = this.drops.shift()?.[1] ?? 0
+    return Promise.resolve()
+  }
+
+  /**
+   * What the running command is served from: the last drop by the host that
+   * came before it began, and the last of all outside any command.
+   */
+  since(): number {
+    if (this.drops.length === 0) return 0
+    const started = commandStarted() ?? Infinity
+    for (let i = this.drops.length - 1; i >= 0; i -= 1) {
+      const drop = this.drops[i]
+      if (drop !== undefined && drop[0] < started) return drop[1]
+    }
+    return this.forgotten
+  }
+
+  private raw(): Terms {
+    const since = this.since()
+    return since === 0 ? RAW : [null, true, [], false, false, since]
+  }
+
   clear(): Promise<void> {
     this.rs.clear()
     return Promise.resolve()
   }
 
   override storedListing(key: string, glob = false): Promise<string[] | null> {
-    const answer = this.rs.storedListing(key, glob, RAW, [], this.clock.now())
+    const answer = this.rs.storedListing(key, glob, this.raw(), [], this.clock.now())
     return Promise.resolve(answer[0] === Stored.ROW ? answer[1] : null)
   }
 
@@ -221,7 +254,7 @@ export class RAMIndexCacheStore extends IndexCacheStore {
   ): Promise<FileStat | null> {
     try {
       return Promise.resolve(
-        statRow(this.rs.storedStat(key, RAW, [], this.clock.now()), key, proves),
+        statRow(this.rs.storedStat(key, this.raw(), [], this.clock.now()), key, proves),
       )
     } catch (error) {
       return Promise.reject(error as Error)
@@ -234,7 +267,7 @@ export class RAMIndexCacheStore extends IndexCacheStore {
     level = false,
   ): Promise<Map<string, FileStat> | null> {
     try {
-      const answer = this.rs.storedTree(key, RAW, [], this.clock.now(), limit, level)
+      const answer = this.rs.storedTree(key, this.raw(), [], this.clock.now(), limit, level)
       this.checkTreeLimit(answer[0] === Stored.OVER)
       return Promise.resolve(answer[0] === Stored.ROW ? answer[1] : null)
     } catch (err) {

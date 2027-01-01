@@ -460,7 +460,10 @@ export class SearchCursor {
   /** `hold` checks a page's rows and holds them for the walk. */
   constructor(
     private readonly pages: AsyncIterator<SearchPage>,
-    private readonly hold: (rows: readonly FileEntry[], after: PageOrder) => FileBatch | null,
+    private readonly hold: (
+      rows: readonly FileEntry[],
+      after: PageOrder,
+    ) => Promise<FileBatch | null>,
   ) {}
 
   /** Take the next page, the first before the walk begins. A failure closes the index. */
@@ -468,7 +471,7 @@ export class SearchCursor {
     try {
       const next = await this.pages.next()
       const { rows, last } = next.done === true ? { rows: [], last: true } : next.value
-      this.page = this.hold(rows, this.order)
+      this.page = await this.hold(rows, this.order)
       this.names = [...(this.page?.paths ?? [])]
       this.at = 0
       if (last) this.end()

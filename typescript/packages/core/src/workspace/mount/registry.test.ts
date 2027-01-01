@@ -809,7 +809,10 @@ describe("a client's own answers", () => {
   })
 })
 
-it('a read in flight keeps nothing after every mount drops', async () => {
+it.each([
+  ['outdate', null],
+  ['invalidate', new BackendClient()],
+] as const)('a read in flight keeps nothing after every mount drops (%s)', async (drop, by) => {
   // The read began before the write and lands once the file cache is cleared,
   // while an earlier mount is still dropping. Its own mount was retired with
   // the clear, so the old bytes are handed back, not kept.
@@ -832,11 +835,11 @@ it('a read in flight keeps nothing after every mount drops', async () => {
   const fetchMayEnd = new Promise<void>((resolve) => (endFetch = resolve))
   const dropStarted = new Promise<void>((resolve) => (droppingA = resolve))
   const dropMayEnd = new Promise<void>((resolve) => (endDrop = resolve))
-  const invalidate = earlier.indexStore.invalidate.bind(earlier.indexStore)
-  vi.spyOn(earlier.indexStore, 'invalidate').mockImplementation(async () => {
+  const dropped = earlier.indexStore[drop].bind(earlier.indexStore)
+  vi.spyOn(earlier.indexStore, drop).mockImplementation(async () => {
     droppingA()
     await dropMayEnd
-    await invalidate()
+    await dropped()
   })
   const read = manager.fill(PathSpec.fromStrPath('/b/x.txt'), async () => {
     fetched()
@@ -844,7 +847,7 @@ it('a read in flight keeps nothing after every mount drops', async () => {
     return new TextEncoder().encode('old')
   })
   await fetchStarted
-  const dropping = registry.dropCaches()
+  const dropping = registry.dropCaches(by)
   await dropStarted
   endFetch()
   await new Promise((resolve) => setTimeout(resolve, 10))
