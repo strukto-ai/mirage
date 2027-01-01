@@ -36,6 +36,44 @@
       "flags": [
         "s"
       ]
+    },
+    {
+      "id": "uniq_s_skips_characters_in_utf8",
+      "seq": 120000151,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "export LC_ALL=C.UTF-8; printf '\u00e9lan\\n\u00c9lan\\nelan\\n' | uniq -s 1; printf '\u00e9lan\\n\u00c9lan\\n' | LC_ALL=C uniq -s 1; printf 'x\\343\\200\\200a\\ny\\343\\200\\200b\\n' | uniq -f 1; printf 'x\\302\\240a\\ny\\302\\240b\\n' | uniq -f 1",
+      "expect": {
+        "exit": 0,
+        "stdout": "\u00e9lan\n\u00e9lan\n\u00c9lan\nx\u3000a\ny\u3000b\nx\u00a0a\n",
+        "stderr": ""
+      },
+      "flags": [
+        "s",
+        "f"
+      ]
     }
   ]
 }

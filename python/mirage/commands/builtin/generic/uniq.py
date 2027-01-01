@@ -40,6 +40,12 @@ _TYPED = (
     "all_repeated",
     "group",
 )
+# What a method option typed with no word stands for.
+_BARE = {
+    "D": ("all_repeated", "none"),
+    "all_repeated": ("all_repeated", "none"),
+    "group": ("group", "separate"),
+}
 
 
 async def loop_refusal(
@@ -85,15 +91,14 @@ def uniq_flags(
         dict[str, JsonValue] | IOResult: the flags, or uniq's refusal.
     """
     fl = FlagView(flags, spec=SPECS["uniq"])
-    typed = typed_values(fl.occurrences(*_TYPED))
+    typed = typed_values(
+        [
+            _BARE[name] if value is True else (name, value)
+            for name, value in fl.occurrences("D", *_TYPED)
+        ]
+    )
     if all(name != OPERAND for name, _ in typed):
         typed.extend((OPERAND, word) for word in operands)
-    # The final switches supply defaults only after every explicit word
-    # has been checked, even one superseded by a bare -D or --group.
-    if fl.as_bool("D") or fl.as_bool("all_repeated"):
-        typed.append(("all_repeated", "none"))
-    if fl.as_bool("group"):
-        typed.append(("group", "separate"))
     for name in (
         "count",
         "repeated",
@@ -117,6 +122,7 @@ async def uniq_generic(
     write_bytes: Callable[..., Awaitable[None]] | None = None,
     stdin: ByteSource | None = None,
     stat: StatFn | None = None,
+    utf8: bool = False,
 ) -> tuple[ByteSource | None, IOResult]:
     """Run uniq over resolved operands, GNU semantics; mirrors uniqGeneric.
 
@@ -128,6 +134,7 @@ async def uniq_generic(
             for OUTPUT.
         stdin (ByteSource | None): the line's input.
         stat (StatFn | None): bound stat.
+        utf8 (bool): whether the line's locale is a UTF-8 one.
     """
     read_stream = stdin_stream(read_stream, stdin)
     if paths and stat is not None:
@@ -141,7 +148,8 @@ async def uniq_generic(
         source = read_stream(paths[0])
     else:
         source = resolve_source(stdin)
-    output: ByteSource = stream_output(open_stream("uniq", parsed), source)
+    engine = open_stream("uniq", {**parsed, "utf8": utf8})
+    output: ByteSource = stream_output(engine, source)
     if len(paths) == 2 and paths[1].raw_path != "-":
         if write_bytes is None:
             await close_quietly(output)

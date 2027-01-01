@@ -26,12 +26,19 @@ import { specOf } from '../../spec/builtins.ts'
 import { StreamRefusal } from '../../../rs/errors.ts'
 import { loopRefused, refused, scan } from '../../../rs/scan.ts'
 import { openStream } from '../../../rs/stream.ts'
-import { encodeText } from '../../../shell/bytes.ts'
+import { encodeText, utf8Locale } from '../../../shell/bytes.ts'
 import { IO_BUFFER_SIZE } from '../../../io/constants.ts'
 
 // The words uniq's option loop checks as it takes them: the counts, the method
 // words and the operands, which uniq's getopt hands over in turn.
 const TYPED = [OPERAND, 'skip_fields', 'skip_chars', 'check_chars', 'all_repeated', 'group']
+
+// What a method option typed with no word stands for.
+const BARE: ReadonlyMap<string, [string, string]> = new Map([
+  ['D', ['all_repeated', 'none']],
+  ['all_repeated', ['all_repeated', 'none']],
+  ['group', ['group', 'separate']],
+])
 
 /**
  * What uniq refuses among the words typed before a refused option: its stderr
@@ -64,13 +71,14 @@ export function uniqFlags(
   operands: readonly string[] = [],
 ): Record<string, JsonValue> | IOResult {
   const fl = new FlagView(bag, specOf('uniq'))
-  const typed = typedValues(fl.occurrences(...TYPED))
+  const typed = typedValues(
+    fl
+      .occurrences('D', ...TYPED)
+      .map((option) => (option[1] === true ? BARE.get(option[0]) : undefined) ?? option),
+  )
   if (typed.every(([name]) => name !== OPERAND)) {
     typed.push(...operands.map((word): [string, string] => [OPERAND, word]))
   }
-  // Check even words superseded by a bare -D or --group before applying defaults.
-  if (fl.asBool('D') || fl.asBool('all_repeated')) typed.push(['all_repeated', 'none'])
-  if (fl.asBool('group')) typed.push(['group', 'separate'])
   for (const name of ['count', 'repeated', 'unique', 'ignore_case', 'zero_terminated']) {
     if (fl.asBool(name)) typed.push([name, ''])
   }
@@ -111,7 +119,8 @@ export async function uniqGeneric(
       return [null, new IOResult({ exitCode: 1, stderr: encodeText(`${message}\n`) })]
     }
   }
-  const output = streamOutput(await openStream('uniq', parsed), source, ctx.signal)
+  const engine = await openStream('uniq', { ...parsed, utf8: utf8Locale(ctx.env) })
+  const output = streamOutput(engine, source, ctx.signal)
   const outputPath = paths[1]
   if (outputPath !== undefined && outputPath.rawPath !== '-') {
     if (write === undefined) {

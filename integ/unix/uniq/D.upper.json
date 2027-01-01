@@ -36,6 +36,45 @@
       "flags": [
         "D"
       ]
+    },
+    {
+      "id": "uniq_the_last_method_typed_wins",
+      "seq": 120000153,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "f() { printf 'a\\na\\nb\\nc\\nc\\nc\\n' | uniq \"$@\"; echo \"rc=$?\"; }; f -D --all-repeated=prepend; f --all-repeated=prepend -D; f --group=prepend --group; f -D -u; f -c -D",
+      "expect": {
+        "exit": 0,
+        "stdout": "\na\na\n\nc\nc\nc\nrc=0\na\na\nc\nc\nc\nrc=0\na\na\n\nb\n\nc\nc\nc\nrc=0\na\nc\nc\nrc=0\nrc=1\n",
+        "stderr": "uniq: printing all duplicated lines and repeat counts is meaningless\nTry 'uniq --help' for more information.\n"
+      },
+      "flags": [
+        "D",
+        "u",
+        "c"
+      ]
     }
   ]
 }

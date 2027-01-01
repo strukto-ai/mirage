@@ -49,18 +49,20 @@ pub(crate) fn scan(options: &[Typed]) -> Result<Values, StreamError> {
             .iter()
             .any(|name| values.contains_key(*name))
     {
-        return Err(StreamError::refusal(
-            b"uniq: --group is mutually exclusive with -c/-d/-D/-u",
-            1,
-        ));
+        return Err(conflict("--group is mutually exclusive with -c/-d/-D/-u"));
     }
     if values.contains_key("count") && values.contains_key("all_repeated") {
-        return Err(StreamError::refusal(
-            b"uniq: printing all duplicated lines and repeat counts is meaningless",
-            1,
+        return Err(conflict(
+            "printing all duplicated lines and repeat counts is meaningless",
         ));
     }
     Ok(values)
+}
+
+/// Two options uniq refuses together.
+fn conflict(what: &str) -> StreamError {
+    let refused = format!("uniq: {what}\nTry 'uniq --help' for more information.");
+    StreamError::refusal(refused.as_bytes(), 1)
 }
 
 /// A whole decimal past blanks with at most one sign. Counts above
@@ -200,7 +202,9 @@ mod tests {
         assert_eq!(
             refused(&[("group", "a"), ("all_repeated", "p")]),
             Some((
-                "uniq: --group is mutually exclusive with -c/-d/-D/-u".to_owned(),
+                "uniq: --group is mutually exclusive with -c/-d/-D/-u\n\
+                 Try 'uniq --help' for more information."
+                    .to_owned(),
                 1
             ))
         );
@@ -211,7 +215,9 @@ mod tests {
         assert_eq!(
             refused(&[("count", ""), ("all_repeated", "p")]),
             Some((
-                "uniq: printing all duplicated lines and repeat counts is meaningless".to_owned(),
+                "uniq: printing all duplicated lines and repeat counts is meaningless\n\
+                 Try 'uniq --help' for more information."
+                    .to_owned(),
                 1
             ))
         );

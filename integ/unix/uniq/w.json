@@ -110,6 +110,43 @@
       "flags": [
         "w"
       ]
+    },
+    {
+      "id": "uniq_w_compares_as_many_of_the_first_characters_bytes",
+      "seq": 120000152,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "export LC_ALL=C.UTF-8; printf '\u00e9a\\n\u00e9b\\n' | uniq -w 2; printf '\u00e9abc\\n\u00e9abd\\n' | uniq -w 2; printf 'ab\u00e9\\nab\u00e8\\n' | uniq -w 3; printf '\u00e9a\\n\u00e9b\\n' | LC_ALL=C uniq -w 2",
+      "expect": {
+        "exit": 0,
+        "stdout": "\u00e9a\n\u00e9b\n\u00e9abc\nab\u00e9\n\u00e9a\n",
+        "stderr": ""
+      },
+      "flags": [
+        "w"
+      ]
     }
   ]
 }
