@@ -1368,6 +1368,33 @@ describe('a tree through a view', () => {
       }),
   )
 
+  // Twin of test_a_gated_tree_asks_who_owns_a_path_a_few_times_only.
+  it.each(KINDS)('asks who owns a path a few times only (%s)', (kind) =>
+    withStore(kind, async (store) => {
+      const names = Array.from({ length: 300 }, (_, i) => `d${String(i)}`)
+      await store.refillDirs(
+        [
+          ['/data', names.map((name): [string, FileStat] => [name, dir(name)])],
+          ...names.map((name): [string, [string, FileStat][]] => [
+            `/data/${name}`,
+            [['x', file('x')]],
+          ]),
+        ],
+        await store.refillToken(),
+      )
+      let asked = 0
+      const owns = (): boolean => {
+        asked += 1
+        return true
+      }
+      const view = new IndexView(store, new RAMFileCacheStore(), '/data', owns, {
+        mayServeListing: () => Promise.resolve(true),
+      })
+      expect((await view.storedTree('/data'))?.size).toBe(600)
+      expect(asked).toBeLessThan(6 * 600)
+    }),
+  )
+
   // Twin of test_a_tree_serves_no_version_its_gate_was_not_asked_about.
   it.each(KINDS)('serves no version its gate was not asked about (%s)', (kind) =>
     withStore(kind, async (store) => {

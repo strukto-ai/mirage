@@ -1032,6 +1032,8 @@ class RedisIndexCacheStore(IndexCacheStore):
             part of the replayed run.
     """
 
+    read_ahead = TREE_READ_PAGE
+
     def __init__(
         self,
         ttl: float = 600,

@@ -1697,6 +1697,7 @@ type StoreRead =
   | 'getMany'
   | 'listDir'
   | 'readDirs'
+  | 'readAhead'
   | 'heldDirs'
   | 'servesListing'
   | 'servesRow'

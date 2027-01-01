@@ -957,6 +957,7 @@ export interface RedisClientLike {
 // can still turn any cached fact into a miss. A missing path registry is rebuilt
 // in client-side scan batches; prefix invalidation also yields between batches.
 export class RedisIndexCacheStore extends IndexCacheStore {
+  override readonly readAhead = TREE_READ_PAGE
   readonly ttl: number
   private readonly url: string
   private readonly providedClient: RedisClientLike | null

@@ -23,7 +23,6 @@ import type {
   ListResult,
   LookupResult,
 } from './config.ts'
-import { TREE_READ_PAGE } from './constants.ts'
 
 export abstract class IndexCacheStore {
   /** The clock every listing deadline of this store is set and read on. */
@@ -295,6 +294,9 @@ export abstract class IndexCacheStore {
       })
   }
 
+  /** How many of the folders still to open a walk hands `readDirs`. */
+  readonly readAhead: number = 1
+
   /**
    * The last folder's listing, and those a walk of the tree opens after it,
    * as far as one read goes.
@@ -363,7 +365,7 @@ export abstract class IndexCacheStore {
     for (let folder = pending.at(-1); folder !== undefined; folder = pending.at(-1)) {
       let read = ahead.get(folder)
       if (read === undefined || !this.servesAhead(read)) {
-        ahead = await this.readDirs(pending.slice(-TREE_READ_PAGE))
+        ahead = await this.readDirs(pending.slice(-this.readAhead))
         read = ahead.get(folder)
       }
       if (read?.listing.entries == null || read.listing.window === true) return null
@@ -372,7 +374,7 @@ export abstract class IndexCacheStore {
       if (!this.servesAhead(read)) {
         // The gate answered for a version, so what is read again may be served
         // where that has not moved.
-        ahead = await this.readDirs(pending.slice(-TREE_READ_PAGE))
+        ahead = await this.readDirs(pending.slice(-this.readAhead))
         read = ahead.get(folder)
         if (read === undefined || read.listing.window === true) return null
         if ((read.listing.version ?? null) !== version) return null

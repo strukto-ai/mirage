@@ -1289,6 +1289,38 @@ async def test_a_tree_opens_each_folder_as_it_is_by_then(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("kind", ["ram", "fake-redis", "redis"])
+async def test_a_gated_tree_asks_who_owns_a_path_a_few_times_only(kind):
+    """However many folders wait to be opened: each ask looks the path up
+    among the workspace's mounts."""
+    asked = 0
+
+    def owns(path: str) -> bool:
+        nonlocal asked
+        asked += 1
+        return True
+
+    async def gate(folder: str, version: str | None) -> bool:
+        return True
+
+    names = [f"d{i}" for i in range(300)]
+    async with _store(kind, 600) as store:
+        await store.refill_dirs(
+            [
+                ("/data", [(name, _folder(name)) for name in names]),
+                *((f"/data/{name}", [("x", _row("x"))]) for name in names),
+            ],
+            await store.refill_token(),
+        )
+        view = IndexView(
+            store, RAMFileCacheStore(), "/data", owns, may_serve_listing=gate
+        )
+        tree = await view.stored_tree("/data")
+        assert tree is not None and len(tree) == 600
+        assert asked < 6 * len(tree)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("kind", ["ram", "fake-redis", "redis"])
 async def test_a_tree_serves_no_version_its_gate_was_not_asked_about(kind):
     asked: list[str | None] = []
 
