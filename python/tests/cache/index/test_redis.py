@@ -200,6 +200,7 @@ READS = {
     "read_dirs",
     "held_dirs",
     "serves_listing",
+    "serves_row",
     "report_gone",
     "entries",
     "listed_this_command",

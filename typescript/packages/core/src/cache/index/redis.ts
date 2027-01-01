@@ -1135,27 +1135,23 @@ export class RedisIndexCacheStore extends IndexCacheStore {
    * Run a script once for each call, all in one round trip, each a call of
    * its own so none holds the server for the others. One that needs the path
    * registry scanned goes again through `evalComplete`, whose one scan serves
-   * the rest.
+   * the rest. One that fails answers its error, since the others have been run.
    */
   private async evalEach(
     c: RedisClientLike,
     script: string,
     calls: readonly ScriptCall[],
-  ): Promise<unknown[]> {
+  ): Promise<PromiseSettledResult<unknown>[]> {
     // Sent in one tick, which a client writes together; `multi` would hold
     // the server for all of them.
-    const settled = await Promise.allSettled(calls.map((call) => c.eval(script, call)))
-    const answers: unknown[] = []
+    const answers = await Promise.allSettled(calls.map((call) => c.eval(script, call)))
     for (const [i, call] of calls.entries()) {
-      const answer = settled[i]
-      if (answer?.status === 'fulfilled') {
-        answers.push(answer.value)
-        continue
-      }
-      const error: unknown = answer?.reason
+      const answer = answers[i]
+      if (answer?.status !== 'rejected') continue
+      const error: unknown = answer.reason
       if (!(error instanceof Error) || !error.message.includes('MIRAGE_INDEX_REGISTRY_MISSING'))
-        throw error
-      answers.push(await this.evalComplete(c, script, call))
+        continue
+      answers[i] = (await Promise.allSettled([this.evalComplete(c, script, call)]))[0]
     }
     return answers
   }
@@ -1494,17 +1490,19 @@ export class RedisIndexCacheStore extends IndexCacheStore {
     const c = await this.client()
     // Asked about the sentinel, which every listing holds, so a listing comes
     // without its children.
-    const answers = (await this.evalEach(
+    const answers = await this.evalEach(
       c,
       READ_LISTING,
       folders.map((folder) => ({
         keys: [this.generationKey, `${this.generationKey}:${folder}`],
         arguments: [this.childrenPrefix, folder, ''],
       })),
-    )) as ListingReply[]
+    )
     const held = new Map<string, DirStamp>()
     for (const [i, folder] of folders.entries()) {
-      const reply = answers[i]
+      const answer = answers[i]
+      if (answer?.status === 'rejected') throw answer.reason
+      const reply = answer?.value as ListingReply | undefined
       if (reply === undefined || reply.length === 0) continue
       const [listing] = this.parseListing(reply)
       if (listing.entries != null)
@@ -1629,8 +1627,9 @@ export class RedisIndexCacheStore extends IndexCacheStore {
     expiredAt?: Date | null,
     excluded: readonly string[] = [],
     refused: ReadonlyMap<string, string> = new Map(),
+    written = new Map<string, Evicted[]>(),
   ): Promise<Map<string, Evicted[]>> {
-    if (listings.length === 0) return Promise.resolve(new Map<string, Evicted[]>())
+    if (listings.length === 0) return Promise.resolve(written)
     return this.listings.writing(async () => {
       await this.flushSeed()
       const c = await this.client()
@@ -1642,7 +1641,7 @@ export class RedisIndexCacheStore extends IndexCacheStore {
         now: this.clock.now(),
         served: index == null ? [] : this.listings.served(index),
       }
-      const answers = (await this.evalEach(
+      const answers = await this.evalEach(
         c,
         SWAP_LISTING,
         listings.map(([folder, entries]) =>
@@ -1655,13 +1654,19 @@ export class RedisIndexCacheStore extends IndexCacheStore {
             { excluded, held: { ...held, refused: refused.get(folder) ?? null } },
           ),
         ),
-      )) as ([string[], number[]] | 0 | null)[]
-      const written = new Map<string, Evicted[]>()
+      )
+      let failed: PromiseRejectedResult | undefined
       for (const [i, folder] of folders.entries()) {
-        // null is a retired fetch's answer, 0 a live listing's that stayed.
         const answer = answers[i]
-        if (answer) written.set(folder, this.evicted(...answer))
+        if (answer?.status === 'rejected') {
+          failed ??= answer
+          continue
+        }
+        // null is a retired fetch's answer, 0 a live listing's that stayed.
+        const gone = answer?.value as [string[], number[]] | 0 | null
+        if (gone) written.set(folder, this.evicted(...gone))
       }
+      if (failed !== undefined) throw failed.reason
       return written
     })
   }

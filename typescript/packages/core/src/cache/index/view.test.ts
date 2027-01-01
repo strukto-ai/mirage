@@ -23,7 +23,7 @@ import {
 import { mutationLock } from '../file/io.ts'
 import { RAMFileCacheStore } from '../file/ram.ts'
 import { ListingCheckStore, RAMIndexCacheStore } from './ram.ts'
-import { RedisIndexCacheStore } from './redis.ts'
+import { RedisIndexCacheStore, type RedisClientLike } from './redis.ts'
 import { ManualClock } from '../../utils/clock.ts'
 import { IndexCacheStore, type SetDirOptions } from './store.ts'
 import { IndexView } from './view.ts'
@@ -1274,6 +1274,63 @@ describe('a tree through a view', () => {
       })
       expect(await view.storedTree('/data')).toBeNull()
       expect(asked).toEqual(['/data', '/data/sub'])
+    }),
+  )
+
+  // Twin of test_a_tree_serves_no_row_its_mount_does_not_own.
+  it.each(
+    KINDS.flatMap((kind) => [
+      [kind, 'before the walk'],
+      [kind, 'as the gate is asked'],
+    ]),
+  )('serves no row its mount does not own (%s, taken %s)', (kind, taken) =>
+    withStore(kind, async (store) => {
+      const lost = new Set<string>()
+      await store.refillDirs(TREE, await store.refillToken())
+      const view = new IndexView(store, new RAMFileCacheStore(), '/data', (key) => !lost.has(key), {
+        mayServeListing: (folder) => {
+          if (folder === '/data/sub') lost.add('/data/sub/x')
+          return Promise.resolve(true)
+        },
+      })
+      if (taken === 'before the walk') lost.add('/data/sub/x')
+      expect(await view.storedTree('/data')).toBeNull()
+    }),
+  )
+
+  /** Make each write of one folder's listing fail. */
+  async function refuseWrites(store: IndexCacheStore, folder: string): Promise<void> {
+    if (store instanceof RedisIndexCacheStore) {
+      const inner = store as unknown as {
+        client: () => Promise<RedisClientLike>
+        childrenKey: (path: string) => string
+      }
+      await (await inner.client()).set(inner.childrenKey(folder), 'no listing')
+      return
+    }
+    const refill = store.refillDir.bind(store)
+    vi.spyOn(store, 'refillDir').mockImplementation((path, ...rest) =>
+      path === folder ? Promise.reject(new Error('no listing')) : refill(path, ...rest),
+    )
+  }
+
+  // Twin of test_a_failed_folder_leaves_the_others_cleaned_up.
+  it.each(KINDS)('cleans up after the others when one folder fails (%s)', (kind) =>
+    withStore(kind, async (store) => {
+      const noted: string[] = []
+      const gone: Evicted[] = []
+      await store.setDir('/data', [['stale', file('stale')]], new Date(Date.now() - 1000))
+      await refuseWrites(store, NESTED)
+      const view = new IndexView(store, new RAMFileCacheStore(), '/data', () => true, {
+        noteWritten: (folder) => noted.push(folder),
+        onGone: (children) => {
+          gone.push(...children)
+          return Promise.resolve()
+        },
+      })
+      await expect(view.refillDirs(TREE, await view.refillToken())).rejects.toThrow()
+      expect(noted).toEqual(['/data', '/data/sub'])
+      expect(gone).toEqual([{ path: '/data/stale', folder: false }])
     }),
   )
 

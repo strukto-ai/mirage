@@ -313,6 +313,7 @@ class IndexCacheStore:
         *,
         excluded: tuple[str, ...] = (),
         refused: Mapping[str, str] | None = None,
+        written: dict[str, list[Evicted]] | None = None,
     ) -> dict[str, list[Evicted]]:
         """Commit the complete listings one fetch proved, a folder before
         those below it, each as ``refill_dir`` does.
@@ -329,13 +330,16 @@ class IndexCacheStore:
             excluded (tuple[str, ...]): nested mounts to preserve.
             refused (Mapping[str, str] | None): the stamp ``held_dirs`` gave
                 each live listing that may not be served, which gives way.
+            written (dict[str, list[Evicted]] | None): what is returned,
+                filled as folders are written, so a caller that passes it has
+                their deletions when another folder's write fails.
 
         Returns:
             dict[str, list[Evicted]]: the deletions of each folder written;
             one that kept its listing, or whose fetch was retired, is left
             out.
         """
-        written: dict[str, list[Evicted]] = {}
+        written = {} if written is None else written
         for folder, entries in listings:
             if folder not in (refused or {}):
                 if (await self.list_dir(folder)).entries is not None:
@@ -503,6 +507,17 @@ class IndexCacheStore:
         """
         return True
 
+    def serves_row(self, vfs_path: str) -> bool:
+        """Whether a row read ahead with its listing may be served now.
+
+        A raw store belongs to no mount, so it serves each one; a mount's
+        view asks whether the mount still owns the key.
+
+        Args:
+            vfs_path (str): the row's key.
+        """
+        return True
+
     async def stored_tree(
         self, key: str, limit: int | None = None, *, level: bool = False
     ) -> dict[str, FileStat] | None:
@@ -548,11 +563,11 @@ class IndexCacheStore:
             if limit is not None:
                 self._check_tree_limit(len(found) + len(children) > limit)
             for child in children:
-                row = (
-                    (await self.get(child)).entry
-                    if read.rows is None
-                    else read.rows.get(child)
-                )
+                row = None
+                if read.rows is None:
+                    row = (await self.get(child)).entry
+                elif self.serves_row(child):
+                    row = read.rows.get(child)
                 if not isinstance(row, FileStat):
                     return None
                 found[child[len(base) + 1 :]] = row

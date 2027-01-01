@@ -194,6 +194,9 @@ class IndexView(IndexCacheStore):
         gate = self._may_serve_listing
         return gate is None or await gate(folder, version)
 
+    def serves_row(self, vfs_path: str) -> bool:
+        return self._owns(vfs_path)
+
     async def _fenced_list_dir(
         self, vfs_path: str, child: str | None
     ) -> ListResult:
@@ -602,6 +605,7 @@ class IndexView(IndexCacheStore):
         *,
         excluded: tuple[str, ...] = (),
         refused: Mapping[str, str] | None = None,
+        written: dict[str, list[Evicted]] | None = None,
     ) -> dict[str, list[Evicted]]:
         giving_way = dict(refused or {})
         if self._may_serve_listing is not None:
@@ -611,40 +615,50 @@ class IndexView(IndexCacheStore):
             for folder, stamp in held.items():
                 if not await self.serves_listing(folder, stamp.version):
                     giving_way[folder] = stamp.stamp
-        async with self._fence():
-            if self._unverified:
-                return {}
-            owned: list[tuple[str, list[tuple[str, FileStat]]]] = []
-            for folder, entries in listings:
-                if self._owns(folder):
-                    prefix = folder.rstrip("/") + "/"
-                    owned.append(
-                        (
-                            folder,
-                            [
-                                (name, row)
-                                for name, row in entries
-                                if self._owns(prefix + name)
-                            ],
+        written = {} if written is None else written
+        # A write that fails leaves the other folders' written, and their
+        # deletions are reported nowhere else.
+        try:
+            async with self._fence():
+                if self._unverified:
+                    return written
+                owned: list[tuple[str, list[tuple[str, FileStat]]]] = []
+                for folder, entries in listings:
+                    if self._owns(folder):
+                        prefix = folder.rstrip("/") + "/"
+                        owned.append(
+                            (
+                                folder,
+                                [
+                                    (name, row)
+                                    for name, row in entries
+                                    if self._owns(prefix + name)
+                                ],
+                            )
                         )
+                stored: dict[str, list[Evicted]] = {}
+                try:
+                    await self._store.refill_dirs(
+                        owned,
+                        token,
+                        self._deadline(expired_at),
+                        excluded=excluded + self._excluded_prefixes(),
+                        refused=giving_way,
+                        written=stored,
                     )
-            written = await self._store.refill_dirs(
-                owned,
-                token,
-                self._deadline(expired_at),
-                excluded=excluded + self._excluded_prefixes(),
-                refused=giving_way,
+                finally:
+                    for folder, children in stored.items():
+                        self._noted(folder)
+                        written[folder] = [
+                            child
+                            for child in children
+                            if self._owns(child.path)
+                        ]
+        finally:
+            await self.report_gone(
+                [child for children in written.values() for child in children]
             )
-            for folder in written:
-                self._noted(folder)
-            gone = {
-                folder: [child for child in children if self._owns(child.path)]
-                for folder, children in written.items()
-            }
-        await self.report_gone(
-            [child for children in gone.values() for child in children]
-        )
-        return gone
+        return written
 
     async def invalidate_entry(self, vfs_path: str) -> None:
         async with self._fence():

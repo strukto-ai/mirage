@@ -1177,7 +1177,8 @@ class RedisIndexCacheStore(IndexCacheStore):
         """Run a script once for each call, all in one round trip, each a
         call of its own so none holds the server for the others. One that
         needs the path registry scanned goes again through
-        ``_eval_complete``, whose one scan serves the rest.
+        ``_eval_complete``, whose one scan serves the rest. One that fails
+        answers its error, since the others have been run.
 
         Args:
             script (str): the script.
@@ -1191,9 +1192,10 @@ class RedisIndexCacheStore(IndexCacheStore):
             if isinstance(
                 answer, ResponseError
             ) and "MIRAGE_INDEX_REGISTRY_MISSING" in str(answer):
-                answers[i] = await self._eval_complete(script, *calls[i])
-            elif isinstance(answer, Exception):
-                raise answer
+                try:
+                    answers[i] = await self._eval_complete(script, *calls[i])
+                except Exception as error:
+                    answers[i] = error
         return answers
 
     def seed(
@@ -1633,6 +1635,8 @@ class RedisIndexCacheStore(IndexCacheStore):
         )
         held: dict[str, DirStamp] = {}
         for folder, reply in zip(folders, answers, strict=True):
+            if isinstance(reply, Exception):
+                raise reply
             listing, _ = self._parse_listing(reply)
             if listing.entries is not None:
                 held[folder] = DirStamp(listing.version, _text(reply[0]))
@@ -1775,9 +1779,11 @@ class RedisIndexCacheStore(IndexCacheStore):
         *,
         excluded: tuple[str, ...] = (),
         refused: Mapping[str, str] | None = None,
+        written: dict[str, list[Evicted]] | None = None,
     ) -> dict[str, list[Evicted]]:
+        written = {} if written is None else written
         if not listings:
-            return {}
+            return written
         await self._flush_seed()
         folders = [folder for folder, _ in listings]
         index, *current = await self._client.mget(
@@ -1806,12 +1812,16 @@ class RedisIndexCacheStore(IndexCacheStore):
                 for folder, entries in listings
             ],
         )
-        # None is a retired fetch's answer, 0 a live listing's that stayed.
-        return {
-            folder: self._evicted(*answer)
-            for (folder, _), answer in zip(listings, answers, strict=True)
-            if answer
-        }
+        failed: Exception | None = None
+        for (folder, _), answer in zip(listings, answers, strict=True):
+            if isinstance(answer, Exception):
+                failed = failed or answer
+            # None is a retired fetch's answer, 0 a live listing's that stayed.
+            elif answer:
+                written[folder] = self._evicted(*answer)
+        if failed is not None:
+            raise failed
+        return written
 
     async def entries(self) -> dict[str, FileStat]:
         await self._flush_seed()

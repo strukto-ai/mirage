@@ -43,7 +43,7 @@ interface Read {
   readonly writesBefore: number
   readonly readAt: number
   readonly expiresAt: number
-  readonly listing: ListResult
+  listing: ListResult
   rowWrites: number
   readonly rows: Map<string, FileStat | null>
   // Where each listed key sits, built on the first lookup of one.
@@ -210,8 +210,8 @@ export class ListingMemo {
   }
 
   /**
-   * Keep a listing for the command that read it, null where no command did or
-   * a listing write has finished since.
+   * Keep a copy of a listing for the command that read it, null where no
+   * command did or a listing write has finished since.
    *
    * @param mark where the read began.
    * @param folder the listed folder's key.
@@ -245,6 +245,7 @@ export class ListingMemo {
       rows: new Map([...rows].map(([path, row]) => [path, copied(row)])),
       positions: null,
     }
+    read.listing = answer(listing, undefined, read)
     const key = `${String(mark.stamp)}:${folder}`
     this.reads.delete(key)
     this.reads.set(key, read)

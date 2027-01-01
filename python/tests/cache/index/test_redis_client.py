@@ -1931,16 +1931,62 @@ async def test_a_tree_read_sees_a_row_written_since(rolling_client):
 
 
 @pytest.mark.asyncio
-async def test_a_tree_write_scans_once_for_every_folder_that_goes(
-    rolling_client, trips
+async def test_a_tree_read_hands_out_a_listing_and_rows_of_its_own(
+    rolling_client,
 ):
     client, prefix = rolling_client
     store = RedisIndexCacheStore(client=client, key_prefix=prefix)
+    await store.refill_dirs(_tree(2, 3), await store.refill_token())
+    listed = ["/m/d0", "/m/d1", "/m/f0"]
+    async with command_scope():
+        # Read from Redis, then twice from what the command keeps.
+        for _ in range(3):
+            read = (await store.read_dirs(["/m"]))["/m"]
+            assert read.rows is not None
+            assert read.listing.entries == listed
+            assert read.rows["/m/d0"].extra == {}
+            read.listing.entries.clear()
+            read.rows["/m/d0"].extra["edited"] = True
+        assert (await store.list_dir("/m")).entries == listed
+        row = (await store.get("/m/d0")).entry
+        assert row is not None and row.extra == {}
+
+
+async def _tree_with_folders_gone(client, prefix, store):
+    """Listings that name a folder each of ``_tree``'s first three lacks,
+    with the path registry lost, so their writes need a scan."""
     past = datetime.now(timezone.utc) - timedelta(seconds=1)
     for i in range(3):
         await store.set_dir(f"/m/d{i}", [("dead", _dir("dead"))], past)
         await store.set_dir(f"/m/d{i}/dead", [("y", _dir("y"))])
     await client.delete(prefix + "mirage:idx:paths")
+
+
+@pytest.mark.asyncio
+async def test_a_failed_scan_keeps_what_the_other_folders_answered(
+    rolling_client, monkeypatch
+):
+    client, prefix = rolling_client
+    store = RedisIndexCacheStore(client=client, key_prefix=prefix)
+    await _tree_with_folders_gone(client, prefix, store)
+    monkeypatch.setattr(store, "_recover_paths", _unavailable_seed_flush)
+    written = {}
+    with pytest.raises(RuntimeError, match="unavailable"):
+        await store.refill_dirs(
+            _tree(20, 40), await store.refill_token(), written=written
+        )
+    assert written == {
+        path: [] for path in ["/m", *(f"/m/d{i}" for i in range(3, 20))]
+    }
+
+
+@pytest.mark.asyncio
+async def test_a_tree_write_scans_once_for_every_folder_that_goes(
+    rolling_client, trips
+):
+    client, prefix = rolling_client
+    store = RedisIndexCacheStore(client=client, key_prefix=prefix)
+    await _tree_with_folders_gone(client, prefix, store)
     token = await store.refill_token()
     trips.clear()
     written = await store.refill_dirs(_tree(20, 40), token)
