@@ -12,6 +12,8 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import pytest
+
 from mirage.types import MountMode, PathSpec
 from mirage.vfs.disk import DiskVFS
 from mirage.vfs.ram import RAMVFS
@@ -78,6 +80,27 @@ def test_nested_disk_roots_resolve_to_one_key(tmp_path):
         }
     )
     assert key(_spec("/a/sub/x.txt")) == key(_spec("/b/x.txt"))
+
+
+def test_a_folder_and_the_root_of_its_disk_resolve_to_one_key(tmp_path):
+    folder = tmp_path.resolve()
+    key = _key({"/host/": DiskVFS("/"), "/b/": DiskVFS(folder)})
+    assert key(_spec(f"/host{folder}/x.txt")) == key(_spec("/b/x.txt"))
+    assert key(_spec(f"/host{folder}")) == key(_spec("/b"))
+    assert key(_spec("/b")).startswith(key(_spec("/host")) + "/")
+
+
+@pytest.mark.asyncio
+async def test_mv_keeps_a_file_that_the_root_of_its_disk_reaches_too(tmp_path):
+    folder = tmp_path.resolve()
+    (folder / "x").write_text("kept")
+    mounts = {"/host/": DiskVFS("/"), "/b/": DiskVFS(folder)}
+    ws = Workspace(mounts, mode=MountMode.WRITE)
+    result = await ws.shell(f"mv /host{folder}/x /b/x")
+    assert result.exit_code == 1
+    assert (await result.stderr_str()).endswith("are the same file\n")
+    assert (folder / "x").read_text() == "kept"
+    await ws.close()
 
 
 def test_nested_roots_do_not_collide_on_a_sibling(tmp_path):

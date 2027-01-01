@@ -14,7 +14,7 @@
 
 import { enotsup, fsError } from '../../errors/fs.ts'
 import { type PathSpec, WritePolicy } from '../../types.ts'
-import { stripMount, underPath } from '../../utils/key_prefix.ts'
+import { storedAt, underPath } from '../../utils/key_prefix.ts'
 import { rstripSlash } from '../../stdlib/str.ts'
 import type { SessionAccess } from '../../view/types.ts'
 import type { MountRegistry } from './registry.ts'
@@ -48,8 +48,7 @@ export function makeStorageKey(registry: MountRegistry): (path: PathSpec) => str
       // command tries to read it.
       return rstripSlash(path.virtual)
     }
-    const rel = rstripSlash(stripMount(path.virtual, rstripSlash(entry.prefix)))
-    return entry.storage + rel
+    return storedAt(entry.storage, entry.prefix, path.virtual)
   }
 }
 

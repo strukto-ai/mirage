@@ -109,6 +109,21 @@ export function stripMount(virtual: string, prefix: string): string {
 }
 
 /**
+ * Where the bytes of a path live, as one name from every mount that reaches
+ * them: its store's, then the path in that. A store at its root (`disk:/`) and
+ * a path that is its mount's own each end in a slash, which would keep two
+ * names of one file apart, and is left out.
+ *
+ * Example:
+ *   storedAt('disk:/srv', '/data', '/data/x')   -> 'disk:/srv/x'
+ *   storedAt('disk:/', '/host', '/host/srv/x')  -> 'disk:/srv/x'
+ *   storedAt('disk:/srv', '/data', '/data/')    -> 'disk:/srv'
+ */
+export function storedAt(storage: string, prefix: string, virtual: string): string {
+  return rstripSlash(storage) + rstripSlash(stripMount(virtual, rstripSlash(prefix)))
+}
+
+/**
  * Whether `candidate` is `root` itself or sits below it.
  *
  * A boundary-aware prefix test, so a sibling that merely shares the string

@@ -79,6 +79,13 @@ describe('makeStorageKey', () => {
     expect(key(spec('/a/sub/x.txt'))).toBe(key(spec('/b/x.txt')))
   })
 
+  it('resolves a folder onto one key with the root of its disk', () => {
+    const key = keyFor({ '/host': new RootedVFS('/'), '/b': new RootedVFS('/srv') })
+    expect(key(spec('/host/srv/x.txt'))).toBe(key(spec('/b/x.txt')))
+    expect(key(spec('/host/srv'))).toBe(key(spec('/b')))
+    expect(key(spec('/b')).startsWith(`${key(spec('/host'))}/`)).toBe(true)
+  })
+
   it('does not fuse roots that merely share a name prefix', () => {
     const key = keyFor({
       '/a': new RootedVFS('/srv/data'),

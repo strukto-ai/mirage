@@ -72,19 +72,20 @@ async def test_a_path_lands_where_every_link_on_it_leads():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("root", [False, True])
 async def test_a_folder_is_named_alike_in_a_mount_above_it_and_in_its_own(
-    tmp_path,
+    tmp_path, root
 ):
-    alone = tmp_path / "repo" / ".git"
+    parent = tmp_path.resolve()
+    alone = parent / "repo" / ".git"
     alone.mkdir(parents=True)
-    ws = Workspace({"/srv/": DiskVFS(tmp_path), "/alias/": DiskVFS(alone)})
+    above = DiskVFS("/") if root else DiskVFS(parent)
+    ws = Workspace({"/above/": above, "/alias/": DiskVFS(alone)})
     reader = reader_of(ws.vfs)
-    keys = [
-        reader.storage_key(path)
-        for path in ("/srv/repo/.git", "/alias", "/alias/")
-    ]
-    assert set(keys) == {f"disk:{alone.resolve()}"}
-    refs = reader.storage_key("/srv/repo/.git/refs")
+    there = f"/above{alone if root else '/repo/.git'}"
+    keys = [reader.storage_key(p) for p in (there, "/alias", "/alias/")]
+    assert set(keys) == {f"disk:{alone}"}
+    refs = reader.storage_key(f"{there}/refs")
     assert reader.storage_key("/alias/refs") == refs
     await ws.close()
 

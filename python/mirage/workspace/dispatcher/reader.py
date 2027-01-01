@@ -23,7 +23,7 @@ from mirage.policy.builtin.output_cap import exclude_bound, walk_bound
 from mirage.types import FileStat, Limit, PathSpec, Visibility
 from mirage.utils.errors import CycleError
 from mirage.utils.hidden import hidden_under, leads_hidden, path_visible
-from mirage.utils.key_prefix import strip_mount
+from mirage.utils.key_prefix import stored_at
 from mirage.utils.path import norm, norm_dir, owner_prefix
 from mirage.view.namespace_view import namespace_names
 from mirage.view.types import MountView, NamespaceLinks
@@ -160,8 +160,7 @@ class NamespaceReader:
         row = self.owner(at)
         if row is None:
             return at
-        inside = strip_mount(at, row.prefix.rstrip("/"))
-        return row.storage + inside.rstrip("/")
+        return stored_at(row.storage, row.prefix, at)
 
     def served(self) -> list[MountRow]:
         """The mounts the session is told of at all, hides aside.

@@ -153,6 +153,29 @@ def strip_mount(virtual: str, prefix: str) -> str:
     return virtual
 
 
+def stored_at(storage: str, prefix: str, virtual: str) -> str:
+    """Where the bytes of a path live, as one name from every mount that
+    reaches them: its store's, then the path in that.
+
+    A store at its root (``disk:/``) and a path that is its mount's own
+    each end in a slash, which would keep two names of one file apart, and
+    is left out.
+
+    Args:
+        storage (str): the store's own name.
+        prefix (str): the prefix of the mount the path is in.
+        virtual (str): an absolute virtual path.
+
+    Example::
+
+        stored_at("disk:/srv", "/data", "/data/x")   -> "disk:/srv/x"
+        stored_at("disk:/", "/host", "/host/srv/x")  -> "disk:/srv/x"
+        stored_at("disk:/srv", "/data", "/data/")    -> "disk:/srv"
+    """
+    inside = strip_mount(virtual, prefix.rstrip("/"))
+    return storage.rstrip("/") + inside.rstrip("/")
+
+
 def under_path(candidate: str, root: str) -> bool:
     """Whether ``candidate`` is ``root`` itself or sits below it.
 

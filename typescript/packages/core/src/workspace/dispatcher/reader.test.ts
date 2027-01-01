@@ -77,14 +77,16 @@ class LocatedRAM extends RAMVFS {
   }
 }
 
-it('names a folder alike in the mount of a folder above it and in its own', async () => {
-  const parent = new LocatedRAM('disk:/parent')
-  const alone = new LocatedRAM('disk:/parent/repo/.git')
-  const ws = new Workspace({ '/srv/': parent, '/alias/': alone })
+it.each([
+  { above: 'disk:/srv', folder: '/srv/repo/.git' },
+  { above: 'disk:/', folder: '/repo/.git' },
+])('names a folder alike in a mount of $above and in its own', async ({ above, folder }) => {
+  const alone = new LocatedRAM('disk:' + folder)
+  const ws = new Workspace({ '/above/': new LocatedRAM(above), '/alias/': alone })
   const reader = readerOf(ws.vfs)
-  const keys = ['/srv/repo/.git', '/alias', '/alias/'].map((path) => reader.storageKey(path))
-  expect(new Set(keys)).toEqual(new Set(['disk:/parent/repo/.git']))
-  expect(reader.storageKey('/alias/refs')).toBe(reader.storageKey('/srv/repo/.git/refs'))
+  const keys = ['/above/repo/.git', '/alias', '/alias/'].map((path) => reader.storageKey(path))
+  expect(new Set(keys)).toEqual(new Set(['disk:' + folder]))
+  expect(reader.storageKey('/alias/refs')).toBe(reader.storageKey('/above/repo/.git/refs'))
   await ws.close()
 })
 

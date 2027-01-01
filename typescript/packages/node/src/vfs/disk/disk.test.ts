@@ -113,6 +113,23 @@ describe('DiskVFS — one folder at one prefix', () => {
     expect(build).toThrow(message())
   })
 
+  it('moves no file onto itself that the root of its disk reaches too', async () => {
+    const folder = realpathSync(root)
+    await writeFile(join(folder, 'kept'), 'kept')
+    const host = new DiskVFS({ root: '/' })
+    const ws = new Workspace({ '/host': host, '/b': res }, { mode: MountMode.WRITE })
+    try {
+      const moved = await ws.shell(`mv /host${folder}/kept /b/kept`)
+      expect([moved.exitCode, moved.stderrText]).toEqual([
+        1,
+        expect.stringContaining('are the same file'),
+      ])
+      expect(await readFile(join(folder, 'kept'), 'utf8')).toBe('kept')
+    } finally {
+      await ws.close()
+    }
+  })
+
   it('mounts a folder inside one already mounted', async () => {
     const ws = new Workspace({ '/a/b': new DiskVFS({ root: join(root, 'ccc') }), '/a': res })
     try {
