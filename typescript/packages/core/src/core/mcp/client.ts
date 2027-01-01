@@ -494,7 +494,7 @@ export class MCPClient extends BackendClient {
         signal,
       )
     } catch (error) {
-      await abortable(settledWithin(client.close(), CLOSE_TIMEOUT), ending).catch(() => undefined)
+      await this.shut(client, ending)
       signal?.throwIfAborted()
       throw error
     }
@@ -509,28 +509,41 @@ export class MCPClient extends BackendClient {
    */
   private async shut(client: Client, signal?: AbortSignal): Promise<void> {
     const command = typeof this.config.command === 'string'
-    const ending = command
-      ? client.close()
-      : (client.transport as StreamableHTTPClientTransport | undefined)?.terminateSession()
-    let timer: ReturnType<typeof setTimeout> | undefined
-    try {
-      await abortable(
-        Promise.race([
-          ending,
-          new Promise<never>((_, reject) => {
-            timer = setTimeout(() => {
-              reject(new Error('the server did not end the session in time'))
-            }, CLOSE_TIMEOUT * 1000)
-          }),
-        ]),
-        signal,
-      )
-    } catch (error) {
-      logger.debug?.(`MCP session end failed: ${String(error)}`)
-    } finally {
-      clearTimeout(timer)
+    let ending: Promise<void> | undefined
+    if (command) {
+      ending = client.close().catch((error: unknown) => {
+        logger.debug?.(`MCP client close failed: ${String(error)}`)
+      })
+    } else if (signal?.aborted !== true) {
+      ending = (client.transport as StreamableHTTPClientTransport | undefined)?.terminateSession()
     }
-    if (!command) await client.close()
+    if (ending !== undefined) {
+      let timer: ReturnType<typeof setTimeout> | undefined
+      try {
+        await abortable(
+          Promise.race([
+            ending,
+            new Promise<never>((_, reject) => {
+              timer = setTimeout(() => {
+                reject(new Error('the server did not end the session in time'))
+              }, CLOSE_TIMEOUT * 1000)
+            }),
+          ]),
+          signal,
+        )
+      } catch (error) {
+        logger.debug?.(`MCP session end failed: ${String(error)}`)
+      } finally {
+        clearTimeout(timer)
+      }
+    }
+    if (!command) {
+      try {
+        await client.close()
+      } catch (error) {
+        logger.debug?.(`MCP client close failed: ${String(error)}`)
+      }
+    }
   }
 
   /** Shut `opening` in the background, kept in `closing` so `close` joins it. */

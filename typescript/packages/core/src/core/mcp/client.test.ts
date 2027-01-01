@@ -16,6 +16,7 @@ import { mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync } from 'no
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
+  Client,
   INVALID_PARAMS,
   INVALID_REQUEST,
   METHOD_NOT_FOUND,
@@ -37,6 +38,7 @@ import { mcpCli } from '../../commands/cli/mcp/index.ts'
 import { MCPConfig } from './config.ts'
 import { shellJoin } from '../../shell/join.ts'
 import { Future } from '../../stdlib/asyncio.ts'
+import { captureLogs } from '../../test-utils.ts'
 import { parseConfigWithSchema } from '../../vfs/secrets.ts'
 import { RAMVFS } from '../../vfs/ram/ram.ts'
 import { Workspace } from '../../workspace/workspace/workspace.ts'
@@ -245,14 +247,81 @@ describe('MCPClient', () => {
     try {
       fake.hungRpc = rpc
       const call = client.callTool('list_items', {})
-      await vi.waitFor(() => {
-        expect(fake.requests.map((request) => request.rpc)).toContain(rpc)
+      const arrived = await vi.waitFor(() => {
+        const match = fake.requests.find((request) => request.rpc === rpc)
+        expect(match).toBeDefined()
+        return match
       })
       await Promise.all([
         expect(call).rejects.toMatchObject({ message: 'the MCP client closed' }),
         client.close(),
       ])
+      const deletes = fake.requests
+        .filter((request) => request.method === 'DELETE')
+        .map((request) => request.session)
+      expect(deletes).toEqual(rpc === 'notifications/initialized' ? [arrived?.session] : [])
     } finally {
+      await fake.close()
+    }
+  })
+
+  it('bounds a hung DELETE when closed during notifications/initialized', async () => {
+    const fake = await servedMcp()
+    const client = new MCPClient(parseConfigWithSchema(MCPConfig, bearerConfig(fake)))
+    try {
+      fake.hungRpc = 'notifications/initialized'
+      fake.hungDelete = true
+      const call = client.callTool('list_items', {})
+      await vi.waitFor(() => {
+        expect(fake.requests.map((request) => request.rpc)).toContain('notifications/initialized')
+      })
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      let closed = false
+      const failed = expect(call).rejects.toMatchObject({ message: 'the MCP client closed' })
+      const closing = client.close().then(() => {
+        closed = true
+      })
+      await vi.waitFor(() => {
+        expect(fake.requests.map((request) => request.method)).toContain('DELETE')
+      })
+      expect(closed).toBe(false)
+      await vi.advanceTimersByTimeAsync(CLOSE_TIMEOUT * 1000)
+      await Promise.all([closing, failed])
+    } finally {
+      vi.useRealTimers()
+      await fake.close()
+    }
+  })
+
+  it('logs a close failure at debug during a failed connect', async () => {
+    const fake = await servedMcp()
+    const client = new MCPClient(parseConfigWithSchema(MCPConfig, bearerConfig(fake)))
+    const closeSpy = vi.spyOn(Client.prototype, 'close').mockImplementation(async function (
+      this: Client,
+    ) {
+      closeSpy.mockRestore()
+      await this.close()
+      throw new Error('close boom')
+    })
+    const logs = captureLogs()
+    try {
+      fake.hungRpc = 'notifications/initialized'
+      const call = client.callTool('list_items', {})
+      await vi.waitFor(() => {
+        expect(fake.requests.map((request) => request.rpc)).toContain('notifications/initialized')
+      })
+      await Promise.all([
+        expect(call).rejects.toMatchObject({ message: 'the MCP client closed' }),
+        client.close(),
+      ])
+      expect(logs.records).toContainEqual({
+        name: 'mirage.core.mcp.client',
+        level: 'debug',
+        message: 'MCP client close failed: Error: close boom',
+      })
+    } finally {
+      logs.restore()
+      closeSpy.mockRestore()
       await fake.close()
     }
   })

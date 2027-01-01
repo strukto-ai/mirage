@@ -15,6 +15,7 @@
 import asyncio
 import gc
 import gzip
+import logging
 import warnings
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -247,6 +248,30 @@ async def test_a_hung_delete_is_bounded_with_or_without_a_deadline(
                 await client.call_tool("list_items", {})
                 await client.close()
         assert [r["method"] for r in fake.requests].count("DELETE") == 1
+
+
+@pytest.mark.asyncio
+async def test_close_logs_teardown_errors_at_debug(caplog, monkeypatch):
+    async with served_mcp() as fake:
+        client = MCPClient(MCPConfig(**fake.bearer_config()))
+        original = client.session
+
+        @asynccontextmanager
+        async def failing_exit(*args, **kwargs):
+            async with original(*args, **kwargs) as session:
+                yield session
+            raise RuntimeError("close boom")
+
+        monkeypatch.setattr(client, "session", failing_exit)
+        with caplog.at_level(logging.DEBUG, logger="mirage.core.mcp.client"):
+            await client.call_tool("list_items", {})
+            await client.close()
+        assert any(
+            record.levelno == logging.DEBUG
+            and record.name == "mirage.core.mcp.client"
+            and "close boom" in record.getMessage()
+            for record in caplog.records
+        )
 
 
 @pytest.mark.asyncio

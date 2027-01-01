@@ -135,7 +135,8 @@ export async function sigv4(request: SigV4Request): Promise<Record<string, strin
  * credentials file can resolve, is refused. The China regions answer
  * under their own partition's domain. A redirect is not followed, so
  * no answer can carry the signed request to another host. A binary
- * secret is refused: v1 reads `SecretString` only.
+ * secret is refused: v1 reads `SecretString` only. `signal`, when
+ * given, aborts the request.
  */
 export async function fetchAwsSmSigned(
   config: AWSSMConfig,
