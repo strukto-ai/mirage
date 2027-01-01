@@ -571,7 +571,9 @@ async def test_scalar_initialization_does_not_adopt_replacement_tokens(
     client, prefix = rolling_client
     store = RedisIndexCacheStore(client=client, key_prefix=prefix)
     writer = RedisIndexCacheStore(client=client, key_prefix=prefix)
-    original_eval = client.eval
+    generation_key = f"{prefix}mirage:idx:generation"
+    target = generation_key if scope == "global" else f"{generation_key}:/repo"
+    original_set = client.set
     original_pipeline = client.pipeline
     fresh = FileStat(name="new.txt", type=FileType.FILE, fingerprint="new")
     stale = FileStat(name="old.txt", type=FileType.FILE, fingerprint="old")
@@ -584,13 +586,13 @@ async def test_scalar_initialization_does_not_adopt_replacement_tokens(
             await writer.invalidate_dir("/repo")
         await writer.set_dir("/repo", [("new.txt", fresh)])
 
-    async def begin_during_refill(script, *args):
-        if script != redis_index._BEGIN_INDEX:
-            return await original_eval(script, *args)
-        monkeypatch.setattr(client, "eval", original_eval)
+    async def set_during_refill(key, value, **options):
+        if key != target or not options.get("nx"):
+            return await original_set(key, value, **options)
+        monkeypatch.setattr(client, "set", original_set)
         if timing == "before":
             await refill()
-        result = await original_eval(script, *args)
+        result = await original_set(key, value, **options)
         if timing == "after":
             await refill()
         return result
@@ -613,7 +615,7 @@ async def test_scalar_initialization_does_not_adopt_replacement_tokens(
 
     try:
         if scope == "global":
-            monkeypatch.setattr(client, "eval", begin_during_refill)
+            monkeypatch.setattr(client, "set", set_during_refill)
         else:
             monkeypatch.setattr(client, "pipeline", pipeline_during_refill)
         await store.set_dir(
@@ -763,6 +765,8 @@ async def test_subtree_eviction_finishes_before_a_newer_listing(
     child = FileStat(name="new", type=FileType.FILE, fingerprint="new")
     await first.set_dir("/d", [("sub", folder)])
     await first.set_dir("/d/sub", [("new", child)])
+    # Has the registry complete, so the swap needs no second script.
+    assert await first.holds_subtree("/d")
     evaluate = client.eval
     interleave = True
 
@@ -822,9 +826,10 @@ end}
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("generation", [False, True])
+@pytest.mark.parametrize("evicted", ["paths", "generation"])
+@pytest.mark.parametrize("written", ["/unrelated", "/d"])
 async def test_subtree_eviction_recovers_an_evicted_path_registry(
-    rolling_client, generation
+    rolling_client, evicted, written
 ):
     client, prefix = rolling_client
     store = RedisIndexCacheStore(client=client, key_prefix=prefix)
@@ -835,10 +840,11 @@ async def test_subtree_eviction_recovers_an_evicted_path_registry(
     await store.set_dir("/d/sub/buried", [("child", child)])
     await store.invalidate_dir("/d/sub/buried")
     await client.delete(prefix + "mirage:idx:paths")
-    if generation:
-        # The next write begins an index, whose registry leaves these out.
+    if evicted == "generation":
         await client.delete(prefix + "mirage:idx:generation")
+    # The next write begins a registry, which leaves these out.
     await store.put("/unrelated", child)
+    await store.put(written, child if written == "/unrelated" else folder)
     await store.set_dir("/d", [])
     assert (await store.get("/d/sub/unlisted/deep")).entry is None
     assert not await client.exists(
@@ -920,10 +926,34 @@ async def test_a_new_prefix_scans_for_no_earlier_paths(
     await store.set_dir("/d", [])
     assert (await store.get("/d/a")).entry is None
     assert scanned == []
-    # One whose registry was lost is scanned for what is left of it.
-    await client.delete(f"{prefix}new:mirage:idx:paths")
-    await store.set_dir("/d", [("a", row)])
-    assert scanned
+    # The first folder to go needs every path below it, and no later one.
+    sub = FileStat(name="sub", type=FileType.DIRECTORY)
+    await store.set_dir("/d", [("sub", sub)])
+    await store.set_dir("/d", [])
+    scans = len(scanned)
+    assert scans > 0
+    await store.set_dir("/d", [("sub", sub)])
+    await store.set_dir("/d", [])
+    assert len(scanned) == scans
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("generation", [False, True])
+async def test_a_prefix_drop_recovers_an_evicted_path_registry(
+    rolling_client, generation
+):
+    client, prefix = rolling_client
+    store = RedisIndexCacheStore(client=client, key_prefix=prefix)
+    row = FileStat(name="f", type=FileType.FILE, fingerprint="f")
+    # The folder itself has no listing that could tell of what is below it.
+    await store.set_dir("/d/sub", [("f", row)])
+    await client.delete(prefix + "mirage:idx:paths")
+    if generation:
+        await client.delete(prefix + "mirage:idx:generation")
+    await store.put("/unrelated", row)
+    await store.invalidate_prefix("/d")
+    assert (await store.get("/d/sub/f")).entry is None
+    assert (await store.get("/unrelated")).entry is not None
 
 
 @pytest.mark.asyncio
@@ -1200,6 +1230,7 @@ async def test_the_subtree_probe_reads_one_registry_page_per_script(
     client, prefix = rolling_client
     store = RedisIndexCacheStore(client=client, key_prefix=prefix)
     await _buried(store, REGISTRY_PAGE + 12)
+    assert not await store.holds_subtree("/x/dir")
     evaluate = client.eval
     probes = []
 

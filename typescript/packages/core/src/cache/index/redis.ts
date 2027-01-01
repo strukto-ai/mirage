@@ -93,14 +93,11 @@ const PATH_REGISTRY =
 local function track(registry, prefixes, paths)
   for _, path in ipairs(paths) do redis.call('ZADD', registry, 0, path) end
 end
--- The registry names every folder with a listing. One it leaves out shows that
--- Redis evicted the registry with the index's generation and a new one was
--- begun since, which the host then recovers as it does a missing one.
-local function check_registry(registry, prefix, path)
-  if redis.call('EXISTS', prefix .. path) == 1
-      and not redis.call('ZSCORE', registry, path) then
-    redis.call('ZREM', registry, '')
-  end
+-- The registry holds its empty-string sentinel once a scan has found every
+-- path with a key: a new one may stand in for one Redis evicted. Only what
+-- removes or probes a subtree asks, so an index that removes no folder never
+-- scans the server.
+local function need_registry(registry)
   if not redis.call('ZSCORE', registry, '') then
     error('MIRAGE_INDEX_REGISTRY_MISSING')
   end
@@ -465,7 +462,7 @@ local prefixes = {ARGV[1], ARGV[2], ARGV[3], ARGV[4]}
 local removed = cjson.decode(ARGV[5])
 local excluded = cjson.decode(ARGV[7])
 local root, lower, upper = path_range(ARGV[6])
-check_registry(KEYS[1], ARGV[2], root)
+need_registry(KEYS[1])
 local page = tonumber(ARGV[9])
 local after = ARGV[8] == '' and '[' .. lower or '(' .. ARGV[8]
 local paths = redis.call('ZRANGEBYLEX', KEYS[1], after, '(' .. upper,
@@ -574,16 +571,19 @@ end
 local function refill_holds(generation, token, folder, listing, meta)
   -- One fetched before a host's drop gives way to one fetched after it,
   -- however many drops came since: the index's generations, newest first,
-  -- tell which of the two is older.
+  -- tell which of the two is older. Where they name neither any more, the one
+  -- held stays.
   local began = string.match(listing.generation, '^(.*):[^:]*$')
   local held = redis.call('HGET', meta, 'generation') or ''
   local index, directory = string.match(held, '^(.*):([^:]*)$')
-  if index and index ~= began
+  if index and index ~= began and began ~= redis.call('GET', generation)
       and directory == redis.call('GET', generation .. ':' .. folder) then
+    local newer = false
     for _, drop in ipairs(redis.call('LRANGE', generation .. '-drops', 0, -1)) do
-      if drop == began then break end
-      if drop == index then return false end
+      newer = drop == began
+      if newer or drop == index then break end
     end
+    if not newer then return false end
   end
   local state, log = generation .. '-observations', generation .. '-observed'
   local epoch, count = string.match(token, '^(.*):(%d+)$')
@@ -614,43 +614,19 @@ local function refill_holds(generation, token, folder, listing, meta)
 end
 `
 
-// Begins the index's generation where it has none. No listing could be
-// served then, so the path registry is whole as it stands: there is no
-// earlier one's key to scan the server for, or `check_registry` finds one.
-const INDEX_BEGIN = `
-local function begin_index(generation, registry, token)
-  if redis.call('SET', generation, token, 'NX') then
-    redis.call('ZADD', registry, 0, '')
-  end
-end
-`
-
-const BEGIN_INDEX =
-  INDEX_BEGIN +
-  `
-begin_index(KEYS[1], KEYS[2], ARGV[1])
-`
-
 const REFILL_TOKEN =
   OBSERVATIONS +
-  INDEX_BEGIN +
   `
 local epoch = observations(KEYS[1], KEYS[2], ARGV[1])
-begin_index(KEYS[3], KEYS[4], ARGV[2])
+redis.call('SET', KEYS[3], ARGV[2], 'NX')
 return redis.call('GET', KEYS[3]) .. ' ' .. epoch .. ':'
   .. redis.call('HGET', KEYS[1], 'count')
 `
 
 // A new generation for the index, answering the one it had.
-const RENEW_INDEX =
-  INDEX_BEGIN +
-  `
+const RENEW_INDEX = `
 local before = redis.call('GET', KEYS[1])
-if before then
-  redis.call('SET', KEYS[1], ARGV[1])
-else
-  begin_index(KEYS[1], KEYS[2], ARGV[1])
-end
+redis.call('SET', KEYS[1], ARGV[1])
 local drops = KEYS[1] .. '-drops'
 redis.call('LPUSH', drops, ARGV[1])
 redis.call('LTRIM', drops, 0, tonumber(ARGV[2]) - 1)
@@ -701,12 +677,10 @@ if ARGV[8] ~= '' and not refill_holds(
 end
 local prefixes = {ARGV[2], ARGV[3], ARGV[4], ARGV[5]}
 local path = string.sub(KEYS[1], #ARGV[3] + 1)
-check_registry(KEYS[3], ARGV[3], path)
 track(KEYS[3], prefixes, {path})
 local _, listed, folders = listing_keys(ARGV[3], path)
 local listing = intact(ARGV[3], path) and redis.call('ZRANGE', listed, 1, -1) or {}
 local tomb = redis.call('ZRANGE', KEYS[2], 0, -1, 'WITHSCORES')
-redis.call('DEL', KEYS[2])
 local excluded = cjson.decode(ARGV[6])
 local function protected(child)
   for _, prefix in ipairs(excluded) do
@@ -721,7 +695,7 @@ for i = 9, #ARGV, 2 do
   named[ARGV[i]] = is_dir(cjson.decode(ARGV[i + 1]))
 end
 local seen, gone, flags = {}, {}, {}
-local function drop(child, buried)
+local function judge(child, buried)
   if seen[child] or protected(child) then
     return
   end
@@ -732,8 +706,6 @@ local function drop(child, buried)
     return
   end
   seen[child] = true
-  redis.call('DEL', ARGV[2] .. child)
-  prune(KEYS[3], prefixes, child)
   gone[#gone + 1] = child
   flags[#flags + 1] = folder and 1 or 0
 end
@@ -744,16 +716,22 @@ for i = 1, #tomb, 2 do
   end
 end
 for _, child in ipairs(listing) do
-  drop(child, buried[child] == true
+  judge(child, buried[child] == true
     or redis.call('SISMEMBER', folders, child) == 1)
 end
 for i = 1, #tomb, 2 do
-  if tomb[i] ~= '' then drop(tomb[i], buried[tomb[i]]) end
+  if tomb[i] ~= '' then judge(tomb[i], buried[tomb[i]]) end
 end
-for i = 9, #ARGV, 2 do drop(ARGV[i], false) end
+for i = 9, #ARGV, 2 do judge(ARGV[i], false) end
 local roots = {}
 for i, child in ipairs(gone) do
   if flags[i] == 1 then roots[#roots + 1] = child end
+end
+if #roots > 0 then need_registry(KEYS[3]) end
+redis.call('DEL', KEYS[2])
+for _, child in ipairs(gone) do
+  redis.call('DEL', ARGV[2] .. child)
+  prune(KEYS[3], prefixes, child)
 end
 local function remove(child)
   if protected(child) then return end
@@ -1068,7 +1046,7 @@ export class RedisIndexCacheStore extends IndexCacheStore {
       // A new token after eviction must never revive an old listing.
       const generation = this.ids.uuid7()
       if (!key.startsWith(`${this.generationKey}:`)) {
-        await c.eval(BEGIN_INDEX, { keys: [key, this.pathsKey], arguments: [generation] })
+        await c.set(key, generation, { NX: true })
       } else {
         const pipe = c.multi()
         this.trackPaths(pipe, [key.slice(this.generationKey.length + 1)])
@@ -1207,11 +1185,6 @@ export class RedisIndexCacheStore extends IndexCacheStore {
     await this.flushSeed()
     const c = await this.client()
     const pipe = c.multi()
-    // A row has its index begun too: only a prefix nothing was written under has none.
-    pipe.eval(BEGIN_INDEX, {
-      keys: [this.generationKey, this.pathsKey],
-      arguments: [this.ids.uuid7()],
-    })
     this.trackPaths(pipe, [vfsPath])
     const folder = vfsPath.slice(0, vfsPath.lastIndexOf('/')) || '/'
     pipe.eval(PUT_ENTRY, {
@@ -1442,7 +1415,6 @@ export class RedisIndexCacheStore extends IndexCacheStore {
           `${this.generationKey}-observations`,
           `${this.generationKey}-observed`,
           this.generationKey,
-          this.pathsKey,
         ],
         arguments: [this.ids.uuid7(), this.ids.uuid7()],
       }),
@@ -1610,7 +1582,7 @@ export class RedisIndexCacheStore extends IndexCacheStore {
   private async renew(generation: string): Promise<string> {
     const c = await this.client()
     return (await c.eval(RENEW_INDEX, {
-      keys: [this.generationKey, this.pathsKey],
+      keys: [this.generationKey],
       arguments: [generation, String(DROPS_KEPT)],
     })) as string
   }

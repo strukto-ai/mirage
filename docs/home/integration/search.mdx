@@ -149,9 +149,10 @@ file's bytes, as SQL, disk and machine mounts do, sets it empty.
 
 Use `query` for literal terms and path checks. Yield each candidate's
 path and include `stat` to save a lookup. Inline complete file bodies
-within the total `controls.inline_bytes` (`controls.inlineBytes`) budget,
-1 MiB unless you [raise it](#search_inline_bytes).
-Keep yielding paths when bodies don't fit. Raise if the cursor fails.
+within the total `controls.inline_bytes` (`controls.inlineBytes`) budget of
+this search. It is at most 1 MiB unless you [raise it](#search_inline_bytes),
+and often less. Keep yielding paths when bodies don't fit: Mirage drops a body
+past the budget and reads that file itself. Raise if the cursor fails.
 
 In TypeScript, use `controls.signal` for cancellation and `controls.handed`
 for metadata requested through `handed.searchFiles`. In Python, request
@@ -495,10 +496,14 @@ By default, indexed searches inherit `walk_limit`. If you set a finite
 ### `search_inline_bytes`
 
 A search can return each matching file's content with its path, so `grep` and
-`rg` don't have to read the file again. By default one search may return 1 MiB
-of content, split among the folders the command names. A command whose folders
-sit on several mounts can run a search for each, every one with its own 1 MiB.
-Mirage reads the files past that again, in batches.
+`rg` don't have to read the file again. By default the budget is 1 MiB of
+content for the folders a command names on one mount, which share it. Folders
+on another mount have a budget of their own. A search gets less when
+`max_memory` leaves less room, and none when the command's output goes to a
+file. Mirage reads the files past the budget again, in batches.
+
+Your search is told its share in `controls.inline_bytes`, so go by that and
+not by the 1 MiB.
 
 If your search has already read every file, as one without a text index has,
 raise the budget. Set `search_inline_bytes` (`searchInlineBytes` in TypeScript)

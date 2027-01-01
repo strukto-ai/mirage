@@ -559,6 +559,9 @@ pub struct RAMIndex<R> {
     observed: Observed,
     /// The observations the latest `DROPS_KEPT` `outdate`s gave, oldest first.
     outdated: VecDeque<u64>,
+    /// The latest `outdate` no longer among them. What came before it is in
+    /// no known order.
+    forgotten: u64,
     /// The last stamp a listing was given.
     stamps: u64,
     entries: Entries<R>,
@@ -592,6 +595,7 @@ impl<R> RAMIndex<R> {
             observation: 0,
             observed: Observed::default(),
             outdated: VecDeque::new(),
+            forgotten: 0,
             stamps: 0,
             entries: Entries::new(),
             listings: Map::default(),
@@ -1275,7 +1279,7 @@ impl<R> RAMIndex<R> {
     /// `folder` it brought may not be kept: a store-wide change since, a
     /// child observed in the folder since that `entries` leave out, or a
     /// listing held that was fetched after an `outdate` it began before,
-    /// however many came since.
+    /// however many came since; past `DROPS_KEPT`, any fetched later.
     fn refill_began(
         &self,
         token: &[u8],
@@ -1284,11 +1288,14 @@ impl<R> RAMIndex<R> {
     ) -> Option<u64> {
         let token = std::str::from_utf8(token).ok()?.parse::<u64>().ok()?;
         let newer = self.listings.get(folder).is_some_and(|held| {
-            self.outdated
-                .iter()
-                .rev()
-                .take_while(|at| token < **at)
-                .any(|at| *at <= held.began)
+            token < held.began
+                && (token < self.forgotten
+                    || self
+                        .outdated
+                        .iter()
+                        .rev()
+                        .take_while(|at| token < **at)
+                        .any(|at| *at <= held.began))
         });
         (token <= self.observation
             && !newer
@@ -1306,8 +1313,10 @@ impl<R> RAMIndex<R> {
     pub fn outdate(&mut self) -> u64 {
         self.observation += 1;
         self.outdated.push_back(self.observation);
-        if self.outdated.len() > DROPS_KEPT {
-            self.outdated.pop_front();
+        if self.outdated.len() > DROPS_KEPT
+            && let Some(oldest) = self.outdated.pop_front()
+        {
+            self.forgotten = oldest;
         }
         self.observation
     }
@@ -1477,6 +1486,7 @@ impl<R> RAMIndex<R> {
         *self = Self {
             observation: self.observation,
             outdated: std::mem::take(&mut self.outdated),
+            forgotten: self.forgotten,
             stamps: self.stamps,
             ..Self::new(self.ttl)
         };
@@ -2178,6 +2188,11 @@ mod tests {
         store.outdate();
         assert!(refill(&mut store, "/d", &["a"], token, 1.0).is_none());
         assert_eq!(seen(&mut store, since).unwrap(), ["/d/b"]);
+        // Nor once the index has forgotten the drop that came between.
+        for _ in 0..=DROPS_KEPT {
+            store.outdate();
+        }
+        assert!(refill(&mut store, "/d", &["a"], token, 1.0).is_none());
         // Fetches no drop came between replace each other as they land.
         let (first, second) = (store.refill_token(), {
             store.invalidate_missing(&[b"/other/x"], 1.0);

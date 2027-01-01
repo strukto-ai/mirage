@@ -18,7 +18,7 @@ import { ManualClock } from '../../utils/clock.ts'
 import { SeededIdSource } from '../../utils/ids.ts'
 import { CacheManager } from '../manager.ts'
 import { LookupStatus, type IndexDirectory } from './config.ts'
-import { DROPS_KEPT, ENTRY_PREFIX, GENERATION_KEY, PATHS_KEY, REGISTRY_PAGE } from './constants.ts'
+import { DROPS_KEPT, ENTRY_PREFIX, GENERATION_KEY, REGISTRY_PAGE } from './constants.ts'
 import { RedisIndexCacheStore, type RedisClientLike } from './redis.ts'
 import { commandScope } from './scope.ts'
 
@@ -292,17 +292,23 @@ ${script}`,
   })
 
   // Twin of test_subtree_eviction_recovers_an_evicted_path_registry.
-  it.each([false, true])(
-    'drops a subtree an evicted path registry lost, the generation gone too: %s',
-    async (generation) => {
+  it.each([
+    ['paths', '/unrelated'],
+    ['paths', '/d'],
+    ['generation', '/unrelated'],
+    ['generation', '/d'],
+  ])(
+    'drops a subtree an evicted path registry lost, %s gone and %s written',
+    async (evicted, written) => {
       const client = await redis()
       const sub = new FileStat({ name: 'sub', type: FileType.DIRECTORY, fingerprint: 'sub' })
       await store.setDir('/d', [['sub', sub]])
       await store.put('/d/sub/unlisted/deep', entry('deep', 'deep'))
       await client.del(`${prefix}mirage:idx:paths`)
-      // The next write begins an index, whose registry leaves these out.
-      if (generation) await client.del(`${prefix}mirage:idx:generation`)
+      if (evicted === 'generation') await client.del(`${prefix}mirage:idx:generation`)
+      // The next write begins a registry, which leaves these out.
       await store.put('/unrelated', entry('unrelated', 'unrelated'))
+      await store.put(written, written === '/d' ? sub : entry('unrelated', 'unrelated'))
       await store.setDir('/d', [])
       expect((await store.get('/d/sub/unlisted/deep')).entry ?? null).toBeNull()
       expect((await store.get('/unrelated')).entry).toBeDefined()
@@ -352,12 +358,28 @@ ${script}`,
     expect(await store.holdsSubtree('/x/dir')).toBe(true)
   })
 
+  // Twin of test_a_prefix_drop_recovers_an_evicted_path_registry.
+  it.each([false, true])(
+    'drops a prefix an evicted path registry lost, the generation gone too: %s',
+    async (generation) => {
+      const client = await redis()
+      // The folder itself has no listing that could tell of what is below it.
+      await store.setDir('/d/sub', [['f', entry('f', 'f')]])
+      await client.del(`${prefix}mirage:idx:paths`)
+      if (generation) await client.del(`${prefix}mirage:idx:generation`)
+      await store.put('/unrelated', entry('unrelated', 'unrelated'))
+      await store.invalidatePrefix('/d')
+      expect((await store.get('/d/sub/f')).entry ?? null).toBeNull()
+      expect((await store.get('/unrelated')).entry).toBeDefined()
+    },
+  )
+
   // Twin of test_a_new_prefix_scans_for_no_earlier_paths.
   it.each(['setDir', 'addEntry', 'put', 'outdate'] as const)(
     'scans for no earlier paths under a new prefix, %s first',
     async (first) => {
       const client = await redis()
-      const fresh = new RedisIndexCacheStore({ client, keyPrefix: `${prefix}new:` })
+      const fresh = new RedisIndexCacheStore({ client, keyPrefix: `${prefix}${first}:` })
       const scan = vi.spyOn(client, 'scanIterator')
       const row = entry('a', 'a')
       try {
@@ -369,10 +391,13 @@ ${script}`,
         await fresh.setDir('/d', [])
         expect((await fresh.get('/d/a')).entry ?? null).toBeNull()
         expect(scan).not.toHaveBeenCalled()
-        // One whose registry was lost is scanned for what is left of it.
-        await client.del(`${prefix}new:mirage:idx:paths`)
-        await fresh.setDir('/d', [['a', row]])
-        expect(scan).toHaveBeenCalled()
+        // The first folder to go needs every path below it, and no later one.
+        const sub = new FileStat({ name: 'sub', type: FileType.DIRECTORY })
+        for (let i = 0; i < 2; i++) {
+          await fresh.setDir('/d', [['sub', sub]])
+          await fresh.setDir('/d', [])
+          expect(scan).toHaveBeenCalledTimes(1)
+        }
       } finally {
         scan.mockRestore()
         await fresh.clear()
@@ -554,7 +579,7 @@ ${script}`,
     const client = await redis()
     const paths = Array.from({ length: 100 }, (_, i) => `/dir-${String(i)}`)
     const get = vi.spyOn(client, 'get')
-    const evaluated = vi.spyOn(client, 'eval')
+    const set = vi.spyOn(client, 'set')
     const mGet = vi.spyOn(client, 'mGet')
     const multi = client.multi.bind(client)
     const commands: number[] = []
@@ -586,7 +611,7 @@ ${script}`,
       store.seed(new Map(), new Map([['/dir-0', []]]), deadline)
       await store.entries()
       expect(get).toHaveBeenCalledTimes(1)
-      expect(evaluated).toHaveBeenCalledTimes(1)
+      expect(set).toHaveBeenCalledTimes(1)
       expect(mGet).toHaveBeenCalledTimes(1)
       expect(mGet.mock.calls.map(([keys]) => keys.length)).toEqual([100])
       expect(transactions).toHaveBeenCalledTimes(2)
@@ -594,7 +619,7 @@ ${script}`,
       expect(commands).toEqual([101, 102])
     } finally {
       get.mockRestore()
-      evaluated.mockRestore()
+      set.mockRestore()
       mGet.mockRestore()
       transactions.mockRestore()
     }
@@ -781,15 +806,14 @@ ${script}`,
         const key = `${prefix}mirage:idx:generation${token === 'directory' ? ':/snapshot' : ''}`
         const set = client.set.bind(client)
         let intercepted = false
-        const evaluate = client.eval.bind(client)
-        const spy = vi.spyOn(client, 'eval').mockImplementation(async (script, options) => {
-          if (options.keys[0] !== key || intercepted) return evaluate(script, options)
+        const spy = vi.spyOn(client, 'set').mockImplementation(async (path, value, options) => {
+          if (path !== key || intercepted || options?.NX !== true) return set(path, value, options)
           intercepted = true
-          if (race === 'lost NX') await set(key, 'concurrent-winner')
-          const result = await evaluate(script, options)
+          if (race === 'lost NX') await set(path, 'concurrent-winner')
+          const result = await set(path, value, options)
           if (race === 'replaced after initialization') {
-            await client.del(key)
-            await set(key, 'concurrent-replacement')
+            await client.del(path)
+            await set(path, 'concurrent-replacement')
           }
           return result
         })
@@ -1452,7 +1476,7 @@ describe('Redis client protocol', () => {
       `ids:${GENERATION_KEY}-observed`,
     ])
     expect(vi.mocked(value.eval).mock.calls[0]?.[1]).toEqual({
-      keys: [`ids:${GENERATION_KEY}`, `ids:${PATHS_KEY}`],
+      keys: [`ids:${GENERATION_KEY}`],
       arguments: [expected.uuid7(), String(DROPS_KEPT)],
     })
     await store.refillToken()
@@ -1576,10 +1600,7 @@ describe('Redis client protocol', () => {
     const store = new RedisIndexCacheStore({ client: value })
     expect((await store.listDir('/old')).status).toBe(LookupStatus.EXPIRED)
     await store.setDir('/new', [])
-    const begun = vi
-      .mocked(value.eval)
-      .mock.calls.find(([, { keys }]) => keys[1]?.endsWith(PATHS_KEY) === true)
-    const generation = begun?.[1].arguments[0]
+    const generation = vi.mocked(value.set).mock.calls[0]?.[1]
     expect(generation).toBeDefined()
     expect(generation).not.toBe('old')
     expect(value.eval).toHaveBeenCalled()
@@ -2147,6 +2168,23 @@ describe.skipIf(skip)('a listing the host dropped, in Redis', () => {
       expect((await store.listDir('/d')).entries).toEqual(['/d/c'])
     })
     expect(await peer.listDir('/d')).toEqual(EXPIRED)
+  })
+
+  // Twin of test_an_older_fetch_gives_way_where_the_drops_are_forgotten.
+  it.each(['trimmed', 'evicted'])('gives way where the drops are %s', async (lost) => {
+    const client = await (store as unknown as { client(): Promise<RedisClientLike> }).client()
+    const drops = `${(store as unknown as { generationKey: string }).generationKey}-drops`
+    const old = await store.refillToken()
+    await store.outdate()
+    const fresh = await store.refillToken()
+    expect(await store.refillDir('/d', [['c', row('c')]], fresh)).not.toBeNull()
+    await store.outdate()
+    if (lost === 'evicted') await client.del(drops)
+    else await client.eval("redis.call('LTRIM', KEYS[1], 0, 0)", { keys: [drops], arguments: [] })
+    expect(await store.refillDir('/d', LISTED, old)).toBeNull()
+    // One fetched since is the newest, whatever is held.
+    expect(await store.refillDir('/d', LISTED, await store.refillToken())).not.toBeNull()
+    expect((await store.listDir('/d')).entries).toEqual(['/d/a', '/d/b'])
   })
 
   // Twin of test_many_paths_are_observed_a_page_at_a_time.

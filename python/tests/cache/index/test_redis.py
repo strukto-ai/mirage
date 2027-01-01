@@ -652,6 +652,29 @@ async def test_an_older_fetch_never_replaces_one_from_after_the_drop(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("lost", ["trimmed", "evicted"])
+async def test_an_older_fetch_gives_way_where_the_drops_are_forgotten(
+    store, lost
+):
+    drops = f"{store._generation_key}-drops"
+    old = await store.refill_token()
+    await store.outdate()
+    new = [("c", _row("c"))]
+    fresh = await store.refill_token()
+    assert await store.refill_dir("/d", new, fresh) is not None
+    await store.outdate()
+    if lost == "trimmed":
+        await store._client.ltrim(drops, 0, 0)
+    else:
+        await store._client.delete(drops)
+    assert await store.refill_dir("/d", LISTED, old) is None
+    # One fetched since is the newest, whatever is held.
+    now = await store.refill_token()
+    assert await store.refill_dir("/d", LISTED, now) is not None
+    assert (await store.list_dir("/d")).entries == ["/d/a", "/d/b"]
+
+
+@pytest.mark.asyncio
 async def test_many_paths_are_observed_a_page_at_a_time(store, monkeypatch):
     await store.set_dir("/z", LISTED)
     run, sent = store._client.eval, []
