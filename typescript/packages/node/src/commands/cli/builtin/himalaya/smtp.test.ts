@@ -53,6 +53,7 @@ describe('blindCopies', () => {
     ['one behind a line of blanks', ['Subject: hi', ' \t', 'Bcc: b@x'], ['b@x']],
     ['one folded over a line of blanks', ['Bcc: b@x,', ' \t', ' c@x'], ['b@x', 'c@x']],
     ['none without the header', ['To: a@x', 'Subject: hi'], []],
+    ['none that only Resent-Bcc does', ['Bcc: b@x', 'Resent-Bcc: c@x,', ' d@x'], ['b@x']],
   ])('names %s', (_what, headers, blind) => {
     expect(blindCopies(message(...headers)).blind).toEqual(blind)
   })
@@ -71,6 +72,11 @@ describe('blindCopies', () => {
     ],
     ['no fold of a header that stays', ['To: a@x,', ' d@x', 'Bcc: b@x'], ['To: a@x,', ' d@x']],
     ['the header behind a line of blanks', ['To: a@x', ' \t', 'Bcc: b@x'], ['To: a@x', ' \t']],
+    [
+      'Resent-Bcc and its folded lines',
+      ['To: a@x', 'Resent-Bcc: b@x,', ' c@x', 'Subject: hi'],
+      ['To: a@x', 'Subject: hi'],
+    ],
   ])('drops %s', (_what, headers, left) => {
     expect(sent(message(...headers))).toBe(DEC.decode(message(...left)))
   })
