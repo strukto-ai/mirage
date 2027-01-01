@@ -167,24 +167,22 @@ fn directive(code: char, row: &Row) -> Vec<u8> {
     match code {
         'p' => row.path.clone(),
         'P' => relative(row).to_vec(),
+        // A start point typed with slashes at its end keeps one.
         'f' => {
-            if trimmed.is_empty() {
-                b"/".to_vec()
-            } else {
-                trimmed.rsplit(|b| *b == b'/').next().unwrap().to_vec()
-            }
+            let name = trimmed.rsplit(|b| *b == b'/').next().unwrap_or_default();
+            let end = (trimmed.len() + 1).min(row.path.len());
+            [name, &row.path[trimmed.len()..end]].concat()
         }
-        'h' => {
-            if trimmed.is_empty() {
-                b"/".to_vec()
-            } else {
-                match trimmed.iter().rposition(|b| *b == b'/') {
-                    None => b".".to_vec(),
-                    Some(0) => b"/".to_vec(),
-                    Some(i) => trimmed[..i].to_vec(),
-                }
+        // What comes before the name's slash, nothing for `/zz`. A start
+        // point of slashes, or of one letter and slashes, is cut at its last
+        // (findutils 4.10).
+        'h' => match trimmed.iter().rposition(|b| *b == b'/') {
+            Some(at) => trimmed[..at].to_vec(),
+            None if trimmed.len() < 2 && row.path.len() > trimmed.len() => {
+                row.path[..row.path.len() - 1].to_vec()
             }
-        }
+            None => b".".to_vec(),
+        },
         'd' => {
             let rel = relative(row);
             if rel.is_empty() {
@@ -301,6 +299,34 @@ mod tests {
         let mut out = Vec::new();
         engine.finish(&mut out).unwrap();
         assert_eq!(out, b"3 17 9");
+    }
+
+    // `find START -maxdepth 0 -printf '%h|%f'`, findutils 4.10.
+    #[test]
+    fn a_start_point_is_parted_at_the_slash_before_its_name() {
+        let mut engine = open(br#"{"parts":[{"dir":"h"},{"lit":"|"},{"dir":"f"}]}"#).unwrap();
+        for (path, want) in [
+            ("d", ".|d"),
+            ("./d", ".|d"),
+            ("d/sub", "d|sub"),
+            ("d/sub//", "d|sub/"),
+            ("/zz", "|zz"),
+            ("/zz/", "|zz/"),
+            ("//r/", "/|r/"),
+            ("/r//s", "/r/|s"),
+            ("/", "|/"),
+            ("//", "/|/"),
+            ("ab/", ".|ab/"),
+            ("../", ".|../"),
+            ("x/", "x|x/"),
+            ("x//", "x/|x/"),
+            ("./", ".|./"),
+        ] {
+            engine.begin(&serde_json::to_vec(&json!({"path":path,"base":path,"size":0,"links":1,"blocks":0,"kind":"d","target":"d","mode":null,"owner":"root","uid":"0","group":"root","gid":"0","timestamp":0})).unwrap()).unwrap();
+            let mut out = Vec::new();
+            engine.finish(&mut out).unwrap();
+            assert_eq!(String::from_utf8(out).unwrap(), want, "{path}");
+        }
     }
 
     #[test]

@@ -1375,6 +1375,18 @@ it.each([
     "find: 'missing2': No such file or directory\n",
     0,
   ],
+  [
+    'mkdir d; touch d/f; find d -quit; find d -false -quit -o -true; find d -name f -o -quit',
+    'd\nd/f\n',
+    '',
+    0,
+  ],
+  [
+    "mkdir -p d/s; find d/ ./d/s// -printf '%h|%f|%p\\n'; find /data -maxdepth 0 -printf '%h|%f\\n'",
+    'd|d/|d/\nd|s|d/s\n./d|s/|./d/s//\n|data\n',
+    '',
+    0,
+  ],
 ])('answers %s as GNU findutils does', async (line, stdout, stderr, status) => {
   const ws = new Workspace({ '/data': new RAMVFS() }, { mode: MountMode.WRITE })
   try {

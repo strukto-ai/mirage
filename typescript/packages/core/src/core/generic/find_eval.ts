@@ -413,11 +413,11 @@ export function treeHas(node: PredNode, ops: readonly PredNode['op'][]): boolean
 }
 
 /**
- * Whether the tree holds an action, `-quit` among them: the reference prints no row
- * of its own for an expression that has one.
+ * Whether the tree holds an action but `-quit`: the reference prints no row of its
+ * own for an expression that has one.
  */
 export function treeHasAction(node: PredNode): boolean {
-  return treeHas(node, ['action', 'quit'])
+  return treeHas(node, ['action'])
 }
 
 export function treeHasTime(node: PredNode): boolean {
@@ -572,7 +572,8 @@ function otherwise(tree: PredNode, entry: FindEntry, effects: Effects): void {
 
 // Whether `find` reports the entry, and whether a walk stays out of it. With
 // no action in the tree the rows are the entries the whole expression holds
-// for, GNU's implicit `-print`. With one, they are the entries an action
+// for, GNU's implicit `-print`, but for the one a `-quit` ends the walk at.
+// With one, they are the entries an action
 // reached: `-path ./skip -prune -o -type f -print` holds for `./skip` but
 // never prints it. `-mindepth` applies neither tests nor actions above its
 // level, so a shallow directory is not pruned either. A directory is pruned
@@ -598,7 +599,8 @@ export function verdict(
   }
   const pruned =
     effects.pruned || (entry.kind === 'd' && effects.deferred.length > 0 && treeHasPrune(tree))
-  return [acts ? effects.reached.length > 0 : matched, pruned]
+  const shown = acts ? effects.reached.length > 0 : matched && effects.quit !== true
+  return [shown, pruned]
 }
 
 // Whether `find` reports the entry (`verdict`).

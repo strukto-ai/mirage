@@ -59,6 +59,7 @@ from mirage.workspace.planner.types import ReadTree, WalkTree
 from mirage.workspace.planner.walk import (
     SiblingReads,
     WalkBudget,
+    first_read,
     lists_locally,
     tree_walk,
 )
@@ -343,6 +344,11 @@ async def find_generic(
     )
     batch = lists_ahead and args.maxdepth is not None
     local = any(lists_locally(mounts, search) for search in searches)
+    streams = (
+        walk_tree is not None
+        and not prunes
+        and _streams(args, follow, bounded)
+    )
     reads = SiblingReads(
         mounts.concurrent_reads
         if mounts and lists_ahead and (batch or not local)
@@ -350,6 +356,11 @@ async def find_generic(
         maxdepth=args.maxdepth,
         enters=opens,
         whole=subtrees,
+        # A streamed walk, which a reader can end early, is not read ahead
+        # of.
+        first=None
+        if read_tree is None or local or streams
+        else first_read(read_tree, mounts, args.maxdepth),
     )
     if stat_path is not None:
         stat_path = reads.stats(
@@ -363,11 +374,6 @@ async def find_generic(
             opens,
         )
     shared = tree_walk(read_tree, readdir, stat, subtrees, reads=reads)
-    streams = (
-        walk_tree is not None
-        and not prunes
-        and _streams(args, follow, bounded)
-    )
     records: list[PathRecord] = []
     io = IOResult(records=records)
 

@@ -462,13 +462,13 @@ def tree_has(node: PredNode, kinds: tuple[type, ...]) -> bool:
 
 
 def tree_has_action(node: PredNode) -> bool:
-    """Whether the tree holds an action, ``-quit`` among them: the reference prints
+    """Whether the tree holds an action but ``-quit``: the reference prints
     no row of its own for an expression that has one.
 
     Args:
         node (PredNode): the predicate tree.
     """
-    return tree_has(node, (Action, Quit))
+    return tree_has(node, (Action,))
 
 
 def tree_has_time(node: PredNode) -> bool:
@@ -709,7 +709,8 @@ def verdict(
     it.
 
     With no action in the tree the rows are the entries the whole
-    expression holds for, GNU's implicit ``-print``. With one, they are
+    expression holds for, GNU's implicit ``-print``, but for the one a
+    ``-quit`` ends the walk at. With one, they are
     the entries an action reached: ``-path ./skip -prune -o -type f
     -print`` holds for ``./skip`` but never prints it. ``-mindepth``
     applies neither tests nor actions above its level, so a shallow
@@ -740,7 +741,8 @@ def verdict(
     )
     if acts is None:
         acts = tree_has_action(tree)
-    return (bool(effects.reached) if acts else matched), pruned
+    shown = bool(effects.reached) if acts else matched and not effects.quit
+    return shown, pruned
 
 
 def keep(
