@@ -2,6 +2,7 @@ import { FileStat, FileType } from '../../types.ts'
 import { ManualClock } from '../../utils/clock.ts'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { LookupStatus } from './config.ts'
+import { TREE_READ_PAGE } from './constants.ts'
 import { RAMIndexCacheStore } from './ram.ts'
 import { RedisIndexCacheStore } from './redis.ts'
 import { IndexCacheStore } from './store.ts'
@@ -1253,6 +1254,146 @@ for (const backend of ['ram', 'redis']) {
         const listing = await store.listDir('/dir')
         expect(listing.entries).toEqual(['/dir/a'])
         expect(listing.version).toBeNull()
+      })
+
+      const TREE: [string, [string, FileStat][]][] = [
+        [
+          '/d',
+          [
+            ['a', entry()],
+            ['sub', folder('sub')],
+          ],
+        ],
+        ['/d/sub', [['x', entry('x')]]],
+      ]
+      const past = (): Date => new Date(Date.now() - 1000)
+
+      // Twin of test_a_tree_refill_leaves_each_live_listing_alone.
+      it.each([
+        ['complete', ['/d/new']],
+        ['window', ['/d/new']],
+        ['partial', ['/d/a', '/d/sub']],
+        ['expired', ['/d/a', '/d/sub']],
+        ['refused', ['/d/a', '/d/sub']],
+      ])('a tree refill meets a %s listing', async (held, kept) => {
+        const token = await store.refillToken()
+        const rows: [string, FileStat][] = [['new', entry('new')]]
+        if (held === 'partial') await store.setPartialDir('/d', rows)
+        else
+          await store.setDir('/d', rows, held === 'expired' ? past() : null, {
+            window: held === 'window',
+          })
+        const stamps = await store.heldDirs(['/d', '/d/sub'])
+        expect([...stamps.keys()]).toEqual(
+          ['complete', 'window', 'refused'].includes(held) ? ['/d'] : [],
+        )
+        const refused = new Map(held === 'refused' ? [['/d', stamps.get('/d')?.stamp ?? '']] : [])
+        const written = await store.refillDirs(TREE, token, null, [], refused)
+        expect((await store.listDir('/d')).entries).toEqual(kept)
+        expect((await store.listDir('/d/sub')).entries).toEqual(['/d/sub/x'])
+        expect([...written.keys()]).toEqual(kept.length === 1 ? ['/d/sub'] : ['/d', '/d/sub'])
+      })
+
+      // Twin of test_a_tree_refill_reports_what_each_folder_lost.
+      it('a tree refill reports what each folder lost', async () => {
+        await store.setDir(
+          '/d',
+          [
+            ['dead', folder('dead')],
+            ['sub', folder('sub')],
+          ],
+          past(),
+        )
+        await store.setDir('/d/dead', [['y', entry('y')]])
+        await store.setDir('/d/sub', [['old', entry('old')]], past())
+        expect(await store.refillDirs(TREE, await store.refillToken())).toEqual(
+          new Map([
+            ['/d', [{ path: '/d/dead', folder: true }]],
+            ['/d/sub', [{ path: '/d/sub/old', folder: false }]],
+          ]),
+        )
+        expect([...(await store.entries()).keys()].sort()).toEqual(['/d/a', '/d/sub', '/d/sub/x'])
+      })
+
+      // Twin of test_a_tree_refill_retires_only_the_folder_contradicted.
+      it('a tree refill retires only the folder contradicted', async () => {
+        const token = await store.refillToken()
+        await store.invalidateMissing(['/d/sub/seen'])
+        expect(await store.refillDirs(TREE, token)).toEqual(new Map([['/d', []]]))
+        expect((await store.listDir('/d')).entries).toEqual(['/d/a', '/d/sub'])
+        expect((await store.listDir('/d/sub')).entries ?? null).toBeNull()
+        expect(await store.storedTree('/d')).toBeNull()
+      })
+
+      // Twin of test_a_stored_tree_answers_as_its_listings_do.
+      it.each([false, true])(
+        'a stored tree answers as its listings do (in a command=%s)',
+        async (inCommand) => {
+          // One folder past what a read takes, one empty, and a chain.
+          const tree = new Map([
+            ['wide', folder('wide')],
+            ['none', folder('none')],
+          ])
+          for (let i = 0; i < TREE_READ_PAGE + 50; i++) {
+            const name = `f${String(i).padStart(3, '0')}`
+            tree.set(`wide/${name}`, entry(name))
+          }
+          for (let depth = 1, at = ''; depth < 40; depth++) {
+            const name = `c${String(depth - 1)}`
+            at = at === '' ? name : `${at}/${name}`
+            tree.set(at, folder(name))
+          }
+          const listings = new Map<string, [string, FileStat][]>([['/d', []]])
+          for (const path of [...tree.keys()].sort()) {
+            const row = tree.get(path) ?? entry()
+            const at = `/d/${path}`
+            listings.get(at.slice(0, at.lastIndexOf('/')))?.push([row.name, row])
+            if (row.type === FileType.DIRECTORY) listings.set(at, [])
+          }
+          await store.refillDirs([...listings], await store.refillToken())
+          const walk = async (): Promise<void> => {
+            // Asked again within the command, and handed rows of its own each time.
+            for (let i = 0; i < 3; i++) {
+              const found = await store.storedTree('/d', tree.size)
+              expect(found).toEqual(tree)
+              const edited = found?.get('c0/c1')
+              if (edited !== undefined) edited.extra.edited = true
+            }
+            await expect(store.storedTree('/d', tree.size - 1)).rejects.toMatchObject({
+              code: 'ENOTSUP',
+            })
+          }
+          await (inCommand ? commandScope(walk) : walk())
+        },
+      )
+
+      // Twin of test_a_stored_tree_needs_each_listing_whole.
+      it.each(['window', 'partial', 'expired', 'absent'])(
+        'a stored tree needs each listing whole, not a %s one',
+        async (lost) => {
+          await store.refillDirs(TREE, await store.refillToken())
+          const rows: [string, FileStat][] = [['x', entry('x')]]
+          if (lost === 'window') await store.setDir('/d/sub', rows, null, { window: true })
+          else if (lost === 'partial') await store.setPartialDir('/d/sub', rows)
+          else if (lost === 'expired') await store.setDir('/d/sub', rows, past())
+          else await store.invalidateDir('/d/sub')
+          expect(await store.storedTree('/d')).toBeNull()
+        },
+      )
+
+      // Twin of test_a_tree_fetched_through_a_drop_serves_its_command_alone.
+      it('a tree fetched through a drop serves its command alone', async () => {
+        await commandScope(async () => {
+          const token = await store.refillToken()
+          await store.outdate()
+          expect([...(await store.refillDirs(TREE, token)).keys()]).toEqual(['/d', '/d/sub'])
+          expect([...((await store.storedTree('/d')) ?? []).keys()]).toEqual(['a', 'sub', 'sub/x'])
+          // One it holds already is live to it, so it stays.
+          expect(await store.refillDirs(TREE, token)).toEqual(new Map())
+        })
+        await commandScope(async () => {
+          expect(await store.storedTree('/d')).toBeNull()
+        })
       })
 
       it('keeps rows only put wrote', async () => {

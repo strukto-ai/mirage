@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { FileStat } from '../../types.ts'
+import type { FileStat, JsonValue } from '../../types.ts'
 import { FileType } from '../../types.ts'
 import type { Clock } from '../../utils/clock.ts'
 import { SystemIdSource, type IdSource } from '../../utils/ids.ts'
@@ -25,6 +25,8 @@ import {
   LookupStatus,
   parseRow,
   rowJson,
+  type DirRead,
+  type DirStamp,
   type Evicted,
   type ListResult,
   type LookupResult,
@@ -41,6 +43,7 @@ import {
   PATHS_KEY,
   REGISTRY_PAGE,
   TOMBSTONE_PREFIX,
+  TREE_READ_PAGE,
 } from './constants.ts'
 import { ListingMemo } from './listing_memo.ts'
 import { IndexCacheStore } from './store.ts'
@@ -649,7 +652,7 @@ if next.partial then
 else
   redis.call('DEL', KEYS[2])
 end
-for i = 9, #ARGV, 2 do
+for i = 10, #ARGV, 2 do
   if next.partial then
     local old = redis.call('GET', ARGV[2] .. ARGV[i])
     if (old and is_dir(cjson.decode(old)))
@@ -675,8 +678,33 @@ if ARGV[8] ~= '' and not refill_holds(
     KEYS[1]) then
   return nil
 end
+-- Whether the folder holds a live listing this write gives way to: a
+-- complete one of a generation the writer is served, unless it is the one
+-- the writer may not serve.
+local function gives_way(prefix, path, index, held)
+  if not intact(prefix, path) then return false end
+  local fields = redis.call('HMGET', listing_keys(prefix, path),
+    'generation', 'expires_at', 'partial')
+  if fields[1] == held.refused or fields[3] == '1'
+      or held.now >= tonumber(fields[2]) then
+    return false
+  end
+  local began, directory = string.match(fields[1], '^(.*):([^:]*)$')
+  if directory ~= redis.call('GET', index .. ':' .. path) then
+    return false
+  end
+  if began == redis.call('GET', index) then return true end
+  for _, served in ipairs(held.served) do
+    if began == served then return true end
+  end
+  return false
+end
 local prefixes = {ARGV[2], ARGV[3], ARGV[4], ARGV[5]}
 local path = string.sub(KEYS[1], #ARGV[3] + 1)
+if ARGV[9] ~= ''
+    and gives_way(ARGV[3], path, KEYS[4], cjson.decode(ARGV[9])) then
+  return 0
+end
 track(KEYS[3], prefixes, {path})
 local _, listed, folders = listing_keys(ARGV[3], path)
 local listing = intact(ARGV[3], path) and redis.call('ZRANGE', listed, 1, -1) or {}
@@ -691,7 +719,7 @@ local function protected(child)
   return false
 end
 local named = {}
-for i = 9, #ARGV, 2 do
+for i = 10, #ARGV, 2 do
   named[ARGV[i]] = is_dir(cjson.decode(ARGV[i + 1]))
 end
 local seen, gone, flags = {}, {}, {}
@@ -722,7 +750,7 @@ end
 for i = 1, #tomb, 2 do
   if tomb[i] ~= '' then judge(tomb[i], buried[tomb[i]]) end
 end
-for i = 9, #ARGV, 2 do judge(ARGV[i], false) end
+for i = 10, #ARGV, 2 do judge(ARGV[i], false) end
 local roots = {}
 for i, child in ipairs(gone) do
   if flags[i] == 1 then roots[#roots + 1] = child end
@@ -744,7 +772,7 @@ end
 for _, root in ipairs(roots) do
   for _, child in ipairs(subtree(KEYS[3], root)) do remove(child) end
 end
-for i = 9, #ARGV, 2 do
+for i = 10, #ARGV, 2 do
   redis.call('SET', ARGV[2] .. ARGV[i], ARGV[i + 1])
   redis.call('ZADD', KEYS[3], 0, ARGV[i])
 end
@@ -776,21 +804,79 @@ redis.call('DEL', KEYS[3])
 prune(KEYS[4], prefixes, path)
 `
 
-const READ_LISTING =
+const LISTING_REPLY =
   LISTING_KEYS +
   `
-if not intact(ARGV[1], ARGV[2]) then return {} end
-local meta, listed = listing_keys(ARGV[1], ARGV[2])
-local fields = redis.call('HMGET', meta,
-  'generation', 'expires_at', 'partial', 'version', 'window')
-local children
-if ARGV[3] then
-  children = redis.call('ZSCORE', listed, ARGV[3]) and {ARGV[3]} or {}
-else
-  children = redis.call('ZRANGE', listed, 1, -1)
+-- What a host is told of a listing, nothing where none is held: its fields,
+-- the index's generation and the folder's now, and its children, or the one
+-- it asked about.
+local function listing_reply(prefix, path, index, directory, child)
+  if not intact(prefix, path) then return {} end
+  local meta, listed = listing_keys(prefix, path)
+  local fields = redis.call('HMGET', meta,
+    'generation', 'expires_at', 'partial', 'version', 'window')
+  local children
+  if child then
+    children = redis.call('ZSCORE', listed, child) and {child} or {}
+  else
+    children = redis.call('ZRANGE', listed, 1, -1)
+  end
+  return {fields[1], fields[2], fields[3], fields[4], fields[5],
+    redis.call('GET', index), redis.call('GET', directory), children}
 end
-return {fields[1], fields[2], fields[3], fields[4], fields[5],
-  redis.call('GET', KEYS[1]), redis.call('GET', KEYS[2]), children}
+`
+
+const READ_LISTING =
+  LISTING_REPLY +
+  `
+return listing_reply(ARGV[1], ARGV[2], KEYS[1], KEYS[2], ARGV[3])
+`
+
+// The listings a walk opens next, each with its rows, until the page is spent.
+// The walk opens the last folder first and then the folders in it, and so does
+// this. Which children are folders only steers what is read ahead: the host
+// walks by each row's own type. A first folder larger than the page sends its
+// listing alone.
+const READ_TREE =
+  LISTING_REPLY +
+  `
+local prefix, rows_prefix, left = ARGV[1], ARGV[2], tonumber(ARGV[3])
+local nested = {}
+for _, path in ipairs(cjson.decode(ARGV[4])) do nested[path] = true end
+local pending, read = {}, {}
+for i = 5, #ARGV do pending[#pending + 1] = ARGV[i] end
+while #pending > 0 and left > 0 do
+  local path = table.remove(pending)
+  local _, listed, folders = listing_keys(prefix, path)
+  left = left - redis.call('ZCARD', listed)
+  if left < 0 and #read > 0 then break end
+  local listing = listing_reply(
+    prefix, path, KEYS[1], KEYS[1] .. ':' .. path)
+  local children = listing[8]
+  if not children or left < 0 then
+    read[#read + 1] = {path, listing}
+    break
+  end
+  local rows = {}
+  for offset = 1, #children, 128 do
+    local keys = {}
+    for i = offset, math.min(offset + 127, #children) do
+      keys[#keys + 1] = rows_prefix .. children[i]
+    end
+    for _, row in ipairs(redis.call('MGET', unpack(keys))) do
+      rows[#rows + 1] = row
+    end
+  end
+  read[#read + 1] = {path, listing, rows}
+  local below = {}
+  for _, child in ipairs(redis.call('SMEMBERS', folders)) do
+    below[child] = not nested[child]
+  end
+  for _, child in ipairs(children) do
+    if below[child] then pending[#pending + 1] = child end
+  end
+end
+return read
 `
 
 const INVALIDATE_MISSING =
@@ -842,6 +928,16 @@ interface RedisPipeline {
   del: (key: string) => RedisPipeline
   exec: () => Promise<unknown>
 }
+
+interface ScriptCall {
+  keys: string[]
+  arguments: string[]
+}
+
+/** What `listing_reply` answers of a listing, empty where none is held. */
+type ListingReply =
+  | [string, string, string, string | null, string, string | null, string | null, string[]]
+  | []
 
 export interface RedisClientLike {
   connect: () => Promise<unknown>
@@ -1035,6 +1131,35 @@ export class RedisIndexCacheStore extends IndexCacheStore {
     throw new Error('Redis index path registry recovery failed')
   }
 
+  /**
+   * Run a script once for each call, all in one round trip, each a call of
+   * its own so none holds the server for the others. One that needs the path
+   * registry scanned goes again through `evalComplete`, whose one scan serves
+   * the rest.
+   */
+  private async evalEach(
+    c: RedisClientLike,
+    script: string,
+    calls: readonly ScriptCall[],
+  ): Promise<unknown[]> {
+    // Sent in one tick, which a client writes together; `multi` would hold
+    // the server for all of them.
+    const settled = await Promise.allSettled(calls.map((call) => c.eval(script, call)))
+    const answers: unknown[] = []
+    for (const [i, call] of calls.entries()) {
+      const answer = settled[i]
+      if (answer?.status === 'fulfilled') {
+        answers.push(answer.value)
+        continue
+      }
+      const error: unknown = answer?.reason
+      if (!(error instanceof Error) || !error.message.includes('MIRAGE_INDEX_REGISTRY_MISSING'))
+        throw error
+      answers.push(await this.evalComplete(c, script, call))
+    }
+    return answers
+  }
+
   private generation(c: RedisClientLike, key: string): Promise<string> {
     const pending = this.initializingGenerations.get(key)
     if (pending !== undefined) return pending
@@ -1063,38 +1188,52 @@ export class RedisIndexCacheStore extends IndexCacheStore {
     return initialized
   }
 
+  private directoryKeys(paths: readonly string[]): string[] {
+    return paths.map((path) => `${this.generationKey}:${path}`)
+  }
+
+  /** Each folder's generation, begun where it had none as `current` read it. */
+  private async beginGenerations(
+    c: RedisClientLike,
+    paths: readonly string[],
+    current: readonly (string | null)[],
+  ): Promise<Map<string, string>> {
+    const generations = new Map<string, string>()
+    const missing = new Map<string, string>()
+    // Keep observed tokens: rereading them after a concurrent invalidation
+    // could stamp a pending listing with a replacement generation.
+    for (const [i, path] of paths.entries()) {
+      const token = current[i]
+      if (token == null) missing.set(path, this.ids.uuid7())
+      else generations.set(path, token)
+    }
+    if (missing.size > 0) {
+      const pipe = c.multi()
+      this.trackPaths(pipe, [...missing.keys()])
+      for (const [path, token] of missing) {
+        pipe.set(`${this.generationKey}:${path}`, token, { NX: true })
+      }
+      await pipe.exec()
+      for (const [path, token] of missing) generations.set(path, token)
+    }
+    return generations
+  }
+
   private flushSeed(): Promise<void> {
     return this.seedLock.withLock('seed', async () => {
       while (this.pendingSeeds.length > 0) {
         const pending = [...this.pendingSeeds]
         const c = await this.client()
         const generation = await this.generation(c, this.generationKey)
-        const directories = new Map<string, string>()
         const lastSeed = new Map<string, number>()
         for (const [number, seed] of pending.entries()) {
           for (const path of seed.children.keys()) lastSeed.set(path, number)
         }
         const paths = [...lastSeed.keys()]
-        if (paths.length > 0) {
-          const current = await c.mGet(paths.map((path) => `${this.generationKey}:${path}`))
-          const missing = new Map<string, string>()
-          // Keep observed tokens: rereading them after a concurrent invalidation
-          // could stamp the pending snapshot with a replacement generation.
-          for (const [i, path] of paths.entries()) {
-            const token = current[i]
-            if (token == null) missing.set(path, this.ids.uuid7())
-            else directories.set(path, token)
-          }
-          if (missing.size > 0) {
-            const initialize = c.multi()
-            this.trackPaths(initialize, [...missing.keys()])
-            for (const [path, token] of missing) {
-              initialize.set(`${this.generationKey}:${path}`, token, { NX: true })
-            }
-            await initialize.exec()
-            for (const [path, token] of missing) directories.set(path, token)
-          }
-        }
+        const directories =
+          paths.length === 0
+            ? new Map<string, string>()
+            : await this.beginGenerations(c, paths, await c.mGet(this.directoryKeys(paths)))
         const rows = new Map(pending.flatMap((seed) => [...seed.entries]))
         const pipe = c.multi()
         this.trackPaths(
@@ -1289,9 +1428,12 @@ export class RedisIndexCacheStore extends IndexCacheStore {
     const reply = (await c.eval(READ_LISTING, {
       keys: [this.generationKey, `${this.generationKey}:${vfsPath}`],
       arguments: [this.childrenPrefix, vfsPath, ...(child === undefined ? [] : [child])],
-    })) as
-      | [string, string, string, string | null, string, string | null, string | null, string[]]
-      | []
+    })) as ListingReply
+    return this.parseListing(reply)
+  }
+
+  /** A listing as Redis told of it, with its expiry, null where it is not live. */
+  private parseListing(reply: ListingReply): [ListResult, number | null] {
     if (reply.length === 0) return [{ status: LookupStatus.NOT_FOUND }, null]
     const [generation, deadline, partial, version, window, current, directory, children] = reply
     const expiresAt = Number(deadline)
@@ -1304,6 +1446,71 @@ export class RedisIndexCacheStore extends IndexCacheStore {
       return [{ status: LookupStatus.EXPIRED }, null]
     if (partial === '1') return [{ partialEntries: children, version }, expiresAt]
     return [{ entries: children, version, window: window === '1' }, expiresAt]
+  }
+
+  override async readDirs(
+    folders: readonly string[],
+    excluded: readonly string[] = [],
+  ): Promise<Map<string, DirRead>> {
+    const last = folders.at(-1)
+    if (last === undefined) return new Map()
+    const kept = this.listings.whole(last)
+    if (kept !== null) return new Map([[last, kept]])
+    await this.flushSeed()
+    const c = await this.client()
+    const mark = this.listings.mark()
+    const reply = (await c.eval(READ_TREE, {
+      keys: [this.generationKey],
+      arguments: [
+        this.childrenPrefix,
+        this.entryPrefix,
+        String(TREE_READ_PAGE),
+        JSON.stringify(excluded.map(rstripSlash)),
+        ...folders,
+      ],
+    })) as [string, ListingReply, (string | null)[]?][]
+    const read = new Map<string, DirRead>()
+    for (const [path, listed, raws] of reply) {
+      const [listing, expiresAt] = this.parseListing(listed)
+      let rows: Map<string, FileStat> | null = null
+      if (expiresAt !== null) {
+        if (raws !== undefined) {
+          rows = new Map()
+          for (const [i, child] of (listing.entries ?? listing.partialEntries ?? []).entries()) {
+            const raw = raws[i]
+            if (raw != null) rows.set(child, parseRow(raw))
+          }
+        }
+        this.listings.keep(mark, path, listing, expiresAt, rows ?? new Map())
+      }
+      read.set(path, { listing, rows })
+    }
+    return read
+  }
+
+  override async heldDirs(folders: readonly string[]): Promise<Map<string, DirStamp>> {
+    if (folders.length === 0) return new Map()
+    await this.flushSeed()
+    const c = await this.client()
+    // Asked about the sentinel, which every listing holds, so a listing comes
+    // without its children.
+    const answers = (await this.evalEach(
+      c,
+      READ_LISTING,
+      folders.map((folder) => ({
+        keys: [this.generationKey, `${this.generationKey}:${folder}`],
+        arguments: [this.childrenPrefix, folder, ''],
+      })),
+    )) as ListingReply[]
+    const held = new Map<string, DirStamp>()
+    for (const [i, folder] of folders.entries()) {
+      const reply = answers[i]
+      if (reply === undefined || reply.length === 0) continue
+      const [listing] = this.parseListing(reply)
+      if (listing.entries != null)
+        held.set(folder, { version: listing.version ?? null, stamp: reply[0] })
+    }
+    return held
   }
 
   override async setPartialDir(
@@ -1327,8 +1534,6 @@ export class RedisIndexCacheStore extends IndexCacheStore {
     return this.listings.writing(async () => {
       await this.flushSeed()
       const c = await this.client()
-      const now = new Date(this.clock.now() * 1000)
-      const prefix = vfsPath === '/' ? '/' : `${vfsPath}/`
       // A refill's listing is of the generation its fetch began in.
       const at = refill?.indexOf(' ') ?? -1
       const generation =
@@ -1337,71 +1542,127 @@ export class RedisIndexCacheStore extends IndexCacheStore {
           : await this.generation(c, this.generationKey)
       const token = refill?.slice(at + 1) ?? ''
       const directory = await this.generation(c, `${this.generationKey}:${vfsPath}`)
-      const rows: [string, string][] = []
-      for (const [name, entry] of entries) {
-        rows.push([prefix + name, rowJson(entry)])
-      }
-      const listing: IndexDirectory = {
-        entries: rows.map(([path]) => path),
-        folders: entries.map(([, entry]) => (entry.type === FileType.DIRECTORY ? 1 : 0)),
-        generation: `${generation}:${directory}`,
-        expires_at: (expiredAt?.getTime() ?? now.getTime() + this.ttl * 1000) / 1000,
-        partial,
-        version: partial ? null : version,
-        window: !partial && !evict,
-      }
-      if (!evict) {
-        const accepted = await c.eval(WRITE_LISTING, {
-          keys: [
-            this.childrenKey(vfsPath),
-            this.tombstonePrefix + vfsPath,
-            this.pathsKey,
-            this.generationKey,
-            `${this.generationKey}:${vfsPath}`,
-          ],
-          arguments: [
-            JSON.stringify(listing),
-            this.entryPrefix,
-            this.childrenPrefix,
-            this.tombstonePrefix,
-            `${this.generationKey}:`,
-            '[]',
-            this.ids.uuid7(),
-            token,
-            ...rows.flat(),
-          ],
-        })
-        return accepted === null ? null : []
-      }
+      const call = this.listingWrite(
+        vfsPath,
+        entries,
+        `${generation}:${directory}`,
+        expiredAt,
+        token,
+        {
+          partial,
+          window: !partial && !evict,
+          excluded: evict ? excluded : [],
+          version: partial ? null : version,
+        },
+      )
+      if (!evict) return (await c.eval(WRITE_LISTING, call)) === null ? null : []
       // One script, so no other writer lands between reading the previous
       // listing and replacing it; the diff is against the true predecessor.
-      const result = (await this.evalComplete(c, SWAP_LISTING, {
-        keys: [
-          this.childrenKey(vfsPath),
-          this.tombstonePrefix + vfsPath,
-          this.pathsKey,
-          this.generationKey,
-          `${this.generationKey}:${vfsPath}`,
-        ],
-        arguments: [
-          JSON.stringify(listing),
-          this.entryPrefix,
-          this.childrenPrefix,
-          this.tombstonePrefix,
-          `${this.generationKey}:`,
-          JSON.stringify(excluded.map(rstripSlash)),
-          this.ids.uuid7(),
-          token,
-          ...rows.flat(),
-        ],
-      })) as [string[], number[]] | null
-      if (result === null) return null
-      const [gone, folders] = result
-      const dropped: Evicted[] = []
-      for (const [i, path] of gone.entries()) {
-        dropped.push({ path, folder: folders[i] === 1 })
+      const result = (await this.evalComplete(c, SWAP_LISTING, call)) as [string[], number[]] | null
+      return result === null ? null : this.evicted(...result)
+    })
+  }
+
+  /**
+   * The keys and arguments WRITE_LISTING and SWAP_LISTING write a listing from.
+   *
+   * @param generation the listing's generation, the index's and the folder's.
+   * @param token the refill token's count, '' for no refill.
+   * @param options.held what tells a live listing the write gives way to;
+   *   unset replaces any.
+   */
+  private listingWrite(
+    vfsPath: string,
+    entries: readonly [string, FileStat][],
+    generation: string,
+    expiredAt: Date | null | undefined,
+    token: string,
+    options: {
+      readonly partial?: boolean
+      readonly window?: boolean
+      readonly excluded?: readonly string[]
+      readonly version?: string | null
+      readonly held?: Record<string, JsonValue>
+    },
+  ): ScriptCall {
+    const prefix = vfsPath === '/' ? '/' : `${vfsPath}/`
+    const rows = entries.map(([name, entry]): [string, string] => [prefix + name, rowJson(entry)])
+    const listing: IndexDirectory = {
+      entries: rows.map(([path]) => path),
+      folders: entries.map(([, entry]) => (entry.type === FileType.DIRECTORY ? 1 : 0)),
+      generation,
+      expires_at: expiredAt == null ? this.clock.now() + this.ttl : expiredAt.getTime() / 1000,
+      partial: options.partial ?? false,
+      version: options.version ?? null,
+      window: options.window ?? false,
+    }
+    return {
+      keys: [
+        this.childrenKey(vfsPath),
+        this.tombstonePrefix + vfsPath,
+        this.pathsKey,
+        this.generationKey,
+        `${this.generationKey}:${vfsPath}`,
+      ],
+      arguments: [
+        JSON.stringify(listing),
+        this.entryPrefix,
+        this.childrenPrefix,
+        this.tombstonePrefix,
+        `${this.generationKey}:`,
+        JSON.stringify((options.excluded ?? []).map(rstripSlash)),
+        this.ids.uuid7(),
+        token,
+        options.held === undefined ? '' : JSON.stringify(options.held),
+        ...rows.flat(),
+      ],
+    }
+  }
+
+  private evicted(gone: readonly string[], folders: readonly number[]): Evicted[] {
+    return gone.map((path, i) => ({ path, folder: folders[i] === 1 }))
+  }
+
+  override refillDirs(
+    listings: readonly (readonly [string, readonly [string, FileStat][]])[],
+    token: string,
+    expiredAt?: Date | null,
+    excluded: readonly string[] = [],
+    refused: ReadonlyMap<string, string> = new Map(),
+  ): Promise<Map<string, Evicted[]>> {
+    if (listings.length === 0) return Promise.resolve(new Map<string, Evicted[]>())
+    return this.listings.writing(async () => {
+      await this.flushSeed()
+      const c = await this.client()
+      const folders = listings.map(([folder]) => folder)
+      const [index, ...current] = await c.mGet([this.generationKey, ...this.directoryKeys(folders)])
+      const directories = await this.beginGenerations(c, folders, current)
+      const at = token.indexOf(' ')
+      const held = {
+        now: this.clock.now(),
+        served: index == null ? [] : this.listings.served(index),
       }
-      return dropped
+      const answers = (await this.evalEach(
+        c,
+        SWAP_LISTING,
+        listings.map(([folder, entries]) =>
+          this.listingWrite(
+            folder,
+            entries,
+            `${token.slice(0, at)}:${directories.get(folder) ?? ''}`,
+            expiredAt,
+            token.slice(at + 1),
+            { excluded, held: { ...held, refused: refused.get(folder) ?? null } },
+          ),
+        ),
+      )) as ([string[], number[]] | 0 | null)[]
+      const written = new Map<string, Evicted[]>()
+      for (const [i, folder] of folders.entries()) {
+        // null is a retired fetch's answer, 0 a live listing's that stayed.
+        const answer = answers[i]
+        if (answer) written.set(folder, this.evicted(...answer))
+      }
+      return written
     })
   }
 

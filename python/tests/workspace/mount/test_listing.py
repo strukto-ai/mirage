@@ -19,6 +19,7 @@ from unittest.mock import patch
 import pytest
 
 from mirage.cache.index import IndexConfig
+from mirage.cache.index.constants import TREE_WRITE_FOLDERS, TREE_WRITE_ROWS
 from mirage.cache.index.ram import ListingCheckStore, RAMIndexCacheStore
 from mirage.cache.index.scope import command_scope
 from mirage.core.object_store.fs.readdir import walk_key
@@ -454,6 +455,36 @@ async def test_a_tree_read_leaves_a_live_listing_alone():
     assert await index.stored_listing("/m/d") == ["/m/d/new.txt"]
     assert await index.stored_listing("/m") == ["/m/d", "/m/e"]
     assert await index.stored_listing("/m/e") == []
+
+
+@pytest.mark.asyncio
+async def test_a_tree_is_kept_a_page_at_a_time(monkeypatch):
+    # Each page is one hold of the mount's lock, so none takes the whole
+    # tree, and a folder comes before those in it.
+    index = RAMIndexCacheStore()
+    pages: list[list[tuple[str, int]]] = []
+    refill = index.refill_dirs
+
+    async def refill_dirs(listings, token):
+        pages.append([(folder, len(rows)) for folder, rows in listings])
+        return await refill(listings, token)
+
+    monkeypatch.setattr(index, "refill_dirs", refill_dirs)
+    tree = {}
+    for i in range(TREE_WRITE_FOLDERS + 44):
+        tree[f"d{i:03}"] = FileStat(name=f"d{i:03}", type=FileType.DIRECTORY)
+    for folder, files in (("d298", TREE_WRITE_ROWS + 1), ("d299", 7)):
+        for i in range(files):
+            row = FileStat(name=f"f{i:04}", type=FileType.FILE, size=i)
+            tree[f"{folder}/{row.name}"] = row
+    await keep_tree(index, "/m", tree, await index.refill_token())
+    assert [len(page) for page in pages] == [TREE_WRITE_FOLDERS, 43, 1, 1]
+    assert pages[0][0] == ("/m", TREE_WRITE_FOLDERS + 44)
+    assert pages[2:] == [
+        [("/m/d298", TREE_WRITE_ROWS + 1)],
+        [("/m/d299", 7)],
+    ]
+    assert await index.stored_tree("/m") == tree
 
 
 class Days(VFS):

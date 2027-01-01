@@ -13,6 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { describe, expect, it, vi } from 'vitest'
+import { TREE_WRITE_FOLDERS, TREE_WRITE_ROWS } from '../../cache/index/constants.ts'
 import { ListingCheckStore, RAMIndexCacheStore } from '../../cache/index/ram.ts'
 import { commandScope } from '../../cache/index/scope.ts'
 import type { IndexCacheStore } from '../../cache/index/store.ts'
@@ -545,6 +546,35 @@ describe('a tree read', () => {
     expect(await index.storedListing('/m/d')).toEqual(['/m/d/new.txt'])
     expect(await index.storedListing('/m')).toEqual(['/m/d', '/m/e'])
     expect(await index.storedListing('/m/e')).toEqual([])
+  })
+
+  // Twin of test_a_tree_is_kept_a_page_at_a_time.
+  it('is kept a page at a time', async () => {
+    // Each page is one hold of the mount's lock, so none takes the whole tree,
+    // and a folder comes before those in it.
+    const index = new RAMIndexCacheStore()
+    const refill = vi.spyOn(index, 'refillDirs')
+    const tree = new Map<string, FileStat>()
+    for (let i = 0; i < TREE_WRITE_FOLDERS + 44; i++) {
+      const name = `d${String(i).padStart(3, '0')}`
+      tree.set(name, new FileStat({ name, type: FileType.DIRECTORY }))
+    }
+    for (const [folder, files] of [
+      ['d298', TREE_WRITE_ROWS + 1],
+      ['d299', 7],
+    ] as const)
+      for (let i = 0; i < files; i++) {
+        const name = `f${String(i).padStart(4, '0')}`
+        tree.set(`${folder}/${name}`, new FileStat({ name, type: FileType.FILE, size: i }))
+      }
+    await keepTree(index, '/m', tree, await index.refillToken())
+    const pages = refill.mock.calls.map(([listings]) =>
+      listings.map(([folder, rows]) => [folder, rows.length]),
+    )
+    expect(pages.map((page) => page.length)).toEqual([TREE_WRITE_FOLDERS, 43, 1, 1])
+    expect(pages[0]?.[0]).toEqual(['/m', TREE_WRITE_FOLDERS + 44])
+    expect(pages.slice(2)).toEqual([[['/m/d298', TREE_WRITE_ROWS + 1]], [['/m/d299', 7]]])
+    expect(await index.storedTree('/m')).toEqual(tree)
   })
 })
 

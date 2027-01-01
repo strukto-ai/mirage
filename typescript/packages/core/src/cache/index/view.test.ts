@@ -321,6 +321,9 @@ const FENCED: [string, (view: IndexView) => Promise<unknown>][] = [
   ['get', (view) => view.get('/data/a')],
   ['getMany', (view) => view.getMany(['/data/a'])],
   ['listDir', (view) => view.listDir('/data')],
+  ['readDirs', (view) => view.readDirs(['/data'])],
+  ['heldDirs', (view) => view.heldDirs(['/data'])],
+  ['refillDirs', (view) => view.refillDirs([['/data', [['a', ROW]]]], '')],
   ['put', (view) => view.put('/data/a', ROW)],
   ['setDir', (view) => view.setDir('/data', [['a', ROW]])],
   ['setPartialDir', (view) => view.setPartialDir('/data', [['a', ROW]])],
@@ -1147,4 +1150,163 @@ it('listing refills recover a failed observation scope', async () => {
   expect((await view.listDir('/data')).entries).toEqual(['/data/new'])
   expect((await index.listDir('/other')).entries).toEqual(['/other/keep'])
   expect((await index.listDir('/data/nested')).entries).toEqual(['/data/nested/keep'])
+})
+
+describe('a tree through a view', () => {
+  const file = (name: string): FileStat => ROW.with({ name })
+  const dir = (name: string): FileStat => new FileStat({ name, type: FileType.DIRECTORY })
+  const NESTED = '/data/sub/nested'
+  const TREE: [string, [string, FileStat][]][] = [
+    [
+      '/data',
+      [
+        ['a', file('a')],
+        ['sub', dir('sub')],
+      ],
+    ],
+    [
+      '/data/sub',
+      [
+        ['x', file('x')],
+        ['nested', dir('nested')],
+      ],
+    ],
+    [NESTED, [['theirs', file('theirs')]]],
+  ]
+  const KINDS = ['ram', ...(process.env.REDIS_URL === undefined ? [] : ['redis'])]
+
+  async function withStore(
+    kind: string,
+    fn: (store: IndexCacheStore) => Promise<void>,
+  ): Promise<void> {
+    const url = process.env.REDIS_URL
+    const store =
+      kind === 'ram'
+        ? new RAMIndexCacheStore({ ttl: 600 })
+        : new RedisIndexCacheStore({
+            ttl: 600,
+            ...(url === undefined ? {} : { url }),
+            keyPrefix: `view-tree:${crypto.randomUUID()}:`,
+          })
+    try {
+      await fn(store)
+    } finally {
+      await store.clear()
+      await store.close()
+    }
+  }
+
+  // Twin of test_a_tree_stays_out_of_a_nested_mount.
+  it.each(KINDS)('stays out of a nested mount (%s)', (kind) =>
+    withStore(kind, async (store) => {
+      const noted: string[] = []
+      await store.setDir(NESTED, [['kept', file('kept')]])
+      const view = new IndexView(
+        store,
+        new RAMFileCacheStore(),
+        '/data',
+        (key) => key !== NESTED && !key.startsWith(`${NESTED}/`),
+        { noteWritten: (folder) => noted.push(folder), excludedPrefixes: () => [NESTED] },
+      )
+      const written = await view.refillDirs(TREE, await view.refillToken())
+      expect([...written.keys()]).toEqual(['/data', '/data/sub'])
+      expect(noted).toEqual(['/data', '/data/sub'])
+      const names = async (): Promise<string[]> => [
+        ...((await view.storedTree('/data')) ?? new Map<string, FileStat>()).keys(),
+      ]
+      expect(await names()).toEqual(['a', 'sub', 'sub/x'])
+      expect((await store.listDir(NESTED)).entries).toEqual([`${NESTED}/kept`])
+      // Listed while nothing was mounted there, and mounted since.
+      await store.setDir('/data/sub', TREE[1]?.[1] ?? [])
+      expect(await names()).toEqual(['a', 'sub', 'sub/x'])
+      expect(await view.storedTree(NESTED)).toBeNull()
+      expect([...(await view.heldDirs([NESTED, '/data'])).keys()]).toEqual(['/data'])
+    }),
+  )
+
+  // Twin of test_a_tree_write_replaces_only_what_the_gate_refuses.
+  it.each(KINDS)('replaces only what the gate refuses (%s)', (kind) =>
+    withStore(kind, async (store) => {
+      const asked: [string, string | null][] = []
+      const gone: Evicted[] = []
+      const cache = new RAMFileCacheStore()
+      const view = new IndexView(store, cache, '/data', () => true, {
+        // Outside the fence, or this would wait for its own caller.
+        onGone: (children) =>
+          mutationLock(cache, () => {
+            gone.push(...children)
+            return Promise.resolve()
+          }),
+        mayServeListing: (folder, version) => {
+          asked.push([folder, version])
+          return Promise.resolve(version === 'pinned')
+        },
+      })
+      const token = await store.refillToken()
+      await store.setDir('/data', [['stale', file('stale')]], null, { version: 'old' })
+      await store.setDir('/data/sub', [['kept', file('kept')]], null, { version: 'pinned' })
+      const written = await view.refillDirs(TREE, token)
+      expect(gone).toEqual([{ path: '/data/stale', folder: false }])
+      expect(written).toEqual(
+        new Map([
+          ['/data', gone],
+          [NESTED, []],
+        ]),
+      )
+      expect(asked).toEqual([
+        ['/data', 'old'],
+        ['/data/sub', 'pinned'],
+      ])
+      expect((await store.listDir('/data/sub')).entries).toEqual(['/data/sub/kept'])
+    }),
+  )
+
+  // Twin of test_a_tree_asks_the_gate_of_a_folder_as_it_opens_it.
+  it.each(KINDS)('asks the gate of a folder as it opens it (%s)', (kind) =>
+    withStore(kind, async (store) => {
+      const asked: string[] = []
+      await store.refillDirs(TREE, await store.refillToken())
+      const view = new IndexView(store, new RAMFileCacheStore(), '/data', () => true, {
+        mayServeListing: (folder) => {
+          asked.push(folder)
+          return Promise.resolve(folder !== '/data/sub')
+        },
+      })
+      expect(await view.storedTree('/data')).toBeNull()
+      expect(asked).toEqual(['/data', '/data/sub'])
+    }),
+  )
+
+  // Twin of test_a_failed_observation_keeps_a_tree_out_both_ways.
+  it('is kept out both ways by a failed observation', async () => {
+    const store = new RAMIndexCacheStore()
+    const view = new IndexView(store, new RAMFileCacheStore(), '/data', () => true)
+    await store.refillDirs(TREE, await store.refillToken())
+    const token = await view.refillToken()
+    vi.spyOn(store, 'invalidateMissing').mockRejectedValueOnce(new Error('unavailable'))
+    await expect(view.invalidateMissing(['/data/new'])).rejects.toThrow('unavailable')
+    expect(await view.storedTree('/data')).toBeNull()
+    expect(await view.heldDirs(['/data'])).toEqual(new Map())
+    // With no live listing left to keep, only the view refuses the write.
+    await store.outdate()
+    expect(await view.refillDirs(TREE, token)).toEqual(new Map())
+    expect((await store.refillDirs(TREE, token)).size).toBe(TREE.length)
+  })
+
+  // Twin of test_a_tree_read_answers_nothing_once_its_mount_is_gone.
+  it.each(['readDirs', 'heldDirs'] as const)(
+    '%s answers nothing once its mount is gone',
+    async (method) => {
+      let owned = true
+      const store = new RAMIndexCacheStore()
+      await store.refillDirs(TREE, await store.refillToken())
+      const answer = await store[method](['/data'])
+      vi.spyOn(store, method).mockImplementation(() => {
+        owned = false
+        return Promise.resolve(answer as never)
+      })
+      const view = new IndexView(store, new RAMFileCacheStore(), '/data', () => owned)
+      expect(await view[method](['/data'])).toEqual(new Map())
+    },
+  )
 })

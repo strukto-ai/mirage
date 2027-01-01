@@ -12,9 +12,10 @@ import pytest
 import pytest_asyncio
 from fakeredis.aioredis import FakeRedis
 from redis.asyncio import Redis
+from redis.exceptions import ResponseError
 
 from mirage.cache.index import redis as redis_index
-from mirage.cache.index.config import LookupStatus, row_json
+from mirage.cache.index.config import Evicted, LookupStatus, row_json
 from mirage.cache.index.constants import (
     CHILDREN_PREFIX,
     DEFAULT_KEY_PREFIX,
@@ -23,6 +24,7 @@ from mirage.cache.index.constants import (
     REGISTRY_PAGE,
 )
 from mirage.cache.index.redis import RedisIndexCacheStore
+from mirage.cache.index.scope import command_scope
 from mirage.cache.manager import CacheManager
 from mirage.types import FileChangeKind, FileStat, FileType, PathSpec
 from mirage.utils.ids import SeededIdSource
@@ -1791,3 +1793,214 @@ async def test_a_failed_seed_flush_still_releases_the_listing_memo(
     with pytest.raises(RuntimeError, match="unavailable"):
         await store.close()
     assert store._listings._closed
+
+
+def _dir(name):
+    return FileStat(name=name, type=FileType.DIRECTORY)
+
+
+def _tree(folders, files, chain=False):
+    """Listings of a tree with its files dealt round its folders, which sit
+    side by side or one in the next."""
+    paths = ["/m"]
+    for i in range(folders):
+        paths.append(f"{paths[-1] if chain else '/m'}/d{i}")
+    listings = {path: [] for path in paths}
+    for path in paths[1:]:
+        parent, _, name = path.rpartition("/")
+        listings[parent].append((name, _dir(name)))
+    for i in range(files):
+        row = FileStat(name=f"f{i}", type=FileType.FILE, size=i)
+        listings[paths[i % len(paths)]].append((row.name, row))
+    return list(listings.items())
+
+
+@pytest.fixture
+def trips(rolling_client, monkeypatch):
+    """Each command or pipeline the client sends, which is one round trip."""
+    client, _ = rolling_client
+    sent = []
+    execute, pipeline = client.execute_command, client.pipeline
+
+    async def command(*args, **options):
+        sent.append(args[:2])
+        return await execute(*args, **options)
+
+    def counted(*args, **options):
+        pipe = pipeline(*args, **options)
+        flush = pipe.execute
+
+        async def execute_all(*flags, **named):
+            held = "MULTI" if pipe.is_transaction else "PIPELINE"
+            sent.append((held, len(pipe)))
+            return await flush(*flags, **named)
+
+        pipe.execute = execute_all
+        return pipe
+
+    monkeypatch.setattr(client, "execute_command", command)
+    monkeypatch.setattr(client, "pipeline", counted)
+    return sent
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("chain", [False, True])
+@pytest.mark.parametrize("folders", [1, 20, 200])
+async def test_a_tree_is_written_in_trips_its_folders_do_not_add_to(
+    rolling_client, trips, folders, chain
+):
+    client, prefix = rolling_client
+    store = RedisIndexCacheStore(client=client, key_prefix=prefix)
+    tree = _tree(folders, 300, chain)
+    token = await store.refill_token()
+    trips.clear()
+    # The generations, those not begun yet, and the writes.
+    assert len(await store.refill_dirs(tree, token)) == folders + 1
+    assert len(trips) == 3
+    # A transaction would hold the server for the whole page.
+    assert trips[-1] == ("PIPELINE", folders + 1)
+    trips.clear()
+    assert await store.refill_dirs(tree, token) == {}
+    assert len(trips) == 2
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("folders", "files", "chain", "expected"),
+    [
+        (1, 10, False, 1),
+        (100, 10, False, 1),
+        (200, 300, False, 3),
+        (60, 120, True, 1),
+        (200, 300, True, 3),
+    ],
+)
+async def test_a_tree_is_read_in_trips_that_follow_its_rows(
+    rolling_client, trips, folders, files, chain, expected
+):
+    client, prefix = rolling_client
+    store = RedisIndexCacheStore(client=client, key_prefix=prefix)
+    await store.refill_dirs(
+        _tree(folders, files, chain), await store.refill_token()
+    )
+    async with command_scope():
+        trips.clear()
+        tree = await store.stored_tree("/m")
+        assert tree is not None and len(tree) == folders + files
+        assert len(trips) == expected
+        # The command keeps what it read: a walk below it, a listing and a
+        # row cost nothing more.
+        trips.clear()
+        assert await store.stored_tree("/m/d0") is not None
+        assert (await store.list_dir("/m/d0")).entries is not None
+        assert (await store.get("/m/d0")).entry is not None
+        assert trips == []
+
+
+@pytest.mark.asyncio
+async def test_a_folder_past_the_page_sends_its_listing_alone(
+    rolling_client, trips
+):
+    client, prefix = rolling_client
+    store = RedisIndexCacheStore(client=client, key_prefix=prefix)
+    await store.refill_dirs(_tree(0, 600), await store.refill_token())
+    async with command_scope():
+        trips.clear()
+        tree = await store.stored_tree("/m")
+    assert tree is not None and len(tree) == 600
+    assert [name for name, *_ in trips] == ["EVAL", "MGET", "MGET", "MGET"]
+
+
+@pytest.mark.asyncio
+async def test_a_tree_read_sees_a_row_written_since(rolling_client):
+    client, prefix = rolling_client
+    store = RedisIndexCacheStore(client=client, key_prefix=prefix)
+    await store.refill_dirs(_tree(2, 4), await store.refill_token())
+    async with command_scope():
+        assert await store.stored_tree("/m") is not None
+        await store.put(
+            "/m/d0/f1", FileStat(name="f1", type=FileType.FILE, size=99)
+        )
+        tree = await store.stored_tree("/m")
+        assert tree is not None and tree["d0/f1"].size == 99
+        # A row Redis evicted leaves the tree for the backend to answer.
+        await client.delete(f"{prefix}mirage:idx:entry:/m/d0/f1")
+        await store.put("/m/d1/f2", FileStat(name="f2", type=FileType.FILE))
+    async with command_scope():
+        assert await store.stored_tree("/m") is None
+
+
+@pytest.mark.asyncio
+async def test_a_tree_write_scans_once_for_every_folder_that_goes(
+    rolling_client, trips
+):
+    client, prefix = rolling_client
+    store = RedisIndexCacheStore(client=client, key_prefix=prefix)
+    past = datetime.now(timezone.utc) - timedelta(seconds=1)
+    for i in range(3):
+        await store.set_dir(f"/m/d{i}", [("dead", _dir("dead"))], past)
+        await store.set_dir(f"/m/d{i}/dead", [("y", _dir("y"))])
+    await client.delete(prefix + "mirage:idx:paths")
+    token = await store.refill_token()
+    trips.clear()
+    written = await store.refill_dirs(_tree(20, 40), token)
+    assert len(written) == 21
+    assert {path: gone for path, gone in written.items() if gone} == {
+        f"/m/d{i}": [Evicted(f"/m/d{i}/dead", folder=True)] for i in range(3)
+    }
+    begins = [
+        sent
+        for sent in trips
+        if sent[0] == "EVAL" and sent[1] == redis_index._RECOVER_PATHS
+    ]
+    recovered = len(begins) + sum(sent[0] == "SCAN" for sent in trips)
+    # Each of the three is asked again; the first of them scans.
+    assert len(trips) == 3 + 1 + recovered + 3
+    assert not [path for path in await store.entries() if "dead" in path]
+
+
+@pytest.mark.asyncio
+async def test_a_listing_newer_than_the_one_refused_stays(rolling_client):
+    client, prefix = rolling_client
+    store = RedisIndexCacheStore(client=client, key_prefix=prefix)
+    row = FileStat(name="new", type=FileType.FILE)
+    token = await store.refill_token()
+    await store.set_dir("/m", [], version="v1")
+    refused = {
+        folder: held.stamp
+        for folder, held in (await store.held_dirs(["/m"])).items()
+    }
+    await store.set_dir("/m", [("new", row)], version="v1")
+    assert "/m" not in await store.refill_dirs(
+        _tree(1, 2), token, refused=refused
+    )
+    assert (await store.list_dir("/m")).entries == ["/m/new"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("moved", ["/m", None])
+async def test_a_listing_its_folder_or_index_left_behind_gives_way(
+    rolling_client, moved
+):
+    client, prefix = rolling_client
+    store = RedisIndexCacheStore(client=client, key_prefix=prefix)
+    await store.set_dir("/m", [("old", _dir("old"))])
+    key = f"{prefix}mirage:idx:generation"
+    await client.set(key if moved is None else f"{key}:{moved}", "moved")
+    written = await store.refill_dirs(_tree(1, 2), await store.refill_token())
+    assert written == {
+        "/m": [Evicted("/m/old", folder=True)],
+        "/m/d0": [],
+    }
+
+
+@pytest.mark.asyncio
+async def test_a_failed_tree_write_raises_its_own_error(
+    rolling_client, monkeypatch
+):
+    client, prefix = rolling_client
+    store = RedisIndexCacheStore(client=client, key_prefix=prefix)
+    token = await store.refill_token()
+    monkeypatch.setattr(redis_index, "_SWAP_LISTING", "return redis.nope()")
+    with pytest.raises(ResponseError, match="nope|nil value"):
+        await store.refill_dirs(_tree(1, 2), token)

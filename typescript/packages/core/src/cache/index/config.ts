@@ -105,6 +105,23 @@ export interface ListResult {
   window?: boolean
 }
 
+/** A folder's listing, with its children's rows where one read found both. */
+export interface DirRead {
+  readonly listing: ListResult
+  /** Leaves out a child whose row is not held; null where the rows were not read. */
+  readonly rows: Map<string, FileStat> | null
+}
+
+/** Which listing of a folder an index holds. */
+export interface DirStamp {
+  readonly version: string | null
+  /**
+   * Tells the listing from every other listing of that folder; a store that
+   * cannot tell them apart leaves it empty.
+   */
+  readonly stamp: string
+}
+
 /** The directory row, the twin of the pydantic `IndexDirectory`. */
 export const IndexDirectory = z.object({
   entries: z.array(z.string()),

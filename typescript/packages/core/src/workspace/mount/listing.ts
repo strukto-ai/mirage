@@ -12,6 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import { TREE_WRITE_FOLDERS, TREE_WRITE_ROWS } from '../../cache/index/constants.ts'
 import type { IndexCacheStore } from '../../cache/index/store.ts'
 import { IndexView } from '../../cache/index/view.ts'
 import { entryOrWarm } from '../../cache/index/warm.ts'
@@ -180,15 +181,24 @@ async function keepListings(
   refill: string | null,
 ): Promise<void> {
   if (root !== undefined) await index.put(key, root)
+  const token = refill ?? (await index.refillToken())
   const base = key === '/' ? '' : key
+  let page: [string, [string, FileStat][]][] = []
+  let held = 0
   for (const [relative, entries] of listings) {
-    const folder = relative === '' ? key : `${base}/${relative}`
-    if ((await index.listDir(folder)).entries == null) {
-      const rows = entries.map((row): [string, FileStat] => [row.name, row])
-      if (refill === null) await index.setDir(folder, rows)
-      else await index.refillDir(folder, rows, refill)
+    if (
+      page.length > 0 &&
+      (page.length === TREE_WRITE_FOLDERS || held + entries.length > TREE_WRITE_ROWS)
+    ) {
+      await index.refillDirs(page, token)
+      page = []
+      held = 0
     }
+    const folder = relative === '' ? key : `${base}/${relative}`
+    page.push([folder, entries.map((row): [string, FileStat] => [row.name, row])])
+    held += entries.length
   }
+  await index.refillDirs(page, token)
 }
 
 /**

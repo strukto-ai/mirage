@@ -220,6 +220,10 @@ def _row(name: str = "a") -> FileStat:
     return FileStat(name=name, type=FileType.FILE, fingerprint=name)
 
 
+def _folder(name: str) -> FileStat:
+    return FileStat(name=name, type=FileType.DIRECTORY)
+
+
 def _owns_all(_key: str) -> bool:
     return True
 
@@ -235,6 +239,11 @@ _FENCED = {
     "get": lambda view: view.get("/data/a"),
     "get_many": lambda view: view.get_many(["/data/a"]),
     "list_dir": lambda view: view.list_dir("/data"),
+    "read_dirs": lambda view: view.read_dirs(["/data"]),
+    "held_dirs": lambda view: view.held_dirs(["/data"]),
+    "refill_dirs": lambda view: view.refill_dirs(
+        [("/data", [("a", _row())])], ""
+    ),
     "put": lambda view: view.put("/data/a", _row()),
     "set_dir": lambda view: view.set_dir("/data", [("a", _row())]),
     "set_partial_dir": lambda view: view.set_partial_dir(
@@ -1066,3 +1075,144 @@ async def test_cancelled_point_observation_keeps_the_view_verified(
     assert (await view.list_dir("/data")).entries == ["/data/old"]
     await view.refill_token()
     assert (await index.list_dir("/data")).entries == ["/data/old"]
+
+
+_TREE = [
+    ("/data", [("a", _row()), ("sub", _folder("sub"))]),
+    ("/data/sub", [("x", _row("x")), ("nested", _folder("nested"))]),
+    ("/data/sub/nested", [("theirs", _row("theirs"))]),
+]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("kind", ["ram", "fake-redis", "redis"])
+async def test_a_tree_stays_out_of_a_nested_mount(kind):
+    nested = "/data/sub/nested"
+
+    def owns(key: str) -> bool:
+        return key != nested and not key.startswith(nested + "/")
+
+    noted: list[str] = []
+    async with _store(kind, 600) as store:
+        await store.set_dir(nested, [("kept", _row("kept"))])
+        view = IndexView(
+            store,
+            RAMFileCacheStore(),
+            "/data",
+            owns,
+            note_written=noted.append,
+            excluded_prefixes=lambda: (nested,),
+        )
+        token = await view.refill_token()
+        written = await view.refill_dirs(_TREE, token)
+        assert list(written) == noted == ["/data", "/data/sub"]
+        tree = await view.stored_tree("/data")
+        assert tree is not None and set(tree) == {"a", "sub", "sub/x"}
+        assert (await store.list_dir(nested)).entries == [nested + "/kept"]
+        # Listed while nothing was mounted there, and mounted since.
+        await store.set_dir("/data/sub", _TREE[1][1])
+        tree = await view.stored_tree("/data")
+        assert tree is not None and set(tree) == {"a", "sub", "sub/x"}
+        assert await view.stored_tree(nested) is None
+        assert await view.held_dirs([nested, "/data"]) == {
+            "/data": (await store.held_dirs(["/data"]))["/data"]
+        }
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("kind", ["ram", "fake-redis", "redis"])
+async def test_a_tree_write_replaces_only_what_the_gate_refuses(kind):
+    asked: list[tuple[str, str | None]] = []
+
+    async def gate(folder: str, version: str | None) -> bool:
+        asked.append((folder, version))
+        return version == "pinned"
+
+    cache = RAMFileCacheStore()
+    gone: list[Evicted] = []
+
+    async def on_gone(children: list[Evicted]) -> None:
+        # Outside the fence, or this would wait for its own caller.
+        async with mutation_lock(cache):
+            gone.extend(children)
+
+    async with _store(kind, 600) as store:
+        view = IndexView(
+            store,
+            cache,
+            "/data",
+            _owns_all,
+            on_gone=on_gone,
+            may_serve_listing=gate,
+        )
+        token = await store.refill_token()
+        await store.set_dir("/data", [("stale", _row("stale"))], version="old")
+        await store.set_dir(
+            "/data/sub", [("kept", _row("kept"))], version="pinned"
+        )
+        written = await asyncio.wait_for(view.refill_dirs(_TREE, token), 5)
+        assert asked == [("/data", "old"), ("/data/sub", "pinned")]
+        assert gone == [Evicted("/data/stale", folder=False)]
+        assert written == {"/data": gone, "/data/sub/nested": []}
+        assert (await store.list_dir("/data/sub")).entries == [
+            "/data/sub/kept"
+        ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("kind", ["ram", "fake-redis", "redis"])
+async def test_a_tree_asks_the_gate_of_a_folder_as_it_opens_it(kind):
+    asked: list[str] = []
+
+    async def gate(folder: str, version: str | None) -> bool:
+        asked.append(folder)
+        return folder != "/data/sub"
+
+    async with _store(kind, 600) as store:
+        await store.refill_dirs(_TREE, await store.refill_token())
+        view = IndexView(
+            store,
+            RAMFileCacheStore(),
+            "/data",
+            _owns_all,
+            may_serve_listing=gate,
+        )
+        assert await view.stored_tree("/data") is None
+        assert asked == ["/data", "/data/sub"]
+
+
+@pytest.mark.asyncio
+async def test_a_failed_observation_keeps_a_tree_out_both_ways(monkeypatch):
+    store = RAMIndexCacheStore()
+    view = IndexView(store, RAMFileCacheStore(), "/data", _owns_all)
+    await store.refill_dirs(_TREE, await store.refill_token())
+    token = await view.refill_token()
+    with monkeypatch.context() as patcher:
+        patcher.setattr(store, "invalidate_missing", _unavailable)
+        with pytest.raises(RuntimeError, match="unavailable"):
+            await view.invalidate_missing(["/data/new"])
+    assert await view.stored_tree("/data") is None
+    assert await view.held_dirs(["/data"]) == {}
+    # With no live listing left to keep, only the view refuses the write.
+    await store.outdate()
+    assert await view.refill_dirs(_TREE, token) == {}
+    assert len(await store.refill_dirs(_TREE, token)) == len(_TREE)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("method", ["read_dirs", "held_dirs"])
+async def test_a_tree_read_answers_nothing_once_its_mount_is_gone(method):
+    owned = True
+    store = RAMIndexCacheStore()
+    await store.refill_dirs(_TREE, await store.refill_token())
+    original = getattr(store, method)
+
+    async def retire(*args):
+        nonlocal owned
+        answer = await original(*args)
+        owned = False
+        return answer
+
+    setattr(store, method, retire)
+    view = IndexView(store, RAMFileCacheStore(), "/data", lambda _: owned)
+    assert await getattr(view, method)(["/data"]) == {}

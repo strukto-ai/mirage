@@ -14,7 +14,7 @@
 
 import { FileStat } from '../../types.ts'
 import type { Clock } from '../../utils/clock.ts'
-import type { ListResult } from './config.ts'
+import type { DirRead, ListResult } from './config.ts'
 import { DROPS_KEPT, LISTING_TRUST_WINDOW, ROW_READ_BATCH } from './constants.ts'
 import { commandStarted, soleCommandStarted, tick } from './scope.ts'
 
@@ -27,6 +27,17 @@ const ROWS_WRITTEN_BY_PREFIX = new Map<string, Map<string, { count: number; at: 
 const DROPS_BY_PREFIX = new Map<string, [number, string, string][]>()
 // The open memos on each prefix, which share its write count.
 const HOLDERS_BY_PREFIX = new Map<string, Set<WeakRef<ListingMemo>>>()
+
+/**
+ * Where a read of Redis began: the write counts before it, the time, and the
+ * command that made it, null outside one.
+ */
+export interface ReadMark {
+  readonly stamp: number | null
+  readonly writes: number
+  readonly rowWrites: number
+  readonly at: number
+}
 
 interface Read {
   readonly writesBefore: number
@@ -43,6 +54,11 @@ function positions(kept: Read): ReadonlyMap<string, number> {
   const keys = kept.listing.entries ?? kept.listing.partialEntries ?? []
   kept.positions ??= new Map(keys.map((key, at) => [key, at]))
   return kept.positions
+}
+
+/** A kept row as a caller is handed it, whose edit never reaches it. */
+function copied(row: FileStat): FileStat {
+  return new FileStat(structuredClone(row))
 }
 
 /**
@@ -103,6 +119,10 @@ export class ListingMemo {
 
   private written(): number {
     return WRITES_BY_PREFIX.get(this.keyPrefix) ?? 0
+  }
+
+  private rowsWritten(): number {
+    return ROW_WRITES_BY_PREFIX.get(this.keyPrefix) ?? 0
   }
 
   private live(kept: Read): boolean {
@@ -173,28 +193,90 @@ export class ListingMemo {
     const kept = this.reads.get(key)
     if (kept !== undefined && this.live(kept)) return answer(kept.listing, child, kept)
     if (narrow !== undefined && this.firstLookup(key)) return (await narrow())[0]
-    const writes = this.written()
-    const readAt = performance.now()
+    const mark = this.mark()
     const [listing, expiresAt] = await fetch()
-    if (expiresAt === null || this.written() !== writes || soleCommandStarted() !== stamp) {
-      return answer(listing, child, null)
+    const read = expiresAt === null ? null : this.keep(mark, folder, listing, expiresAt, new Map())
+    return answer(listing, child, read)
+  }
+
+  /** Where a read of Redis begins, for `keep` once it has answered. */
+  mark(): ReadMark {
+    return {
+      stamp: soleCommandStarted(),
+      writes: this.written(),
+      rowWrites: this.rowsWritten(),
+      at: performance.now(),
     }
+  }
+
+  /**
+   * Keep a listing for the command that read it, null where no command did or
+   * a listing write has finished since.
+   *
+   * @param mark where the read began.
+   * @param folder the listed folder's key.
+   * @param listing the listing read.
+   * @param expiresAt the listing's own expiry.
+   * @param rows the rows read with it.
+   */
+  keep(
+    mark: ReadMark,
+    folder: string,
+    listing: ListResult,
+    expiresAt: number,
+    rows: ReadonlyMap<string, FileStat>,
+  ): Read | null {
+    if (
+      mark.stamp === null ||
+      this.written() !== mark.writes ||
+      soleCommandStarted() !== mark.stamp
+    )
+      return null
     for (const [held, read] of this.reads) {
       if (this.live(read)) break
       this.reads.delete(held)
     }
     const read: Read = {
-      writesBefore: writes,
-      readAt,
+      writesBefore: mark.writes,
+      readAt: mark.at,
       expiresAt,
       listing,
-      rowWrites: -1,
-      rows: new Map(),
+      rowWrites: mark.rowWrites,
+      rows: new Map([...rows].map(([path, row]) => [path, copied(row)])),
       positions: null,
     }
+    const key = `${String(mark.stamp)}:${folder}`
     this.reads.delete(key)
     this.reads.set(key, read)
-    return answer(listing, child, read)
+    return read
+  }
+
+  /**
+   * The listing the running command keeps of a folder, with the row of every
+   * child, null where it lacks one.
+   */
+  whole(folder: string): DirRead | null {
+    const stamp = soleCommandStarted()
+    const kept = stamp === null ? undefined : this.reads.get(`${String(stamp)}:${folder}`)
+    if (kept === undefined || !this.live(kept)) return null
+    this.dropRewritten(kept)
+    const rows = new Map<string, FileStat>()
+    for (const child of kept.listing.entries ?? []) {
+      const row = kept.rows.get(child)
+      if (row == null) return null
+      rows.set(child, copied(row))
+    }
+    return { listing: answer(kept.listing, undefined, kept), rows }
+  }
+
+  /** Drop the rows of a kept listing written since they were read. */
+  private dropRewritten(kept: Read): void {
+    const writes = this.rowsWritten()
+    if (kept.rowWrites === writes) return
+    for (const [done, write] of ROWS_WRITTEN_BY_PREFIX.get(this.keyPrefix) ?? []) {
+      if (write.count > kept.rowWrites) kept.rows.delete(done)
+    }
+    kept.rowWrites = writes
   }
 
   private firstLookup(key: string): boolean {
@@ -219,13 +301,8 @@ export class ListingMemo {
     const key = `${String(stamp)}:${folder}`
     const kept = this.reads.get(key)
     if (kept === undefined || !this.live(kept)) return null
-    const writes = ROW_WRITES_BY_PREFIX.get(this.keyPrefix) ?? 0
-    if (kept.rowWrites !== writes) {
-      for (const [done, write] of ROWS_WRITTEN_BY_PREFIX.get(this.keyPrefix) ?? []) {
-        if (write.count > kept.rowWrites) kept.rows.delete(done)
-      }
-      kept.rowWrites = writes
-    }
+    this.dropRewritten(kept)
+    const writes = kept.rowWrites
     let row = kept.rows.get(path)
     if (row === undefined) {
       const position = positions(kept).get(path)
@@ -234,21 +311,17 @@ export class ListingMemo {
       const start = Math.floor(position / ROW_READ_BATCH) * ROW_READ_BATCH
       const missing = paths.slice(start, start + ROW_READ_BATCH).filter((p) => !kept.rows.has(p))
       const fetched = await fetch(missing)
-      if (
-        this.live(kept) &&
-        (ROW_WRITES_BY_PREFIX.get(this.keyPrefix) ?? 0) === writes &&
-        soleCommandStarted() === stamp
-      ) {
+      if (this.live(kept) && this.rowsWritten() === writes && soleCommandStarted() === stamp) {
         for (const p of missing) kept.rows.set(p, fetched.get(p) ?? null)
       }
       row = fetched.get(path) ?? null
     }
-    return row === null ? null : new FileStat(structuredClone(row))
+    return row === null ? null : copied(row)
   }
 
   /** Count a finished write of one row, keeping its siblings' reads. */
   rowWrote(path: string): void {
-    const count = (ROW_WRITES_BY_PREFIX.get(this.keyPrefix) ?? 0) + 1
+    const count = this.rowsWritten() + 1
     ROW_WRITES_BY_PREFIX.set(this.keyPrefix, count)
     let written = ROWS_WRITTEN_BY_PREFIX.get(this.keyPrefix)
     if (written === undefined) {

@@ -12,7 +12,7 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from contextlib import AbstractAsyncContextManager, nullcontext
 from datetime import datetime, timedelta, timezone
 from typing import cast
@@ -20,6 +20,8 @@ from typing import cast
 from mirage.cache.file.io import mutation_lock
 from mirage.cache.file.mixin import FileCacheMixin
 from mirage.cache.index.config import (
+    DirRead,
+    DirStamp,
     Evicted,
     IndexSnapshot,
     ListResult,
@@ -183,15 +185,14 @@ class IndexView(IndexCacheStore):
         # only about a listing the store has: a NOT_FOUND must stay one.
         # A refusal leaves the listing stored for the re-list to diff.
         if (
-            self._may_serve_listing is not None
-            and (
-                result.entries is not None
-                or result.partial_entries is not None
-            )
-            and not await self._may_serve_listing(vfs_path, result.version)
-        ):
+            result.entries is not None or result.partial_entries is not None
+        ) and not await self.serves_listing(vfs_path, result.version):
             return ListResult(status=LookupStatus.EXPIRED)
         return result
+
+    async def serves_listing(self, folder: str, version: str | None) -> bool:
+        gate = self._may_serve_listing
+        return gate is None or await gate(folder, version)
 
     async def _fenced_list_dir(
         self, vfs_path: str, child: str | None
@@ -204,25 +205,54 @@ class IndexView(IndexCacheStore):
             result = await self._store.list_dir(vfs_path, child)
             if not self._owns(vfs_path):
                 return ListResult(status=LookupStatus.NOT_FOUND)
-            # A child of a folder this mount owns is its own too, unless a
-            # nested mount sits at that very name.
             nested = set(self._excluded_prefixes())
             if not nested and child is not None:
                 return result
+            return self._without(nested, result)
 
-            def kept(paths: list[str]) -> list[str]:
-                return [p for p in paths if p not in nested or self._owns(p)]
+    def _without(self, nested: set[str], listing: ListResult) -> ListResult:
+        """A listing without the nested mounts it names.
 
-            return result.model_copy(
-                update={
-                    "entries": None
-                    if result.entries is None
-                    else kept(result.entries),
-                    "partial_entries": None
-                    if result.partial_entries is None
-                    else kept(result.partial_entries),
-                }
+        A child of a folder this mount owns is its own too, unless a nested
+        mount sits at that very name.
+
+        Args:
+            nested (set[str]): the nested mounts' roots.
+            listing (ListResult): the listing as the store holds it.
+        """
+
+        def kept(paths: list[str]) -> list[str]:
+            return [p for p in paths if p not in nested or self._owns(p)]
+
+        return listing.model_copy(
+            update={
+                "entries": None
+                if listing.entries is None
+                else kept(listing.entries),
+                "partial_entries": None
+                if listing.partial_entries is None
+                else kept(listing.partial_entries),
+            }
+        )
+
+    async def read_dirs(
+        self, folders: Sequence[str], excluded: tuple[str, ...] = ()
+    ) -> dict[str, DirRead]:
+        async with self._fence():
+            if self._unverified or not self._owns(folders[-1]):
+                return {}
+            nested = self._excluded_prefixes()
+            read = await self._store.read_dirs(
+                [folder for folder in folders if self._owns(folder)],
+                excluded + nested,
             )
+            return {
+                folder: DirRead(
+                    self._without(set(nested), found.listing), found.rows
+                )
+                for folder, found in read.items()
+                if self._owns(folder)
+            }
 
     def _ram(self) -> RAMIndexCacheStore | None:
         """The RAM store this view reads in one call, None where each key's
@@ -549,6 +579,71 @@ class IndexView(IndexCacheStore):
             self._noted(vfs_path)
             gone = [child for child in gone if self._owns(child.path)]
         await self.report_gone(gone)
+        return gone
+
+    async def held_dirs(self, folders: Sequence[str]) -> dict[str, DirStamp]:
+        async with self._fence():
+            if self._unverified:
+                return {}
+            held = await self._store.held_dirs(
+                [folder for folder in folders if self._owns(folder)]
+            )
+            return {
+                folder: stamp
+                for folder, stamp in held.items()
+                if self._owns(folder)
+            }
+
+    async def refill_dirs(
+        self,
+        listings: Sequence[tuple[str, Sequence[tuple[str, FileStat]]]],
+        token: str,
+        expired_at: datetime | None = None,
+        *,
+        excluded: tuple[str, ...] = (),
+        refused: Mapping[str, str] | None = None,
+    ) -> dict[str, list[Evicted]]:
+        giving_way = dict(refused or {})
+        if self._may_serve_listing is not None:
+            # Asked outside the fence, as for ``list_dir``. The stamp names
+            # the listing the gate refused, so a newer one still stays.
+            held = await self.held_dirs([folder for folder, _ in listings])
+            for folder, stamp in held.items():
+                if not await self.serves_listing(folder, stamp.version):
+                    giving_way[folder] = stamp.stamp
+        async with self._fence():
+            if self._unverified:
+                return {}
+            owned: list[tuple[str, list[tuple[str, FileStat]]]] = []
+            for folder, entries in listings:
+                if self._owns(folder):
+                    prefix = folder.rstrip("/") + "/"
+                    owned.append(
+                        (
+                            folder,
+                            [
+                                (name, row)
+                                for name, row in entries
+                                if self._owns(prefix + name)
+                            ],
+                        )
+                    )
+            written = await self._store.refill_dirs(
+                owned,
+                token,
+                self._deadline(expired_at),
+                excluded=excluded + self._excluded_prefixes(),
+                refused=giving_way,
+            )
+            for folder in written:
+                self._noted(folder)
+            gone = {
+                folder: [child for child in children if self._owns(child.path)]
+                for folder, children in written.items()
+            }
+        await self.report_gone(
+            [child for children in gone.values() for child in children]
+        )
         return gone
 
     async def invalidate_entry(self, vfs_path: str) -> None:

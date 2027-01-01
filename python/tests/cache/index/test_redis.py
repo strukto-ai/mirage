@@ -154,6 +154,13 @@ async def _replace(store: RedisIndexCacheStore) -> None:
     )
 
 
+async def _refill_tree(store: RedisIndexCacheStore) -> None:
+    await store.invalidate_dir("/d")
+    await store.refill_dirs(
+        [("/d", [("a", _row("a"))])], await store.refill_token()
+    )
+
+
 async def _refill(store: RedisIndexCacheStore) -> None:
     await store.refill_dir(
         "/d", [("a", _row("a"))], await store.refill_token()
@@ -163,6 +170,7 @@ async def _refill(store: RedisIndexCacheStore) -> None:
 COUNTING = {
     "seed": _seed,
     "refill_dir": _refill,
+    "refill_dirs": _refill_tree,
     "invalidate_missing": lambda s: s.invalidate_missing(["/d/new"]),
     "add_entry": lambda s: s.add_entry("/d/c", _row("c")),
     "set_dir": lambda s: s.set_dir("/d", [("a", _row("a"))]),
@@ -189,6 +197,9 @@ READS = {
     "get",
     "get_many",
     "list_dir",
+    "read_dirs",
+    "held_dirs",
+    "serves_listing",
     "report_gone",
     "entries",
     "listed_this_command",
