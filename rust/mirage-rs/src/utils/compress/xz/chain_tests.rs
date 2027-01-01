@@ -756,7 +756,10 @@ fn tables_past_what_the_engine_addresses_are_xzs_failed_allocation() {
         "-9 -e",
         "-F lzma -9",
     ] {
-        assert!(admitted(chain(options).1.first()).is_ok(), "{options}");
+        assert!(
+            admitted(chain(options).1.first(), None).is_ok(),
+            "{options}"
+        );
     }
 }
 
@@ -779,6 +782,48 @@ fn tables_past_what_the_host_allows_are_xzs_failed_allocation() {
         let refused = within((mebibytes - 2) << 20, || coded(options, b"hello\n", 4096));
         assert_eq!(refused.1.as_deref(), Some(NO_MEMORY), "{options}");
     }
+}
+
+#[test]
+fn a_block_that_takes_over_anothers_tables_needs_no_room_for_them() {
+    let input = Data::Opcodes(20000).bytes();
+    let (first, rest) = input.split_at(8192);
+    for options in [
+        "-6 --block-size=8192",
+        "-6 -T1 --block-size=8192",
+        "-6 -T1 --block-list=8192,0",
+    ] {
+        let (container, settled) = chain(options);
+        let mut out = Vec::new();
+        let mut window = [0; 4096];
+        let mut step = |encoder: &mut Encoder, input: &[u8], finish| {
+            let step = encoder.step(input, &mut window, finish).unwrap();
+            out.extend_from_slice(&window[..step.produced]);
+            (step.ended, step.failure)
+        };
+        let mut encoder = within(18 << 20, || {
+            let mut encoder = Encoder::new(&settled, container).unwrap();
+            assert!(!step(&mut encoder, first, false).0, "{options}");
+            encoder
+        });
+        let failure = within(1 << 20, || {
+            let mut input = rest;
+            loop {
+                let (ended, failure) = step(&mut encoder, input, true);
+                input = &[];
+                if ended {
+                    return failure.map(|failure| failure.reasons.join("\n"));
+                }
+            }
+        });
+        assert_eq!(failure, None, "{options}");
+        assert_eq!(out, coded(options, &input, 4096).0, "{options}");
+    }
+    // Tables of another size are made afresh.
+    let larger = "-6 -T1 --filters1=lzma2:preset=9 --block-list=8192,1:0";
+    assert_eq!(coded(larger, &input, 4096).1, None);
+    let refused = within(18 << 20, || coded(larger, &input, 4096)).1;
+    assert!(refused.unwrap().contains("Cannot allocate memory"));
 }
 
 #[test]

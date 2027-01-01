@@ -136,13 +136,15 @@ fn block_bound(size: u64) -> u64 {
 
 /// The stages a chain's encoder starts with, as liblzma's makes them:
 /// Options for a start offset its converter refuses, and Mem for tables
-/// past what the engine addresses or the host lets it take.
-fn admitted(chain: &[Named]) -> Result<Stages, Ret> {
+/// past what the engine addresses, or the host lets it take where `spare`
+/// has none to hand on.
+fn admitted(chain: &[Named], spare: Option<&Lzma2Encoder>) -> Result<Stages, Ret> {
     let stages = Stages::new(&specs(chain))?;
     let made = chain
         .last()
         .and_then(Named::coder)
-        .map_or(0, |coder| coder.made());
+        .filter(|options| !spare.is_some_and(|spare| spare.suits(options)))
+        .map_or(0, |options| options.made());
     if encoder_memory(chain) >= ADDRESSABLE || !memory_fits(made as usize) {
         return Err(Ret::Mem);
     }
@@ -215,7 +217,7 @@ impl XzStreamEncoder {
     /// name for it.
     fn open(&mut self, out: &mut Vec<u8>) -> Result<Block, Stop> {
         let chain = self.settled.chain_of(self.cuts.chain());
-        let stages = admitted(chain).map_err(Stop::Refused)?;
+        let stages = admitted(chain, self.spare.as_ref()).map_err(Stop::Refused)?;
         let unfit = || Stop::Broken(StreamError::new("an .xz block's filters end in LZMA2"));
         let options = chain.last().and_then(Named::coder).ok_or_else(unfit)?;
         let flagged = Flagged::of(chain).ok_or_else(unfit)?;
@@ -318,7 +320,8 @@ impl XzStreamEncoder {
             }
             if cut && self.cuts.next() && self.block_size.is_none() {
                 let number = self.cuts.chain();
-                admitted(self.settled.chain_of(number)).map_err(|ret| Stop::Fatal(number, ret))?;
+                admitted(self.settled.chain_of(number), self.spare.as_ref())
+                    .map_err(|ret| Stop::Fatal(number, ret))?;
             }
         }
     }
@@ -503,7 +506,7 @@ impl Encoder {
         };
         let chain = settled.first();
         if !threaded {
-            if let Err(ret) = admitted(chain) {
+            if let Err(ret) = admitted(chain, None) {
                 encoder.ended = true;
                 encoder.failure = Some(refused(ret));
                 return Ok(encoder);

@@ -159,11 +159,17 @@ impl Lzma2Encoder {
         })
     }
 
+    /// Whether another stream under `options` can take over this one's
+    /// window, tables and all.
+    pub(super) fn suits(&self, options: &Options) -> bool {
+        self.0.coder.options == *options
+    }
+
     /// An encoder for another stream under `options`, which takes over
     /// this one's window when the options are the same, sparing a block
     /// that follows another the window's tables.
     pub(super) fn again(mut self, options: &Options) -> Self {
-        if self.0.coder.options != *options {
+        if !self.suits(options) {
             return Self::new(options);
         }
         self.0.window.restart();
