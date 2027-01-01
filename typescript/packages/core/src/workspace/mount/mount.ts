@@ -116,7 +116,13 @@ import {
   Effect,
 } from '../../types.ts'
 import { Activity } from '../../utils/activity.ts'
-import { abortable, hasAborted, mergeSignals, settledWithin } from '../../stdlib/asyncio.ts'
+import {
+  abortable,
+  hasAborted,
+  makeAbortError,
+  mergeSignals,
+  settledWithin,
+} from '../../stdlib/asyncio.ts'
 import { concat } from '../../stdlib/bytes.ts'
 import { asyncContextIsolatesTasks } from '../../stdlib/contextvars.ts'
 import { ABORT_JOIN_MS } from '../../utils/constants.ts'
@@ -1216,7 +1222,8 @@ export class MountEntry {
 
   /**
    * What `vfs`'s read of a whole file answers, called with the stats it
-   * declares. Mirrors Python's `_answer`.
+   * declares, and not at all once `stop`, what ends its reader's line, has
+   * fired. A write that reads first names none. Mirrors Python's `_answer`.
    */
   private async answer(
     vfs: VFS,
@@ -1224,9 +1231,11 @@ export class MountEntry {
     path: PathSpec,
     signal?: AbortSignal,
     demand: Pick<Handed, 'consumeAll' | 'checkRemaining'> = {},
+    stop?: AbortSignal,
   ): Promise<ByteSource> {
     const handed = await this.handedFor('read', path, null, index)
     currentCaller().fileSignal?.throwIfAborted()
+    if (hasAborted(stop)) throw makeAbortError(stop)
     return vfs.read(path, { ...handed, ...demand }, 0, null, signal)
   }
 
@@ -1443,7 +1452,7 @@ export class MountEntry {
     try {
       for (;;) {
         currentCaller().fileSignal?.throwIfAborted()
-        const next = await abortable(iterator.next(), stop)
+        const next = await this.asked(stop, () => iterator.next())
         currentCaller().fileSignal?.throwIfAborted()
         if (next.done === true) break
         const chunk = next.value
@@ -1477,7 +1486,7 @@ export class MountEntry {
     const generation = this.cacheManager?.generation
     try {
       currentCaller().fileSignal?.throwIfAborted()
-      const row = await abortable(this.vfs.stat(scope, handed), this.lineStop())
+      const row = await this.asked(this.lineStop(), () => this.vfs.stat(scope, handed))
       currentCaller().fileSignal?.throwIfAborted()
       if (this.wants('stat').length === 0) await this.observe(index, [scope])
       this.noteLive(scope, index, row, generation)
@@ -1511,7 +1520,7 @@ export class MountEntry {
     const generation = this.cacheManager?.generation
     currentCaller().fileSignal?.throwIfAborted()
     const signal = callerSignal()
-    const listed = await abortable(
+    const listed = await this.asked(this.lineStop(), () =>
       this.vfs.readdir(
         path,
         Object.freeze({
@@ -1520,7 +1529,6 @@ export class MountEntry {
           ...(signal === undefined ? {} : { signal }),
         }),
       ),
-      this.lineStop(),
     )
     currentCaller().fileSignal?.throwIfAborted()
     return keepListing(
@@ -1630,7 +1638,7 @@ export class MountEntry {
     const stored = (await this.stored('stat', path, index)) as FileStat | null
     if (stored !== null) return stored
     const handed = await this.handedFor('stat', path, null, index)
-    return abortable(this.vfs.stat(path, handed), this.lineStop())
+    return this.asked(this.lineStop(), () => this.vfs.stat(path, handed))
   }
 
   /**
@@ -1695,7 +1703,7 @@ export class MountEntry {
     const signal =
       effect === Effect.READ || effect === Effect.METADATA ? this.lineStop() : undefined
     const ask = (given: Handed): Promise<unknown> =>
-      abortable(Promise.resolve(call(scope, args, { ...kwargs, handed: given })), signal)
+      this.asked(signal, () => call(scope, args, { ...kwargs, handed: given }))
     try {
       return await ask(handed)
     } catch (err) {
@@ -1713,6 +1721,17 @@ export class MountEntry {
     const again = await this.handedFor(name, scope, dst, index)
     currentCaller().fileSignal?.throwIfAborted()
     return ask(again)
+  }
+
+  /**
+   * What `call` gets from the backend, waited for no longer than `stop`, what
+   * ends the line that asks (`lineStop`), none for a write. Once it has fired
+   * nothing more is asked for: neither what was on its way beside the call the
+   * line was stopped in, nor what would explain that one.
+   */
+  private async asked<T>(stop: AbortSignal | undefined, call: () => T | Promise<T>): Promise<T> {
+    if (hasAborted(stop)) throw makeAbortError(stop)
+    return abortable(Promise.resolve(call()), stop)
   }
 
   /**
@@ -1780,8 +1799,9 @@ export class MountEntry {
     index: IndexCacheStore,
     signal: AbortSignal | undefined,
     demand: Pick<Handed, 'consumeAll' | 'checkRemaining'>,
+    stop: AbortSignal | undefined,
   ): AsyncIterable<Uint8Array> {
-    yield* asStream(this.answer(vfs, index, scope, signal, demand))
+    yield* asStream(this.answer(vfs, index, scope, signal, demand, stop))
   }
 
   /**
@@ -2027,10 +2047,18 @@ export class MountEntry {
     this.requireSpelled('read', scope)
     const caller = this.onMount(currentCaller())
     const signal = callerSignal()
-    const stream =
+    const stop = this.lineStop()
+    if (hasAborted(stop)) throw makeAbortError(stop)
+    const opened =
       this.wants('read').length > 0 || vfs.read.constructor.name === 'AsyncFunction'
-        ? this.streamed(vfs, scope, this.index, signal, demand)
-        : asStream(bindCaller(caller, async () => vfs.read(scope, demand, 0, null, signal)))
+        ? null
+        : bindCaller(caller, async () => vfs.read(scope, demand, 0, null, signal))
+    // The first pull meets its failure; where none comes, nobody is to be told.
+    void opened?.catch(() => undefined)
+    const stream =
+      opened === null
+        ? this.streamed(vfs, scope, this.index, signal, demand, stop)
+        : asStream(opened)
     return this.activity.hold(
       withEgress(withCaller(this.observeStream(scope, this.index, stream), caller)),
     ) as AsyncIterable<Uint8Array>
@@ -3087,8 +3115,9 @@ export class MountEntry {
    * one whose read fails, is left out for its own read to meet: its chunks are
    * dropped and the room they took goes back at once, while its source is still
    * closing, so a refusal never holds up the other reads. Once the files kept
-   * come to `total`, no further read is started; one already under way is kept
-   * when it lands. Mirrors Python's `_read_each`.
+   * come to `total`, or the line that reads is stopped, no further read is
+   * started; one already under way is kept when it lands. Mirrors Python's
+   * `_read_each`.
    */
   private async readEach(
     scopes: readonly PathSpec[],
@@ -3097,13 +3126,14 @@ export class MountEntry {
     total: number | null = null,
   ): Promise<Map<string, Uint8Array>> {
     const counted = this.vfs instanceof RAMVFS
+    const stop = this.lineStop()
     const read = new Map<string, Uint8Array>()
     let built = heldBytes
     let kept = 0
     const pending = scopes[Symbol.iterator]()
     const readRest = async (): Promise<void> => {
       for (const scope of pending) {
-        if (total !== null && kept >= total) return
+        if ((total !== null && kept >= total) || hasAborted(stop)) return
         const parts: Uint8Array[] = []
         let size = 0
         let whole = false
@@ -3117,7 +3147,7 @@ export class MountEntry {
           size = 0
         }
         try {
-          const found = await this.answer(this.vfs, this.index, scope)
+          const found = await this.answer(this.vfs, this.index, scope, undefined, {}, stop)
           if (found instanceof Uint8Array) {
             if (found.byteLength <= limit) {
               if (!counted) {

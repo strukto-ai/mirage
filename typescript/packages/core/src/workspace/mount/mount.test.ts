@@ -34,6 +34,7 @@ import { Workspace } from '../workspace/workspace.ts'
 import { MountEntry } from './mount.ts'
 import type { DispatchFn } from '../../runtime/types.ts'
 import { Files } from '../files.ts'
+import type { Policy } from '../../policy/base.ts'
 import { SessionProfile } from '../../policy/profile.ts'
 import { command } from '../../commands/registry.ts'
 
@@ -2053,6 +2054,112 @@ it.each([
   } finally {
     logs.restore()
     await ws.close()
+  }
+})
+
+// A mount whose first call stops the line that makes it and is never answered.
+class StopsItsLine extends RAMVFS {
+  override readonly local = false
+  override readonly cachesReads = false
+  readonly stop = new AbortController()
+  readonly later: string[] = []
+
+  constructor() {
+    super()
+    for (const folder of ['/a', '/b']) {
+      this.store.dirs.add(folder)
+      this.store.files.set(`${folder}/f`, new Uint8Array([120, 10]))
+    }
+  }
+
+  private begun(name: string, path: PathSpec): Promise<never> | null {
+    if (this.stop.signal.aborted) {
+      this.later.push(`${name} ${path.virtual}`)
+      return null
+    }
+    this.stop.abort()
+    return new Promise(() => undefined)
+  }
+
+  override supports(name: string): boolean {
+    return !['read_tree', 'walk_tree', 'find'].includes(name) && super.supports(name)
+  }
+
+  override stat(path: PathSpec): Promise<FileStat> {
+    return this.begun('stat', path) ?? super.stat(path)
+  }
+
+  override readdir(path: PathSpec): Promise<FileStat[]> {
+    return this.begun('readdir', path) ?? super.readdir(path)
+  }
+
+  override read(...args: Parameters<RAMVFS['read']>): ReturnType<RAMVFS['read']> {
+    return this.begun('read', args[0]) ?? super.read(...args)
+  }
+}
+
+// Twin of test_a_stopped_line_asks_for_nothing_more.
+it.each([
+  'cat < /m/a/f',
+  'sort /m/a/f',
+  'cmp /m/a/f /m/b/f',
+  'paste /m/a/f /m/b/f',
+  'diff /m/a/f /m/b/f',
+  'diff -r /m/a /m/b',
+  'md5sum /m/a/f /m/b/f',
+  'du /m/a /m/b',
+  'find /m/a /m/b -maxdepth 1',
+  'ls /m/a /m/b',
+  'cp -r /m/a /m/b /out',
+])('%s asks for nothing more once it is stopped', async (line) => {
+  const mount = new StopsItsLine()
+  const ws = new Workspace({ '/': new RAMVFS(), '/m': mount }, { mode: MountMode.WRITE })
+  const { signal } = mount.stop
+  try {
+    await ws.shell('mkdir /out')
+    await expect(ws.shell(line, { signal })).rejects.toMatchObject({ name: 'AbortError' })
+    await ws.shell('sleep 0')
+    expect(mount.later).toEqual([])
+  } finally {
+    await ws.close()
+  }
+})
+
+// Twin of test_a_read_its_stop_gave_up_is_not_looked_into.
+it('looks no further into a read its stop gave up', async () => {
+  const mount = new StopsItsLine()
+  const judged: [string, boolean][] = []
+  const recorder: Policy = {
+    preVfs: ({ call, path }) => {
+      if (path.virtual === '/m/a/f') judged.push([call.name, mount.stop.signal.aborted])
+      return null
+    },
+  }
+  const ws = new Workspace({ '/m': mount }, { policies: [recorder] })
+  const { signal } = mount.stop
+  try {
+    await expect(ws.shell('sort /m/a/f', { signal })).rejects.toMatchObject({ name: 'AbortError' })
+    await ws.shell('sleep 0')
+    expect(judged).toEqual([['read', false]])
+  } finally {
+    await ws.close()
+  }
+})
+
+it('leaves no failure of a stream nobody pulls unheard', async () => {
+  const unheard: unknown[] = []
+  const onUnhandled = (err: unknown): void => {
+    unheard.push(err)
+  }
+  process.on('unhandledRejection', onUnhandled)
+  const entry = new MountEntry({ prefix: '/m/', vfs: new RAMVFS() })
+  try {
+    const stream = entry.readStream(PathSpec.fromStrPath('/m/missing', 'missing'))
+    await new Promise((resolve) => setImmediate(resolve))
+    expect(unheard).toEqual([])
+    await expect(materialize(stream)).rejects.toMatchObject({ code: 'ENOENT' })
+  } finally {
+    process.off('unhandledRejection', onUnhandled)
   }
 })
 

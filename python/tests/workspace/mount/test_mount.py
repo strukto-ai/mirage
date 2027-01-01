@@ -39,6 +39,7 @@ from mirage.core.ram.client import RAMState
 from mirage.errors.fs import enoent
 from mirage.errors.types import OperationNotSupportedError
 from mirage.io.types import ByteSource, IOResult, materialize
+from mirage.policy import Policy, VfsContext
 from mirage.types import FileStat, FileType, MountMode, PathSpec
 from mirage.utils.errors import MirageAbortError
 from mirage.vfs.base import VFS
@@ -1061,5 +1062,97 @@ async def test_timeout_ends_a_command_on_a_stuck_call(stuck, line, caplog):
         after = await ws.shell("cat /m/a/f")
         assert await after.stdout_str() == "x\n"
         assert [r for r in caplog.records if r.levelno > logging.DEBUG] == []
+    finally:
+        await ws.close()
+
+
+class StopsItsLine(RAMVFS):
+    """A mount whose first call stops the line that makes it and is never
+    answered."""
+
+    local = False
+    caches_reads = False
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.stop = asyncio.Event()
+        self.later: list[str] = []
+        for folder in ("/a", "/b"):
+            self._store.dirs.add(folder)
+            self._store.files[f"{folder}/f"] = b"x\n"
+
+    def supports(self, name: str) -> bool:
+        return name not in ("read_tree", "walk_tree") and super().supports(
+            name
+        )
+
+    async def _begun(self, name: str, path: PathSpec) -> None:
+        if self.stop.is_set():
+            self.later.append(f"{name} {path.virtual}")
+            return
+        self.stop.set()
+        await asyncio.Event().wait()
+
+    async def stat(self, path: PathSpec) -> FileStat:
+        await self._begun("stat", path)
+        return await super().stat(path)
+
+    async def readdir(self, path: PathSpec) -> list[FileStat]:
+        await self._begun("readdir", path)
+        return await super().readdir(path)
+
+    async def read(
+        self, path: PathSpec, offset: int = 0, size: int | None = None
+    ) -> bytes:
+        await self._begun("read", path)
+        return await super().read(path, offset, size)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "line",
+    [
+        "cat < /m/a/f",
+        "sort /m/a/f",
+        "cmp /m/a/f /m/b/f",
+        "paste /m/a/f /m/b/f",
+        "diff /m/a/f /m/b/f",
+        "diff -r /m/a /m/b",
+        "md5sum /m/a/f /m/b/f",
+        "du /m/a /m/b",
+        "find /m/a /m/b -maxdepth 1",
+        "ls /m/a /m/b",
+        "cp -r /m/a /m/b /out",
+    ],
+)
+async def test_a_stopped_line_asks_for_nothing_more(line):
+    mount = StopsItsLine()
+    ws = Workspace({"/": RAMVFS(), "/m": mount}, mode=MountMode.WRITE)
+    try:
+        await ws.shell("mkdir /out")
+        with pytest.raises(MirageAbortError):
+            await ws.shell(line, cancel=mount.stop)
+        await ws.shell("sleep 0")
+        assert mount.later == []
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_a_read_its_stop_gave_up_is_not_looked_into():
+    mount = StopsItsLine()
+    judged: list[tuple[str, bool]] = []
+
+    class Recorder(Policy):
+        async def pre_vfs(self, ctx: VfsContext) -> None:
+            if ctx.path.virtual == "/m/a/f":
+                judged.append((ctx.call.name, mount.stop.is_set()))
+
+    ws = Workspace({"/m": mount}, policies=[Recorder()])
+    try:
+        with pytest.raises(MirageAbortError):
+            await ws.shell("sort /m/a/f", cancel=mount.stop)
+        await ws.shell("sleep 0")
+        assert judged == [("read", False)]
     finally:
         await ws.close()
