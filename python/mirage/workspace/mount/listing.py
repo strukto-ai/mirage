@@ -15,6 +15,10 @@
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 from functools import partial
 
+from mirage.cache.index.constants import (
+    TREE_WRITE_FOLDERS,
+    TREE_WRITE_ROWS,
+)
 from mirage.cache.index.store import IndexCacheStore
 from mirage.cache.index.view import IndexView
 from mirage.cache.index.warm import entry_or_warm
@@ -257,15 +261,21 @@ async def _keep_listings(
 ) -> None:
     if root is not None:
         await index.put(key, root)
+    token = await index.refill_token() if refill is None else refill
     base = "" if key == "/" else key
+    page: list[tuple[str, list[tuple[str, FileStat]]]] = []
+    held = 0
     for relative, entries in listings.items():
+        if page and (
+            len(page) == TREE_WRITE_FOLDERS
+            or held + len(entries) > TREE_WRITE_ROWS
+        ):
+            await index.refill_dirs(page, token)
+            page, held = [], 0
         folder = f"{base}/{relative}" if relative else key
-        if (await index.list_dir(folder)).entries is None:
-            rows = [(row.name, row) for row in entries]
-            if refill is None:
-                await index.set_dir(folder, rows)
-            else:
-                await index.refill_dir(folder, rows, refill)
+        page.append((folder, [(row.name, row) for row in entries]))
+        held += len(entries)
+    await index.refill_dirs(page, token)
 
 
 async def stored_prefix(

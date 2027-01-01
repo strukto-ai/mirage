@@ -12,15 +12,18 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from datetime import datetime
 
 from mirage.cache.index.config import (
+    DirRead,
+    DirStamp,
     Evicted,
     IndexSnapshot,
     ListResult,
     LookupResult,
 )
+from mirage.cache.index.constants import TREE_READ_PAGE
 from mirage.errors.fs import enoent
 from mirage.errors.types import WalkDeclinedError
 from mirage.types import FileStat, FileType
@@ -289,6 +292,61 @@ class IndexCacheStore:
             refill=token,
         )
 
+    async def held_dirs(self, folders: Sequence[str]) -> dict[str, DirStamp]:
+        """Which listing each folder holds, of those with a complete, live one.
+
+        Args:
+            folders (Sequence[str]): directory keys.
+        """
+        held: dict[str, DirStamp] = {}
+        for folder in folders:
+            listing = await self.list_dir(folder)
+            if listing.entries is not None:
+                held[folder] = DirStamp(listing.version, "")
+        return held
+
+    async def refill_dirs(
+        self,
+        listings: Sequence[tuple[str, Sequence[tuple[str, FileStat]]]],
+        token: str,
+        expired_at: datetime | None = None,
+        *,
+        excluded: tuple[str, ...] = (),
+        refused: Mapping[str, str] | None = None,
+    ) -> dict[str, list[Evicted]]:
+        """Commit the complete listings one fetch proved, a folder before
+        those below it, each as ``refill_dir`` does.
+
+        A folder that holds a live listing keeps it: one that landed while
+        the fetch ran may be newer, and replacing it would report its newer
+        children gone.
+
+        Args:
+            listings (Sequence[tuple[str, Sequence[tuple[str, FileStat]]]]):
+                each directory key with its fetched children.
+            token (str): token captured before the backend fetch.
+            expired_at (datetime | None): optional deadline.
+            excluded (tuple[str, ...]): nested mounts to preserve.
+            refused (Mapping[str, str] | None): the stamp ``held_dirs`` gave
+                each live listing that may not be served, which gives way.
+
+        Returns:
+            dict[str, list[Evicted]]: the deletions of each folder written;
+            one that kept its listing, or whose fetch was retired, is left
+            out.
+        """
+        written: dict[str, list[Evicted]] = {}
+        for folder, entries in listings:
+            if folder not in (refused or {}):
+                if (await self.list_dir(folder)).entries is not None:
+                    continue
+            gone = await self.refill_dir(
+                folder, entries, token, expired_at, excluded=excluded
+            )
+            if gone is not None:
+                written[folder] = gone
+        return written
+
     async def _set_dir(
         self,
         vfs_path: str,
@@ -417,6 +475,34 @@ class IndexCacheStore:
         if over:
             raise WalkDeclinedError("cached tree exceeds walk limit")
 
+    async def read_dirs(
+        self, folders: Sequence[str], excluded: tuple[str, ...] = ()
+    ) -> dict[str, DirRead]:
+        """The last folder's listing, and those a walk of the tree opens
+        after it, as far as one read goes.
+
+        A walk opens the last folder first and then the folders in it, so a
+        store that reads ahead follows that order. This one reads no
+        further than the last folder, and leaves its rows to ``get``.
+
+        Args:
+            folders (Sequence[str]): the directory keys still to open.
+            excluded (tuple[str, ...]): nested mounts to stay out of.
+        """
+        return {folders[-1]: DirRead(await self.list_dir(folders[-1]))}
+
+    async def serves_listing(self, folder: str, version: str | None) -> bool:
+        """Whether a live listing may be served as it is.
+
+        A raw store belongs to no mount, so it serves each one; a mount's
+        view asks the mount's read policy.
+
+        Args:
+            folder (str): the listed directory's key.
+            version (str | None): the version stored with the listing.
+        """
+        return True
+
     async def stored_tree(
         self, key: str, limit: int | None = None, *, level: bool = False
     ) -> dict[str, FileStat] | None:
@@ -438,15 +524,35 @@ class IndexCacheStore:
         found: dict[str, FileStat] = {}
         base = "" if key == "/" else key
         pending = [key]
+        ahead: dict[str, DirRead] = {}
         while pending:
-            listing = await self.list_dir(pending.pop())
-            children = None if listing.window else listing.entries
-            if children is None:
+            if pending[-1] not in ahead:
+                ahead.update(
+                    await self.read_dirs(
+                        [
+                            f
+                            for f in pending[-TREE_READ_PAGE:]
+                            if f not in ahead
+                        ]
+                    )
+                )
+            folder = pending.pop()
+            read = ahead.pop(folder, None)
+            if read is None or read.listing.window:
+                return None
+            children = read.listing.entries
+            if children is None or not await self.serves_listing(
+                folder, read.listing.version
+            ):
                 return None
             if limit is not None:
                 self._check_tree_limit(len(found) + len(children) > limit)
             for child in children:
-                row = (await self.get(child)).entry
+                row = (
+                    (await self.get(child)).entry
+                    if read.rows is None
+                    else read.rows.get(child)
+                )
                 if not isinstance(row, FileStat):
                     return None
                 found[child[len(base) + 1 :]] = row

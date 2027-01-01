@@ -59,6 +59,17 @@ REGISTRY_PAGE = 128
 # Bound sibling read-ahead when only one row of a large directory is used.
 ROW_READ_BATCH = 256
 
+# How much of a tree one read of its listings brings: children and folders
+# together. A Redis script reads that many rows in under a millisecond, and a
+# folder with more sends its listing alone.
+TREE_READ_PAGE = 256
+
+# How much of a tree one write of its listings takes: its children, and its
+# folders, each of which sends the script that writes it. A folder with more
+# children is a page of its own.
+TREE_WRITE_ROWS = 1024
+TREE_WRITE_FOLDERS = 256
+
 # What one RAM index row costs its host at most, the host's row and the
 # key and name the index holds: measured near 0.8 KB in Python and 0.5 KB
 # on Node.

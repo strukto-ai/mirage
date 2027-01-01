@@ -123,6 +123,31 @@ class ListResult(BaseModel):
     window: bool = False
 
 
+@dataclass(frozen=True, slots=True)
+class DirRead:
+    """A folder's listing, with its children's rows where one read found
+    both.
+
+    ``rows`` leaves out a child whose row is not held, and is None where
+    the rows were not read.
+    """
+
+    listing: ListResult
+    rows: dict[str, FileStat] | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class DirStamp:
+    """Which listing of a folder an index holds.
+
+    ``stamp`` tells it from every other listing of that folder; a store that
+    cannot tell them apart leaves it empty.
+    """
+
+    version: str | None
+    stamp: str
+
+
 class IndexDirectory(BaseModel):
     entries: list[str]
     folders: list[int]

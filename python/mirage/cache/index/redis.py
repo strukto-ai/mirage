@@ -15,7 +15,7 @@
 import asyncio
 import functools
 import json
-from collections.abc import Awaitable, Callable, Coroutine, Sequence
+from collections.abc import Awaitable, Callable, Coroutine, Mapping, Sequence
 from datetime import datetime, timedelta, timezone
 from itertools import batched
 from typing import Any, Concatenate, ParamSpec, TypeVar, cast
@@ -34,6 +34,8 @@ except ModuleNotFoundError as _err:
 
 from mirage.cache.file.utils import glob_escape
 from mirage.cache.index.config import (
+    DirRead,
+    DirStamp,
     Evicted,
     IndexDirectory,
     ListResult,
@@ -54,10 +56,11 @@ from mirage.cache.index.constants import (
     PATHS_KEY,
     REGISTRY_PAGE,
     TOMBSTONE_PREFIX,
+    TREE_READ_PAGE,
 )
 from mirage.cache.index.listing_memo import ListingMemo
 from mirage.cache.index.store import IndexCacheStore
-from mirage.types import FileStat, FileType
+from mirage.types import FileStat, FileType, JsonValue
 from mirage.utils.clock import Clock
 from mirage.utils.ids import IdSource, SystemIdSource
 
@@ -69,6 +72,12 @@ def _text(value: str | bytes) -> str:
 _PendingSeed = tuple[
     dict[str, FileStat], dict[str, list[str]], datetime, str | None
 ]
+
+# The keys and the arguments of one call of a script.
+_ScriptCall = tuple[list[str], list[str]]
+
+# What ``listing_reply`` answers of a listing, empty where none is held.
+_ListingReply = list[Any]
 
 P = ParamSpec("P")
 R = TypeVar("R")
@@ -706,7 +715,7 @@ if next.partial then
 else
   redis.call('DEL', KEYS[2])
 end
-for i = 9, #ARGV, 2 do
+for i = 10, #ARGV, 2 do
   if next.partial then
     local old = redis.call('GET', ARGV[2] .. ARGV[i])
     if (old and is_dir(cjson.decode(old)))
@@ -733,8 +742,33 @@ if ARGV[8] ~= '' and not refill_holds(
     KEYS[1]) then
   return nil
 end
+-- Whether the folder holds a live listing this write gives way to: a
+-- complete one of a generation the writer is served, unless it is the one
+-- the writer may not serve.
+local function gives_way(prefix, path, index, held)
+  if not intact(prefix, path) then return false end
+  local fields = redis.call('HMGET', listing_keys(prefix, path),
+    'generation', 'expires_at', 'partial')
+  if fields[1] == held.refused or fields[3] == '1'
+      or held.now >= tonumber(fields[2]) then
+    return false
+  end
+  local began, directory = string.match(fields[1], '^(.*):([^:]*)$')
+  if directory ~= redis.call('GET', index .. ':' .. path) then
+    return false
+  end
+  if began == redis.call('GET', index) then return true end
+  for _, served in ipairs(held.served) do
+    if began == served then return true end
+  end
+  return false
+end
 local prefixes = {ARGV[2], ARGV[3], ARGV[4], ARGV[5]}
 local path = string.sub(KEYS[1], #ARGV[3] + 1)
+if ARGV[9] ~= ''
+    and gives_way(ARGV[3], path, KEYS[4], cjson.decode(ARGV[9])) then
+  return 0
+end
 track(KEYS[3], prefixes, {path})
 local _, listed, folders = listing_keys(ARGV[3], path)
 local listing = intact(ARGV[3], path) and redis.call('ZRANGE', listed, 1, -1) or {}
@@ -749,7 +783,7 @@ local function protected(child)
   return false
 end
 local named = {}
-for i = 9, #ARGV, 2 do
+for i = 10, #ARGV, 2 do
   named[ARGV[i]] = is_dir(cjson.decode(ARGV[i + 1]))
 end
 local seen, gone, flags = {}, {}, {}
@@ -780,7 +814,7 @@ end
 for i = 1, #tomb, 2 do
   if tomb[i] ~= '' then judge(tomb[i], buried[tomb[i]]) end
 end
-for i = 9, #ARGV, 2 do judge(ARGV[i], false) end
+for i = 10, #ARGV, 2 do judge(ARGV[i], false) end
 local roots = {}
 for i, child in ipairs(gone) do
   if flags[i] == 1 then roots[#roots + 1] = child end
@@ -802,7 +836,7 @@ end
 for _, root in ipairs(roots) do
   for _, child in ipairs(subtree(KEYS[3], root)) do remove(child) end
 end
-for i = 9, #ARGV, 2 do
+for i = 10, #ARGV, 2 do
   redis.call('SET', ARGV[2] .. ARGV[i], ARGV[i + 1])
   redis.call('ZADD', KEYS[3], 0, ARGV[i])
 end
@@ -836,21 +870,81 @@ prune(KEYS[4], prefixes, path)
 """
 )
 
-_READ_LISTING = (
+_LISTING_REPLY = (
     _LISTING_KEYS
     + """
-if not intact(ARGV[1], ARGV[2]) then return {} end
-local meta, listed = listing_keys(ARGV[1], ARGV[2])
-local fields = redis.call('HMGET', meta,
-  'generation', 'expires_at', 'partial', 'version', 'window')
-local children
-if ARGV[3] then
-  children = redis.call('ZSCORE', listed, ARGV[3]) and {ARGV[3]} or {}
-else
-  children = redis.call('ZRANGE', listed, 1, -1)
+-- What a host is told of a listing, nothing where none is held: its fields,
+-- the index's generation and the folder's now, and its children, or the one
+-- it asked about.
+local function listing_reply(prefix, path, index, directory, child)
+  if not intact(prefix, path) then return {} end
+  local meta, listed = listing_keys(prefix, path)
+  local fields = redis.call('HMGET', meta,
+    'generation', 'expires_at', 'partial', 'version', 'window')
+  local children
+  if child then
+    children = redis.call('ZSCORE', listed, child) and {child} or {}
+  else
+    children = redis.call('ZRANGE', listed, 1, -1)
+  end
+  return {fields[1], fields[2], fields[3], fields[4], fields[5],
+    redis.call('GET', index), redis.call('GET', directory), children}
 end
-return {fields[1], fields[2], fields[3], fields[4], fields[5],
-  redis.call('GET', KEYS[1]), redis.call('GET', KEYS[2]), children}
+"""
+)
+
+_READ_LISTING = (
+    _LISTING_REPLY
+    + """
+return listing_reply(ARGV[1], ARGV[2], KEYS[1], KEYS[2], ARGV[3])
+"""
+)
+
+# The listings a walk opens next, each with its rows, until the page is spent.
+# The walk opens the last folder first and then the folders in it, and so does
+# this. Which children are folders only steers what is read ahead: the host
+# walks by each row's own type. A first folder larger than the page sends its
+# listing alone.
+_READ_TREE = (
+    _LISTING_REPLY
+    + """
+local prefix, rows_prefix, left = ARGV[1], ARGV[2], tonumber(ARGV[3])
+local nested = {}
+for _, path in ipairs(cjson.decode(ARGV[4])) do nested[path] = true end
+local pending, read = {}, {}
+for i = 5, #ARGV do pending[#pending + 1] = ARGV[i] end
+while #pending > 0 and left > 0 do
+  local path = table.remove(pending)
+  local _, listed, folders = listing_keys(prefix, path)
+  left = left - redis.call('ZCARD', listed)
+  if left < 0 and #read > 0 then break end
+  local listing = listing_reply(
+    prefix, path, KEYS[1], KEYS[1] .. ':' .. path)
+  local children = listing[8]
+  if not children or left < 0 then
+    read[#read + 1] = {path, listing}
+    break
+  end
+  local rows = {}
+  for offset = 1, #children, 128 do
+    local keys = {}
+    for i = offset, math.min(offset + 127, #children) do
+      keys[#keys + 1] = rows_prefix .. children[i]
+    end
+    for _, row in ipairs(redis.call('MGET', unpack(keys))) do
+      rows[#rows + 1] = row
+    end
+  end
+  read[#read + 1] = {path, listing, rows}
+  local below = {}
+  for _, child in ipairs(redis.call('SMEMBERS', folders)) do
+    below[child] = not nested[child]
+  end
+  for _, child in ipairs(children) do
+    if below[child] then pending[#pending + 1] = child end
+  end
+end
+return read
 """
 )
 
@@ -1077,6 +1171,31 @@ class RedisIndexCacheStore(IndexCacheStore):
                 await self._recover_paths()
         raise RuntimeError("Redis index path registry recovery failed")
 
+    async def _eval_each(
+        self, script: str, calls: list[_ScriptCall]
+    ) -> list[Any]:
+        """Run a script once for each call, all in one round trip, each a
+        call of its own so none holds the server for the others. One that
+        needs the path registry scanned goes again through
+        ``_eval_complete``, whose one scan serves the rest.
+
+        Args:
+            script (str): the script.
+            calls (list[_ScriptCall]): each call's keys and arguments.
+        """
+        pipe = self._client.pipeline(transaction=False)
+        for keys, args in calls:
+            pipe.eval(script, len(keys), *keys, *args)
+        answers = await pipe.execute(raise_on_error=False)
+        for i, answer in enumerate(answers):
+            if isinstance(
+                answer, ResponseError
+            ) and "MIRAGE_INDEX_REGISTRY_MISSING" in str(answer):
+                answers[i] = await self._eval_complete(script, *calls[i])
+            elif isinstance(answer, Exception):
+                raise answer
+        return answers
+
     def seed(
         self,
         entries: dict[str, FileStat],
@@ -1135,8 +1254,22 @@ class RedisIndexCacheStore(IndexCacheStore):
     async def _directory_generations(self, paths: list[str]) -> dict[str, str]:
         if not paths:
             return {}
-        keys = [f"{self._directory_generation_prefix}{path}" for path in paths]
-        current = await self._client.mget(keys)
+        return await self._begin_generations(
+            paths, await self._client.mget(self._directory_keys(paths))
+        )
+
+    def _directory_keys(self, paths: list[str]) -> list[str]:
+        return [f"{self._directory_generation_prefix}{path}" for path in paths]
+
+    async def _begin_generations(
+        self, paths: list[str], current: list[str | bytes | None]
+    ) -> dict[str, str]:
+        """Each folder's generation, begun where it had none.
+
+        Args:
+            paths (list[str]): the folders.
+            current (list[str | bytes | None]): their generations as read.
+        """
         generations = {
             path: _text(token)
             for path, token in zip(paths, current)
@@ -1391,6 +1524,17 @@ class RedisIndexCacheStore(IndexCacheStore):
                 *(() if child is None else (child,)),
             ),
         )
+        return self._parse_listing(reply)
+
+    def _parse_listing(
+        self, reply: _ListingReply
+    ) -> tuple[ListResult, float | None]:
+        """A listing as Redis told of it, with its expiry, None where it is
+        not live.
+
+        Args:
+            reply (_ListingReply): what ``listing_reply`` answered.
+        """
         if not reply:
             return ListResult(status=LookupStatus.NOT_FOUND), None
         (
@@ -1429,6 +1573,71 @@ class RedisIndexCacheStore(IndexCacheStore):
             expires_at,
         )
 
+    async def read_dirs(
+        self, folders: Sequence[str], excluded: tuple[str, ...] = ()
+    ) -> dict[str, DirRead]:
+        kept = self._listings.whole(folders[-1])
+        if kept is not None:
+            return {folders[-1]: kept}
+        await self._flush_seed()
+        mark = self._listings.mark()
+        reply = await cast(
+            Awaitable[list[list[Any]]],
+            self._client.eval(
+                _READ_TREE,
+                1,
+                self._generation_key,
+                self._children_prefix,
+                self._entry_prefix,
+                TREE_READ_PAGE,
+                json.dumps([path.rstrip("/") for path in excluded]),
+                *folders,
+            ),
+        )
+        read: dict[str, DirRead] = {}
+        for path, listed, *rest in reply:
+            listing, expires_at = self._parse_listing(listed)
+            rows: dict[str, FileStat] | None = None
+            if expires_at is not None:
+                if rest:
+                    children = listing.entries or listing.partial_entries or []
+                    rows = {
+                        child: parse_row(raw)
+                        for child, raw in zip(children, rest[0], strict=True)
+                        if raw is not None
+                    }
+                self._listings.keep(
+                    mark, _text(path), listing, expires_at, rows or {}
+                )
+            read[_text(path)] = DirRead(listing, rows)
+        return read
+
+    async def held_dirs(self, folders: Sequence[str]) -> dict[str, DirStamp]:
+        if not folders:
+            return {}
+        await self._flush_seed()
+        # Asked about the sentinel, which every listing holds, so a listing
+        # comes without its children.
+        answers = await self._eval_each(
+            _READ_LISTING,
+            [
+                (
+                    [
+                        self._generation_key,
+                        f"{self._directory_generation_prefix}{folder}",
+                    ],
+                    [self._children_prefix, folder, ""],
+                )
+                for folder in folders
+            ],
+        )
+        held: dict[str, DirStamp] = {}
+        for folder, reply in zip(folders, answers, strict=True):
+            listing, _ = self._parse_listing(reply)
+            if listing.entries is not None:
+                held[folder] = DirStamp(listing.version, _text(reply[0]))
+        return held
+
     async def set_partial_dir(
         self,
         vfs_path: str,
@@ -1453,9 +1662,6 @@ class RedisIndexCacheStore(IndexCacheStore):
         refill: str | None = None,
     ) -> list[Evicted] | None:
         await self._flush_seed()
-        now = datetime.fromtimestamp(self.clock.now(), timezone.utc)
-        prefix = "/" if vfs_path == "/" else vfs_path + "/"
-
         # A refill's listing is of the generation its fetch began in.
         began, space, token = (refill or "").rpartition(" ")
         generation = (
@@ -1464,83 +1670,148 @@ class RedisIndexCacheStore(IndexCacheStore):
         directory_generation = await self._generation(
             f"{self._directory_generation_prefix}{vfs_path}"
         )
-        rows: list[tuple[str, str]] = []
-        for name, entry in entries:
-            rows.append((prefix + name, row_json(entry)))
-
-        expiry = (
-            expired_at
-            if expired_at is not None
-            else now + timedelta(seconds=self._ttl)
-        )
-        listing = IndexDirectory(
-            entries=[path for path, _ in rows],
-            folders=[
-                int(entry.type is FileType.DIRECTORY) for _, entry in entries
-            ],
-            expires_at=expiry.timestamp(),
-            generation=f"{generation}:{directory_generation}",
+        keys, args = self._listing_write(
+            vfs_path,
+            entries,
+            f"{generation}:{directory_generation}",
+            expired_at,
+            token,
             partial=partial,
-            version=None if partial else version,
             window=not partial and not evict,
+            excluded=excluded if evict else (),
+            version=None if partial else version,
         )
         if not evict:
-            accepted = await self._eval_complete(
-                _WRITE_LISTING,
-                [
-                    self._children_key(vfs_path),
-                    self._tombstone_prefix + vfs_path,
-                    self._paths_key,
-                    self._generation_key,
-                    f"{self._directory_generation_prefix}{vfs_path}",
-                ],
-                [
-                    listing.model_dump_json(),
-                    self._entry_prefix,
-                    self._children_prefix,
-                    self._tombstone_prefix,
-                    self._directory_generation_prefix,
-                    "[]",
-                    self._ids.uuid7(),
-                    token,
-                    *(value for row in rows for value in row),
-                ],
-            )
+            accepted = await self._eval_complete(_WRITE_LISTING, keys, args)
             return [] if accepted is not None else None
         # One script, so no other writer lands between reading the previous
         # listing and replacing it; the diff is against the true predecessor.
         result = cast(
             tuple[list[str | bytes], list[int]] | None,
-            await self._eval_complete(
-                _SWAP_LISTING,
-                [
-                    self._children_key(vfs_path),
-                    self._tombstone_prefix + vfs_path,
-                    self._paths_key,
-                    self._generation_key,
-                    f"{self._directory_generation_prefix}{vfs_path}",
-                ],
-                [
-                    listing.model_dump_json(),
-                    self._entry_prefix,
-                    self._children_prefix,
-                    self._tombstone_prefix,
-                    self._directory_generation_prefix,
-                    json.dumps([p.rstrip("/") for p in excluded]),
-                    self._ids.uuid7(),
-                    token,
-                    *(value for row in rows for value in row),
-                ],
-            ),
+            await self._eval_complete(_SWAP_LISTING, keys, args),
         )
-        if result is None:
-            return None
-        gone, folders = result
-        dropped: list[Evicted] = []
-        for raw, flag in zip(gone, folders):
-            key = _text(raw)
-            dropped.append(Evicted(key, folder=bool(flag)))
-        return dropped
+        return None if result is None else self._evicted(*result)
+
+    def _listing_write(
+        self,
+        vfs_path: str,
+        entries: Sequence[tuple[str, FileStat]],
+        generation: str,
+        expired_at: datetime | None,
+        token: str,
+        *,
+        partial: bool = False,
+        window: bool = False,
+        excluded: tuple[str, ...] = (),
+        version: str | None = None,
+        held: dict[str, JsonValue] | None = None,
+    ) -> _ScriptCall:
+        """The keys and arguments ``_WRITE_LISTING`` and ``_SWAP_LISTING``
+        write a listing from.
+
+        Args:
+            vfs_path (str): the listed directory's key.
+            entries (Sequence[tuple[str, FileStat]]): its children.
+            generation (str): the listing's generation, the index's and the
+                folder's.
+            expired_at (datetime | None): optional freshness deadline.
+            token (str): the refill token's count, "" for no refill.
+            partial (bool): incomplete page.
+            window (bool): capped view which proves nothing absent.
+            excluded (tuple[str, ...]): nested mounts to preserve.
+            version (str | None): backend listing version.
+            held (dict[str, JsonValue] | None): what tells a live listing
+                the write gives way to; None replaces any.
+        """
+        prefix = "/" if vfs_path == "/" else vfs_path + "/"
+        rows = [(prefix + name, row_json(entry)) for name, entry in entries]
+        listing = IndexDirectory(
+            entries=[path for path, _ in rows],
+            folders=[
+                int(entry.type is FileType.DIRECTORY) for _, entry in entries
+            ],
+            expires_at=self.clock.now() + self._ttl
+            if expired_at is None
+            else expired_at.timestamp(),
+            generation=generation,
+            partial=partial,
+            version=version,
+            window=window,
+        )
+        keys = [
+            self._children_key(vfs_path),
+            self._tombstone_prefix + vfs_path,
+            self._paths_key,
+            self._generation_key,
+            f"{self._directory_generation_prefix}{vfs_path}",
+        ]
+        args = [
+            listing.model_dump_json(),
+            self._entry_prefix,
+            self._children_prefix,
+            self._tombstone_prefix,
+            self._directory_generation_prefix,
+            json.dumps([p.rstrip("/") for p in excluded]),
+            self._ids.uuid7(),
+            token,
+            "" if held is None else json.dumps(held),
+            *(value for row in rows for value in row),
+        ]
+        return keys, args
+
+    @staticmethod
+    def _evicted(gone: list[str | bytes], folders: list[int]) -> list[Evicted]:
+        return [
+            Evicted(_text(path), folder=bool(flag))
+            for path, flag in zip(gone, folders, strict=True)
+        ]
+
+    @_counts_listing_write
+    async def refill_dirs(
+        self,
+        listings: Sequence[tuple[str, Sequence[tuple[str, FileStat]]]],
+        token: str,
+        expired_at: datetime | None = None,
+        *,
+        excluded: tuple[str, ...] = (),
+        refused: Mapping[str, str] | None = None,
+    ) -> dict[str, list[Evicted]]:
+        if not listings:
+            return {}
+        await self._flush_seed()
+        folders = [folder for folder, _ in listings]
+        index, *current = await self._client.mget(
+            [self._generation_key, *self._directory_keys(folders)]
+        )
+        directories = await self._begin_generations(folders, current)
+        began, _, count = token.rpartition(" ")
+        held: dict[str, JsonValue] = {
+            "now": self.clock.now(),
+            "served": []
+            if index is None
+            else list(self._listings.served(_text(index))),
+        }
+        answers = await self._eval_each(
+            _SWAP_LISTING,
+            [
+                self._listing_write(
+                    folder,
+                    entries,
+                    f"{began}:{directories[folder]}",
+                    expired_at,
+                    count,
+                    excluded=excluded,
+                    held={**held, "refused": (refused or {}).get(folder)},
+                )
+                for folder, entries in listings
+            ],
+        )
+        # None is a retired fetch's answer, 0 a live listing's that stayed.
+        return {
+            folder: self._evicted(*answer)
+            for (folder, _), answer in zip(listings, answers, strict=True)
+            if answer
+        }
 
     async def entries(self) -> dict[str, FileStat]:
         await self._flush_seed()

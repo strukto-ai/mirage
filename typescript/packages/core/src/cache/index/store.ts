@@ -15,7 +15,15 @@
 import { enoent } from '../../errors/fs.ts'
 import { FileStat, FileType } from '../../types.ts'
 import { type Clock, SystemClock } from '../../utils/clock.ts'
-import type { Evicted, IndexSnapshot, ListResult, LookupResult } from './config.ts'
+import type {
+  DirRead,
+  DirStamp,
+  Evicted,
+  IndexSnapshot,
+  ListResult,
+  LookupResult,
+} from './config.ts'
+import { TREE_READ_PAGE } from './constants.ts'
 
 export abstract class IndexCacheStore {
   /** The clock every listing deadline of this store is set and read on. */
@@ -136,6 +144,47 @@ export abstract class IndexCacheStore {
       token,
     )
   }
+  /** Which listing each folder holds, of those with a complete, live one. */
+  async heldDirs(folders: readonly string[]): Promise<Map<string, DirStamp>> {
+    const held = new Map<string, DirStamp>()
+    for (const folder of folders) {
+      const listing = await this.listDir(folder)
+      if (listing.entries != null) held.set(folder, { version: listing.version ?? null, stamp: '' })
+    }
+    return held
+  }
+  /**
+   * Commit the complete listings one fetch proved, a folder before those below
+   * it, each as `refillDir` does.
+   *
+   * A folder that holds a live listing keeps it: one that landed while the
+   * fetch ran may be newer, and replacing it would report its newer children
+   * gone.
+   *
+   * @param listings each directory key with its fetched children.
+   * @param token the token captured before the backend fetch.
+   * @param expiredAt optional deadline.
+   * @param excluded nested mounts to preserve.
+   * @param refused the stamp `heldDirs` gave each live listing that may not
+   *   be served, which gives way.
+   * @returns the deletions of each folder written; one that kept its listing,
+   *   or whose fetch was retired, is left out.
+   */
+  async refillDirs(
+    listings: readonly (readonly [string, readonly [string, FileStat][]])[],
+    token: string,
+    expiredAt?: Date | null,
+    excluded: readonly string[] = [],
+    refused: ReadonlyMap<string, string> = new Map(),
+  ): Promise<Map<string, Evicted[]>> {
+    const written = new Map<string, Evicted[]>()
+    for (const [folder, entries] of listings) {
+      if (!refused.has(folder) && (await this.listDir(folder)).entries != null) continue
+      const gone = await this.refillDir(folder, entries, token, expiredAt, { excluded })
+      if (gone !== null) written.set(folder, gone)
+    }
+    return written
+  }
   /**
    * The one listing write setDir and refillDir go through; a stale `refill`
    * token answers null.
@@ -244,6 +293,34 @@ export abstract class IndexCacheStore {
   }
 
   /**
+   * The last folder's listing, and those a walk of the tree opens after it,
+   * as far as one read goes.
+   *
+   * A walk opens the last folder first and then the folders in it, so a store
+   * that reads ahead follows that order. This one reads no further than the
+   * last folder, and leaves its rows to `get`.
+   *
+   * @param folders the directory keys still to open.
+   * @param _excluded nested mounts to stay out of.
+   */
+  async readDirs(
+    folders: readonly string[],
+    _excluded: readonly string[] = [],
+  ): Promise<Map<string, DirRead>> {
+    const folder = folders.at(-1)
+    if (folder === undefined) return new Map()
+    return new Map([[folder, { listing: await this.listDir(folder), rows: null }]])
+  }
+
+  /**
+   * Whether a live listing may be served as it is. A raw store belongs to no
+   * mount, so it serves each one; a mount's view asks the mount's read policy.
+   */
+  servesListing(_folder: string, _version: string | null): Promise<boolean> {
+    return Promise.resolve(true)
+  }
+
+  /**
    * A subtree read the stored listings answer, null when one does not: every
    * entry below the directory as its parent's listing holds it, keyed by its
    * path below `key`, which is what a walk of `readdir` and `stat` over the
@@ -260,13 +337,23 @@ export abstract class IndexCacheStore {
     const found = new Map<string, FileStat>()
     const base = key === '/' ? '' : key
     const pending = [key]
-    for (let folder = pending.pop(); folder !== undefined; folder = pending.pop()) {
-      const listing = await this.listDir(folder)
-      const children = listing.window === true ? null : (listing.entries ?? null)
+    const ahead = new Map<string, DirRead>()
+    for (let folder = pending.at(-1); folder !== undefined; folder = pending.at(-1)) {
+      if (!ahead.has(folder)) {
+        const unread = pending.slice(-TREE_READ_PAGE).filter((path) => !ahead.has(path))
+        for (const [path, read] of await this.readDirs(unread)) ahead.set(path, read)
+      }
+      pending.pop()
+      const read = ahead.get(folder)
+      ahead.delete(folder)
+      if (read === undefined || read.listing.window === true) return null
+      const children = read.listing.entries ?? null
       if (children === null) return null
+      if (!(await this.servesListing(folder, read.listing.version ?? null))) return null
       if (limit !== undefined) this.checkTreeLimit(found.size + children.length > limit)
       for (const child of children) {
-        const row: unknown = (await this.get(child)).entry
+        const row: unknown =
+          read.rows === null ? (await this.get(child)).entry : read.rows.get(child)
         if (!(row instanceof FileStat)) return null
         found.set(child.slice(base.length + 1), row)
         if (row.type === FileType.DIRECTORY) pending.push(child)

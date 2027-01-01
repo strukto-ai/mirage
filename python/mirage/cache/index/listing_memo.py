@@ -16,11 +16,11 @@ import copy
 import threading
 from collections import Counter, OrderedDict
 from collections.abc import Awaitable, Callable, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, replace
 from time import monotonic
 from weakref import WeakSet
 
-from mirage.cache.index.config import ListResult
+from mirage.cache.index.config import DirRead, ListResult
 from mirage.cache.index.constants import (
     DROPS_KEPT,
     LISTING_TRUST_WINDOW,
@@ -46,14 +46,25 @@ _HOLDERS_BY_PREFIX: dict[str, WeakSet["ListingMemo"]] = {}
 _PREFIX_LOCK = threading.Lock()
 
 
+@dataclass(frozen=True, slots=True)
+class ReadMark:
+    """Where a read of Redis began: the write counts before it, the time,
+    and the command that made it, None outside one."""
+
+    stamp: int | None
+    writes: int
+    row_writes: int
+    at: float
+
+
 @dataclass
 class _Read:
     writes_before: int
     read_at: float
     expires_at: float
     listing: ListResult
-    row_writes: int = -1
-    rows: dict[str, FileStat | None] = field(default_factory=dict)
+    row_writes: int
+    rows: dict[str, FileStat | None]
     # Where each listed key sits, built on the first lookup of one.
     positions: dict[str, int] | None = None
 
@@ -63,6 +74,11 @@ def _positions(kept: _Read) -> dict[str, int]:
         keys = kept.listing.entries or kept.listing.partial_entries or []
         kept.positions = {key: at for at, key in enumerate(keys)}
     return kept.positions
+
+
+def _copied(row: FileStat) -> FileStat:
+    """A kept row as a caller is handed it, whose edit never reaches it."""
+    return replace(row, extra=copy.deepcopy(row.extra))
 
 
 def _answer(
@@ -206,17 +222,96 @@ class ListingMemo:
             return _answer(kept.listing, child, kept)
         if narrow is not None and self._first_lookup(stamp, folder):
             return (await narrow())[0]
-        writes = _WRITES_BY_PREFIX[self._key_prefix]
-        read_at = monotonic()
+        mark = self.mark()
         listing, expires_at = await fetch()
-        if expires_at is None or _WRITES_BY_PREFIX[self._key_prefix] != writes:
-            return _answer(listing, child, None)
+        read = (
+            None
+            if expires_at is None
+            else self.keep(mark, folder, listing, expires_at, {})
+        )
+        return _answer(listing, child, read)
+
+    def mark(self) -> ReadMark:
+        """Where a read of Redis begins, for ``keep`` once it has answered."""
+        return ReadMark(
+            sole_command_started(),
+            _WRITES_BY_PREFIX[self._key_prefix],
+            _ROW_WRITES_BY_PREFIX[self._key_prefix],
+            monotonic(),
+        )
+
+    def keep(
+        self,
+        mark: ReadMark,
+        folder: str,
+        listing: ListResult,
+        expires_at: float,
+        rows: dict[str, FileStat],
+    ) -> _Read | None:
+        """Keep a listing for the command that read it, None where no command
+        did or a listing write has finished since.
+
+        Args:
+            mark (ReadMark): where the read began.
+            folder (str): the listed folder's key.
+            listing (ListResult): the listing read.
+            expires_at (float): the listing's own expiry.
+            rows (dict[str, FileStat]): the rows read with it.
+        """
+        if (
+            mark.stamp is None
+            or _WRITES_BY_PREFIX[self._key_prefix] != mark.writes
+        ):
+            return None
         while self._reads and not self._live(next(iter(self._reads.values()))):
             self._reads.popitem(last=False)
-        read = _Read(writes, read_at, expires_at, listing)
-        self._reads.pop((stamp, folder), None)
-        self._reads[stamp, folder] = read
-        return _answer(listing, child, read)
+        read = _Read(
+            mark.writes,
+            mark.at,
+            expires_at,
+            listing,
+            mark.row_writes,
+            {path: _copied(row) for path, row in rows.items()},
+        )
+        self._reads.pop((mark.stamp, folder), None)
+        self._reads[mark.stamp, folder] = read
+        return read
+
+    def whole(self, folder: str) -> DirRead | None:
+        """The listing the running command keeps of a folder, with the row of
+        every child, None where it lacks one.
+
+        Args:
+            folder (str): the listed folder's key.
+        """
+        stamp = sole_command_started()
+        kept = None if stamp is None else self._reads.get((stamp, folder))
+        if kept is None or not self._live(kept):
+            return None
+        self._drop_rewritten(kept)
+        rows: dict[str, FileStat] = {}
+        for child in kept.listing.entries or []:
+            row = kept.rows.get(child)
+            if row is None:
+                return None
+            rows[child] = _copied(row)
+        return DirRead(_answer(kept.listing, None, kept), rows)
+
+    def _drop_rewritten(self, kept: _Read) -> None:
+        """Drop the rows of a kept listing written since they were read.
+
+        Args:
+            kept (_Read): the kept listing.
+        """
+        writes = _ROW_WRITES_BY_PREFIX[self._key_prefix]
+        if kept.row_writes == writes:
+            return
+        with _PREFIX_LOCK:
+            written = _ROWS_WRITTEN_BY_PREFIX.get(self._key_prefix)
+            for done, (count, _) in (written or {}).items():
+                if count > kept.row_writes:
+                    kept.rows.pop(done, None)
+        kept.row_writes = writes
 
     def _first_lookup(self, stamp: int, folder: str) -> bool:
         now = monotonic()
@@ -250,14 +345,8 @@ class ListingMemo:
         kept = self._reads.get(key)
         if kept is None or not self._live(kept):
             return None
-        writes = _ROW_WRITES_BY_PREFIX[self._key_prefix]
-        if kept.row_writes != writes:
-            with _PREFIX_LOCK:
-                written = _ROWS_WRITTEN_BY_PREFIX.get(self._key_prefix)
-                for done, (count, _) in (written or {}).items():
-                    if count > kept.row_writes:
-                        kept.rows.pop(done, None)
-            kept.row_writes = writes
+        self._drop_rewritten(kept)
+        writes = kept.row_writes
         if path in kept.rows:
             row = kept.rows[path]
         else:
@@ -279,7 +368,7 @@ class ListingMemo:
             ):
                 kept.rows.update(found)
             row = found[path]
-        return None if row is None else copy.deepcopy(row)
+        return None if row is None else _copied(row)
 
     def row_wrote(self, path: str) -> None:
         """Count a finished write of one row, keeping its siblings' reads.

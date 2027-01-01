@@ -18,6 +18,8 @@ import { mutationLock } from '../file/io.ts'
 import type { FileCacheMixin } from '../file/mixin.ts'
 import {
   LookupStatus,
+  type DirRead,
+  type DirStamp,
   type Evicted,
   type IndexSnapshot,
   type ListResult,
@@ -272,13 +274,16 @@ export class IndexView extends IndexCacheStore {
     // about a listing the store has: a NOT_FOUND must stay one. A refusal
     // leaves the listing stored for the re-list to diff.
     if (
-      this.mayServeListing !== undefined &&
       (result.entries != null || result.partialEntries != null) &&
-      !(await this.mayServeListing(path, result.version ?? null))
+      !(await this.servesListing(path, result.version ?? null))
     ) {
       return { status: LookupStatus.EXPIRED }
     }
     return result
+  }
+
+  override servesListing(folder: string, version: string | null): Promise<boolean> {
+    return this.mayServeListing?.(folder, version) ?? Promise.resolve(true)
   }
 
   private fencedListDir(path: string, child: string | undefined): Promise<ListResult> {
@@ -287,16 +292,39 @@ export class IndexView extends IndexCacheStore {
       if (this.unverified) return { status: LookupStatus.EXPIRED }
       const result = await this.inner.listDir(path, child)
       if (!this.owns(path)) return { status: LookupStatus.NOT_FOUND }
-      // A child of a folder this mount owns is its own too, unless a nested
-      // mount sits at that very name.
-      const nested = new Set(this.excludedPrefixes())
-      const kept = (keys: readonly string[]): string[] =>
-        keys.filter((key) => !nested.has(key) || this.owns(key))
-      return {
-        ...result,
-        ...(result.entries == null ? {} : { entries: kept(result.entries) }),
-        ...(result.partialEntries == null ? {} : { partialEntries: kept(result.partialEntries) }),
+      return this.without(new Set(this.excludedPrefixes()), result)
+    })
+  }
+
+  /**
+   * A listing without the nested mounts it names: a child of a folder this
+   * mount owns is its own too, unless a nested mount sits at that very name.
+   */
+  private without(nested: ReadonlySet<string>, listing: ListResult): ListResult {
+    const kept = (keys: readonly string[]): string[] =>
+      keys.filter((key) => !nested.has(key) || this.owns(key))
+    return {
+      ...listing,
+      ...(listing.entries == null ? {} : { entries: kept(listing.entries) }),
+      ...(listing.partialEntries == null ? {} : { partialEntries: kept(listing.partialEntries) }),
+    }
+  }
+
+  override readDirs(
+    folders: readonly string[],
+    excluded: readonly string[] = [],
+  ): Promise<Map<string, DirRead>> {
+    return this.fence(async () => {
+      const owned = folders.filter((folder) => this.owns(folder))
+      if (this.unverified || owned.length === 0 || owned.at(-1) !== folders.at(-1))
+        return new Map<string, DirRead>()
+      const nested = this.excludedPrefixes()
+      const read = new Map<string, DirRead>()
+      for (const [folder, found] of await this.inner.readDirs(owned, [...excluded, ...nested])) {
+        if (this.owns(folder))
+          read.set(folder, { ...found, listing: this.without(new Set(nested), found.listing) })
       }
+      return read
     })
   }
 
@@ -447,6 +475,56 @@ export class IndexView extends IndexCacheStore {
       return result.filter((child) => this.owns(child.path))
     })
     if (gone !== null) await this.reportGone(gone)
+    return gone
+  }
+
+  override heldDirs(folders: readonly string[]): Promise<Map<string, DirStamp>> {
+    return this.fence(async () => {
+      if (this.unverified) return new Map<string, DirStamp>()
+      const held = await this.inner.heldDirs(folders.filter((folder) => this.owns(folder)))
+      return new Map([...held].filter(([folder]) => this.owns(folder)))
+    })
+  }
+
+  override async refillDirs(
+    listings: readonly (readonly [string, readonly [string, FileStat][]])[],
+    token: string,
+    expiredAt?: Date | null,
+    excluded: readonly string[] = [],
+    refused: ReadonlyMap<string, string> = new Map(),
+  ): Promise<Map<string, Evicted[]>> {
+    const givingWay = new Map(refused)
+    if (this.mayServeListing !== undefined) {
+      // Asked outside the fence, as for `listDir`. The stamp names the listing
+      // the gate refused, so a newer one still stays.
+      for (const [folder, held] of await this.heldDirs(listings.map(([folder]) => folder))) {
+        if (!(await this.servesListing(folder, held.version))) givingWay.set(folder, held.stamp)
+      }
+    }
+    const gone = await this.fence(async () => {
+      if (this.unverified) return new Map<string, Evicted[]>()
+      const owned = listings
+        .filter(([folder]) => this.owns(folder))
+        .map(([folder, entries]): [string, [string, FileStat][]] => {
+          const prefix = rstripSlash(folder) + '/'
+          return [folder, entries.filter(([name]) => this.owns(prefix + name))]
+        })
+      const written = await this.inner.refillDirs(
+        owned,
+        token,
+        this.deadline(expiredAt),
+        [...excluded, ...this.excludedPrefixes()],
+        givingWay,
+      )
+      for (const folder of written.keys()) this.noted(folder)
+      return new Map(
+        [...written].map(([folder, children]) => [
+          folder,
+          children.filter((child) => this.owns(child.path)),
+        ]),
+      )
+    })
+    await this.reportGone([...gone.values()].flat())
     return gone
   }
 

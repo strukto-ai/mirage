@@ -1653,6 +1653,10 @@ const LISTED: [string, FileStat][] = [
 type StoreWrite = (store: RedisIndexCacheStore) => Promise<unknown>
 
 const COUNTING = {
+  refillDirs: async (store) => {
+    await store.invalidateDir('/d')
+    await store.refillDirs([['/d', [['a', row('a')]]]], await store.refillToken())
+  },
   refillDir: async (store) => store.refillDir('/d', [['a', row('a')]], await store.refillToken()),
   invalidateMissing: (store) => store.invalidateMissing(['/d/new']),
   seed: (store) => {
@@ -1690,6 +1694,9 @@ type StoreRead =
   | 'get'
   | 'getMany'
   | 'listDir'
+  | 'readDirs'
+  | 'heldDirs'
+  | 'servesListing'
   | 'reportGone'
   | 'entries'
   | 'listedThisCommand'
@@ -2209,5 +2216,219 @@ describe.skipIf(skip)('a listing the host dropped, in Redis', () => {
       expect(await store.invalidateMissing(['/d/new'])).toBe(true)
       expect(await store.listDir('/d')).toEqual(EXPIRED)
     })
+  })
+})
+
+function dir(name: string): FileStat {
+  return new FileStat({ name, type: FileType.DIRECTORY })
+}
+
+/**
+ * Listings of a tree with its files dealt round its folders, which sit side by
+ * side or one in the next.
+ */
+function treeOf(folders: number, files: number, chain = false): [string, [string, FileStat][]][] {
+  const paths = ['/m']
+  for (let i = 0; i < folders; i++)
+    paths.push(`${chain ? (paths.at(-1) ?? '') : '/m'}/d${String(i)}`)
+  const listings = new Map(paths.map((path): [string, [string, FileStat][]] => [path, []]))
+  for (const path of paths.slice(1)) {
+    const at = path.lastIndexOf('/')
+    listings.get(path.slice(0, at))?.push([path.slice(at + 1), dir(path.slice(at + 1))])
+  }
+  for (let i = 0; i < files; i++) {
+    const name = `f${String(i)}`
+    const file = new FileStat({ name, type: FileType.FILE, size: i })
+    listings.get(paths[i % paths.length] ?? '')?.push([name, file])
+  }
+  return [...listings]
+}
+
+describe.skipIf(skip)('a tree in Redis', () => {
+  const prefix = `mirage:idx:test:${String(Date.now())}:${Math.random().toString(36).slice(2)}:`
+  let store: RedisIndexCacheStore
+
+  beforeEach(async () => {
+    store = new RedisIndexCacheStore({ url: REDIS_URL ?? '', keyPrefix: prefix, ttl: 60 })
+    await store.clear()
+  })
+
+  afterEach(async () => {
+    vi.restoreAllMocks()
+    await store.clear()
+    await store.close()
+  })
+
+  async function redis(): Promise<RedisClientLike> {
+    return (store as unknown as { client: () => Promise<RedisClientLike> }).client()
+  }
+
+  /**
+   * What each round trip sends: the calls a client is handed in one tick go
+   * out together, as does a `multi`.
+   */
+  async function trips(): Promise<string[][]> {
+    const c = await redis()
+    const sent: string[][] = []
+    let open: string[] | null = null
+    const note = (name: string): void => {
+      if (open === null) {
+        sent.push((open = []))
+        setImmediate(() => {
+          open = null
+        })
+      }
+      open.push(name)
+    }
+    for (const name of ['get', 'mGet', 'set', 'del', 'exists', 'eval'] as const) {
+      const call = (c[name] as (...args: unknown[]) => Promise<unknown>).bind(c)
+      vi.spyOn(c, name as 'get').mockImplementation(((...args: unknown[]) => {
+        note(name)
+        return call(...args)
+      }) as unknown as RedisClientLike['get'])
+    }
+    const multi = c.multi.bind(c)
+    vi.spyOn(c, 'multi').mockImplementation(() => {
+      const pipe = multi()
+      const exec = pipe.exec.bind(pipe)
+      pipe.exec = () => {
+        note('multi')
+        return exec()
+      }
+      return pipe
+    })
+    return sent
+  }
+
+  // Twin of test_a_tree_is_written_in_trips_its_folders_do_not_add_to.
+  it.each([
+    [1, false],
+    [20, false],
+    [200, false],
+    [1, true],
+    [20, true],
+    [200, true],
+  ])('writes %d folders in as many trips as one (chain=%s)', async (folders, chain) => {
+    const tree = treeOf(folders, 300, chain)
+    const token = await store.refillToken()
+    const sent = await trips()
+    // The generations, those not begun yet, and the writes.
+    expect((await store.refillDirs(tree, token)).size).toBe(folders + 1)
+    expect(sent.map((calls) => [calls[0], calls.length])).toEqual([
+      ['mGet', 1],
+      ['multi', 1],
+      ['eval', folders + 1],
+    ])
+    sent.length = 0
+    expect((await store.refillDirs(tree, token)).size).toBe(0)
+    expect(sent).toHaveLength(2)
+  })
+
+  // Twin of test_a_tree_is_read_in_trips_that_follow_its_rows.
+  it.each([
+    [1, 10, false, 1],
+    [100, 10, false, 1],
+    [200, 300, false, 3],
+    [60, 120, true, 1],
+    [200, 300, true, 3],
+  ])(
+    'reads %d folders and %d files by their rows (chain=%s, %d trips)',
+    async (folders, files, chain, expected) => {
+      await store.refillDirs(treeOf(folders, files, chain), await store.refillToken())
+      await commandScope(async () => {
+        const sent = await trips()
+        expect((await store.storedTree('/m'))?.size).toBe(folders + files)
+        expect(sent).toHaveLength(expected)
+        // The command keeps what it read: a walk below it, a listing and a row
+        // cost nothing more.
+        sent.length = 0
+        expect(await store.storedTree('/m/d0')).not.toBeNull()
+        expect((await store.listDir('/m/d0')).entries).toBeDefined()
+        expect((await store.get('/m/d0')).entry).toBeDefined()
+        expect(sent).toEqual([])
+      })
+    },
+  )
+
+  // Twin of test_a_folder_past_the_page_sends_its_listing_alone.
+  it('a folder past the page sends its listing alone', async () => {
+    await store.refillDirs(treeOf(0, 600), await store.refillToken())
+    await commandScope(async () => {
+      const sent = await trips()
+      expect((await store.storedTree('/m'))?.size).toBe(600)
+      expect(sent).toEqual([['eval'], ['mGet'], ['mGet'], ['mGet']])
+    })
+  })
+
+  // Twin of test_a_tree_read_sees_a_row_written_since.
+  it('sees a row written since', async () => {
+    await store.refillDirs(treeOf(2, 4), await store.refillToken())
+    await commandScope(async () => {
+      expect(await store.storedTree('/m')).not.toBeNull()
+      await store.put('/m/d0/f1', new FileStat({ name: 'f1', type: FileType.FILE, size: 99 }))
+      expect((await store.storedTree('/m'))?.get('d0/f1')?.size).toBe(99)
+      // A row Redis evicted leaves the tree for the backend to answer.
+      await (await redis()).del(`${prefix}mirage:idx:entry:/m/d0/f1`)
+    })
+    await commandScope(async () => {
+      expect(await store.storedTree('/m')).toBeNull()
+    })
+  })
+
+  // Twin of test_a_tree_write_scans_once_for_every_folder_that_goes.
+  it('scans once for every folder that goes', async () => {
+    const past = new Date(Date.now() - 1000)
+    for (let i = 0; i < 3; i++) {
+      await store.setDir(`/m/d${String(i)}`, [['dead', dir('dead')]], past)
+      await store.setDir(`/m/d${String(i)}/dead`, [['y', dir('y')]])
+    }
+    const c = await redis()
+    await c.del(`${prefix}mirage:idx:paths`)
+    const scan = vi.spyOn(c, 'scanIterator')
+    const written = await store.refillDirs(treeOf(20, 40), await store.refillToken())
+    expect(written.size).toBe(21)
+    expect([...written].filter(([, gone]) => gone.length > 0)).toEqual(
+      [0, 1, 2].map((i) => [`/m/d${String(i)}`, [{ path: `/m/d${String(i)}/dead`, folder: true }]]),
+    )
+    expect(scan).toHaveBeenCalledTimes(1)
+    expect([...(await store.entries()).keys()].filter((path) => path.includes('dead'))).toEqual([])
+  })
+
+  // Twin of test_a_listing_newer_than_the_one_refused_stays.
+  it('keeps a listing newer than the one refused', async () => {
+    const token = await store.refillToken()
+    await store.setDir('/m', [], null, { version: 'v1' })
+    const refused = new Map(
+      [...(await store.heldDirs(['/m']))].map(([folder, held]) => [folder, held.stamp]),
+    )
+    await store.setDir('/m', [['new', row('new')]], null, { version: 'v1' })
+    const written = await store.refillDirs(treeOf(1, 2), token, null, [], refused)
+    expect([...written.keys()]).toEqual(['/m/d0'])
+    expect((await store.listDir('/m')).entries).toEqual(['/m/new'])
+  })
+
+  // Twin of test_a_listing_its_folder_or_index_left_behind_gives_way.
+  it.each([':/m', ''])('replaces a listing left behind by generation%s', async (moved) => {
+    await store.setDir('/m', [['old', dir('old')]])
+    await (await redis()).set(`${prefix}mirage:idx:generation${moved}`, 'moved')
+    expect(await store.refillDirs(treeOf(1, 2), await store.refillToken())).toEqual(
+      new Map([
+        ['/m', [{ path: '/m/old', folder: true }]],
+        ['/m/d0', []],
+      ]),
+    )
+  })
+
+  // Twin of test_a_failed_tree_write_raises_its_own_error.
+  it('raises the error of a write that failed', async () => {
+    const token = await store.refillToken()
+    const c = await redis()
+    const send = c.eval.bind(c)
+    vi.spyOn(c, 'eval').mockImplementation((script, options) =>
+      options.keys[0]?.endsWith('/m/d0') === true
+        ? Promise.reject(new Error('refused'))
+        : send(script, options),
+    )
+    await expect(store.refillDirs(treeOf(1, 2), token)).rejects.toThrow('refused')
   })
 })

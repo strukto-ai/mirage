@@ -1,5 +1,6 @@
 import asyncio
 import os
+from contextlib import nullcontext
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from uuid import uuid4
@@ -11,10 +12,12 @@ from fakeredis.aioredis import FakeRedis
 from mirage.cache.file.ram import RAMFileCacheStore
 from mirage.cache.index import Evicted, LookupStatus, RAMIndexCacheStore
 from mirage.cache.index.config import row_json
+from mirage.cache.index.constants import TREE_READ_PAGE
 from mirage.cache.index.redis import RedisIndexCacheStore
 from mirage.cache.index.scope import command_scope
 from mirage.cache.index.store import IndexCacheStore
 from mirage.cache.index.view import IndexView
+from mirage.errors.types import OperationNotSupportedError
 from mirage.types import FileStat, FileType
 from mirage.utils.clock import ManualClock
 
@@ -1370,3 +1373,132 @@ async def test_failed_observation_recovery_preserves_deletion_history(
     ]
     assert removed == [Evicted(old, folder=directory)]
     assert await cache.get(body) is None
+
+
+TREE = [
+    ("/d", [("a", entry("a")), ("sub", folder("sub"))]),
+    ("/d/sub", [("x", entry("x"))]),
+]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("held", "kept"),
+    [
+        ("complete", ["/d/new"]),
+        ("window", ["/d/new"]),
+        ("partial", ["/d/a", "/d/sub"]),
+        ("expired", ["/d/a", "/d/sub"]),
+        ("refused", ["/d/a", "/d/sub"]),
+    ],
+)
+async def test_a_tree_refill_leaves_each_live_listing_alone(store, held, kept):
+    token = await store.refill_token()
+    rows = [("new", entry("new"))]
+    if held == "partial":
+        await store.set_partial_dir("/d", rows)
+    else:
+        past = datetime.now(timezone.utc) - timedelta(seconds=1)
+        await store.set_dir(
+            "/d",
+            rows,
+            past if held == "expired" else None,
+            window=held == "window",
+        )
+    stamps = await store.held_dirs(["/d", "/d/sub"])
+    assert set(stamps) == (
+        {"/d"} if held in ("complete", "window", "refused") else set()
+    )
+    written = await store.refill_dirs(
+        TREE,
+        token,
+        refused={"/d": stamps["/d"].stamp} if held == "refused" else None,
+    )
+    assert (await store.list_dir("/d")).entries == kept
+    assert (await store.list_dir("/d/sub")).entries == ["/d/sub/x"]
+    assert set(written) == (
+        {"/d/sub"} if kept == ["/d/new"] else {"/d", "/d/sub"}
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_tree_refill_reports_what_each_folder_lost(store):
+    past = datetime.now(timezone.utc) - timedelta(seconds=1)
+    await store.set_dir(
+        "/d", [("dead", folder("dead")), ("sub", folder("sub"))], past
+    )
+    await store.set_dir("/d/dead", [("y", entry("y"))])
+    await store.set_dir("/d/sub", [("old", entry("old"))], past)
+    written = await store.refill_dirs(TREE, await store.refill_token())
+    assert written == {
+        "/d": [Evicted("/d/dead", folder=True)],
+        "/d/sub": [Evicted("/d/sub/old", folder=False)],
+    }
+    assert set(await store.entries()) == {"/d/a", "/d/sub", "/d/sub/x"}
+
+
+@pytest.mark.asyncio
+async def test_a_tree_refill_retires_only_the_folder_contradicted(store):
+    token = await store.refill_token()
+    await store.invalidate_missing(["/d/sub/seen"])
+    assert await store.refill_dirs(TREE, token) == {"/d": []}
+    assert (await store.list_dir("/d")).entries == ["/d/a", "/d/sub"]
+    assert (await store.list_dir("/d/sub")).entries is None
+    assert await store.stored_tree("/d") is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("in_command", [False, True])
+async def test_a_stored_tree_answers_as_its_listings_do(store, in_command):
+    # One folder past what a read takes, one empty, and a chain.
+    tree = {"wide": folder("wide"), "none": folder("none")}
+    for i in range(TREE_READ_PAGE + 50):
+        tree[f"wide/f{i:03}"] = entry(f"f{i:03}")
+    for depth in range(1, 40):
+        tree["/".join(f"c{i}" for i in range(depth))] = folder(f"c{depth - 1}")
+    listings: dict[str, list[tuple[str, FileStat]]] = {"/d": []}
+    for path in sorted(tree):
+        parent, _, name = f"/d/{path}".rpartition("/")
+        listings[parent].append((name, tree[path]))
+        if tree[path].type is FileType.DIRECTORY:
+            listings[f"/d/{path}"] = []
+    await store.refill_dirs(list(listings.items()), await store.refill_token())
+    async with command_scope() if in_command else nullcontext():
+        # Asked again within the command, and handed rows of its own each time.
+        for _ in range(3):
+            found = await store.stored_tree("/d", len(tree))
+            assert found == tree
+            found["c0/c1"].extra["edited"] = True
+        with pytest.raises(OperationNotSupportedError):
+            await store.stored_tree("/d", len(tree) - 1)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("lost", ["window", "partial", "expired", "absent"])
+async def test_a_stored_tree_needs_each_listing_whole(store, lost):
+    await store.refill_dirs(TREE, await store.refill_token())
+    rows = [("x", entry("x"))]
+    if lost == "window":
+        await store.set_dir("/d/sub", rows, window=True)
+    elif lost == "partial":
+        await store.set_partial_dir("/d/sub", rows)
+    elif lost == "expired":
+        past = datetime.now(timezone.utc) - timedelta(seconds=1)
+        await store.set_dir("/d/sub", rows, past)
+    else:
+        await store.invalidate_dir("/d/sub")
+    assert await store.stored_tree("/d") is None
+
+
+@pytest.mark.asyncio
+async def test_a_tree_fetched_through_a_drop_serves_its_command_alone(store):
+    async with command_scope():
+        token = await store.refill_token()
+        await store.outdate()
+        assert set(await store.refill_dirs(TREE, token)) == {"/d", "/d/sub"}
+        found = await store.stored_tree("/d")
+        assert found is not None and set(found) == {"a", "sub", "sub/x"}
+        # One it holds already is live to it, so it stays.
+        assert await store.refill_dirs(TREE, token) == {}
+    async with command_scope():
+        assert await store.stored_tree("/d") is None
