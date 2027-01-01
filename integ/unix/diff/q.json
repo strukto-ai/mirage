@@ -109,6 +109,45 @@
         "stdout": "Files /data/sorted_a.txt and /data/sorted_b.txt differ\n",
         "stderr": ""
       }
+    },
+    {
+      "id": "diff_q_e_reports_a_missing_newline_where_it_compares_lines",
+      "seq": 120000169,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "gridfs",
+        "s3-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box",
+        "databricks",
+        "databricks-prefix",
+        "sharepoint-prefix"
+      ],
+      "command": "printf 'x\\ny' > /data/dq1; printf 'x\\nz\\n' > /data/dq2; printf 'X\\nY' > /data/dq3; diff -q -e /data/dq1 /data/dq2; echo rc=$?; diff -q -e -i /data/dq1 /data/dq2; echo rc=$?; diff -q -e -i /data/dq1 /data/dq3; echo rc=$?",
+      "expect": {
+        "exit": 0,
+        "stdout": "Files /data/dq1 and /data/dq2 differ\nrc=1\nFiles /data/dq1 and /data/dq2 differ\nrc=2\nrc=2\n",
+        "stderr": "diff: /data/dq1: No newline at end of file\n\ndiff: /data/dq1: No newline at end of file\n\ndiff: /data/dq3: No newline at end of file\n\n"
+      },
+      "flags": [
+        "q",
+        "e",
+        "i"
+      ]
     }
   ]
 }

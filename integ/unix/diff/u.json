@@ -308,6 +308,46 @@
         "stdout": "",
         "stderr": "diff: invalid context length 'x'\ndiff: Try 'diff --help' for more information.\ndiff: conflicting output style options\ndiff: Try 'diff --help' for more information.\ndiff: invalid width '0'\ndiff: Try 'diff --help' for more information.\ndiff: invalid context length 'x'\ndiff: Try 'diff --help' for more information.\ndiff: too many file label options\ndiff: invalid color 'bogus'\ndiff: Try 'diff --help' for more information.\ndiff: \\(: Unmatched ( or \\(\n"
       }
+    },
+    {
+      "id": "diff_c_and_u_keep_three_lines_of_context",
+      "seq": 120000170,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "seq 12 > /data/du1; seq 12 | sed 's/^6$/six/' > /data/du2; diff -U 1 -u --label a --label b /data/du1 /data/du2; diff -u -U 5 --label a --label b /data/du1 /data/du2; diff -C 0 -c --label a --label b /data/du1 /data/du2",
+      "expect": {
+        "exit": 1,
+        "stdout": "--- a\n+++ b\n@@ -3,7 +3,7 @@\n 3\n 4\n 5\n-6\n+six\n 7\n 8\n 9\n--- a\n+++ b\n@@ -1,11 +1,11 @@\n 1\n 2\n 3\n 4\n 5\n-6\n+six\n 7\n 8\n 9\n 10\n 11\n*** a\n--- b\n***************\n*** 3,9 ****\n  3\n  4\n  5\n! 6\n  7\n  8\n  9\n--- 3,9 ----\n  3\n  4\n  5\n! six\n  7\n  8\n  9\n",
+        "stderr": ""
+      },
+      "flags": [
+        "U",
+        "u",
+        "C",
+        "c"
+      ]
     }
   ]
 }

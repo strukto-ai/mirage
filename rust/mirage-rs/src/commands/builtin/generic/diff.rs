@@ -51,11 +51,15 @@ const C_FUNCTION: &[u8] = b"^[[:alpha:]$_]";
 /// 64 KiB.
 const WINDOW: usize = (64 << 10) - PIECE;
 
-/// A stream's metadata: the outcome and the context, and once the config's
-/// `typed` options were read (`checked`) what they settled: `mode`,
+/// A stream's metadata: the outcome, whether the inputs are `binary`, which
+/// shows no line of them, the context, and once the config's `typed` options
+/// were read (`checked`) what they settled: `mode`,
 /// `tab_size`, `line_formats` and `group_formats`.
-fn reported(config: &Config, checked: bool, outcome: &str) -> String {
+fn reported(config: &Config, checked: bool, outcome: &str, binary: bool) -> String {
     let mut metadata = serde_json::json!({"outcome": outcome, "context": config.context});
+    if binary {
+        metadata["binary"] = serde_json::json!(true);
+    }
     if checked {
         metadata["mode"] = serde_json::json!(config.mode);
         metadata["tab_size"] = serde_json::json!(config.tab_size);
@@ -102,8 +106,12 @@ pub fn open(config: &[u8]) -> Result<Box<dyn Stream>, StreamError> {
         )?);
     }
     // -B, -I and --strip-trailing-cr need the whole pair, so -q under one
-    // of them takes the full diff and prints nothing.
-    let whole = config.ignore_blank_lines || !ignore.is_empty() || config.strip_trailing_cr;
+    // of them takes the full diff and prints nothing. So does a script that
+    // compares lines, which reports a last one without its newline.
+    let whole = config.ignore_blank_lines
+        || !ignore.is_empty()
+        || config.strip_trailing_cr
+        || config.mode == Mode::Ed && config.rewrites();
     if config.brief && !whole {
         let lines = if config.rewrites() { None } else { Some(false) };
         return Ok(Box::new(Brief {
@@ -143,6 +151,7 @@ pub fn open(config: &[u8]) -> Result<Box<dyn Stream>, StreamError> {
         stderr: Vec::new(),
         status: 0,
         equal: true,
+        binary: false,
     }))
 }
 
@@ -262,6 +271,7 @@ struct Diff {
     stderr: Vec<u8>,
     status: i32,
     equal: bool,
+    binary: bool,
 }
 
 /// Lines by where each of them ends, 0 first.
@@ -581,51 +591,83 @@ async fn set_aside(
     false
 }
 
-/// Changes as hunks: those no further apart than twice the context, with the
-/// equal lines around them. A hunk whose changes were all set aside is none.
+/// Equal lines between two changes.
+#[derive(Clone, Copy)]
+struct Gap {
+    old: usize,
+    new: usize,
+    len: usize,
+}
+
+impl Gap {
+    /// The first `len` lines of it, or the last.
+    fn part(self, len: usize, last: bool) -> (DiffOp, bool) {
+        let from = if last { self.len - len } else { 0 };
+        (
+            DiffOp::Equal {
+                old_index: self.old + from,
+                new_index: self.new + from,
+                len,
+            },
+            false,
+        )
+    }
+}
+
+/// Changes as hunks, with the equal lines around them: a change goes with the
+/// one before it no further off than twice the context, and one set aside
+/// only nearer than the context is long. A hunk whose changes were all set
+/// aside is none.
 #[derive(Default)]
 struct Hunks {
     context: usize,
+    /// The equal lines since the last change.
+    gap: Option<Gap>,
     open: Ops,
     wanted: bool,
     done: VecDeque<Ops>,
 }
 
 impl Hunks {
-    fn add(&mut self, op: DiffOp, ignorable: bool, last: bool) {
-        let DiffOp::Equal {
-            old_index,
-            new_index,
+    fn add(&mut self, op: DiffOp, ignorable: bool) {
+        if let DiffOp::Equal {
+            old_index: old,
+            new_index: new,
             len,
         } = op
-        else {
-            self.open.push_back((op, ignorable));
-            self.wanted |= !ignorable;
+        {
+            self.gap = Some(Gap { old, new, len });
             return;
-        };
-        let part = |from: usize, len: usize| {
-            let (old_index, new_index) = (old_index + from, new_index + from);
-            (
-                DiffOp::Equal {
-                    old_index,
-                    new_index,
-                    len,
-                },
-                false,
-            )
-        };
-        let context = len.min(self.context);
-        if self.open.is_empty() {
-            self.open.push_back(part(len - context, context));
-        } else if last {
-            self.open.push_back(part(0, context));
-        } else if len > self.context * 2 {
-            self.open.push_back(part(0, context));
-            self.close();
-            self.open.push_back(part(len - context, context));
-        } else {
-            self.open.push_back((op, false));
         }
+        if let Some(gap) = self.gap.take() {
+            let context = gap.len.min(self.context);
+            let near = if ignorable {
+                gap.len < self.context
+            } else {
+                gap.len <= self.context * 2
+            };
+            if !self.open.is_empty() && near {
+                self.open.push_back(gap.part(gap.len, false));
+            } else {
+                if !self.open.is_empty() {
+                    self.open.push_back(gap.part(context, false));
+                    self.close();
+                }
+                self.open.push_back(gap.part(context, true));
+            }
+        }
+        self.open.push_back((op, ignorable));
+        self.wanted |= !ignorable;
+    }
+
+    /// The hunks, once every change was added.
+    fn finish(mut self) -> VecDeque<Ops> {
+        if let Some(gap) = self.gap.take().filter(|_| !self.open.is_empty()) {
+            let context = gap.len.min(self.context);
+            self.open.push_back(gap.part(context, false));
+        }
+        self.close();
+        self.done
     }
 
     fn close(&mut self) {
@@ -673,8 +715,7 @@ async fn compare(
         ..Hunks::default()
     };
     let mut budget = STEPS;
-    let count = ops.len();
-    for (at, op) in ops.into_iter().enumerate() {
+    for op in ops {
         pace.spend(1).await;
         let change = op.tag() != DiffTag::Equal;
         let mut ignorable = change && (config.ignore_blank_lines || !ignore.is_empty());
@@ -694,15 +735,14 @@ async fn compare(
             break;
         }
         match config.mode {
-            Mode::Unified | Mode::Context => hunks.add(op, ignorable, at + 1 == count),
+            Mode::Unified | Mode::Context => hunks.add(op, ignorable),
             Mode::Sides | Mode::Merged => found.ops.push_back((op, ignorable)),
             Mode::Ed if wanted => found.ops.push_front((op, false)),
             Mode::Normal | Mode::Rcs if wanted => found.ops.push_back((op, false)),
             _ => {}
         }
     }
-    hunks.close();
-    found.hunks = hunks.done;
+    found.hunks = hunks.finish();
     Ok(found)
 }
 
@@ -742,13 +782,8 @@ enum Piece {
         ending: Ending,
         ed: bool,
     },
-    /// One side-by-side row per step: an operation's lines paired, the
-    /// ignorable ones as if they were common.
-    Sides {
-        op: DiffOp,
-        at: usize,
-        ignorable: bool,
-    },
+    /// One side-by-side row per step, the lines still to print paired.
+    Sides(Stretch),
     /// One line per step, written by a merged output's line format: the
     /// old lines' at 0, the new lines' at 1, the unchanged lines' at 2.
     Formatted {
@@ -761,6 +796,15 @@ enum Piece {
         byte: u8,
         count: usize,
     },
+}
+
+/// Lines of each side that go together: what one change takes out and puts
+/// in, or what is common, lines neither side changes and the changes `-B` and
+/// `-I` set aside among them.
+struct Stretch {
+    old: Range<usize>,
+    new: Range<usize>,
+    common: bool,
 }
 
 impl From<Part> for Piece {
@@ -926,6 +970,7 @@ impl Diff {
         self.inputs = found.inputs;
         self.records = found.records;
         self.equal = found.equal;
+        self.binary = found.binary;
         self.status = if self.equal { 0 } else { 1 };
         let (mode, brief) = (self.config.mode, self.config.brief);
         if found.binary {
@@ -936,7 +981,7 @@ impl Diff {
             self.release_inputs();
             return;
         }
-        if mode == Mode::Ed && !brief {
+        if mode == Mode::Ed {
             for (bytes, label) in [
                 (&self.inputs[0], &self.config.old_label),
                 (&self.inputs[1], &self.config.new_label),
@@ -1045,21 +1090,19 @@ impl Diff {
                 return;
             }
         }
-        let Some((op, ignorable)) = self.ops.pop_front() else {
+        if matches!(self.config.mode, Mode::Sides | Mode::Merged) {
+            if let Some(stretch) = self.stretch() {
+                if self.config.mode == Mode::Sides {
+                    self.pieces.push_back(Piece::Sides(stretch));
+                } else {
+                    self.merged_group(stretch);
+                }
+            }
+            return;
+        }
+        let Some((op, _)) = self.ops.pop_front() else {
             return;
         };
-        if self.config.mode == Mode::Sides {
-            self.pieces.push_back(Piece::Sides {
-                op,
-                at: 0,
-                ignorable,
-            });
-            return;
-        }
-        if self.config.mode == Mode::Merged {
-            self.merged_group(op, ignorable);
-            return;
-        }
         let a = op.old_range();
         let b = op.new_range();
         if self.config.mode == Mode::Unified {
@@ -1117,22 +1160,24 @@ impl Diff {
         }
     }
 
+    /// The next lines that go together, None once there are none.
+    fn stretch(&mut self) -> Option<Stretch> {
+        let is_common = |(op, set_aside): &(DiffOp, bool)| op.tag() == DiffTag::Equal || *set_aside;
+        let first = self.ops.pop_front()?;
+        let common = is_common(&first);
+        let (mut old, mut new) = (first.0.old_range(), first.0.new_range());
+        while common && self.ops.front().is_some_and(is_common) {
+            let (next, _) = self.ops.pop_front()?;
+            old.end = next.old_range().end;
+            new.end = next.new_range().end;
+        }
+        Some(Stretch { old, new, common })
+    }
+
     /// One group of a merged output by its group format: the lines one
-    /// change takes out, puts in or replaces, or a run of lines neither
-    /// file changes, which takes in every change `-B` and `-I` set aside.
-    fn merged_group(&mut self, op: DiffOp, ignorable: bool) {
-        let common = |op: &DiffOp, ignorable: bool| op.tag() == DiffTag::Equal || ignorable;
-        let (mut old, mut new) = (op.old_range(), op.new_range());
-        let format = if common(&op, ignorable) {
-            while let Some((next, _)) = self
-                .ops
-                .front()
-                .filter(|(next, set_aside)| common(next, *set_aside))
-            {
-                old.end = next.old_range().end;
-                new.end = next.new_range().end;
-                self.ops.pop_front();
-            }
+    /// change takes out, puts in or replaces, or the common ones.
+    fn merged_group(&mut self, Stretch { old, new, common }: Stretch) {
+        let format = if common {
             2
         } else if new.is_empty() {
             0
@@ -1202,56 +1247,84 @@ impl Diff {
     }
 
     /// The text of one half of a side-by-side row from column `from`, as
-    /// much as fits by `to`; trailing blanks are left to the padding. The
-    /// column it ends at.
+    /// much as fits by `to`, a tab only when more would after it: the column
+    /// it ends at. A carriage return starts the half over, and a backspace
+    /// goes back a column.
     fn half(&self, text: &[u8], from: usize, to: usize, out: &mut Vec<u8>) -> usize {
-        let mut column = from;
-        let mut written = out.len();
-        let mut end = from;
+        let tab = self.config.tab_stop();
+        // Where the text has come to, and where what is printed of it has.
+        let (mut at, mut column) = (from, from);
+        let mut read = 0;
+        let mut goes_back = None;
         // Read as the column fills, so a long line costs only what is shown.
-        let units: Box<dyn Iterator<Item = (u32, &[u8])> + '_> = if self.config.utf8 {
+        let units: Box<dyn Iterator<Item = (Option<u32>, &[u8])> + '_> = if self.config.utf8 {
             Box::new(text.utf8_chunks().flat_map(|chunk| {
                 let valid = chunk.valid();
                 valid
                     .char_indices()
-                    .map(move |(at, c)| (u32::from(c), &valid.as_bytes()[at..at + c.len_utf8()]))
-                    .chain(chunk.invalid().chunks(1).map(|byte| (0x80, byte)))
+                    .map(move |(at, c)| {
+                        let bytes = &valid.as_bytes()[at..at + c.len_utf8()];
+                        (Some(u32::from(c)), bytes)
+                    })
+                    .chain(chunk.invalid().chunks(1).map(|byte| (None, byte)))
             }))
         } else {
-            Box::new(text.chunks(1).map(|byte| (u32::from(byte[0]), byte)))
+            Box::new(text.chunks(1).map(|byte| (Some(u32::from(byte[0])), byte)))
         };
         for (cp, bytes) in units {
-            if cp == u32::from(b'\t') {
-                let tab = self.config.tab_stop();
-                let next = from + ((column - from) / tab + 1) * tab;
-                if next > to {
-                    break;
+            read += bytes.len();
+            match bytes {
+                b"\t" => {
+                    let next = from + ((at - from) / tab + 1) * tab;
+                    if self.config.expand_tabs && at == column {
+                        out.resize(out.len() + next.min(to) - column, b' ');
+                        column = next.min(to);
+                    } else if at == column && next < to {
+                        out.push(b'\t');
+                        column = next;
+                    }
+                    at = next;
                 }
-                if self.config.expand_tabs {
-                    out.resize(out.len() + (next - column), b' ');
-                } else {
-                    out.push(b'\t');
+                b"\r" => {
+                    out.push(b'\r');
+                    self.pad(0, from, out);
+                    (at, column) = (from, from);
                 }
-                column = next;
-                continue;
+                b"\x08" if at > from => {
+                    at -= 1;
+                    if at < column {
+                        out.push(8);
+                        column = at;
+                    } else if at < to {
+                        out.resize(out.len() + at - column, b' ');
+                        column = at;
+                    }
+                }
+                b"\x08" => {}
+                _ => {
+                    let width = match cp {
+                        Some(cp) if cp < 0x80 || self.config.utf8 => char_width(cp) as usize,
+                        _ => 0,
+                    };
+                    // Of what takes no column, only a character that is no
+                    // space shows once the half is full.
+                    let shows = width > 0 || cp.is_some() && !matches!(bytes, b"\x0b" | b"\x0c");
+                    at += width;
+                    if at < to || at == to && shows {
+                        out.extend_from_slice(bytes);
+                        column = at;
+                    }
+                }
             }
-            let width = if cp >= 0x80 && !self.config.utf8 {
-                0
-            } else {
-                char_width(cp) as usize
-            };
-            if column + width > to {
+            // Nothing past the half shows, but for what goes back into it.
+            if at > to
+                && !*goes_back
+                    .get_or_insert_with(|| memchr::memchr2(b'\r', 8, &text[read..]).is_some())
+            {
                 break;
             }
-            out.extend_from_slice(bytes);
-            column += width;
-            if !(cp == u32::from(b' ') || cp == 0x0b || cp == 0x0c || cp == u32::from(b'\r')) {
-                written = out.len();
-                end = column;
-            }
         }
-        out.truncate(written);
-        end
+        column
     }
 
     /// Padding from column `from` to `to`: tabs to each stop on the way,
@@ -1307,17 +1380,17 @@ impl Diff {
         out
     }
 
-    /// The next row of a side-by-side operation, None once it has none.
-    fn side(&self, op: &DiffOp, at: usize, ignorable: bool) -> Option<Vec<u8>> {
-        let a = op.old_range();
-        let b = op.new_range();
-        let left = (at < a.len()).then(|| self.line(0, a.start + at));
-        let right = (at < b.len()).then(|| self.line(1, b.start + at));
+    /// The next row of lines side by side, None once none is left.
+    fn side(&self, stretch: &mut Stretch) -> Option<Vec<u8>> {
+        let common = stretch.common;
+        let left = stretch.old.next().map(|at| self.line(0, at));
+        let right = stretch.new.next().map(|at| self.line(1, at));
         if left.is_none() && right.is_none() {
             return None;
         }
-        let common = op.tag() == DiffTag::Equal || ignorable;
-        if common && self.config.suppress_common {
+        // Nor is a common line the right alone has printed under
+        // `--left-column`.
+        if common && (self.config.suppress_common || self.config.left_column && left.is_none()) {
             return Some(Vec::new());
         }
         let mark = match (left, right) {
@@ -1438,13 +1511,9 @@ impl Diff {
                     }
                     self.formatted(input, index, format);
                 }
-                Piece::Sides { op, at, ignorable } => {
-                    if let Some(row) = self.side(&op, at, ignorable) {
-                        self.pieces.push_front(Piece::Sides {
-                            op,
-                            at: at + 1,
-                            ignorable,
-                        });
+                Piece::Sides(mut stretch) => {
+                    if let Some(row) = self.side(&mut stretch) {
+                        self.pieces.push_front(Piece::Sides(stretch));
                         if !row.is_empty() {
                             self.pieces.push_front(Piece::Text(row.into(), 0));
                         }
@@ -1490,11 +1559,14 @@ impl Diff {
                     self.pieces.push_front(Piece::Text(tail.into(), 0));
                     let text = bytes.start..bytes.end - usize::from(newline);
                     self.pieces.push_front(if self.config.expand_tabs {
+                        // Only a normal or context line starts over with
+                        // its mark.
+                        let unified = self.config.mode == Mode::Unified;
                         Piece::Expand {
                             input,
                             bytes: text,
                             column: 0,
-                            prefix,
+                            prefix: if unified { b"" } else { prefix },
                         }
                     } else {
                         Piece::Range { input, bytes: text }
@@ -1597,7 +1669,8 @@ impl Stream for Diff {
     /// `line_formats` and `group_formats`.
     fn metadata(&self, out: &mut Vec<u8>) {
         let outcome = if self.equal { "equal" } else { "different" };
-        out.extend_from_slice(reported(&self.config, self.checked, outcome).as_bytes());
+        let metadata = reported(&self.config, self.checked, outcome, self.binary);
+        out.extend_from_slice(metadata.as_bytes());
     }
     fn take_stderr(&mut self, out: &mut Vec<u8>) {
         out.append(&mut self.stderr);
@@ -1824,7 +1897,8 @@ impl Stream for Brief {
         } else {
             "equal"
         };
-        out.extend_from_slice(reported(&self.config, self.checked, outcome).as_bytes());
+        let metadata = reported(&self.config, self.checked, outcome, false);
+        out.extend_from_slice(metadata.as_bytes());
     }
 }
 
@@ -2439,6 +2513,98 @@ mod output_tests {
     }
 
     // Outputs from diff 3.10 (debian:stable-slim).
+    // Each from diff 3.10 (diffutils on debian:stable-slim).
+    #[test]
+    fn common_lines_pair_up_across_a_change_set_aside() {
+        let old = "one\n\ntwo\n#a\nthree\nfour\n\n\nfive\n";
+        let new = "one\ntwo\n#b\n#c\nthree\n4\nfive\n\nsix\n";
+        let sides = |more: Value| {
+            let mut options = json!({"mode": "sides", "widths": ["40"]});
+            options
+                .as_object_mut()
+                .unwrap()
+                .extend(more.as_object().unwrap().clone());
+            written(options, old, new)
+        };
+        assert_eq!(
+            sides(json!({"ignore_blank_lines": true})).0,
+            "one\t\t\tone\n\t\t\ttwo\ntwo\t\t   (\n#a\t\t   |\t#b\n\t\t   >\t#c\n\
+             three\t\t\tthree\nfour\t\t   |\t4\n\t\t   <\n\t\t   <\n\
+             five\t\t\tfive\n\t\t   >\n\t\t   >\tsix\n"
+        );
+        assert_eq!(
+            sides(json!({"ignore_blank_lines": true, "left_column": true})).0,
+            "one\t\t   (\n\t\t   (\ntwo\t\t   (\n#a\t\t   |\t#b\n\t\t   >\t#c\n\
+             three\t\t   (\nfour\t\t   |\t4\n\t\t   <\n\t\t   <\n\
+             five\t\t   (\n\t\t   >\n\t\t   >\tsix\n"
+        );
+        assert_eq!(
+            sides(json!({"ignore_lines": ["^#"], "left_column": true})).0,
+            "one\t\t   (\n\t\t   <\ntwo\t\t   (\n#a\t\t   (\nthree\t\t   (\n\
+             four\t\t   |\t4\n\t\t   <\n\t\t   <\nfive\t\t   (\n\
+             \t\t   >\n\t\t   >\tsix\n"
+        );
+        assert_eq!(
+            sides(json!({"ignore_lines": ["^#"]})).0,
+            "one\t\t\tone\n\t\t   <\ntwo\t\t\ttwo\n#a\t\t\t#b\nthree\t\t\t#c\n\
+             \t\t   )\tthree\nfour\t\t   |\t4\n\t\t   <\n\t\t   <\n\
+             five\t\t\tfive\n\t\t   >\n\t\t   >\tsix\n"
+        );
+    }
+
+    #[test]
+    fn a_full_half_still_shows_what_takes_no_column() {
+        let row = |utf8: bool, width: &str, line: &[u8]| {
+            let options = json!({"mode": "sides", "text": true, "utf8": utf8, "widths": [width]});
+            diffed(options, &[line, b"\n"].concat(), b"z\n").0
+        };
+        assert_eq!(
+            row(false, "20", b"\x02$2z&l\x02\xec\x88\t"),
+            b"\x02$2z&l\x02\xec\x88 |\tz\n"
+        );
+        assert_eq!(
+            row(true, "20", b"\x02$2z&l\x02\xec\x88\t"),
+            b"\x02$2z&l\x02 |\tz\n"
+        );
+        assert_eq!(row(true, "20", b"<Oabx\x07Kab"), b"<Oabx\x07 |\tz\n");
+        let decomposed = "口3\u{fefc}e\u{301}9".as_bytes();
+        let shown = "口3\u{fefc}e\u{301} |\tz\n".as_bytes();
+        assert_eq!(row(true, "20", decomposed), shown);
+        assert_eq!(row(false, "20", b"abcdG\x1b\x0c\t"), b"abcdG\x1b |\tz\n");
+    }
+
+    #[test]
+    fn a_script_that_ignores_something_reports_a_missing_newline_even_in_brief() {
+        let brief = |more: Value, old: &[u8], new: &[u8]| {
+            let mut options =
+                json!({"mode": "ed", "brief": true, "old_label": "a", "new_label": "b"});
+            options
+                .as_object_mut()
+                .unwrap()
+                .extend(more.as_object().unwrap().clone());
+            let mut stream = crate::open("diff", options.to_string().as_bytes()).unwrap();
+            let mut out = Vec::new();
+            for (index, input) in [old, new].into_iter().enumerate() {
+                stream.feed_input(index, input, &mut out).unwrap();
+                stream.end_input(index, &mut out).unwrap();
+            }
+            while stream.busy() {
+                stream.drain(&mut out).unwrap();
+            }
+            stream.finish(&mut out).unwrap();
+            assert!(out.is_empty());
+            stream.take_stderr(&mut out);
+            (String::from_utf8(out).unwrap(), stream.status())
+        };
+        let fold = || json!({"ignore_case": true});
+        let of = |name: &str| format!("diff: {name}: No newline at end of file\n\n");
+        assert_eq!(brief(json!({}), b"x\ny", b"x\nz\n"), (String::new(), 1));
+        assert_eq!(brief(fold(), b"x\ny", b"x\nz\n"), (of("a"), 2));
+        assert_eq!(brief(fold(), b"x\ny", b"X\nY"), (of("a") + &of("b"), 2));
+        assert_eq!(brief(fold(), b"x\nz\n", b"x\n"), (String::new(), 1));
+        assert_eq!(brief(fold(), b"x\0y", b"x\ny"), (String::new(), 1));
+    }
+
     #[test]
     fn a_changed_group_format_writes_an_old_or_new_group_left_unset() {
         let both = "<%<|%>>";
@@ -2579,6 +2745,26 @@ mod output_tests {
             assert!(
                 String::from_utf8(rest).unwrap().contains("x\n"),
                 "{options}"
+            );
+        }
+    }
+
+    // Output from diff 3.10 (debian:stable-slim).
+    #[test]
+    fn a_carriage_return_repeats_the_mark_but_in_a_unified_line() {
+        for (mode, want) in [
+            ("normal", "1c1\n< a\r< b  c\n---\n> A\r> b  c\n"),
+            (
+                "context",
+                "*** a\n--- b\n***************\n*** 1 ****\n! a\r! b  c\n--- 1 ----\n! A\r! b  c\n",
+            ),
+            ("unified", "--- a\n+++ b\n@@ -1 +1 @@\n-a\rb  c\n+A\rb  c\n"),
+        ] {
+            let options = json!({"mode": mode, "expand_tabs": true, "tab_size": 3});
+            assert_eq!(
+                written(options, "a\rb\tc\n", "A\rb\tc\n"),
+                (want.to_owned(), 1),
+                "{mode}"
             );
         }
     }
@@ -3042,12 +3228,11 @@ mod hunk_tests {
                 context: case % 5,
                 ..Hunks::default()
             };
-            for (at, op) in ops.iter().enumerate() {
-                hunks.add(*op, false, at + 1 == ops.len());
+            for op in &ops {
+                hunks.add(*op, false);
             }
-            hunks.close();
             let found: Vec<Vec<DiffOp>> = hunks
-                .done
+                .finish()
                 .into_iter()
                 .map(|hunk| hunk.into_iter().map(|(op, _)| op).collect())
                 .collect();
@@ -3079,11 +3264,10 @@ mod hunk_tests {
             (equal(11, 2), false),
             (change(13), false),
         ] {
-            hunks.add(op, ignorable, false);
+            hunks.add(op, ignorable);
         }
-        hunks.close();
         assert_eq!(
-            hunks.done,
+            hunks.finish(),
             [vec![
                 (equal(9, 1), false),
                 (change(10), true),
@@ -3091,6 +3275,57 @@ mod hunk_tests {
                 (change(13), false),
             ]]
         );
+    }
+
+    /// The gaps diffutils 3.10 keeps two changes in one hunk over, measured
+    /// under `-B`: up to twice the context, and before a change set aside less
+    /// than the context.
+    #[test]
+    fn a_change_set_aside_is_a_hunks_only_near_the_change_before_it() {
+        for context in 0..4 {
+            for (len, first, second) in (1..9).flat_map(|len| {
+                [(false, false), (false, true), (true, false)].map(|(a, b)| (len, a, b))
+            }) {
+                let changed = |at: usize| DiffOp::Replace {
+                    old_index: at,
+                    old_len: 1,
+                    new_index: at,
+                    new_len: 1,
+                };
+                let equal = DiffOp::Equal {
+                    old_index: 1,
+                    new_index: 1,
+                    len,
+                };
+                let mut hunks = Hunks {
+                    context,
+                    ..Hunks::default()
+                };
+                hunks.add(changed(0), first);
+                hunks.add(equal, false);
+                hunks.add(changed(len + 1), second);
+                let joined = if second {
+                    len < context
+                } else {
+                    len <= 2 * context
+                };
+                let found: Vec<usize> = hunks
+                    .finish()
+                    .iter()
+                    .map(|hunk| {
+                        hunk.iter()
+                            .filter(|(op, _)| op.tag() != DiffTag::Equal)
+                            .count()
+                    })
+                    .collect();
+                let expected = match (joined, first || second) {
+                    (true, _) => vec![2],
+                    (false, true) => vec![1],
+                    (false, false) => vec![1, 1],
+                };
+                assert_eq!(found, expected, "{context} {len} {first} {second}");
+            }
+        }
     }
 }
 
