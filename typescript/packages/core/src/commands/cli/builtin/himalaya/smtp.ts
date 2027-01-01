@@ -82,15 +82,16 @@ export async function sendRaw(
 }
 
 /**
- * A message as it goes out, without its Bcc header, and the addresses that
- * header names: they ride the envelope, the way an MTA would have it. Every
- * byte that stays is the one given, whatever charset the body is in. Python's
- * aiosmtplib does both for a parsed message.
+ * A message as it goes out, without its Bcc and Resent-Bcc headers, and the
+ * addresses Bcc names: they ride the envelope, the way an MTA would have it.
+ * Every byte that stays is the one given, whatever charset the body is in.
+ * Python's aiosmtplib does both for a parsed message.
  */
 export function blindCopies(raw: Uint8Array): { message: Uint8Array; blind: string[] } {
   const kept: Uint8Array[] = []
   const headers: string[] = []
   let dropping = false
+  let naming = false
   let at = 0
   while (at < raw.length) {
     const newline = raw.indexOf(LF, at)
@@ -100,11 +101,12 @@ export function blindCopies(raw: Uint8Array): { message: Uint8Array; blind: stri
     // Only an empty line ends the headers: one of blanks continues the last.
     if (text === '\n' || text === '\r\n') break
     if (!/^[ \t]/.test(text)) {
-      dropping = /^bcc[ \t]*:/i.test(text)
-      if (dropping) headers.push('')
+      dropping = /^(resent-)?bcc[ \t]*:/i.test(text)
+      naming = dropping && /^bcc/i.test(text)
+      if (naming) headers.push('')
     }
-    if (dropping) headers.push((headers.pop() ?? '') + text)
-    else kept.push(line)
+    if (naming) headers.push((headers.pop() ?? '') + text)
+    if (!dropping) kept.push(line)
     at = end
   }
   const blind = headers
