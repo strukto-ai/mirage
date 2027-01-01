@@ -58,7 +58,7 @@ OnShare = Callable[[str, str, dict, dict[str, str]], Awaitable[None]]
 Headers = list[tuple[str, str]]
 # What a request passes first: its method, path and headers, for the
 # headers it goes on with. It raises ``Refused`` to answer it instead.
-Gate = Callable[[str, str, Headers, str], Awaitable[Headers]]
+Gate = Callable[[str, str, Headers], Awaitable[Headers]]
 # What makes a CLI's write with one of the benchmark's tools: a request's
 # method, path, headers, query and body, for its answer, None for a request
 # that goes on. It raises ``Refused`` as a gate does.
@@ -139,7 +139,7 @@ class Proxy:
                     return made
             if self.gate is None:
                 return headers
-            return await self.gate(method, path, headers, query)
+            return await self.gate(method, path, headers)
         except Refused as exc:
             status, text = exc.status, str(exc)
         except UNCHECKED as exc:

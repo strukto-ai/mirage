@@ -15,6 +15,11 @@
 import { inflateSync } from 'node:zlib'
 
 const LINES = 54
+// The characters across a page: ordinary text at 10 points fits, capitals too.
+const COLUMNS = 80
+// WinAnsiEncoding's characters from 0x80 to 0x9f, a space where it has none;
+// those after them are Latin-1's.
+const WIN_ANSI = '€ ‚ƒ„…†‡ˆ‰Š‹Œ Ž  ‘’“”•–—˜™š›œ žŸ'
 const STREAM = /<<((?:(?!<<)[^])*?)>>\s*stream\r?\n([^]*?)endstream/g
 const SHOWN = /\(((?:\\[^]|[^\\()])*)\)\s*(?:Tj|')|\[((?:\\[^]|[^\]\\])*)\]\s*TJ/g
 
@@ -75,16 +80,36 @@ export function pdfText(pdf: Buffer): string {
       parts.push((one ?? strings.map((s) => s[1]).join('')).replace(ESCAPE, unescaped))
     }
   }
-  const text = parts.join(' ')
+  const text = parts
+    .join(' ')
+    .replace(/[\x80-\x9f]/g, (char) => WIN_ANSI.charAt(char.charCodeAt(0) - 0x80))
   texts.set(pdf, text)
   return text
 }
 
-// A document exported as PDF: its lines, a page at a time. The one font it
-// names holds Latin-1, so a character past it is drawn as `?`.
+function winAnsi(char: string): string {
+  const at = WIN_ANSI.indexOf(char)
+  return at < 0 ? '?' : String.fromCharCode(0x80 + at)
+}
+
+// A line broken at its spaces, and inside a word only where one fills a line.
+const ROW = new RegExp(`.{0,${String(COLUMNS - 1)}}[^ ](?: +|$)|.{${String(COLUMNS)}}`, 'g')
+
+function wrapped(line: string): string[] {
+  return (line.match(ROW) ?? ['']).map((row) => row.trimEnd())
+}
+
+// A document exported as PDF: its lines, wrapped, a page at a time. The one
+// font it names is WinAnsi, so a character past that is drawn as `?`.
 export function pdfOf(text: string): Buffer {
-  const shown = text.replace(/[^\n\x20-\x7e\xa0-\xff]/g, '?')
-  const lines = shown.split('\n').map((line) => line.replace(/[()\\]/g, '\\$&'))
+  const shown = text
+    .replaceAll('\t', '    ')
+    .replaceAll('\v', '\n')
+    .replace(/[^\n\x20-\x7e\xa0-\xff]/g, winAnsi)
+  const lines = shown
+    .split('\n')
+    .flatMap(wrapped)
+    .map((line) => line.replace(/[()\\]/g, '\\$&'))
   const pages = Array.from({ length: Math.ceil(lines.length / LINES) }, (_, page) =>
     lines.slice(page * LINES, (page + 1) * LINES),
   )

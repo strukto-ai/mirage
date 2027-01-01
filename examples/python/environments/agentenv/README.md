@@ -129,7 +129,7 @@ A few answers differ from the benchmark's:
 
 Sharing a file with a person or group emails them, as Drive does unless the share sets `sendNotificationEmail` to false. Every caller reaches the Google mock through a proxy in the `gdrive` env, which lands each share's email in Gmail with the benchmark's own delivery, copied from its Drive server by `coopbench/bundle.py`. The email is Google's: from `drive-shares-dm-noreply@google.com`, with the sharer in its name (`Ana Ruiz (via Google Sheets)`) and in Reply-To, titled `Spreadsheet shared with you: "Tracker"`, and with the preview Gmail takes from its HTML part (`Ana Ruiz shared a spreadsheet Ana Ruiz (ana@…) has invited you to edit …`). The benchmark's Drive sends it from the sharer's own address instead, so there `from:` with the sharer's address finds it, and here, as on Gmail, it doesn't. An ownership transfer sends none.
 
-A Google Doc or Sheet doesn't export as a PDF, as on the benchmark's Drive.
+A Google Doc exports as a PDF of its text alone, with no styling, images or fonts, where the benchmark's Drive refuses. A Sheet doesn't export as a PDF on either.
 
 ## Settings
 

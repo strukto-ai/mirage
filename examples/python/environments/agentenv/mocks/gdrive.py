@@ -22,17 +22,15 @@ import zipfile
 from collections.abc import Iterator
 from contextlib import AbstractContextManager
 from datetime import datetime, timezone
-from urllib.parse import parse_qs
 
 import httpx
 from agentenv_protocol import environment_card, tool
 from constants import LOAD_SECONDS
 from mocks import roster
-from mocks.errors import Refused
 from mocks.google import DOC, FILE, SHEET, Google, cells, quoted
 from mocks.mock import Mock
 from mocks.notice import Notices, Share
-from mocks.proxy import Headers, Proxied, Proxy
+from mocks.proxy import Proxied, Proxy
 from pypdf import PdfReader
 from services import HOSTS, MOCK_PORT, PROXIED_PORT
 
@@ -47,35 +45,6 @@ EXPORTS = {DOC: "text/markdown", SHEET: "text/csv"}
 # The most characters of text one read answers.
 TEXT_CAP = 1_000_000
 READ_FOLDER = "Cannot read a folder; use gdrive_list_folder"
-NO_PDF = json.dumps(
-    {
-        "error": {
-            "code": 400,
-            "message": "The requested conversion is not supported. This "
-            f"server cannot render {PDF} for this file.",
-        }
-    }
-)
-
-
-async def no_pdf(
-    method: str, path: str, headers: Headers, query: str = ""
-) -> Headers:
-    """Let every Drive, Docs and Sheets request on but a PDF export, which
-    the benchmark's Drive has none of.
-
-    Args:
-        method (str): unused.
-        path (str): the request's path.
-        headers (Headers): its headers.
-        query (str): its query string.
-
-    Raises:
-        Refused: it asks for a Google file as a PDF.
-    """
-    if path.endswith("/export") and PDF in parse_qs(query).get("mimeType", []):
-        raise Refused(400, NO_PDF)
-    return headers
 
 
 def text_of(file: bytes, kind: str) -> str | None:
@@ -405,7 +374,7 @@ class GDrive(Proxied, Google):
             )
             for path, host in hosts.items()
         }
-        return Proxy(upstream, self.shared, no_pdf, elsewhere)
+        return Proxy(upstream, self.shared, elsewhere=elsewhere)
 
     async def shared(
         self,
@@ -627,8 +596,8 @@ class GDrive(Proxied, Google):
     ) -> dict:
         """Read a file's text: a Doc as Markdown, a Sheet's first tab as
         CSV, a PDF's words. offset and length, in characters, read a part
-        of it. A file with no text, or one whose own type exportMimeType
-        names, is answered in base64."""
+        of it. A file with no text, one whose own type exportMimeType
+        names, or a PDF it asks for is answered in base64."""
         found = await self.file(fileId)
         stored = kind = found["mimeType"]
         if kind == FOLDER:
@@ -640,7 +609,7 @@ class GDrive(Proxied, Google):
         else:
             asked = {"alt": "media"}
         file = (await self.request("GET", path, params=asked)).content
-        whole = kind == exportMimeType and "alt" in asked
+        whole = kind == exportMimeType and (kind == PDF or "alt" in asked)
         text = None if whole else text_of(file, kind)
         if text is None:
             return {"mimeType": kind, "data": base64.b64encode(file).decode()}
