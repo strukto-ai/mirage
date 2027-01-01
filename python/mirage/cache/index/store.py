@@ -499,7 +499,8 @@ class IndexCacheStore:
         """Whether a live listing may be served as it is.
 
         A raw store belongs to no mount, so it serves each one; a mount's
-        view asks the mount's read policy.
+        view asks the mount's read policy, and whether it still owns the
+        folder.
 
         Args:
             folder (str): the listed directory's key.

@@ -1963,15 +1963,20 @@ async def _tree_with_folders_gone(client, prefix, store):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("ended", [RuntimeError, asyncio.CancelledError])
 async def test_a_failed_scan_keeps_what_the_other_folders_answered(
-    rolling_client, monkeypatch
+    rolling_client, monkeypatch, ended
 ):
     client, prefix = rolling_client
     store = RedisIndexCacheStore(client=client, key_prefix=prefix)
     await _tree_with_folders_gone(client, prefix, store)
-    monkeypatch.setattr(store, "_recover_paths", _unavailable_seed_flush)
+
+    async def scan():
+        raise ended
+
+    monkeypatch.setattr(store, "_recover_paths", scan)
     written = {}
-    with pytest.raises(RuntimeError, match="unavailable"):
+    with pytest.raises(ended):
         await store.refill_dirs(
             _tree(20, 40), await store.refill_token(), written=written
         )

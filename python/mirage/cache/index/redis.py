@@ -15,7 +15,14 @@
 import asyncio
 import functools
 import json
-from collections.abc import Awaitable, Callable, Coroutine, Mapping, Sequence
+from collections.abc import (
+    AsyncIterator,
+    Awaitable,
+    Callable,
+    Coroutine,
+    Mapping,
+    Sequence,
+)
 from datetime import datetime, timedelta, timezone
 from itertools import batched
 from typing import Any, Concatenate, ParamSpec, TypeVar, cast
@@ -1173,12 +1180,13 @@ class RedisIndexCacheStore(IndexCacheStore):
 
     async def _eval_each(
         self, script: str, calls: list[_ScriptCall]
-    ) -> list[Any]:
+    ) -> AsyncIterator[tuple[int, Any]]:
         """Run a script once for each call, all in one round trip, each a
-        call of its own so none holds the server for the others. One that
-        needs the path registry scanned goes again through
-        ``_eval_complete``, whose one scan serves the rest. One that fails
-        answers its error, since the others have been run.
+        call of its own so none holds the server for the others, and yield
+        each call's place and answer. One that fails answers its error, since
+        the others have been run. One that needs the path registry scanned
+        goes again through ``_eval_complete``, whose one scan serves the
+        rest, and comes last: a caller cancelled meanwhile has the others.
 
         Args:
             script (str): the script.
@@ -1187,16 +1195,20 @@ class RedisIndexCacheStore(IndexCacheStore):
         pipe = self._client.pipeline(transaction=False)
         for keys, args in calls:
             pipe.eval(script, len(keys), *keys, *args)
-        answers = await pipe.execute(raise_on_error=False)
-        for i, answer in enumerate(answers):
+        unscanned: list[int] = []
+        for i, answer in enumerate(await pipe.execute(raise_on_error=False)):
             if isinstance(
                 answer, ResponseError
             ) and "MIRAGE_INDEX_REGISTRY_MISSING" in str(answer):
-                try:
-                    answers[i] = await self._eval_complete(script, *calls[i])
-                except Exception as error:
-                    answers[i] = error
-        return answers
+                unscanned.append(i)
+            else:
+                yield i, answer
+        for i in unscanned:
+            try:
+                answer = await self._eval_complete(script, *calls[i])
+            except Exception as error:
+                answer = error
+            yield i, answer
 
     def seed(
         self,
@@ -1618,9 +1630,10 @@ class RedisIndexCacheStore(IndexCacheStore):
         if not folders:
             return {}
         await self._flush_seed()
+        held: dict[str, DirStamp] = {}
         # Asked about the sentinel, which every listing holds, so a listing
         # comes without its children.
-        answers = await self._eval_each(
+        async for i, reply in self._eval_each(
             _READ_LISTING,
             [
                 (
@@ -1632,14 +1645,12 @@ class RedisIndexCacheStore(IndexCacheStore):
                 )
                 for folder in folders
             ],
-        )
-        held: dict[str, DirStamp] = {}
-        for folder, reply in zip(folders, answers, strict=True):
+        ):
             if isinstance(reply, Exception):
                 raise reply
             listing, _ = self._parse_listing(reply)
             if listing.entries is not None:
-                held[folder] = DirStamp(listing.version, _text(reply[0]))
+                held[folders[i]] = DirStamp(listing.version, _text(reply[0]))
         return held
 
     async def set_partial_dir(
@@ -1797,7 +1808,8 @@ class RedisIndexCacheStore(IndexCacheStore):
             if index is None
             else list(self._listings.served(_text(index))),
         }
-        answers = await self._eval_each(
+        failed: Exception | None = None
+        async for i, answer in self._eval_each(
             _SWAP_LISTING,
             [
                 self._listing_write(
@@ -1811,14 +1823,12 @@ class RedisIndexCacheStore(IndexCacheStore):
                 )
                 for folder, entries in listings
             ],
-        )
-        failed: Exception | None = None
-        for (folder, _), answer in zip(listings, answers, strict=True):
+        ):
             if isinstance(answer, Exception):
                 failed = failed or answer
             # None is a retired fetch's answer, 0 a live listing's that stayed.
             elif answer:
-                written[folder] = self._evicted(*answer)
+                written[folders[i]] = self._evicted(*answer)
         if failed is not None:
             raise failed
         return written
