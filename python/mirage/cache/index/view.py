@@ -254,7 +254,14 @@ class IndexView(IndexCacheStore):
             )
             return {
                 folder: DirRead(
-                    self._without(set(nested), found.listing), found.rows
+                    self._without(set(nested), found.listing),
+                    None
+                    if found.rows is None
+                    else {
+                        child: row
+                        for child, row in found.rows.items()
+                        if self._owns(child)
+                    },
                 )
                 for folder, found in read.items()
                 if self._owns(folder)

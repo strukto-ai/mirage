@@ -1229,6 +1229,18 @@ async def test_a_tree_serves_nothing_its_mount_does_not_own(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("kind", ["fake-redis", "redis"])
+async def test_a_tree_read_leaves_out_rows_its_mount_does_not_own(kind):
+    async with _store(kind, 600) as store:
+        await store.refill_dirs(_TREE, await store.refill_token())
+        view = IndexView(
+            store, RAMFileCacheStore(), "/data", lambda key: key != "/data/a"
+        )
+        read = (await view.read_dirs(["/data"]))["/data"]
+        assert read.rows == {"/data/sub": _folder("sub")}
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("kind", ["ram", "fake-redis", "redis"])
 async def test_a_failed_observation_ends_a_tree_being_read(kind, monkeypatch):
     async def gate(folder: str, version: str | None) -> bool:
