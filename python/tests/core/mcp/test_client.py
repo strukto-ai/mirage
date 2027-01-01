@@ -15,10 +15,13 @@
 import asyncio
 import gc
 import gzip
+import json
 import logging
+import re
 import warnings
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
+from typing import Any
 from urllib.parse import quote
 
 import httpx2
@@ -52,9 +55,18 @@ from mirage.io.gateway import run_with_egress
 from mirage.policy import Deny, NetworkContext, Policy
 from mirage.runtime.types import ScriptSource
 from mirage.shell.join import shell_join
+from mirage.types import JsonValue
 from mirage.utils.errors import MirageAbortError
 from mirage.vfs.ram import RAMVFS
-from tests.fixtures.mcp_server import API_KEY, FakeMCP, served_mcp
+from tests.fixtures.mcp_server import (
+    API_KEY,
+    ECHO_VALUE,
+    PAGE,
+    TITLE,
+    TOOLS,
+    FakeMCP,
+    served_mcp,
+)
 from tests.fixtures.mcp_stdio import LocalMachine, PlainMachine, stdio_server
 
 
@@ -128,7 +140,9 @@ async def test_custom_credentials_do_not_follow_an_mcp_redirect():
         with pytest.raises(MCPToolsError) as error:
             await mcp_cli(config)
         assert API_KEY not in str(error.value)
-        assert [r["x-api-key"] for r in fake.requests] == [API_KEY]
+        assert {(r["path"], r["x-api-key"]) for r in fake.requests} == {
+            ("/redirect", API_KEY)
+        }
 
 
 @pytest.mark.asyncio
@@ -172,11 +186,12 @@ async def test_a_refused_network_never_reaches_the_server(refusal):
 
 @pytest.mark.asyncio
 async def test_a_client_opens_with_the_initialize_handshake():
-    """A client opens with ``initialize`` and never probes
-    ``server/discover``, as the TypeScript client does: a server lists
-    its tools by the protocol its client speaks, and Langfuse's hides an
-    MCP App tool from a ``server/discover`` client, so the two hosts saw
-    different commands."""
+    """A client that was told nothing of its server opens with
+    ``initialize``, as the TypeScript client does, and only a listing asks
+    for ``server/discover``. A server lists its tools by the protocol its
+    client speaks (Langfuse's leaves an MCP App tool out for a client on
+    the newest one), so they are called in the protocol they were listed
+    in, and the two hosts see the same commands."""
     async with kept() as (ws, fake):
         assert (await ws.shell("fx list-items")).exit_code == 0
         methods = [r["mcp"] for r in fake.requests]
@@ -605,13 +620,20 @@ async def test_oauth_with_a_wrong_secret_fails_to_list():
 
 
 @pytest.mark.asyncio
-async def test_a_server_serving_no_templates_lists_none():
-    async with served_mcp() as fake:
-        client = MCPClient(MCPConfig.model_validate(fake.bearer_config()))
+@pytest.mark.parametrize("speaks", ["sessions", "newest"])
+async def test_a_server_serving_no_templates_lists_none(speaks):
+    async with served_mcp(catalog=True, stateless=speaks == "newest") as fake:
+        fake.speaks = speaks
+        fake.templates = False
+        config = MCPConfig.model_validate(fake.bearer_config())
+        discover = (await mcp_source(config)).discover
+        client = MCPClient(config, None, discover)
         try:
+            assert len(await client.list_resources()) == 2
             assert await client.list_resource_templates() == []
         finally:
             await client.close()
+        assert "resources/templates/list" in fake.methods()
 
 
 @pytest.mark.asyncio
@@ -755,3 +777,558 @@ async def test_a_stdio_listing_holds_every_line_to_one_reply_cap():
     config = MCPConfig(command="/bin/sh", args=["-c", flood], machine="box")
     with pytest.raises(MCPToolsError, match=REPLY_TOO_LARGE):
         await mcp_source(config, LocalMachine())
+
+
+HANDSHAKE = ["initialize", "notifications/initialized"]
+# Seconds the SDK gives a server to say what it speaks.
+ASKING = "mcp.client.session.DISCOVER_TIMEOUT_SECONDS"
+# The SDK lists the tools after a client's first call, to check its answer,
+# unless the client listed them already.
+CALL = ["tools/call", "tools/list"]
+
+
+@asynccontextmanager
+async def asked(
+    stateless: bool = True, newest: bool = True
+) -> AsyncIterator[tuple[MCPClient, FakeMCP]]:
+    """A client made for one call, handed what its server said as its tools
+    were listed, and read back from JSON as a host keeps it."""
+    async with served_mcp(stateless=stateless) as fake:
+        if newest:
+            fake.speaks = "newest"
+        config = MCPConfig.model_validate(fake.bearer_config())
+        source = await mcp_source(config)
+        discover = json.loads(json.dumps(source.discover))
+        client = MCPClient(config, None, discover)
+        fake.requests.clear()
+        try:
+            yield client, fake
+        finally:
+            await client.close()
+
+
+def _text(result: types.CallToolResult) -> str:
+    [content] = result.content
+    assert isinstance(content, types.TextContent)
+    return content.text
+
+
+@pytest.mark.asyncio
+async def test_a_client_with_the_servers_answer_sends_no_handshake():
+    async with asked() as (client, fake):
+        assert client.discover is not None
+        assert "2026-07-28" in client.discover["supportedVersions"]
+        result = await client.call_tool("add_item", {"name": "x"})
+        # As an older server's result is, with nothing of the newest protocol.
+        dump = result.model_dump(
+            mode="json", by_alias=True, exclude_unset=True
+        )
+        assert dump == {
+            "content": [{"type": "text", "text": "added x"}],
+            "isError": False,
+        }
+        assert fake.methods() == ["tools/list", "tools/call"]
+        await client.call_tool("list_items", {})
+        assert fake.methods() == ["tools/list", "tools/call", "tools/call"]
+
+
+@pytest.mark.asyncio
+async def test_a_command_is_never_asked_what_it_speaks(tmp_path):
+    server = stdio_server(tmp_path)
+    seen = 'tee seen | "$0" "$@"'
+    config = MCPConfig(
+        command="/bin/sh",
+        args=["-c", seen, server["command"], *server["args"]],
+        cwd=str(tmp_path),
+        machine="box",
+    )
+    assert (await mcp_source(config, LocalMachine())).discover is None
+    sent = (tmp_path / "seen").read_text().splitlines()
+    methods = [json.loads(line)["method"] for line in sent]
+    assert methods == [*HANDSHAKE, "tools/list"]
+
+
+@pytest.mark.asyncio
+async def test_listing_asks_once_what_the_server_speaks():
+    async with served_mcp(stateless=True) as fake:
+        fake.speaks = "newest"
+        source = await mcp_source(fake.bearer_config())
+        assert source.title == TITLE
+        assert source.discover is not None
+        assert set(source.discover) == {"supportedVersions", "capabilities"}
+        assert len(source.tools) == len(TOOLS)
+        pages = -(-len(TOOLS) // PAGE)
+        assert fake.methods() == ["server/discover", *["tools/list"] * pages]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("stateless", [False, True])
+async def test_an_older_server_gets_the_handshake_it_always_had(stateless):
+    async with asked(stateless, newest=False) as (client, fake):
+        assert client.discover is None
+        assert not (await client.call_tool("list_items", {})).is_error
+        assert fake.methods() == [*HANDSHAKE, *CALL]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", [401, 403, 404, 405, 500, 502])
+async def test_any_refusal_of_the_question_gets_the_handshake(status):
+    async with served_mcp() as fake:
+        fake.refused = {"server/discover": status}
+        source = await mcp_source(fake.bearer_config())
+        assert source.discover is None
+        assert len(source.tools) == len(TOOLS)
+
+
+@pytest.mark.asyncio
+async def test_a_question_never_answered_gets_the_handshake(monkeypatch):
+    monkeypatch.setattr(ASKING, 0.2)
+    async with served_mcp() as fake:
+        fake.refused = {"server/discover": 0}
+        source = await mcp_source(fake.bearer_config())
+        assert source.discover is None
+        assert len(source.tools) == len(TOOLS)
+        assert fake.opens() == 1
+
+
+@pytest.mark.asyncio
+async def test_a_question_waits_for_its_token_and_asks_for_one(monkeypatch):
+    monkeypatch.setattr(ASKING, 0.2)
+    async with served_mcp() as fake:
+        fake.grant_delay = 0.5
+        oauth = {
+            "client_id": "fixture-client",
+            "client_secret": "fixture-secret",
+        }
+        source = await mcp_source({"url": fake.url, "oauth": oauth})
+        assert len(source.tools) == len(TOOLS)
+        assert len(fake.grants) == 1
+
+
+@pytest.mark.asyncio
+async def test_a_server_that_refuses_everything_gets_two_requests():
+    async with served_mcp() as fake:
+        fake.down = True
+        with pytest.raises(MCPToolsError):
+            await mcp_source(fake.bearer_config())
+        assert fake.methods() == ["server/discover", "initialize"]
+
+
+@pytest.mark.asyncio
+async def test_a_server_that_cannot_list_as_it_says_gets_the_handshake():
+    async with served_mcp(stateless=True) as fake:
+        fake.speaks = "newest"
+        fake.results = {"tools/list": {}}
+        source = await mcp_source(fake.bearer_config())
+        assert source.discover is None
+        assert len(source.tools) == len(TOOLS)
+        asking = ["server/discover", "tools/list", *HANDSHAKE]
+        assert fake.methods()[:4] == asking
+
+
+@pytest.mark.asyncio
+async def test_an_answer_is_kept_when_no_handshake_gets_the_tools_listed():
+    async with asked() as (client, fake):
+        discover = client.discover
+        fake.results = {"tools/list": {}}
+        fake.refused = {"initialize": 503}
+        with pytest.raises(ExceptionGroup):
+            await client.list_tools()
+        assert fake.methods() == [
+            "server/discover",
+            "tools/list",
+            "initialize",
+        ]
+        assert client.discover == discover
+
+
+@pytest.mark.asyncio
+async def test_a_listing_asks_the_server_anew():
+    async with asked(stateless=False) as (client, fake):
+        fake.speaks = "sessions"
+        _, tools, _ = await client.list_tools()
+        assert len(tools) == len(TOOLS)
+        assert client.discover is None
+        assert fake.methods()[:3] == ["server/discover", *HANDSHAKE]
+
+
+@pytest.mark.asyncio
+async def test_a_server_gone_back_is_found_before_a_call():
+    async with asked(stateless=False) as (client, fake):
+        fake.speaks = "sessions"
+        result = await client.call_tool("add_item", {"name": "x"})
+        assert _text(result) == "added x"
+        assert fake.started == ["add_item"]
+        assert fake.methods() == ["tools/list", *HANDSHAKE, *CALL]
+        await client.call_tool("list_items", {})
+        assert fake.methods()[5:] == ["tools/call"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("before", [0, 1])
+async def test_a_server_gone_back_without_sessions_has_its_answer_taken(
+    before,
+):
+    async with asked() as (client, fake):
+        for _ in range(before):
+            await client.call_tool("list_items", {})
+        fake.speaks = "stateless"
+        result = await client.call_tool("add_item", {"name": "x"})
+        assert _text(result) == "added x"
+        assert fake.started == ["list_items"] * before + ["add_item"]
+        calls = ["tools/call"] * (before + 1)
+        assert fake.methods() == ["tools/list", *calls]
+
+
+@pytest.mark.asyncio
+async def test_a_server_may_leave_out_what_only_the_newest_protocol_has():
+    tool = {"name": "list_items", "inputSchema": {"type": "object"}}
+    resource = {"uri": "items://a", "name": "a"}
+    async with served_mcp(catalog=True, stateless=True) as fake:
+        fake.speaks = "newest"
+        config = MCPConfig.model_validate(fake.bearer_config())
+        discover = (await mcp_source(config)).discover
+        fake.results = {
+            "tools/list": {"tools": [tool]},
+            "tools/call": {"structuredContent": {"a": 1}},
+            "resources/list": {"resources": [resource]},
+            "resources/templates/list": {"resourceTemplates": []},
+            "resources/read": {
+                "contents": [{"uri": "items://a", "text": "a"}]
+            },
+            "prompts/list": {"prompts": [{"name": "p"}]},
+        }
+        client = MCPClient(config, None, discover)
+        fake.requests.clear()
+        try:
+            result = await client.call_tool("list_items", {})
+            answer = result.model_dump(by_alias=True, exclude_unset=True)
+            assert answer == {"content": [], "structuredContent": {"a": 1}}
+            for left in ({}, {"isError": False}, {"resultType": "complete"}):
+                fake.results["tools/call"] = left
+                assert (await client.call_tool("list_items", {})).content == []
+            # A tool that declares no answer has none in a null.
+            fake.results["tools/call"] = {"structuredContent": None}
+            result = await client.call_tool("list_items", {})
+            answer = result.model_dump(by_alias=True, exclude_unset=True)
+            assert answer == {"content": []}
+            # One that may answer an object or nothing has either under
+            # ``result``.
+            schema: JsonValue = {
+                "anyOf": [{"type": "object"}, {"type": "null"}]
+            }
+            values: list[JsonValue] = [{"a": 1}, None]
+            for value in values:
+                fake.results["tools/call"] = {"structuredContent": value}
+                result = await client.call_tool("list_items", {}, schema)
+                answer = result.model_dump(by_alias=True, exclude_unset=True)
+                assert answer == {
+                    "content": [],
+                    "structuredContent": {"result": value},
+                }
+            assert len(await client.list_resources()) == 1
+            assert await client.list_resource_templates() == []
+            assert len((await client.read_resource("items://a")).contents) == 1
+            assert len(await client.list_prompts()) == 1
+        finally:
+            await client.close()
+        listing, call, *others = fake.results
+        assert fake.methods() == [listing, *[call] * 7, *others]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("outside", [400, 404, 422])
+async def test_a_client_finds_a_server_gone_back_after_one_call(outside):
+    async with asked(stateless=False) as (client, fake):
+        await client.call_tool("list_items", {})
+        fake.speaks = "sessions"
+        fake.outside = outside
+        with pytest.raises(MCPError):
+            await client.call_tool("add_item", {"name": "x"})
+        fake.requests.clear()
+        await client.call_tool("add_item", {"name": "y"})
+        assert fake.started == ["list_items", "add_item"]
+        assert fake.methods() == ["tools/list", *HANDSHAKE, *CALL]
+
+
+@pytest.mark.asyncio
+async def test_no_session_opened_for_what_a_server_refused_is_left():
+    async with asked(stateless=False) as (client, fake):
+        fake.speaks = "sessions"
+        fake.orphans = set()
+        await client.call_tool("list_items", {})
+        await client.list_tools()
+        assert fake.orphans == set()
+        deletes = [r for r in fake.requests if r["method"] == "DELETE"]
+        assert len(deletes) == 3
+
+
+@asynccontextmanager
+async def _closing(answer: bytes) -> AsyncIterator[str]:
+    """An older server that closes the connection it is asked on what it
+    speaks, having sent ``answer``."""
+
+    async def serve(
+        reader: asyncio.StreamReader, writer: asyncio.StreamWriter
+    ) -> None:
+        with suppress(asyncio.IncompleteReadError):
+            while head := await reader.readuntil(b"\r\n\r\n"):
+                size = re.search(rb"(?i)content-length: (\d+)", head)
+                body = await reader.readexactly(int(size[1]) if size else 0)
+                message = json.loads(body or "{}")
+                if message.get("method") == "server/discover":
+                    writer.write(answer)
+                    break
+                writer.write(_reply(message))
+        writer.close()
+
+    server = await asyncio.start_server(serve, "127.0.0.1", 0)
+    try:
+        port = server.sockets[0].getsockname()[1]
+        yield f"http://127.0.0.1:{port}/mcp"
+    finally:
+        server.close()
+
+
+def _reply(message: dict[str, Any]) -> bytes:
+    results = {
+        "initialize": {
+            "protocolVersion": "2025-06-18",
+            "capabilities": {"tools": {}},
+            "serverInfo": {"name": "fixture", "version": "1"},
+        },
+        "tools/list": {
+            "tools": [{"name": "a", "inputSchema": {"type": "object"}}]
+        },
+    }
+    if "id" not in message:
+        status = b"202 Accepted" if message else b"405 Method Not Allowed"
+        return b"HTTP/1.1 " + status + b"\r\ncontent-length: 0\r\n\r\n"
+    result = results[message["method"]]
+    body = json.dumps(
+        {"jsonrpc": "2.0", "id": message["id"], "result": result}
+    )
+    return (
+        "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\n"
+        f"content-length: {len(body)}\r\n\r\n{body}"
+    ).encode()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "answer",
+    [
+        pytest.param(b"", id="unanswered"),
+        pytest.param(
+            b"HTTP/1.1 400 Bad Request\r\ncontent-length: 2\r\n\r\nno",
+            id="refused",
+        ),
+    ],
+)
+async def test_a_server_that_hangs_up_when_asked_gets_the_handshake(answer):
+    async with _closing(answer) as url:
+        source = await mcp_source({"url": url})
+    assert source.discover is None
+    assert [tool.name for tool in source.tools] == ["a"]
+
+
+@pytest.mark.asyncio
+async def test_an_outage_does_not_bring_the_handshake_back():
+    async with asked() as (client, fake):
+        fake.down = True
+        for _ in range(2):
+            with pytest.raises(ExceptionGroup):
+                await client.call_tool("list_items", {})
+        fake.down = False
+        fake.requests.clear()
+        await client.call_tool("list_items", {})
+        assert fake.methods() == ["tools/list", "tools/call"]
+
+
+@pytest.mark.asyncio
+async def test_a_server_that_hangs_is_waited_for_once(monkeypatch):
+    monkeypatch.setattr("mirage.core.mcp.client.TIMEOUT", 0.3)
+    async with asked() as (client, fake):
+        fake.refused = {"tools/list": 0, "initialize": 0}
+        with pytest.raises(ExceptionGroup) as failure:
+            await client.call_tool("list_items", {})
+        assert timed_out(failure.value)
+        assert fake.methods() == ["tools/list"]
+
+
+@pytest.mark.asyncio
+async def test_a_policy_is_asked_once_for_a_call_it_keeps_from_the_server():
+    asked_for: list[str] = []
+
+    class Closed(Policy):
+        async def pre_network(self, ctx: NetworkContext) -> Deny | None:
+            asked_for.append(ctx.line)
+            return Deny("offline") if "add-item" in ctx.line else None
+
+    async with served_mcp(stateless=True) as fake:
+        fake.speaks = "newest"
+        config = fake.bearer_config()
+        ws = Workspace({"/data": RAMVFS()})
+        ws.policies.add(Closed())
+        ws.register_cli("fx", await mcp_cli(config), config)
+        fake.requests.clear()
+        try:
+            refused = await ws.shell("fx add-item --name x")
+            assert refused.exit_code == 1
+            assert len(asked_for) == 1
+            assert (await ws.shell("fx list-items")).exit_code == 0
+        finally:
+            await ws.close()
+        assert fake.methods() == ["tools/list", "tools/call"]
+
+
+@pytest.mark.asyncio
+async def test_a_server_without_tools_is_used_as_it_says():
+    async with served_mcp([], catalog=True, stateless=True) as fake:
+        fake.speaks = "newest"
+        config = MCPConfig.model_validate(fake.bearer_config())
+        source = await mcp_source(config)
+        assert source.tools == ()
+        client = MCPClient(config, None, source.discover)
+        fake.requests.clear()
+        try:
+            assert len(await client.list_resources()) == 2
+            assert len(await client.list_prompts()) == 1
+        finally:
+            await client.close()
+        used = ["resources/list", "prompts/list"]
+        assert fake.methods() == ["server/discover", *used]
+        # Gone back since, it gets the handshake.
+        fake.speaks = "stateless"
+        client = MCPClient(config, None, source.discover)
+        try:
+            assert len(await client.list_resources()) == 2
+        finally:
+            await client.close()
+        assert client.discover is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("calling", ["newest", "stateless"])
+async def test_an_answer_that_is_no_object_is_under_result(calling):
+    async with served_mcp([ECHO_VALUE], stateless=True) as fake:
+        fake.speaks = "newest"
+        config = fake.bearer_config()
+        ws = Workspace({"/data": RAMVFS()})
+        try:
+            await ws.register_mcp("fx", config, cli="fx")
+            [listed] = ws.tools.mcp.values()
+            assert listed.definition is not None
+            schema = listed.definition["outputSchema"]
+            assert schema["type"] == "object"
+            assert schema["$schema"] == ECHO_VALUE.output_schema["$schema"]
+            [items, _] = schema["properties"]["result"]["anyOf"]
+            assert items["items"] == {"$ref": "#/properties/result/$defs/item"}
+            fake.speaks = calling
+            for value in ([1, 2], {"a": 1}, {"result": 7}):
+                result = await ws.tools.call("echo_value", {"value": value})
+                assert result.mcp["structuredContent"] == {"result": value}
+            printed = await ws.shell("fx echo-value --value '{\"a\": 1}'")
+            assert await printed.stdout_str() == '{"result":{"a":1}}\n'
+        finally:
+            await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_a_copied_and_a_loaded_workspace_call_as_it_was_listed(
+    tmp_path,
+):
+    path = str(tmp_path / "snap.tar")
+    async with served_mcp(stateless=True) as fake:
+        fake.speaks = "newest"
+        config = fake.bearer_config()
+        ws = Workspace({"/data": RAMVFS()})
+        try:
+            await ws.register_mcp("fx", config)
+            await ws.snapshot(path)
+            loaded = await Workspace.load(path, tools={"fx": config})
+            copies = [await ws.copy(), loaded]
+            fake.requests.clear()
+            for copy in copies:
+                await copy.tools.call("list_items", {})
+                await copy.close()
+        finally:
+            await ws.close()
+        assert fake.methods() == ["tools/list", "tools/call"] * 2
+
+
+@pytest.mark.asyncio
+async def test_a_server_gone_back_runs_calls_made_together_once_each():
+    async with asked(stateless=False) as (client, fake):
+        fake.speaks = "sessions"
+        names = ["a", "b", "c"]
+        results = await asyncio.gather(
+            *(client.call_tool("add_item", {"name": name}) for name in names)
+        )
+        assert [_text(r) for r in results] == [f"added {n}" for n in names]
+        assert fake.started == ["add_item"] * len(names)
+        assert fake.opens() == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("answer", [400, 502, types.INVALID_PARAMS])
+async def test_a_call_that_fails_is_not_sent_again(answer):
+    async with asked() as (client, fake):
+        fake.refused = {"tools/call": answer}
+        with pytest.raises(MCPError):
+            await client.call_tool("list_items", {})
+        assert fake.methods() == ["tools/list", "tools/call"]
+
+
+@pytest.mark.asyncio
+async def test_a_tool_that_asks_for_a_header_gets_it_at_once():
+    region = {"type": "string", "x-mcp-header": "Region"}
+    tool = types.Tool(
+        name="echo_args",
+        input_schema={"type": "object", "properties": {"region": region}},
+    )
+    async with served_mcp([tool], stateless=True) as fake:
+        fake.speaks = "newest"
+        fake.header = "mcp-param-region"
+        config = MCPConfig.model_validate(fake.bearer_config())
+        source = await mcp_source(config)
+        client = MCPClient(config, None, source.discover)
+        fake.requests.clear()
+        try:
+            result = await client.call_tool("echo_args", {"region": "eu"})
+        finally:
+            await client.close()
+        assert _text(result) == '{"region": "eu"}'
+        assert fake.methods() == ["tools/list", "tools/call"]
+
+
+@pytest.mark.asyncio
+async def test_an_answer_that_cannot_be_used_gets_the_handshake():
+    async with served_mcp(stateless=True) as fake:
+        fake.speaks = "newest"
+        config = MCPConfig.model_validate(fake.bearer_config())
+        client = MCPClient(config, None, {"supportedVersions": ["2030-01-01"]})
+        try:
+            await client.call_tool("list_items", {})
+        finally:
+            await client.close()
+        assert fake.methods() == [*HANDSHAKE, *CALL]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("policy", [None, _Offline()])
+async def test_every_client_a_workspace_makes_has_the_answer(policy):
+    async with served_mcp(stateless=True) as fake:
+        fake.speaks = "newest"
+        config = fake.bearer_config()
+        ws = Workspace({"/data": RAMVFS()})
+        if policy is not None:
+            ws.policies.add(policy)
+        ws.register_cli("fx", await mcp_cli(config), config)
+        fake.requests.clear()
+        try:
+            result = await ws.shell("fx list-items")
+        finally:
+            await ws.close()
+        assert result.exit_code == 0
+        assert fake.methods() == ["tools/list", "tools/call"]

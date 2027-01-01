@@ -374,7 +374,12 @@ async def listed_tools(
         extra (tuple[Tool, ...]): additional operations served by this transport.
     """
     names = await ops.offered()
-    tools = _builtins(names, all_calls)
+    tools = [
+        tool.model_copy(update={"description": ops.shell_description})
+        if tool.name == "shell"
+        else tool
+        for tool in _builtins(names, all_calls)
+    ]
     tools.extend(extra)
     code = ops.code_tool() if "code_execute" in names else None
     if code is not None:

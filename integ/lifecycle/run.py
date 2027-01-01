@@ -734,6 +734,8 @@ async def action(
                 *(action(ws, sub, policies, held) for sub in step["steps"])
             )
         )
+    elif op == "series":
+        return [await action(ws, sub, policies, held) for sub in step["steps"]]
     elif op == "snapshot":
         held["state"] = await to_state_dict(ws)
     elif op == "checkout":

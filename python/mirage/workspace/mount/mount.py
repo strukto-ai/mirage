@@ -956,6 +956,17 @@ class MountEntry:
         for fn in self._callers(name, None):
             taken_keywords(name, fn, taken)
 
+    @property
+    def storage(self) -> str:
+        """Where the mount's bytes live, as one string. A driver that
+        knows (a disk root, a bucket and key prefix) says so through
+        ``storage_location``; one that does not is its own location,
+        keyed by identity."""
+        location = self.vfs.storage_location()
+        if location is not None:
+            return location
+        return f"{self.vfs.name}:{id(self.vfs):x}"
+
     def renders(self, filetype: str | None) -> bool:
         """Whether the VFS renders a read of ``filetype``.
 

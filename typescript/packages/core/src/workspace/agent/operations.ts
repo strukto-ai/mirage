@@ -52,6 +52,7 @@ import type { ToolMatch, ToolSourceSummary } from '../tools/types.ts'
 import {
   CODE_WAIT_DESCRIPTION,
   CODE_WAIT_INPUT,
+  SHELL_DESCRIPTION,
   budgetDescription,
   codeExecuteDescription,
   codeExecuteInput,
@@ -330,6 +331,14 @@ export class MirageToolOperations {
     staleWriteProtection = true,
   ) {
     this.own = staleWriteProtection ? null : new FileVersionTracker(session.vfs, false)
+  }
+
+  /**
+   * What `shell` tells the model. A host that runs its lines another way, each
+   * in a shell of its own for instance, says so here.
+   */
+  get shellDescription(): string {
+    return SHELL_DESCRIPTION
   }
 
   /**

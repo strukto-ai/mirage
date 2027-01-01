@@ -70,6 +70,7 @@ class MountRow:
             workspace's file cache without asking the backend first
             (reads cached under ``read: bounded``), so a read may answer
             bytes older than a stat taken beside it.
+        storage (str): where the mount's bytes live (``Mount.storage``).
         pinned (Callable[[str], bool] | None): whether the mount pins a
             path to an older version (a restore's revisions), whose
             length a stat does not give; None for none pinned.
@@ -96,6 +97,7 @@ class MountRow:
     keeps_bodies: bool = False
     concurrent_reads: int = 1
     pinned: Callable[[str], bool] | None = None
+    storage: str = ""
 
     @property
     def default_limit(self) -> Limit:

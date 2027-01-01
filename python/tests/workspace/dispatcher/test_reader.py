@@ -16,6 +16,7 @@ import pytest
 
 from mirage.types import MountMode, Visibility
 from mirage.utils.hidden import classify_paths
+from mirage.vfs.disk import DiskVFS
 from mirage.vfs.ram import RAMVFS
 from mirage.workspace import Workspace
 from mirage.workspace.files import reader_of
@@ -67,6 +68,25 @@ async def test_a_path_lands_where_every_link_on_it_leads():
         "/a/x",
         "/a/loop/y",
     ]
+    await ws.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("root", [False, True])
+async def test_a_folder_is_named_alike_in_a_mount_above_it_and_in_its_own(
+    tmp_path, root
+):
+    parent = tmp_path.resolve()
+    alone = parent / "repo" / ".git"
+    alone.mkdir(parents=True)
+    above = DiskVFS("/") if root else DiskVFS(parent)
+    ws = Workspace({"/above/": above, "/alias/": DiskVFS(alone)})
+    reader = reader_of(ws.vfs)
+    there = f"/above{alone if root else '/repo/.git'}"
+    keys = [reader.storage_key(p) for p in (there, "/alias", "/alias/")]
+    assert set(keys) == {f"disk:{alone}"}
+    refs = reader.storage_key(f"{there}/refs")
+    assert reader.storage_key("/alias/refs") == refs
     await ws.close()
 
 

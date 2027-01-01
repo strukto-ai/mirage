@@ -15,9 +15,12 @@
 import type {
   CallToolResult,
   Client,
+  ClientOptions,
+  DiscoverResult,
   FetchLike,
   GetPromptResult,
   JSONRPCMessage,
+  PriorDiscovery,
   Prompt,
   ReadResourceResult,
   Resource,
@@ -32,6 +35,7 @@ import type { MCPConfig } from './config.ts'
 import {
   CANCEL_NOTICE_SECONDS,
   CLOSE_TIMEOUT,
+  DISCOVER_SECONDS,
   MAX_PAGES,
   MAX_REPLY,
   REPLY_ENCODING,
@@ -49,6 +53,7 @@ import type { JsonValue } from '../../types.ts'
 import { ABORT_JOIN_MS } from '../../utils/constants.ts'
 import { authHeaders } from '../../auth/http.ts'
 import { concat } from '../../stdlib/bytes.ts'
+import { isRecord } from '../../utils/records.ts'
 import { VERSION } from '../../version.ts'
 import { BackendClient } from '../api/base.ts'
 import { getLogger } from '../../utils/log.ts'
@@ -77,6 +82,40 @@ export async function timedOut(error: unknown): Promise<boolean> {
   if (error instanceof Error && error.name === 'TimeoutError') return true
   const { SdkError, SdkErrorCode } = await import('@modelcontextprotocol/client')
   return error instanceof SdkError && error.code === SdkErrorCode.RequestTimeout
+}
+
+// The HTTP statuses an older server has for a request that is in no session.
+const TURNED_AWAY = new Set<unknown>([400, 404, 405, 406, 415, 422])
+
+/**
+ * What the server turned a request away with for the protocol it is in: one of
+ * those statuses and the words it came with, without an error under the
+ * request's own id, or the error for a version it does not speak. Undefined for
+ * anything else, which a tool may have run and raised, whatever its status.
+ */
+async function turnedAway(error: unknown): Promise<string | undefined> {
+  const { ProtocolError, ProtocolErrorCode, SdkHttpError } =
+    await import('@modelcontextprotocol/client')
+  if (error instanceof SdkHttpError)
+    return TURNED_AWAY.has(error.status)
+      ? `${String(error.status)} ${String(error.data.text)}`
+      : undefined
+  const unsupported: number = ProtocolErrorCode.UnsupportedProtocolVersion
+  return error instanceof ProtocolError && error.code === unsupported
+    ? String(unsupported)
+    : undefined
+}
+
+/**
+ * Whether the server has no such method: the error that says so, or, in the
+ * newest protocol, the 404 it comes with, which the SDK does not read.
+ */
+async function missing(error: unknown, client: Client): Promise<boolean> {
+  const { METHOD_NOT_FOUND, ProtocolError, SdkHttpError } =
+    await import('@modelcontextprotocol/client')
+  if (error instanceof SdkHttpError)
+    return error.status === 404 && client.getProtocolEra() === 'modern'
+  return error instanceof ProtocolError && error.code === METHOD_NOT_FOUND
 }
 
 /**
@@ -173,6 +212,29 @@ export function withGrant(inner: FetchLike, grant: GrantTokenManager): FetchLike
 }
 
 /**
+ * A fetch that ends, with `headers`, the session a server opens for a request
+ * it refuses, as some older ones do for any that is in none: no client is told
+ * of it, and the server may keep it for as long as it runs.
+ */
+export function endRefused(inner: FetchLike, headers: Record<string, string>): FetchLike {
+  return async (url, init) => {
+    const response = await inner(url, init)
+    const opened = response.headers.get('mcp-session-id')
+    if (response.ok || opened === null || new Headers(init?.headers).has('mcp-session-id'))
+      return response
+    try {
+      const signal = AbortSignal.timeout(CLOSE_TIMEOUT * 1000)
+      const said = { method: 'DELETE', headers: { ...headers, 'mcp-session-id': opened }, signal }
+      const { redirect } = init ?? {}
+      await (await inner(url, { ...said, ...(redirect && { redirect }) })).body?.cancel()
+    } catch (error) {
+      logger.debug?.(`MCP session end failed: ${String(error)}`)
+    }
+    return response
+  }
+}
+
+/**
  * Make `transport` close the POST of a request the SDK cancels. Before the
  * 2026 protocol the SDK only posts `notifications/cancelled`, and a server
  * that ignores it holds the request open. So each request gets the SDK's own
@@ -222,6 +284,49 @@ export function closeCancelled(transport: Transport): void {
       open.delete(id)
       throw error
     }
+  }
+}
+
+/**
+ * How a client opens: on the answer in `discover` where there is one, by asking
+ * the server for it anew, or with the handshake of an older server.
+ */
+type Opens = 'known' | 'asked' | 'handshake'
+
+// What the newest protocol has a server say how long to keep.
+const KEPT_RESULTS = ['tools', 'prompts', 'resources', 'resourceTemplates', 'contents']
+
+// What a tool's result may have beside its `content`.
+const TOOL_RESULT = ['structuredContent', 'isError', 'resultType', '_meta']
+
+// In the `_meta` of a tool's result, until `callTool` has it: it has no
+// `resultType`, as an older protocol's has none, in which the server itself puts
+// under `result` what is no object.
+const OLDER_RESULT = 'mirage/older-result'
+
+/**
+ * Make `transport` take a result without what only the newest protocol has in
+ * one: as complete, which the protocol asks of a client and the SDK does not
+ * do, and as not to be kept. A server that has gone back to an older protocol
+ * and keeps no session ran the call and answers so, and one on the newest may
+ * leave them out. Call it before a client connects, which chains onto
+ * `onmessage`. Mirrors Python's `completed`.
+ */
+function completeResults(transport: Transport): void {
+  const heard = transport.onmessage
+  transport.onmessage = (message, extra) => {
+    if ('result' in message) {
+      const { result } = message
+      if ('structuredContent' in result && result.resultType === undefined)
+        result._meta = { ...result._meta, [OLDER_RESULT]: true }
+      result.resultType ??= 'complete'
+      if (KEPT_RESULTS.some((key) => key in result)) {
+        result.ttlMs ??= 0
+        result.cacheScope ??= 'private'
+      }
+      if (Object.keys(result).every((key) => TOOL_RESULT.includes(key))) result.content ??= []
+    }
+    heard?.(message, extra)
   }
 }
 
@@ -366,8 +471,7 @@ async function resourceTemplates(
   try {
     return (await client.listResourceTemplates({}, options)).resourceTemplates
   } catch (error) {
-    const { METHOD_NOT_FOUND, ProtocolError } = await import('@modelcontextprotocol/client')
-    if (!(error instanceof ProtocolError) || error.code !== METHOD_NOT_FOUND) throw error
+    if (!(await missing(error, client))) throw error
     logger.debug?.('the server lists no resource templates')
     return []
   }
@@ -423,9 +527,17 @@ async function skills(
  * fetch goes through its caller's pool, so its rule and policies judge it.
  * The SDK loads on the first request, so building or restoring an MCP CLI
  * never imports it.
+ *
+ * A server on the 2026-07-28 protocol says once, as its tools are listed,
+ * that it speaks it. A client that is handed that answer opens without a
+ * request, so a host that makes one for a single call sends only the call. Any
+ * other server gets the initialize handshake, and so does one that has gone
+ * back to an older protocol since.
  */
 export class MCPClient extends BackendClient {
   private opening: Promise<Client> | null = null
+  /** A call failed in the newest protocol, so each later client asks the server whether it still speaks it. */
+  private doubted = false
   private openingAbort: AbortController | null = null
   private readonly calls = new Map<Promise<Client>, number>()
   private readonly dropped = new Set<Promise<Client>>()
@@ -436,10 +548,13 @@ export class MCPClient extends BackendClient {
   /**
    * @param config the server's URL and auth, or its command.
    * @param machine the machine that runs `config.command`.
+   * @param discover the versions and capabilities the server answered
+   *   `server/discover` with, if it did before; `listTools` asks for them.
    */
   constructor(
     readonly config: MCPConfig,
     public machine: MachineHandle | null = null,
+    public discover: Readonly<Record<string, JsonValue>> | null = null,
   ) {
     super()
     this.grant =
@@ -454,14 +569,86 @@ export class MCPClient extends BackendClient {
   }
 
   /**
-   * An initialized client, which the caller closes. `shared` holds every
-   * reply to one cap. `signal` stops the handshake. On failure, `ending`
-   * bounds the cleanup wait, which otherwise lasts up to `CLOSE_TIMEOUT`.
+   * An initialized client, which the caller closes. `shared` holds every reply
+   * to one cap. `signal` stops the opening. On failure, `ending` bounds the
+   * cleanup wait, which otherwise lasts up to `CLOSE_TIMEOUT`. A server that
+   * doesn't clearly answer what it speaks gets the handshake, as a command's
+   * always does.
    */
-  async connect(signal?: AbortSignal, shared = false, ending?: AbortSignal): Promise<Client> {
-    const { Client, StreamableHTTPClientTransport } = await import('@modelcontextprotocol/client')
+  async connect(
+    signal?: AbortSignal,
+    shared = false,
+    ending?: AbortSignal,
+    opens: Opens = 'known',
+  ): Promise<Client> {
+    const { discover } = this
+    if (typeof this.config.command === 'string' || (discover === null && opens === 'known')) {
+      return this.open(signal, shared, ending)
+    }
+    try {
+      if (opens === 'known') {
+        const kept = discover as unknown as DiscoverResult
+        return await this.open(signal, shared, ending, {}, { kind: 'modern', discover: kept })
+      }
+      if (opens === 'asked') {
+        const probe = { timeoutMs: DISCOVER_SECONDS * 1000 }
+        const versionNegotiation = { mode: 'auto', probe } as const
+        const client = await this.open(signal, shared, ending, { versionNegotiation })
+        const answer = client.getDiscoverResult()
+        // The rest of it may differ each time it is asked, as a time to live does.
+        this.discover = answer
+          ? {
+              supportedVersions: answer.supportedVersions,
+              capabilities: answer.capabilities as JsonValue,
+            }
+          : null
+        return client
+      }
+    } catch (error) {
+      if (signal?.aborted === true) throw error
+      logger.debug?.(`MCP client did not open without a handshake: ${String(error)}`)
+    }
+    const client = await this.open(signal, shared, ending)
+    // Only a handshake that worked says so: a server that is down may still speak it.
+    this.discover = null
+    return client
+  }
+
+  /** One client, connected with `options`, or on the `prior` answer without a request. */
+  private async open(
+    signal: AbortSignal | undefined,
+    shared: boolean,
+    ending: AbortSignal | undefined,
+    options: ClientOptions = {},
+    prior?: PriorDiscovery,
+  ): Promise<Client> {
+    const { Client } = await import('@modelcontextprotocol/client')
+    const transport = await this.transport(signal, shared)
+    if (prior !== undefined || options.versionNegotiation !== undefined) completeResults(transport)
+    const client = new Client(
+      { name: 'mirage', version: VERSION },
+      { listMaxPages: MAX_PAGES, ...options },
+    )
+    const connected = client.connect(transport, {
+      timeout: TIMEOUT * 1000,
+      ...(signal ? { signal } : {}),
+      ...(prior ? { prior } : {}),
+    })
+    try {
+      await abortable(connected, signal)
+    } catch (error) {
+      await this.shut(client, ending)
+      // A client stopped while it asked what the server speaks has not taken the transport yet.
+      if (typeof this.config.command !== 'string') await transport.close()
+      signal?.throwIfAborted()
+      throw error
+    }
+    return client
+  }
+
+  /** The way to the server, with `shared` every reply of it held to one cap. */
+  private async transport(signal: AbortSignal | undefined, shared: boolean): Promise<Transport> {
     const command = this.config.command
-    let transport: Transport
     if (typeof command === 'string') {
       const machine = this.machine
       if (machine === null || !isPipeTransport(machine)) {
@@ -475,30 +662,20 @@ export class MCPClient extends BackendClient {
       }
       const argv = [command, ...(this.config.args ?? [])] as const
       const env = { ...machine.config.env, ...this.config.env }
-      transport = stdio(machine, argv, env, this.config.cwd ?? null, shared, signal)
-    } else {
-      const capped = replyCap(shared)
-      const headers = this.headers()
-      // A redirect can forward custom credentials to a different server.
-      const authenticated = this.grant !== null || Object.keys(headers).length > 0
-      transport = new StreamableHTTPClientTransport(new URL(this.config.url ?? ''), {
-        requestInit: { headers, ...(authenticated ? { redirect: 'manual' } : {}) },
-        fetch: this.grant === null ? capped : withGrant(capped, this.grant),
-      })
-      closeCancelled(transport)
+      return stdio(machine, argv, env, this.config.cwd ?? null, shared, signal)
     }
-    const client = new Client({ name: 'mirage', version: VERSION }, { listMaxPages: MAX_PAGES })
-    try {
-      await abortable(
-        client.connect(transport, { timeout: TIMEOUT * 1000, ...(signal ? { signal } : {}) }),
-        signal,
-      )
-    } catch (error) {
-      await this.shut(client, ending)
-      signal?.throwIfAborted()
-      throw error
-    }
-    return client
+    const { StreamableHTTPClientTransport } = await import('@modelcontextprotocol/client')
+    const headers = this.headers()
+    // A redirect can forward custom credentials to a different server.
+    const authenticated = this.grant !== null || Object.keys(headers).length > 0
+    const capped = replyCap(shared)
+    const granted = this.grant === null ? capped : withGrant(capped, this.grant)
+    const transport = new StreamableHTTPClientTransport(new URL(this.config.url ?? ''), {
+      requestInit: { headers, ...(authenticated ? { redirect: 'manual' } : {}) },
+      fetch: endRefused(granted, headers),
+    })
+    closeCancelled(transport)
+    return transport
   }
 
   /**
@@ -570,8 +747,9 @@ export class MCPClient extends BackendClient {
     signal?: AbortSignal,
     shared = false,
     ending: AbortSignal | undefined = signal,
+    opens: Opens = 'known',
   ): Promise<T> {
-    const client = await this.connect(signal, shared, ending)
+    const client = await this.connect(signal, shared, ending, opens)
     try {
       return await use(client)
     } finally {
@@ -579,11 +757,13 @@ export class MCPClient extends BackendClient {
     }
   }
 
-  /** The kept client's opening, started when there is none. */
-  private kept(): Promise<Client> {
+  /** The kept client's opening, started when there is none, with a handshake where the server has gone `back`. */
+  private kept(back = false): Promise<Client> {
     if (this.opening === null) {
       this.openingAbort = new AbortController()
-      const opening = this.connect(this.openingAbort.signal)
+      const ask = this.doubted && this.discover !== null
+      const how = back ? 'handshake' : ask ? 'asked' : 'known'
+      const opening = this.connect(this.openingAbort.signal, false, undefined, how)
       this.opening = opening
       opening.catch(() => {
         if (this.opening === opening) this.opening = null
@@ -618,35 +798,47 @@ export class MCPClient extends BackendClient {
    * or prompts but no tools lists none. The SDK reads every page, all held to
    * one reply cap and one `TIMEOUT`, and stops when `signal` aborts.
    * Even on caller abort, allow up to `CLOSE_TIMEOUT` to end the session
-   * or stop the command, within the original listing deadline.
+   * or stop the command, within the original listing deadline. It asks for
+   * `discover` first, so the tools are those the server lists in the protocol
+   * they are called in; where the server then fails to list them in it, it gets
+   * the handshake instead.
    */
   async listTools(signal?: AbortSignal): Promise<[string, Tool[], ReadonlySet<string>]> {
     const timeout = AbortSignal.timeout(TIMEOUT * 1000)
     const deadline = signal === undefined ? timeout : AbortSignal.any([timeout, signal])
-    return this.session(
-      async (client) => {
-        const declared = client.getServerCapabilities() ?? {}
-        const offers = new Set(
-          (['tools', 'resources', 'prompts'] as const).filter(
-            (name) => declared[name] !== undefined,
-          ),
-        )
-        const tools =
-          offers.has('tools') || offers.size === 0
-            ? (await client.listTools({}, { timeout: TIMEOUT * 1000, signal: deadline })).tools
-            : []
-        const info = client.getServerVersion()
-        if (info === undefined) return ['', tools, offers]
-        return [
-          info.title === undefined || info.title === '' ? info.name : info.title,
-          tools,
-          offers,
-        ]
-      },
-      deadline,
-      true,
-      timeout,
-    )
+    const list = (opens: Opens) =>
+      this.session<[string, Tool[], ReadonlySet<string>]>(
+        async (client) => {
+          const declared = client.getServerCapabilities() ?? {}
+          const offers = new Set(
+            (['tools', 'resources', 'prompts'] as const).filter(
+              (name) => declared[name] !== undefined,
+            ),
+          )
+          const tools =
+            offers.has('tools') || offers.size === 0
+              ? (await client.listTools({}, { timeout: TIMEOUT * 1000, signal: deadline })).tools
+              : []
+          const info = client.getServerVersion()
+          if (info === undefined) return ['', tools, offers]
+          return [
+            info.title === undefined || info.title === '' ? info.name : info.title,
+            tools,
+            offers,
+          ]
+        },
+        deadline,
+        true,
+        timeout,
+        opens,
+      )
+    try {
+      return await list('asked')
+    } catch (error) {
+      if (this.discover === null || deadline.aborted) throw error
+      logger.debug?.(`MCP server did not list its tools without a handshake: ${String(error)}`)
+    }
+    return list('handshake')
   }
 
   /** Every resource the server lists; the SDK reads every page. */
@@ -696,39 +888,106 @@ export class MCPClient extends BackendClient {
     )
   }
 
-  /** Call one tool on the kept client, abandoned when `signal` aborts. */
-  async callTool(
+  /**
+   * Call one tool on the kept client, abandoned when `signal` aborts. Its result
+   * is the same in any protocol: what the newest has a server say of itself in
+   * each is left out of it, and an answer that is no object is under `result`,
+   * as is any answer of a tool whose `schema` says it need not be one. A null
+   * from any other tool is no answer, and is left out too.
+   */
+  callTool(
     name: string,
     args: Record<string, JsonValue>,
     signal?: AbortSignal,
+    schema?: JsonValue,
   ): Promise<CallToolResult> {
     return this.use(
       (client, options) =>
         operationSpan('mcp.call', {}, async (span) => {
           const result = await client.callTool({ name, arguments: args }, options)
           if (result.isError === true) failOperation(span)
+          const { SERVER_INFO_META_KEY } = await import('@modelcontextprotocol/client')
+          const {
+            [SERVER_INFO_META_KEY]: server,
+            [OLDER_RESULT]: older,
+            ...meta
+          } = result._meta ?? {}
+          const value = result.structuredContent
+          const newest = client.getProtocolEra() === 'modern'
+          const other = newest && isRecord(schema) && schema.type !== 'object'
+          const there =
+            older !== undefined && isRecord(value) && Object.keys(value).join() === 'result'
+          if (value === null && !other) delete result.structuredContent
+          else if (value !== undefined && !there && (other || !isRecord(value)))
+            result.structuredContent = { result: value }
+          if (server === undefined && older === undefined) return result
+          if (Object.keys(meta).length > 0) result._meta = meta
+          else delete result._meta
           return result
         }),
       signal,
     )
   }
 
-  /** Run `use` on the kept client, abandoned when `signal` aborts. */
+  /**
+   * Whether the server still speaks the newest protocol, having failed a request
+   * in it on `client` with `error`. It no longer does where it turns the question
+   * away in the words it had for the request, or answers with older versions
+   * alone: it then ran neither. Undefined where the failure, or no answer, says
+   * nothing of it.
+   */
+  private async speaks(
+    client: Client,
+    error: unknown,
+    signal?: AbortSignal,
+  ): Promise<boolean | undefined> {
+    const how = await turnedAway(error)
+    if (how === undefined) return undefined
+    try {
+      const { supportedVersions } = await client.discover({
+        timeout: DISCOVER_SECONDS * 1000,
+        ...(signal ? { signal } : {}),
+      })
+      return supportedVersions.includes(client.getNegotiatedProtocolVersion() ?? '')
+    } catch (refusal) {
+      signal?.throwIfAborted()
+      return (await turnedAway(refusal)) === how ? false : undefined
+    }
+  }
+
+  /**
+   * Run `use` on the kept client, abandoned when `signal` aborts. A request of
+   * the 2026-07-28 protocol that the server turned away is sent once more, in
+   * the handshake's, only if it no longer speaks that one (`speaks`); `back`
+   * says so.
+   */
   private async use<T>(
     use: (client: Client, options: { timeout: number; signal?: AbortSignal }) => Promise<T>,
     signal?: AbortSignal,
+    back = false,
   ): Promise<T> {
-    const opening = this.kept()
+    const opening = this.kept(back)
     this.calls.set(opening, (this.calls.get(opening) ?? 0) + 1)
+    let newest: Client | null = null
     try {
       const client = await abortable(opening, signal)
-      return await use(client, { timeout: TIMEOUT * 1000, ...(signal ? { signal } : {}) })
+      if (client.getProtocolEra() === 'modern') newest = client
+      if (newest === null || !back)
+        return await use(client, { timeout: TIMEOUT * 1000, ...(signal ? { signal } : {}) })
+      // Another call opened it meanwhile, on the answer that no longer holds.
+      this.drop(opening)
     } catch (error) {
-      if (signal?.aborted !== true && !(await answered(error))) this.drop(opening)
-      throw error
+      if (signal?.aborted === true) throw error
+      const still = newest === null ? undefined : await this.speaks(newest, error, signal)
+      if (newest !== null && still === undefined) this.doubted = true
+      const holds = newest === null ? await answered(error) : still === true
+      if (!holds) this.drop(opening)
+      // Nobody would close what a call on a client closed meanwhile opens.
+      if (still !== false || this.openingAbort === null) throw error
     } finally {
       this.release(opening)
     }
+    return this.use(use, signal, true)
   }
 
   /** Close the kept client and any dropped one. */

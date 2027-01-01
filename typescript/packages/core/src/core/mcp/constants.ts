@@ -16,6 +16,8 @@
 export const TIMEOUT = 300
 /** Seconds to wait for an MCP session to end or a command to stop. */
 export const CLOSE_TIMEOUT = 5
+/** Seconds a server has to say which protocols it speaks before it is taken for an older one, as Python's SDK gives it. */
+export const DISCOVER_SECONDS = 10
 /** Pages of tools read before the listing is refused. */
 export const MAX_PAGES = 64
 /** Bytes one MCP reply may carry, and a whole tool listing across its pages. */

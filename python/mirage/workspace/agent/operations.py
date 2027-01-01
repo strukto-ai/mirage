@@ -53,6 +53,7 @@ from mirage.workspace.agent.constants import (
 from mirage.workspace.agent.descriptions import (
     CODE_WAIT_DESCRIPTION,
     CODE_WAIT_INPUT,
+    SHELL_DESCRIPTION,
     budget_description,
     code_execute_description,
     code_execute_input,
@@ -410,6 +411,13 @@ class MirageToolOperations:
             if stale_write_protection
             else FileVersionTracker(session.vfs, False)
         )
+
+    @property
+    def shell_description(self) -> str:
+        """What ``shell`` tells the model. A host that runs its lines
+        another way, each in a shell of its own for instance, says so
+        here."""
+        return SHELL_DESCRIPTION
 
     def names(self) -> tuple[str, ...]:
         """The tools this session can use, in the order the entry points list

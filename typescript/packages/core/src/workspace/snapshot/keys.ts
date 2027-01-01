@@ -99,6 +99,7 @@ export const MCPKey = Object.freeze({
   DEFINITION: 'definition',
   RESOURCES: 'resources',
   PROMPTS: 'prompts',
+  DISCOVER: 'discover',
 } as const)
 
 /** An OpenAPI CLI's operations as a snapshot carries them, spelled as Python's. */

@@ -66,6 +66,30 @@ it('a path lands where every link on it leads', async () => {
   await ws.close()
 })
 
+/** Files that say where their bytes live, as a disk's and a bucket's do. */
+class LocatedRAM extends RAMVFS {
+  constructor(private readonly location: string) {
+    super()
+  }
+
+  override storageLocation(): string {
+    return this.location
+  }
+}
+
+it.each([
+  { above: 'disk:/srv', folder: '/srv/repo/.git' },
+  { above: 'disk:/', folder: '/repo/.git' },
+])('names a folder alike in a mount of $above and in its own', async ({ above, folder }) => {
+  const alone = new LocatedRAM('disk:' + folder)
+  const ws = new Workspace({ '/above/': new LocatedRAM(above), '/alias/': alone })
+  const reader = readerOf(ws.vfs)
+  const keys = ['/above/repo/.git', '/alias', '/alias/'].map((path) => reader.storageKey(path))
+  expect(new Set(keys)).toEqual(new Set(['disk:' + folder]))
+  expect(reader.storageKey('/alias/refs')).toBe(reader.storageKey('/above/repo/.git/refs'))
+  await ws.close()
+})
+
 it('a link is found below the links that lead to it', async () => {
   // As lstat reaches it: the table keys a link by its resolved folder.
   const ws = new Workspace({ '/a/': new RAMVFS() }, { mode: MountMode.WRITE })

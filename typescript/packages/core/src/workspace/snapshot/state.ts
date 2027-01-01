@@ -340,6 +340,7 @@ async function cliSpecFromEntry(
       })),
       resources: source[MCPKey.RESOURCES] === true,
       prompts: source[MCPKey.PROMPTS] === true,
+      ...(source[MCPKey.DISCOVER] === undefined ? {} : { discover: source[MCPKey.DISCOVER] }),
     }
     if (entry.shell_enabled === false && !entry.mcp_only)
       return commandFor(server, entry.name, true) ?? server
@@ -464,6 +465,7 @@ function cliSnapshot(install: ToolInstall): CLISnapshot {
       })),
       [MCPKey.RESOURCES]: source.resources === true,
       [MCPKey.PROMPTS]: source.prompts === true,
+      ...(source.discover === undefined ? {} : { [MCPKey.DISCOVER]: { ...source.discover } }),
     }
   } else if (source && 'document' in source) {
     entry[ToolKey.GRAPHQL] = source.document

@@ -13,6 +13,8 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync } from 'node:fs'
+import { createServer } from 'node:http'
+import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
@@ -21,20 +23,26 @@ import {
   INVALID_REQUEST,
   METHOD_NOT_FOUND,
   ProtocolError,
+  ProtocolErrorCode,
 } from '@modelcontextprotocol/client'
 import { trace, SpanStatusCode, type Tracer } from '@opentelemetry/api'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   bearerConfig,
   API_KEY,
+  ECHO_VALUE,
   expire,
   type FakeMCP,
+  methods,
   opens,
+  PAGE,
   servedMcp,
+  TITLE,
+  TOOLS,
 } from '../../../tests/fixtures/mcp_server.ts'
 import { LocalMachine, PlainMachine, STDIO_SERVER } from '../../../tests/fixtures/mcp_stdio.ts'
 import { buildCli, mcpSource } from '../../commands/cli/mcp/build.ts'
-import { mcpCli } from '../../commands/cli/mcp/index.ts'
+import { mcpCli, type MCPSource } from '../../commands/cli/mcp/index.ts'
 import { MCPConfig } from './config.ts'
 import { shellJoin } from '../../shell/join.ts'
 import { Future } from '../../stdlib/asyncio.ts'
@@ -42,7 +50,13 @@ import { captureLogs } from '../../test-utils.ts'
 import { parseConfigWithSchema } from '../../vfs/secrets.ts'
 import { RAMVFS } from '../../vfs/ram/ram.ts'
 import { Workspace } from '../../workspace/workspace/workspace.ts'
-import { CLOSE_TIMEOUT, MAX_REPLY, REPLY_ENCODING, REPLY_TOO_LARGE } from './constants.ts'
+import {
+  CLOSE_TIMEOUT,
+  DISCOVER_SECONDS,
+  MAX_REPLY,
+  REPLY_ENCODING,
+  REPLY_TOO_LARGE,
+} from './constants.ts'
 import { answered, MCPClient, refusal, replyCap } from './client.ts'
 
 async function kept(use: (ws: Workspace, fake: FakeMCP) => Promise<void>): Promise<FakeMCP> {
@@ -98,7 +112,8 @@ describe('MCPClient', () => {
       const url = fake.url.replace(/\/mcp$/, '/redirect')
       const auth = { type: 'header', name: 'x-api-key', token: API_KEY }
       await expect(mcpCli({ url, auth })).rejects.toThrow(/^(?!.*fixture-key).+$/)
-      expect(fake.requests.map((r) => r['x-api-key'])).toEqual([API_KEY])
+      expect(new Set(fake.requests.map((r) => r['x-api-key']))).toEqual(new Set([API_KEY]))
+      expect(new Set(fake.requests.map((r) => r.path))).toEqual(new Set(['/redirect']))
     } finally {
       await fake.close()
     }
@@ -236,6 +251,21 @@ describe('MCPClient', () => {
       expect(closed).toBe(false)
       await fake.close()
       await closing
+    } finally {
+      await fake.close()
+    }
+  })
+
+  it('runs no call that it was closed before', async () => {
+    const fake = await servedMcp()
+    const client = new MCPClient(parseConfigWithSchema(MCPConfig, bearerConfig(fake)))
+    try {
+      const call = client.callTool('list_items', {})
+      await Promise.all([
+        expect(call).rejects.toMatchObject({ message: 'the MCP client closed' }),
+        client.close(),
+      ])
+      expect(fake.started).toEqual([])
     } finally {
       await fake.close()
     }
@@ -439,16 +469,24 @@ describe('MCPClient listings', () => {
     }
   })
 
-  it('lists no resource templates from a server that serves none', async () => {
-    const fake = await servedMcp()
-    const client = new MCPClient(parseConfigWithSchema(MCPConfig, bearerConfig(fake)))
-    try {
-      expect(await client.listResourceTemplates()).toEqual([])
-    } finally {
-      await client.close()
-      await fake.close()
-    }
-  })
+  it.each(['sessions', 'newest'] as const)(
+    'lists no resource templates from a server that serves none (%s)',
+    async (speaks) => {
+      const fake = await servedMcp(TOOLS, true)
+      fake.speaks = speaks
+      fake.templates = false
+      const config = parseConfigWithSchema(MCPConfig, bearerConfig(fake))
+      const client = new MCPClient(config, null, (await mcpSource(config)).discover)
+      try {
+        expect(await client.listResources()).toHaveLength(2)
+        expect(await client.listResourceTemplates()).toEqual([])
+        expect(methods(fake)).toContain('resources/templates/list')
+      } finally {
+        await client.close()
+        await fake.close()
+      }
+    },
+  )
 })
 
 describe('replyCap', () => {
@@ -574,6 +612,27 @@ describe('a command a machine runs', () => {
       expect(readFileSync(join(folder, 'seen'), 'utf8')).toBe(`${folder}\nt-1\nserver\nb\n`)
     } finally {
       rmSync(folder, { recursive: true, force: true })
+    }
+  })
+
+  it('is never asked what it speaks', async () => {
+    const directory = mkdtempSync(join(tmpdir(), 'mcp-stdio-'))
+    const config = parseConfigWithSchema(MCPConfig, {
+      command: '/bin/sh',
+      args: ['-c', 'tee seen | "$0" "$@"', STDIO_SERVER.command, ...STDIO_SERVER.args],
+      cwd: directory,
+      machine: 'box',
+    })
+    try {
+      expect((await mcpSource(config, new LocalMachine())).discover).toBeUndefined()
+      const sent = readFileSync(join(directory, 'seen'), 'utf8').trimEnd().split('\n')
+      expect(sent.map((line) => (JSON.parse(line) as { method: string }).method)).toEqual([
+        'initialize',
+        'notifications/initialized',
+        'tools/list',
+      ])
+    } finally {
+      rmSync(directory, { recursive: true })
     }
   })
 
@@ -801,5 +860,601 @@ describe('a command a machine runs', () => {
     await vi.waitFor(() => {
       expect(machine.stopped).toBe(1)
     })
+  })
+})
+
+describe('a server that says which protocol it speaks', () => {
+  const HANDSHAKE = ['initialize', 'notifications/initialized']
+
+  async function asked(
+    speaks: FakeMCP['speaks'],
+    use: (client: MCPClient, fake: FakeMCP) => Promise<void>,
+  ): Promise<void> {
+    const fake = await servedMcp()
+    fake.speaks = speaks
+    const config = parseConfigWithSchema(MCPConfig, bearerConfig(fake))
+    const { discover } = JSON.parse(JSON.stringify(await mcpSource(config))) as MCPSource
+    const client = new MCPClient(config, null, discover)
+    fake.requests.length = 0
+    try {
+      await use(client, fake)
+    } finally {
+      await client.close()
+      await fake.close()
+    }
+  }
+
+  it('is sent a call and nothing else by a client that has its answer', async () => {
+    await asked('newest', async (client, fake) => {
+      expect(client.discover?.supportedVersions).toContain('2026-07-28')
+      const result = await client.callTool('echo_args', { a: 1 })
+      expect(result).toEqual({ content: [{ type: 'text', text: '{"a": 1}' }], isError: false })
+      expect(methods(fake)).toEqual(['tools/call'])
+    })
+  })
+
+  it('lists its tools with one request for what it speaks before them', async () => {
+    const fake = await servedMcp()
+    fake.speaks = 'newest'
+    try {
+      const source = await mcpSource(bearerConfig(fake))
+      expect(source.title).toBe(TITLE)
+      expect(Object.keys(source.discover ?? {})).toEqual(['supportedVersions', 'capabilities'])
+      expect(source.tools).toHaveLength(TOOLS.length)
+      const pages = Math.ceil(TOOLS.length / PAGE)
+      expect(methods(fake)).toEqual(['server/discover', ...Array<string>(pages).fill('tools/list')])
+    } finally {
+      await fake.close()
+    }
+  })
+
+  it.each(['sessions', 'stateless'] as const)(
+    'gets the handshake it always had when it is older (%s)',
+    async (speaks) => {
+      await asked(speaks, async (client, fake) => {
+        expect(client.discover).toBeNull()
+        expect((await client.callTool('list_items', {})).isError).not.toBe(true)
+        expect(methods(fake)).toEqual([...HANDSHAKE, 'tools/call'])
+      })
+    },
+  )
+
+  it.each([401, 403, 404, 405, 500, 502])(
+    'gets the handshake when it answers the question with %i',
+    async (status) => {
+      const fake = await servedMcp()
+      fake.refused = { 'server/discover': status }
+      try {
+        const source = await mcpSource(bearerConfig(fake))
+        expect(source.discover).toBeUndefined()
+        expect(source.tools).toHaveLength(TOOLS.length)
+      } finally {
+        await fake.close()
+      }
+    },
+  )
+
+  it('gets the handshake when it never answers the question', async () => {
+    const fake = await servedMcp()
+    fake.refused = { 'server/discover': 0 }
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      const listing = mcpSource(bearerConfig(fake))
+      await vi.waitFor(() => {
+        expect(methods(fake)).toEqual(['server/discover'])
+      })
+      await vi.advanceTimersByTimeAsync(DISCOVER_SECONDS * 1000)
+      vi.useRealTimers()
+      expect((await listing).tools).toHaveLength(TOOLS.length)
+    } finally {
+      vi.useRealTimers()
+      await fake.close()
+    }
+  })
+
+  it('gets the handshake when it cannot list its tools in the protocol it says it speaks', async () => {
+    const fake = await servedMcp()
+    fake.speaks = 'newest'
+    fake.results = { 'tools/list': {} }
+    try {
+      const source = await mcpSource(bearerConfig(fake))
+      expect(source.discover).toBeUndefined()
+      expect(source.tools).toHaveLength(TOOLS.length)
+      expect(methods(fake).slice(0, 4)).toEqual(['server/discover', 'tools/list', ...HANDSHAKE])
+    } finally {
+      await fake.close()
+    }
+  })
+
+  it('keeps its earlier answer when neither it nor a handshake gets its tools listed', async () => {
+    await asked('newest', async (client, fake) => {
+      const { discover } = client
+      fake.results = { 'tools/list': {} }
+      fake.refused = { initialize: 503 }
+      await expect(client.listTools()).rejects.toThrow()
+      expect(methods(fake)).toEqual(['server/discover', 'tools/list', 'initialize'])
+      expect(client.discover).toEqual(discover)
+    })
+  })
+
+  it('lets a caller go that stops while it is asked', async () => {
+    const fake = await servedMcp()
+    fake.refused = { 'server/discover': 0 }
+    const stop = new AbortController()
+    try {
+      const listing = mcpSource(bearerConfig(fake), null, stop.signal)
+      await vi.waitFor(() => {
+        expect(methods(fake)).toEqual(['server/discover'])
+      })
+      stop.abort()
+      await expect(listing).rejects.toThrow('aborted')
+      expect(methods(fake)).toEqual(['server/discover'])
+    } finally {
+      await fake.close()
+    }
+  })
+
+  it('is asked anew each time its tools are listed', async () => {
+    await asked('newest', async (client, fake) => {
+      fake.speaks = 'sessions'
+      expect((await client.listTools())[1]).toHaveLength(TOOLS.length)
+      expect(client.discover).toBeNull()
+      expect(methods(fake).slice(0, 3)).toEqual(['server/discover', ...HANDSHAKE])
+    })
+  })
+
+  it('runs a call once when it has gone back to sessions since', async () => {
+    await asked('newest', async (client, fake) => {
+      fake.speaks = 'sessions'
+      const { content } = await client.callTool('add_item', { name: 'x' })
+      expect(content).toEqual([{ type: 'text', text: 'added x' }])
+      expect(fake.started).toEqual(['add_item'])
+      const asking = ['tools/call', 'server/discover', ...HANDSHAKE, 'tools/call']
+      expect(methods(fake)).toEqual(asking)
+      await client.callTool('list_items', {})
+      expect(methods(fake)).toEqual([...asking, 'tools/call'])
+    })
+  })
+
+  it('is not asked again for a call it turned away as its client was closed', async () => {
+    await asked('newest', async (client, fake) => {
+      fake.speaks = 'sessions'
+      const call = client.callTool('add_item', { name: 'x' })
+      // Between its answer and the retry, as the workspace closes.
+      const answered = vi.spyOn(ProtocolError, Symbol.hasInstance)
+      answered.mockImplementation(() => {
+        void client.close()
+        return false
+      })
+      await expect(call).rejects.toThrow()
+      answered.mockRestore()
+      expect(methods(fake)).toEqual(['tools/call'])
+    })
+  })
+
+  it.each([404, 405, 406, 415, 422])(
+    'runs a call once when it has gone back and answers %i to what is in no session',
+    async (outside) => {
+      await asked('newest', async (client, fake) => {
+        fake.speaks = 'sessions'
+        fake.outside = outside
+        await client.callTool('add_item', { name: 'x' })
+        expect(fake.started).toEqual(['add_item'])
+        expect(client.discover).toBeNull()
+      })
+    },
+  )
+
+  it('runs a call once when it has gone back and says so', async () => {
+    await asked('newest', async (client, fake) => {
+      const older = { supportedVersions: ['2025-11-25'], capabilities: { tools: {} } }
+      const info = { name: 'fixture', version: '1' }
+      fake.results = { 'server/discover': { ...older, serverInfo: info, ttlMs: 0 } }
+      fake.refused = { 'tools/call': 400 }
+      await expect(client.callTool('add_item', { name: 'x' })).rejects.toThrow('refused')
+      const asking = ['tools/call', 'server/discover', ...HANDSHAKE, 'tools/call']
+      expect(methods(fake)).toEqual(asking)
+    })
+  })
+
+  it.each([429, 500, 503])(
+    'is not sent a call again that it answers with 400 when it says %i to the question',
+    async (status) => {
+      await asked('newest', async (client, fake) => {
+        fake.refused = { 'tools/call': 400, 'server/discover': status }
+        await expect(client.callTool('add_item', { name: 'x' })).rejects.toThrow('refused')
+        expect(methods(fake)).toEqual(['tools/call', 'server/discover'])
+      })
+    },
+  )
+
+  it('is not sent a call again that it answers with 400 when it turns the question away in other words', async () => {
+    await asked('newest', async (client, fake) => {
+      fake.speaks = 'sessions'
+      fake.refused = { 'tools/call': 400 }
+      await expect(client.callTool('add_item', { name: 'x' })).rejects.toThrow('refused')
+      expect(methods(fake)).toEqual(['tools/call', 'server/discover'])
+      fake.refused = {}
+      fake.requests.length = 0
+      await client.callTool('add_item', { name: 'x' })
+      expect(methods(fake)).toEqual(['server/discover', ...HANDSHAKE, 'tools/call'])
+    })
+  })
+
+  it.each([401, 500, INVALID_REQUEST, INVALID_PARAMS])(
+    'is asked anew by the next call once it has failed one with %i',
+    async (answer) => {
+      await asked('newest', async (client, fake) => {
+        // An older server may refuse so what is in no session.
+        fake.refused = { 'tools/call': answer }
+        await expect(client.callTool('list_items', {})).rejects.toThrow('refused')
+        fake.speaks = 'sessions'
+        fake.refused = {}
+        fake.requests.length = 0
+        await client.callTool('list_items', {})
+        expect(methods(fake)).toEqual(['server/discover', ...HANDSHAKE, 'tools/call'])
+        // It is an older one now, which is asked no more.
+        fake.refused = { 'tools/call': 502 }
+        await expect(client.callTool('list_items', {})).rejects.toThrow('refused')
+        fake.refused = {}
+        fake.requests.length = 0
+        await client.callTool('list_items', {})
+        expect(methods(fake)).toEqual([...HANDSHAKE, 'tools/call'])
+      })
+    },
+  )
+
+  it('keeps no session it opened for what it refused', async () => {
+    const fake = await servedMcp()
+    fake.speaks = 'newest'
+    const config = parseConfigWithSchema(MCPConfig, bearerConfig(fake))
+    const client = new MCPClient(config, null, (await mcpSource(config)).discover)
+    fake.speaks = 'sessions'
+    fake.orphans = new Set()
+    try {
+      await client.callTool('list_items', {})
+      await client.listTools()
+      expect(fake.orphans).toEqual(new Set())
+      expect(fake.requests.filter(({ method }) => method === 'DELETE')).toHaveLength(4)
+    } finally {
+      await client.close()
+      await fake.close()
+    }
+  })
+
+  it('is sent no credential elsewhere as a session it opened for what it refused ends', async () => {
+    const asked: string[] = []
+    const elsewhere = createServer((req, res) => {
+      asked.push(`${String(req.method)} ${String(req.headers['x-api-key'])}`)
+      res.writeHead(200).end()
+    })
+    const address = await new Promise<AddressInfo>((resolve) => {
+      elsewhere.listen(0, '127.0.0.1', () => {
+        resolve(elsewhere.address() as AddressInfo)
+      })
+    })
+    const ended: string[] = []
+    const fake = createServer((req, res) => {
+      if (req.method === 'DELETE') {
+        ended.push(String(req.headers['x-api-key']))
+        res.writeHead(307, { location: `http://127.0.0.1:${String(address.port)}/` }).end()
+      } else res.writeHead(400, { 'mcp-session-id': 'one' }).end()
+    })
+    const own = await new Promise<AddressInfo>((resolve) => {
+      fake.listen(0, '127.0.0.1', () => {
+        resolve(fake.address() as AddressInfo)
+      })
+    })
+    const url = `http://127.0.0.1:${String(own.port)}/mcp`
+    const auth = { type: 'header', name: 'x-api-key', token: API_KEY }
+    const client = new MCPClient(parseConfigWithSchema(MCPConfig, { url, auth }))
+    try {
+      await expect(client.callTool('list_items', {})).rejects.toThrow()
+      expect(new Set(ended)).toEqual(new Set([API_KEY]))
+      expect(asked).toEqual([])
+    } finally {
+      await client.close()
+      fake.close()
+      elsewhere.close()
+    }
+  })
+
+  it('runs calls made together once each when it has gone back', async () => {
+    await asked('newest', async (client, fake) => {
+      fake.speaks = 'sessions'
+      const names = ['a', 'b', 'c']
+      const calls = names.map((name) => client.callTool('add_item', { name }))
+      const texts = (await Promise.all(calls)).map(({ content }) => content[0])
+      expect(texts).toEqual(names.map((name) => ({ type: 'text', text: `added ${name}` })))
+      expect(fake.started).toEqual(names.map(() => 'add_item'))
+      expect(opens(fake)).toBe(1)
+    })
+  })
+
+  it('has its answer taken when it has gone back and keeps no session', async () => {
+    await asked('newest', async (client, fake) => {
+      fake.speaks = 'stateless'
+      const { content } = await client.callTool('add_item', { name: 'x' })
+      expect(content).toEqual([{ type: 'text', text: 'added x' }])
+      expect(fake.started).toEqual(['add_item'])
+      expect(methods(fake)).toEqual(['tools/call'])
+    })
+  })
+
+  it.each([500, 502, INVALID_PARAMS, INVALID_REQUEST, METHOD_NOT_FOUND])(
+    'is not sent a call again that it answers with %i, which a tool that ran may raise',
+    async (answer) => {
+      await asked('newest', async (client, fake) => {
+        fake.refused = { 'tools/call': answer }
+        await expect(client.callTool('list_items', {})).rejects.toThrow('refused')
+        expect(methods(fake)).toEqual(['tools/call'])
+      })
+    },
+  )
+
+  it.each([400, ProtocolErrorCode.UnsupportedProtocolVersion])(
+    'is not sent a call again that it answers with %i while it speaks the protocol',
+    async (answer) => {
+      await asked('newest', async (client, fake) => {
+        fake.refused = { 'tools/call': answer }
+        await expect(client.callTool('list_items', {})).rejects.toThrow('refused')
+        expect(methods(fake)).toEqual(['tools/call', 'server/discover'])
+        fake.refused = {}
+        await client.callTool('list_items', {})
+        expect(methods(fake).slice(2)).toEqual(['tools/call'])
+      })
+    },
+  )
+
+  it('runs a call once that it first refuses for a header its tool asks for', async () => {
+    const region = { type: 'string', 'x-mcp-header': 'Region' }
+    const tool = { name: 'echo_args', inputSchema: { type: 'object', properties: { region } } }
+    const fake = await servedMcp([tool as (typeof TOOLS)[number]])
+    fake.speaks = 'newest'
+    fake.header = 'mcp-param-region'
+    const config = parseConfigWithSchema(MCPConfig, bearerConfig(fake))
+    const client = new MCPClient(config, null, (await mcpSource(config)).discover)
+    fake.requests.length = 0
+    try {
+      const { content } = await client.callTool('echo_args', { region: 'eu' })
+      expect(content).toEqual([{ type: 'text', text: '{"region": "eu"}' }])
+      expect(fake.started).toEqual(['echo_args'])
+      expect(methods(fake)).toEqual(['tools/call', 'tools/list', 'tools/call'])
+    } finally {
+      await client.close()
+      await fake.close()
+    }
+  })
+
+  it('is given up on when it speaks no protocol the client does', async () => {
+    await asked('newest', async (client, fake) => {
+      const unsupported = ProtocolErrorCode.UnsupportedProtocolVersion
+      fake.refused = Object.fromEntries(
+        ['tools/call', 'server/discover', 'initialize'].map((method) => [method, unsupported]),
+      )
+      await expect(client.callTool('list_items', {})).rejects.toThrow('refused')
+      expect(methods(fake).filter((method) => method === 'tools/call')).toHaveLength(1)
+    })
+  })
+
+  it('gets the handshake when its earlier answer cannot be used', async () => {
+    const fake = await servedMcp()
+    fake.speaks = 'newest'
+    const config = parseConfigWithSchema(MCPConfig, bearerConfig(fake))
+    const client = new MCPClient(config, null, { supportedVersions: ['2030-01-01'] })
+    try {
+      await client.callTool('list_items', {})
+      expect(methods(fake)).toEqual([...HANDSHAKE, 'tools/call'])
+    } finally {
+      await client.close()
+      await fake.close()
+    }
+  })
+
+  it('may leave out of its answers what only the newest protocol has in them', async () => {
+    const fake = await servedMcp(TOOLS, true)
+    fake.speaks = 'newest'
+    fake.results = {
+      'tools/call': { structuredContent: { a: 1 } },
+      'resources/list': { resources: [{ uri: 'items://a', name: 'a' }] },
+      'resources/templates/list': { resourceTemplates: [] },
+      'resources/read': { contents: [{ uri: 'items://a', text: 'a' }] },
+      'prompts/list': { prompts: [{ name: 'p' }] },
+    }
+    const config = parseConfigWithSchema(MCPConfig, bearerConfig(fake))
+    const client = new MCPClient(config, null, (await mcpSource(config)).discover)
+    fake.requests.length = 0
+    try {
+      const answer = { content: [], structuredContent: { a: 1 } }
+      expect(await client.callTool('list_items', {})).toEqual(answer)
+      for (const left of [{}, { isError: false }, { resultType: 'complete' }]) {
+        fake.results['tools/call'] = left
+        expect((await client.callTool('list_items', {})).content).toEqual([])
+      }
+      // A tool that declares no answer has none in a null.
+      fake.results['tools/call'] = { structuredContent: null }
+      expect(await client.callTool('list_items', {})).toEqual({ content: [] })
+      // One that may answer an object or nothing has either under `result`.
+      const schema = { anyOf: [{ type: 'object' }, { type: 'null' }] }
+      for (const value of [{ a: 1 }, null]) {
+        fake.results['tools/call'] = { structuredContent: value }
+        const result = await client.callTool('list_items', {}, undefined, schema)
+        expect(result).toEqual({ content: [], structuredContent: { result: value } })
+      }
+      expect(await client.listResources()).toHaveLength(1)
+      expect(await client.listResourceTemplates()).toEqual([])
+      expect((await client.readResource('items://a')).contents).toHaveLength(1)
+      expect(await client.listPrompts()).toHaveLength(1)
+      const [call = '', ...others] = Object.keys(fake.results)
+      expect(methods(fake)).toEqual([...Array<string>(7).fill(call), ...others])
+    } finally {
+      await client.close()
+      await fake.close()
+    }
+  })
+
+  it('may leave them out of its answers to a client that asked it what it speaks', async () => {
+    await asked('newest', async (client, fake) => {
+      fake.refused = { 'tools/call': 500 }
+      await expect(client.callTool('list_items', {})).rejects.toThrow('refused')
+      fake.refused = {}
+      fake.results = { 'tools/call': { content: [] } }
+      expect(await client.callTool('list_items', {})).toEqual({ content: [] })
+    })
+  })
+
+  it('is still called without a handshake once it is back, having been down', async () => {
+    await asked('newest', async (client, fake) => {
+      // It turns a call away as it goes, and is gone when it is asked again.
+      fake.refused = { 'tools/call': 400, 'server/discover': 503, initialize: 503 }
+      await expect(client.callTool('list_items', {})).rejects.toThrow()
+      fake.refused = {}
+      fake.requests.length = 0
+      await client.callTool('list_items', {})
+      await client.callTool('list_items', {})
+      expect(methods(fake)).toEqual(['server/discover', 'tools/call', 'tools/call'])
+    })
+  })
+
+  it('runs a call it turned away though another call has opened a client on its old answer', async () => {
+    let turnAway = (): void => undefined
+    const late = new Promise<void>((resolve) => {
+      turnAway = resolve
+    })
+    const sent: string[] = []
+    const ran: string[] = []
+    // It has gone back to sessions, and is slow to say so to the first call.
+    const http = createServer((req, res) => {
+      void (async () => {
+        let body = ''
+        for await (const chunk of req) body += String(chunk)
+        const { id, method, params } = JSON.parse(body || '{}') as {
+          id?: number
+          method?: string
+          params?: { name?: string }
+        }
+        const name = params?.name ?? ''
+        sent.push(name || (method ?? ''))
+        if (id === undefined) return res.writeHead(method === undefined ? 405 : 202).end()
+        const opening = method === 'initialize'
+        if (!opening && req.headers['mcp-session-id'] === undefined) {
+          if (name === 'slow') await late
+          return res.writeHead(name === 'unlucky' ? 502 : 400).end()
+        }
+        if (!opening) ran.push(name)
+        const result = opening
+          ? {
+              protocolVersion: '2025-06-18',
+              capabilities: { tools: {} },
+              serverInfo: { name: 'fixture', version: '1' },
+            }
+          : { content: [] }
+        res.writeHead(200, { 'content-type': 'application/json', 'mcp-session-id': 'one' })
+        return res.end(JSON.stringify({ jsonrpc: '2.0', id, result }))
+      })()
+    })
+    await new Promise<void>((resolve) => http.listen(0, '127.0.0.1', resolve))
+    const url = `http://127.0.0.1:${String((http.address() as AddressInfo).port)}/mcp`
+    const discover = { supportedVersions: ['2026-07-28'], capabilities: { tools: {} } }
+    const client = new MCPClient(parseConfigWithSchema(MCPConfig, { url }), null, discover)
+    try {
+      const slow = client.callTool('slow', {})
+      await vi.waitFor(() => {
+        expect(sent).toEqual(['slow'])
+      })
+      await expect(client.callTool('unlucky', {})).rejects.toThrow()
+      const later = client.callTool('later', {})
+      turnAway()
+      await Promise.all([slow, later])
+      expect(ran.sort()).toEqual(['later', 'slow'])
+    } finally {
+      await client.close()
+      http.closeAllConnections()
+      http.close()
+    }
+  })
+
+  it.each([
+    ['sessions', 'sessions'],
+    ['newest', 'newest'],
+    ['newest', 'sessions'],
+    ['newest', 'stateless'],
+  ] as const)(
+    'has an answer that is no object under `result` in any protocol (listed in %s, called in %s)',
+    async (listing, calling) => {
+      const fake = await servedMcp([ECHO_VALUE as (typeof TOOLS)[number]])
+      fake.speaks = listing
+      const config = bearerConfig(fake)
+      const ws = new Workspace({ '/data': new RAMVFS() })
+      try {
+        await ws.registerMcp('fx', config, { cli: 'fx' })
+        const [listed] = ws.tools.mcp.values()
+        expect(listed?.definition?.outputSchema).toMatchObject({
+          $schema: ECHO_VALUE.outputSchema.$schema,
+          type: 'object',
+          properties: {
+            result: { anyOf: [{ items: { $ref: '#/properties/result/$defs/item' } }, {}] },
+          },
+        })
+        fake.speaks = calling
+        for (const value of [[1, 2], { a: 1 }, { result: 7 }]) {
+          const { mcp } = await ws.tools.call('echo_value', { value })
+          expect(mcp?.structuredContent).toEqual({ result: value })
+        }
+        const printed = await ws.shell(`fx echo-value --value '{"a": 1}'`)
+        expect(printed.stdoutText).toBe('{"result":{"a":1}}\n')
+      } finally {
+        await ws.close()
+        await fake.close()
+      }
+    },
+  )
+
+  it('is called as it was listed by a copy of the workspace, and by one that loads it', async () => {
+    const fake = await servedMcp()
+    fake.speaks = 'newest'
+    const config = bearerConfig(fake)
+    const ws = new Workspace({ '/data': new RAMVFS() })
+    try {
+      await ws.registerMcp('fx', config)
+      const copies = [
+        await ws.copy(),
+        await Workspace.load(await ws.snapshot(), {}, {}, { fx: config }),
+      ]
+      fake.requests.length = 0
+      for (const copy of copies) {
+        await copy.tools.call('list_items', {})
+        await copy.close()
+      }
+      expect(methods(fake)).toEqual(['tools/call', 'tools/call'])
+    } finally {
+      await ws.close()
+      await fake.close()
+    }
+  })
+
+  it('hands its answer to every client a workspace makes of it', async () => {
+    const fake = await servedMcp()
+    fake.speaks = 'newest'
+    const config = bearerConfig(fake)
+    const spec = await mcpSource(config)
+    fake.requests.length = 0
+    const interfaces = { alias: 'fx', mcp: true, codeMode: true }
+    const calls = [
+      { shell: true, call: (ws: Workspace) => ws.shell('fx list-items') },
+      { shell: false, call: (ws: Workspace) => ws.tools.call('list_items', {}) },
+    ]
+    try {
+      for (const { shell, call } of calls) {
+        const tools = { fx: { spec, config, interfaces: { ...interfaces, shell } } }
+        const ws = new Workspace({ '/data': new RAMVFS() }, { tools })
+        await call(ws)
+        await ws.close()
+      }
+      expect(fake.started).toEqual(['list_items', 'list_items'])
+      expect(methods(fake)).toEqual(['tools/call', 'tools/call'])
+    } finally {
+      await fake.close()
+    }
   })
 })

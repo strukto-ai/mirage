@@ -102,6 +102,9 @@ logger = logging.getLogger(__name__)
 # words as typed.
 WORDS_KEY = "args"
 
+# The property of a CLI's tools that says which folder the command runs in.
+DIRECTORY_KEY = "directory"
+
 # Prefix for generated names and disambiguated MCP tools.
 PREFIX = "mcp"
 
@@ -155,6 +158,25 @@ def _nested_result(schema: JsonValue, *, names: bool = False) -> JsonValue:
         else:
             result[key] = _nested_result(value, names=key in MAP_KEYS)
     return result
+
+
+def _object_schema(schema: Mapping[str, JsonValue]) -> dict[str, JsonValue]:
+    """``schema`` as every MCP protocol takes one, an object's: what is
+    none is under its ``result``.
+
+    Args:
+        schema (Mapping[str, JsonValue]): what a tool declares it answers.
+    """
+    declared = dict(schema)
+    if declared.get("type") == "object":
+        return declared
+    dialect = {key: declared[key] for key in ("$schema",) if key in declared}
+    return {
+        **dialect,
+        "type": "object",
+        "properties": {"result": _nested_result(declared)},
+        "required": ["result"],
+    }
 
 
 @dataclass(frozen=True)
@@ -238,16 +260,7 @@ class ToolFunction:
                 "annotations": {"readOnlyHint": self.read_only},
             }
             if self.output_schema is not None:
-                schema = dict(self.output_schema)
-                entry["outputSchema"] = (
-                    schema
-                    if schema.get("type") == "object"
-                    else {
-                        "type": "object",
-                        "properties": {"result": _nested_result(schema)},
-                        "required": ["result"],
-                    }
-                )
+                entry["outputSchema"] = _object_schema(self.output_schema)
             return entry
         native: dict[str, JsonValue] = {
             **(
@@ -260,6 +273,9 @@ class ToolFunction:
             ),
             "name": self.name,
         }
+        schema = native.get("outputSchema")
+        if isinstance(schema, dict):
+            native["outputSchema"] = _object_schema(schema)
         hints = native.get("annotations")
         if (
             not self.read_only
@@ -1075,11 +1091,63 @@ def _leaves_of(install: ToolInstall, key: str) -> Iterator[ToolFunction]:
         name = identifier(PREFIX, key, "_".join(path) if path else key)
         words = (head, *path)
         if raw or not takes_properties(leaf):
-            yield ToolFunction(
+            fn = ToolFunction(
                 name, words, leaf.description or "", _WORDS_SCHEMA, typed_words
             )
         else:
-            yield spec_function(name, words, leaf, _parents_of(cli.spec, path))
+            fn = spec_function(name, words, leaf, _parents_of(cli.spec, path))
+        yield fn if raw else _in_directory(fn, cli.spec)
+
+
+def _without_directory(
+    given: Mapping[str, JsonValue],
+) -> dict[str, JsonValue]:
+    return {k: v for k, v in given.items() if k != DIRECTORY_KEY}
+
+
+def _in_directory(fn: ToolFunction, root: CommandSpec) -> ToolFunction:
+    """``fn`` with the folder its command runs in as one more property,
+    where its CLI has an option for that (git's ``-C``): whoever calls
+    tools has no ``cd`` of its own.
+
+    Args:
+        fn (ToolFunction): a subcommand as a function.
+        root (CommandSpec): the grammar of its CLI.
+    """
+    option = next(
+        (one for one in root.arguments if root.operand_base in one.names), None
+    )
+    properties = fn.input_schema.get("properties")
+    shown = properties if isinstance(properties, dict) else {}
+    if option is None or DIRECTORY_KEY in shown:
+        return fn
+
+    def opening(given: Mapping[str, JsonValue]) -> list[str]:
+        words = (
+            fn.words
+            if fn.opening is None
+            else fn.opening(_without_directory(given))
+        )
+        directory = given.get(DIRECTORY_KEY)
+        if directory is None:
+            return list(words)
+        said = _valued(
+            argument_dest(option), _word("str", DIRECTORY_KEY, directory)
+        )
+        return [words[0], *said, *words[1:]]
+
+    return replace(
+        fn,
+        input_schema={
+            **fn.input_schema,
+            "properties": {
+                **shown,
+                DIRECTORY_KEY: _property(option, "str", False),
+            },
+        },
+        lower=lambda given: fn.lower(_without_directory(given)),
+        opening=opening,
+    )
 
 
 def _parents_of(root: CommandSpec, path: tuple[str, ...]) -> list[CommandSpec]:
@@ -1519,7 +1587,8 @@ async def _invoke_structured(
             and tool is not None
             and any(item is tool for item in source.tools)
         ):
-            answer = await client.call_tool(tool.name, payload)
+            schema = (tool.definition or {}).get("outputSchema")
+            answer = await client.call_tool(tool.name, payload, schema)
             return answer.model_dump(
                 mode="json", by_alias=True, exclude_unset=True
             )

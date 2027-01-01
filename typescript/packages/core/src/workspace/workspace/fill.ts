@@ -42,6 +42,7 @@ import { lookup } from '../lookup/lookup.ts'
 import { Consumer } from '../lookup/types.ts'
 import type { MountRegistry } from '../mount/registry.ts'
 import { parseFunction } from '../../shell/helpers.ts'
+import type { SessionManager } from '../session/manager.ts'
 import { type SessionState, sessionEntry } from '../session/session.ts'
 import { deref } from '../session/state.ts'
 import type { CLIInstall } from '../tools/types.ts'
@@ -826,11 +827,16 @@ export async function fillNames(
  * `sources` is the workspace's declared instances. A pointer naming
  * one fetches through its configured source; a pointer naming none
  * falls back to the source of that name, built from ambient defaults.
+ *
+ * `sessions` holds the session that `session` is, or is a copy of for one call:
+ * it is given each value too where it still waits for it, so the next call
+ * fetches none.
  */
 export async function fillEnv(
   session: SessionState,
   names: ReadonlySet<string>,
-  sources?: Readonly<Record<string, ResolvedSource>>,
+  sources: Readonly<Record<string, ResolvedSource>>,
+  sessions: SessionManager,
   signal?: AbortSignal,
 ): Promise<void> {
   if (names.size === 0) return
@@ -859,8 +865,7 @@ export async function fillEnv(
     // A declared instance is named by the deployment, so the summary
     // is told the source behind it: `{prod: {source: env}}` must
     // redact like `env`, not like an unknown name.
-    const declared =
-      sources !== undefined && Object.hasOwn(sources, source) ? sources[source] : undefined
+    const declared = Object.hasOwn(sources, source) ? sources[source] : undefined
     const provider = declared?.source ?? source
     let secret
     try {
@@ -885,6 +890,12 @@ export async function fillEnv(
         )
       }
       session.vars.set(name, withValue(record, value))
+      for (const { vars } of sessions.copies(session.sessionId)) {
+        const kept = vars.get(name)
+        const waits = kept?.value === null ? kept.managed : undefined
+        if (kept && waits?.source === source && waits.ref === ref && waits.key === key)
+          vars.set(name, withValue(kept, value))
+      }
     }
   }
 }

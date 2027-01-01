@@ -144,10 +144,9 @@ describe('a judged line on the fallback storage', () => {
 })
 
 describe('a per-call line on the fallback storage', () => {
-  it('keeps its status when a line waiting on the session is aborted', async () => {
-    // The waiting line's frame is the only live one on the session when
-    // the per-call line stamps; borrowing its identity would let its
-    // abort put back the status it found over the per-call line's.
+  it('leaves a line waiting on the session its status, and is the one of the session after it', async () => {
+    // The waiting line's frame is the only live one on the session as the
+    // per-call line ends, and its abort puts back the status it found.
     const ws = new Workspace({})
     const abort = new AbortController()
     const [reading, read] = gate()
@@ -157,14 +156,18 @@ describe('a per-call line on the fallback storage', () => {
       await held
       yield new TextEncoder().encode('go\n')
     }
+    const status = () => ws.sessionManager.get(ws.sessionManager.defaultId).lastExitCode
     try {
+      await ws.shell('(exit 3)')
       const waiting = ws.shell('read x', { stdin: stdin(), signal: abort.signal })
       const aborted = expect(waiting).rejects.toMatchObject({ name: 'AbortError' })
       await reading
       await ws.shell('false', { cwd: '/' })
       abort.abort()
       await aborted
-      expect(ws.sessionManager.get(ws.sessionManager.defaultId).lastExitCode).toBe(1)
+      expect(status()).toBe(3)
+      await ws.shell('false', { cwd: '/' })
+      expect(status()).toBe(1)
     } finally {
       release()
       await ws.close()

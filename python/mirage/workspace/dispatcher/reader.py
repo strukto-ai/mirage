@@ -23,6 +23,7 @@ from mirage.policy.builtin.output_cap import exclude_bound, walk_bound
 from mirage.types import FileStat, Limit, PathSpec, Visibility
 from mirage.utils.errors import CycleError
 from mirage.utils.hidden import hidden_under, leads_hidden, path_visible
+from mirage.utils.key_prefix import stored_at
 from mirage.utils.path import norm, norm_dir, owner_prefix
 from mirage.view.namespace_view import namespace_names
 from mirage.view.types import MountView, NamespaceLinks
@@ -146,6 +147,20 @@ class NamespaceReader:
         rows = self.rows()
         found = owner_prefix((m.prefix for m in rows), path)
         return next((m for m in rows if m.prefix == found), None)
+
+    def storage_key(self, path: str) -> str:
+        """``path`` by where its bytes live, every link on it followed: one
+        name from each mount and workspace that reaches it, for a command
+        that takes turns.
+
+        Args:
+            path (str): absolute virtual path.
+        """
+        at = self.follow(path)
+        row = self.owner(at)
+        if row is None:
+            return at
+        return stored_at(row.storage, row.prefix, at)
 
     def served(self) -> list[MountRow]:
         """The mounts the session is told of at all, hides aside.

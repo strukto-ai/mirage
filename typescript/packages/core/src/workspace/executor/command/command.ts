@@ -278,6 +278,7 @@ export async function fillTreeEnv(
   session: SessionState,
   registry: MountRegistry,
   skip: ReadonlySet<string> = new Set(),
+  signal?: AbortSignal,
 ): Promise<boolean> {
   if (
     registry.fillEnv === undefined ||
@@ -306,7 +307,7 @@ export async function fillTreeEnv(
     return typeof value === 'string' ? value : null
   }
   const before = new Map([...names].map((n) => [n, scalar(n)]))
-  await registry.fillEnv(session, names)
+  await registry.fillEnv(session, names, signal)
   return [...names].some((n) => scalar(n) !== before.get(n))
 }
 

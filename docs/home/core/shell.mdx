@@ -760,7 +760,8 @@ Expand a builtin to see every flag it takes; `help NAME` prints its help.
 ## Sessions
 
 - `ws.shell(...)` keeps the session's working directory, variables and
-  functions. Passing `cwd` or `env` runs that call on a copy.
+  functions. Passing `cwd` or `env` runs that call on a copy, at once, even
+  while another call runs.
 - Calls on one session run in order. Use separate sessions for concurrent
   command streams.
 - Python cancels a call through `cancel`, an event; TypeScript through an

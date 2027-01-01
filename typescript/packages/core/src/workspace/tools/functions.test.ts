@@ -436,6 +436,47 @@ describe('functionsOf', () => {
     expect(() => listing?.line({ draft: 'no' })).toThrow('--draft: expected true or false')
   })
 
+  it('runs a tool in the directory it is given, where its CLI has an option for one', async () => {
+    const ws = new Workspace(
+      { '/repo': new RAMVFS() },
+      { mode: MountMode.EXEC, machines: [new MontyRuntime()] },
+    )
+    try {
+      ws.registerCli('git', cliSpecFor('git'), null, { mcp: true })
+      ws.registerCli('hf', cliSpecFor('hf'), { token: 'x' }, { mcp: true })
+      const made = await ws.shell(
+        'mkdir /repo/app; cd /repo/app; git init -q; echo a > a; git add a',
+      )
+      expect(made.stderrText).toBe('')
+      const call = async (name: string, given: Record<string, unknown>) => {
+        const { content, isError } = await ws.tools.call(name, given)
+        return [content[0]?.text, isError === true]
+      }
+      const directory = '/repo/app'
+      await ws.shell('cd /')
+      expect(await call('mcp__git__status', {})).toEqual([
+        'fatal: not a git repository (or any of the parent directories): .git',
+        true,
+      ])
+      expect(await call('mcp__git__status', { args: ['--short'], directory })).toEqual([
+        'A  a',
+        false,
+      ])
+      expect((await call('mcp__git__commit', { message: 'one', directory }))[0]).toContain('] one')
+      expect((await call('mcp__git__status', { directory: [directory] }))[1]).toBe(true)
+      const log = `await mcp__git__log(args=["--format=%s"], directory="${directory}")`
+      const program = `print((${log})["content"][0]["text"])`
+      const { content } = await ws.tools.codeExecute('monty', program)
+      expect(content[0]?.text).toBe('one\n')
+      const others = [...ws.tools.mcp].filter(([name]) => !name.startsWith('mcp__git__'))
+      expect(others.length).toBeGreaterThan(0)
+      for (const [, tool] of others)
+        expect(Object.keys(tool.inputSchema.properties ?? {})).not.toContain('directory')
+    } finally {
+      await ws.close()
+    }
+  })
+
   it('keeps the words of an option that takes an optional value', () => {
     const pretty = new CLI({
       spec: new CommandSpec({
@@ -1722,6 +1763,27 @@ describe('callFunction', () => {
     const bad = await callFunction(rows, {}, shellOf(0, '["bad"]', ''), 'codex')
     expect(bad).toMatchObject({ isError: true })
     expect(bad).not.toHaveProperty('structuredContent')
+  })
+
+  it('resolves local result refs under any name a schema gives one', () => {
+    if (list === undefined) throw new Error('no function')
+    const maps = ['properties', 'patternProperties', 'dependentSchemas', 'dependencies']
+    for (const key of maps) {
+      const rows = list.withRegistration({
+        outputSchema: {
+          type: 'array',
+          definitions: { Id: { type: 'integer' } },
+          items: { [key]: { default: { $ref: '#/definitions/Id' } } },
+        },
+      })
+      expect(rows.definition?.outputSchema).toMatchObject({
+        properties: {
+          result: {
+            items: { [key]: { default: { $ref: '#/properties/result/definitions/Id' } } },
+          },
+        },
+      })
+    }
   })
 
   it('rejects remote refs in declared MCP results without fetching', async () => {

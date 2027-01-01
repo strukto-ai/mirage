@@ -293,7 +293,7 @@ class ToolRegistry:
             name=name,
             cli=spec,
             config=validated,
-            client=self._on_machine(spec.client(validated)),
+            client=self._prepared(spec.client(validated), spec.source),
             shell_enabled=shell_enabled,
             source_name=source_name if source_name != name else None,
             code_mode=code_mode,
@@ -324,9 +324,7 @@ class ToolRegistry:
         try:
             if isinstance(source, MCPSource):
                 validated = MCPConfig.model_validate(config)
-                client = mcp_tools.MCPClient(
-                    validated, self.machine_for(validated)
-                )
+                client = self._prepared(mcp_tools.MCPClient(validated), source)
             elif isinstance(source, GraphQLSource):
                 from mirage.core.graphql.client import (  # noqa: PLC0415 - cold start
                     GraphQLClient,
@@ -368,14 +366,20 @@ class ToolRegistry:
             return None
         return self.machines.get(config.machine)
 
-    def _on_machine(self, client: BackendClient) -> BackendClient:
-        """``client``, given the machine its MCP server's command runs on.
+    def _prepared(
+        self, client: BackendClient, source: StructuredSource | None
+    ) -> BackendClient:
+        """``client``, given the machine its MCP server's command runs on
+        and what the server said it speaks as its tools were listed.
 
         Args:
             client (BackendClient): a new install's client.
+            source (StructuredSource | None): what the install was made of.
         """
         if isinstance(client, mcp_tools.MCPClient):
             client.machine = self.machine_for(client.config)
+            if isinstance(source, MCPSource):
+                client.discover = source.discover
         return client
 
     def _check_install(

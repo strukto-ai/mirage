@@ -958,7 +958,7 @@ async function runArgv(
   // whose files are paths), so they are classified again. The words are
   // expanded already: only one the first reading left a pattern still holds
   // a live glob character.
-  if (name !== '' && (await fillTreeEnv(name, argv.args, session, registry, assigned))) {
+  if (name !== '' && (await fillTreeEnv(name, argv.args, session, registry, assigned, signal))) {
     const literal = argv.operands.map(
       (word) => !(word instanceof PathSpec && word.pattern !== null && word.pattern !== ''),
     )

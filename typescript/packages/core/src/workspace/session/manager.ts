@@ -101,6 +101,8 @@ export class SessionManager extends SessionOwner {
   private readonly persistLock = new KeyLock()
   // The top-level lines running on each session id.
   private readonly running = new Map<string, number>()
+  // Each session a line of its own runs on, as that line found it.
+  private readonly found = new Map<string, SessionState>()
   private readonly sessionStore: NamespaceStore
   private defaultIdInternal: string
   private loaded = false
@@ -331,6 +333,7 @@ export class SessionManager extends SessionOwner {
   adoptDefault(sessionId: string): void {
     if (sessionId === this.defaultIdInternal) return
     this.rebase(this.defaultIdInternal, undefined)
+    this.refind(this.defaultIdInternal, undefined)
     const existing = this.sessions.get(sessionId)
     if (existing !== undefined) {
       this.sessions.delete(this.defaultIdInternal)
@@ -348,7 +351,7 @@ export class SessionManager extends SessionOwner {
   }
 
   set cwd(value: string) {
-    setCwd(this.defaultSession(), value)
+    for (const session of this.copies(this.defaultId)) setCwd(session, value)
   }
 
   get env(): Record<string, string> {
@@ -356,7 +359,7 @@ export class SessionManager extends SessionOwner {
   }
 
   set env(value: Record<string, string>) {
-    this.defaultSession().vars = varsFromEnv(value)
+    for (const session of this.copies(this.defaultId)) session.vars = varsFromEnv(value)
   }
 
   /**
@@ -457,9 +460,39 @@ export class SessionManager extends SessionOwner {
     }
   }
 
-  /** Count a top-level line running on `sessionId`. */
-  beginLine(sessionId: string): void {
+  /**
+   * Count a top-level line running on `session`, or beside it on a copy. Gives
+   * the id it is counted under, since the session may get another while the line
+   * runs.
+   */
+  beginLine(session: SessionState): string {
+    const { sessionId } = session
     this.running.set(sessionId, (this.running.get(sessionId) ?? 0) + 1)
+    if (this.sessions.get(sessionId) === session) this.refind(sessionId, session)
+    return sessionId
+  }
+
+  /**
+   * A session, and its copy as the line running on it found it if one is: what
+   * the host gives a session goes to both, so a line beside that one has it too.
+   */
+  copies(sessionId: string): SessionState[] {
+    const held = [this.sessions.get(sessionId), this.found.get(sessionId)]
+    return held.filter((session) => session !== undefined)
+  }
+
+  /**
+   * A session as the line running on it found it: what a line beside that one is
+   * a copy of, since what a line is in the middle of (`TOKEN=x cmd`, a redirect,
+   * a test, a function's locals) is its own. What the session may do is as of
+   * now, since a profile may have replaced another while the line runs.
+   */
+  atRest(sessionId: string): SessionState {
+    const session = this.get(sessionId)
+    const found = this.found.get(sessionId)
+    if (found === undefined) return session
+    narrow(found, narrowingOf(session))
+    return found
   }
 
   /**
@@ -467,12 +500,18 @@ export class SessionManager extends SessionOwner {
    * one still running on it (`$( )`, `eval`) leaves that to the top-level
    * line's end, which writes the same record; once no top-level line runs
    * (a host task that outlived its line), the line persists its own write.
+   * A line beside the session's own leaves it to that one's end likewise.
+   * `counted` is what `beginLine` gave for the line, null for one it did not
+   * count.
    */
-  async endLine(sessionId: string, topLevel: boolean): Promise<void> {
-    if (topLevel) {
-      const left = (this.running.get(sessionId) ?? 1) - 1
-      if (left > 0) this.running.set(sessionId, left)
-      else this.running.delete(sessionId)
+  async endLine(session: SessionState, counted: string | null): Promise<void> {
+    const { sessionId } = session
+    if (counted !== null) {
+      const left = (this.running.get(counted) ?? 1) - 1
+      if (left > 0) this.running.set(counted, left)
+      else this.running.delete(counted)
+      if (this.sessions.get(sessionId) === session) this.refind(sessionId, undefined)
+      if (this.found.has(sessionId)) return
     } else if (this.running.has(sessionId)) {
       return
     }
@@ -494,6 +533,16 @@ export class SessionManager extends SessionOwner {
     this.persisted.get(sid)?.[0].close()
     if (next === undefined) this.persisted.delete(sid)
     else this.persisted.set(sid, next)
+  }
+
+  /**
+   * Keep a copy of `session` as what the line running on it found, or forget it
+   * with undefined, freeing the shell of the one it replaces.
+   */
+  private refind(sid: string, session: SessionState | undefined): void {
+    this.found.get(sid)?.vars.shell.close()
+    if (session === undefined) this.found.delete(sid)
+    else this.found.set(sid, session.fork())
   }
 
   /** Persist one session, retrying when another writer races us. */
@@ -544,6 +593,7 @@ export class SessionManager extends SessionOwner {
     for (const s of sessions) {
       s.commands = this.readBack(s.commands)
       this.hasManaged = this.hasManaged || holdsManaged(s)
+      if (this.found.has(s.sessionId)) this.refind(s.sessionId, s)
     }
     await this.sessionStore.replaceAll(new Map([...made].map(([sid, [, fields]]) => [sid, fields])))
     for (const sid of [...this.persisted.keys()]) this.rebase(sid, undefined)
@@ -616,6 +666,7 @@ export class SessionManager extends SessionOwner {
       await releaseInputs(session.openInputs(), keep)
       await session.endSubstitutions(false)
       this.sessions.delete(sessionId)
+      this.refind(sessionId, undefined)
       this.rebase(sessionId, undefined)
       removed?.()
       await this.sessionStore.delete([sessionId])

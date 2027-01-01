@@ -192,6 +192,7 @@ import { Documents } from '../documentation/documents.ts'
 import { LineHandle } from '../../execution/line/handle.ts'
 import { expandingAliases } from '../executor/builtins/alias/alias.ts'
 import { recordStatus } from '../executor/statement.ts'
+import { inheritTraps } from '../executor/traps.ts'
 import { classifyBarePath } from '../expand/classify/path.ts'
 import { resolveGlobs } from '../expand/globs.ts'
 import { Files, withCaller, WorkspaceFiles } from '../files.ts'
@@ -593,7 +594,7 @@ export class Workspace {
     }
     this.registry.tools.machines = new Map(Object.entries(handles))
     this.registry.sessionProcesses = (session) => this.sessionProcesses(session)
-    this.registry.fillEnv = (session, names) => this.fillTreeEnv(session, names)
+    this.registry.fillEnv = this.fillTreeEnv.bind(this)
     const stores = resolveControlStores(this.wsId, options)
     this.jobTable = new JobTable(
       stores.execution,
@@ -3052,9 +3053,13 @@ export class Workspace {
    * picked the mount. Like the line's fill, a failed fetch throws
    * SecretsError. Mirrors Python's `Workspace._fill_tree_env`.
    */
-  private async fillTreeEnv(session: SessionState, names: ReadonlySet<string>): Promise<void> {
+  private async fillTreeEnv(
+    session: SessionState,
+    names: ReadonlySet<string>,
+    signal?: AbortSignal,
+  ): Promise<void> {
     if (names.size > 0 && this.sessionManager.hasManagedEnv) {
-      await fillEnv(session, names, await this.secretSources())
+      await fillEnv(session, names, await this.secretSources(), this.sessionManager, signal)
     }
   }
 
@@ -3392,11 +3397,13 @@ export class Workspace {
    *     python3 train.py  [running ==========================] done
    *     nvidia-smi          [runs]
    *
-   * As `( ... )` does, it runs on a fork of the session, so what it changes
-   * stays on the fork; its jobs are its own, which its `wait` waits on, a
+   * As `( ... )` does, it runs on a fork of the session (as the line running
+   * there found it, if one is), so what it changes stays on the fork; it runs
+   * none of the session's traps; its jobs are its own, which its `wait` waits on, a
    * callback fired in it included; it has its own entry in the workspace's
    * process table (`ps`, `kill`); and its status is the session's `$?` once
-   * it ends. It writes to a terminal of its own, as a typed line does to its
+   * it ends, unless a line of the session runs, whose own it stays. It writes
+   * to a terminal of its own, as a typed line does to its
    * session's: it answers with what waited on the session's terminal first,
    * unless a line of the session runs to answer with it, then with what it
    * and its jobs write; once it ends, what its jobs still write goes on to
@@ -3418,8 +3425,10 @@ export class Workspace {
     await abortable(this.ensureSessionsLoaded(), options.signal)
     if (this.isShuttingDown()) throw new Error('Workspace is closed')
     const source = this.sessionManager.get(options.sessionId ?? this.sessionManager.defaultId)
-    const session = forkForCall(source, options.cwd, options.env)
-    session.processId = null
+    const found = this.sessionManager.atRest(source.sessionId)
+    const session = forkForCall(found, options.cwd, options.env)
+    inheritTraps(session)
+    session.processId = session.shellPid = null
     session.jobTable = this.jobTable.child()
     session.tty = new Terminal()
     if (!this.lineLock.held(source.sessionId)) {
@@ -3438,6 +3447,7 @@ export class Workspace {
     } finally {
       session.tty.handOver(source.tty)
     }
+    if (this.lineLock.held(source.sessionId)) return result
     // Stamped in a frame of its own, so the status is never credited to a
     // line still waiting on the session: where tasks share one frame stack
     // (a browser) that line's frame is live here too, and its abort would

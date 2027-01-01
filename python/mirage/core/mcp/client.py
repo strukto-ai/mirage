@@ -25,19 +25,28 @@ from collections.abc import (
     Mapping,
     Sequence,
 )
-from contextlib import asynccontextmanager
-from typing import TypeVar
+from contextlib import AsyncExitStack, asynccontextmanager
+from typing import Literal, TypeVar
 
 import anyio
 import httpx2
+from anyio.abc import ObjectReceiveStream
 from anyio.streams.memory import (
     MemoryObjectReceiveStream,
     MemoryObjectSendStream,
 )
 from mcp import Client, types
-from mcp.client.streamable_http import streamable_http_client
+from mcp.client._transport import ReadStream, Transport, TransportStreams
+from mcp.client.streamable_http import (
+    MCP_SESSION_ID,
+    streamable_http_client,
+)
 from mcp.shared.exceptions import MCPError
 from mcp.shared.message import SessionMessage
+from mcp.types.version import (
+    LATEST_MODERN_VERSION,
+    MODERN_PROTOCOL_VERSIONS,
+)
 
 from mirage.auth.http import auth_headers
 from mirage.auth.oauth.grant import GrantTokenManager
@@ -106,6 +115,30 @@ async def _every(
     return found
 
 
+def _offers(declared: types.ServerCapabilities | None) -> frozenset[str]:
+    """What a server declares among ``tools``, ``resources`` and
+    ``prompts``.
+
+    Args:
+        declared (types.ServerCapabilities | None): its capabilities.
+    """
+    return frozenset(
+        name
+        for name in ("tools", "resources", "prompts")
+        if getattr(declared, name, None) is not None
+    )
+
+
+def _lists_tools(offers: frozenset[str]) -> bool:
+    """Whether a server that declares ``offers`` is asked for its tools:
+    one that declares nothing may still have some.
+
+    Args:
+        offers (frozenset[str]): what it declares, from ``_offers``.
+    """
+    return "tools" in offers or not offers
+
+
 async def _resource_templates(client: Client) -> list[types.ResourceTemplate]:
     """Every resource template a connected client's server lists, page by
     page; none from a server that does not implement the listing."""
@@ -171,6 +204,41 @@ def timed_out(error: BaseException) -> bool:
     if isinstance(error, TimeoutError):
         return True
     return isinstance(error, MCPError) and error.code == types.REQUEST_TIMEOUT
+
+
+# What a request raises on a connection that the server closed.
+CUT_OFF = (
+    httpx2.CloseError,
+    httpx2.ReadError,
+    httpx2.RemoteProtocolError,
+    httpx2.WriteError,
+)
+
+
+def cut_off(error: BaseException) -> bool:
+    """Whether the connection was closed on a request, as an older server
+    may close it on one it does not know; found through any exception
+    group the opening raised.
+
+    Args:
+        error (BaseException): what the opening raised.
+    """
+    if isinstance(error, BaseExceptionGroup):
+        return any(cut_off(inner) for inner in error.exceptions)
+    return isinstance(error, CUT_OFF)
+
+
+def unreached(error: BaseException) -> bool:
+    """Whether the server gave no answer, in time or at all, which says
+    nothing of the protocol it speaks; found through any exception group
+    the opening raised.
+
+    Args:
+        error (BaseException): what the opening raised.
+    """
+    if isinstance(error, BaseExceptionGroup):
+        return any(unreached(inner) for inner in error.exceptions)
+    return isinstance(error, httpx2.TransportError) or timed_out(error)
 
 
 def refusal(error: BaseException) -> str | None:
@@ -318,6 +386,80 @@ def reply_cap(
     return cap
 
 
+# How a client opens: on the answer in ``discover`` where there is one, by
+# asking the server for it anew, or with the handshake of an older server.
+Opens = Literal["known", "asked", "handshake"]
+
+# What the newest protocol has a server say how long to keep.
+KEPT_RESULTS = frozenset(
+    {"tools", "prompts", "resources", "resourceTemplates", "contents"}
+)
+
+# What a tool's result may have beside its ``content``.
+TOOL_RESULT = frozenset(
+    {"structuredContent", "isError", "resultType", "_meta"}
+)
+
+# In the ``_meta`` of a tool's result, until ``call_tool`` has it: it has no
+# ``resultType``, as an older protocol's has none, in which the server itself
+# puts under ``result`` what is no object.
+OLDER_RESULT = "mirage/older-result"
+
+
+class CompletedReplies(ObjectReceiveStream[SessionMessage | Exception]):
+    """A transport's replies, each result given what only the newest
+    protocol has in one where it is left out: as complete, which the
+    protocol asks of a client and the SDK does not do, and as not to be
+    kept. A server that has gone back to an older protocol and keeps no
+    session ran the call and answers so, and one on the newest may leave
+    them out.
+
+    Args:
+        replies (ReadStream[SessionMessage | Exception]): the transport's
+            own.
+    """
+
+    def __init__(
+        self, replies: ReadStream[SessionMessage | Exception]
+    ) -> None:
+        self._replies = replies
+
+    async def receive(self) -> SessionMessage | Exception:
+        reply = await self._replies.receive()
+        if isinstance(reply, SessionMessage) and isinstance(
+            reply.message, types.JSONRPCResponse
+        ):
+            result = reply.message.result
+            if "structuredContent" in result and "resultType" not in result:
+                result["_meta"] = {
+                    **(result.get("_meta") or {}),
+                    OLDER_RESULT: True,
+                }
+            result.setdefault("resultType", "complete")
+            if not KEPT_RESULTS.isdisjoint(result):
+                result.setdefault("ttlMs", 0)
+                result.setdefault("cacheScope", "private")
+            if TOOL_RESULT.issuperset(result):
+                result.setdefault("content", [])
+        return reply
+
+    async def aclose(self) -> None:
+        await self._replies.aclose()
+
+
+@asynccontextmanager
+async def complete_results(
+    transport: Transport,
+) -> AsyncIterator[TransportStreams]:
+    """``transport`` with its replies as ``CompletedReplies``.
+
+    Args:
+        transport (Transport): the way to the server.
+    """
+    async with transport as (replies, requests):
+        yield CompletedReplies(replies), requests
+
+
 _STOPS: set[asyncio.Task[None]] = set()
 
 
@@ -453,22 +595,33 @@ class MCPClient(BackendClient):
     rule, opens a client of its own, so its connection is judged as its
     own. A call that fails drops the kept client, unless the server
     answered it with an error: the next call reopens one, and the dropped
-    one closes once the calls running on it end. Each client opens with
-    the initialize handshake, as the TypeScript client does, never the
-    newer ``server/discover``: a server lists its tools and resources by
-    the protocol a client speaks, so both hosts see the same ones.
+    one closes once the calls running on it end.
+
+    A server on the 2026-07-28 protocol says, as its tools are listed,
+    that it speaks it, and a client that is handed that answer opens
+    without a handshake. Any other server gets the initialize handshake,
+    and so does one that has gone back to an older protocol since. The
+    TypeScript client does the same: a server lists its tools by the
+    protocol a client speaks, so both hosts see the same ones.
     """
 
     def __init__(
-        self, config: MCPConfig, machine: MachineHandle | None = None
+        self,
+        config: MCPConfig,
+        machine: MachineHandle | None = None,
+        discover: Mapping[str, JsonValue] | None = None,
     ) -> None:
         """Args:
         config (MCPConfig): the server's URL and auth, or its command.
         machine (MachineHandle | None): the machine that runs
             ``config.command``, in its own ``env`` under the server's.
+        discover (Mapping[str, JsonValue] | None): the versions and
+            capabilities the server answered ``server/discover`` with,
+            if it did before; ``list_tools`` asks for them.
         """
         self.config = config
         self.machine = machine
+        self.discover = discover
         self.grant = (
             GrantTokenManager(config.oauth, resource=config.url)
             if config.oauth is not None and config.url is not None
@@ -488,7 +641,10 @@ class MCPClient(BackendClient):
 
     @asynccontextmanager
     async def session(
-        self, shared: bool = False, deadline: float | None = None
+        self,
+        shared: bool = False,
+        deadline: float | None = None,
+        opens: Opens = "known",
     ) -> AsyncIterator[Client]:
         """An initialized client, closed when the block ends.
 
@@ -502,8 +658,11 @@ class MCPClient(BackendClient):
             deadline (float | None): the loop time past which a
                 request, such as the one ending the session, gives up at
                 once.
+            opens (Opens): how it opens. A server that doesn't clearly
+                answer what it speaks gets the handshake, as a command's
+                always does.
         """
-        url, command = self.config.url, self.config.command
+        command = self.config.command
         if command is not None:
             if not isinstance(self.machine, PipeTransportMixin):
                 raise ValueError(
@@ -528,6 +687,96 @@ class MCPClient(BackendClient):
             ) as client:
                 yield client
             return
+        async with AsyncExitStack() as stack:
+            yield await self._open(stack, shared, deadline, opens)
+
+    async def _open(
+        self,
+        stack: AsyncExitStack,
+        shared: bool,
+        deadline: float | None,
+        opens: Opens,
+    ) -> Client:
+        """The client ``session`` yields for a server's URL.
+
+        Args:
+            stack (AsyncExitStack): closes it.
+            shared (bool): hold every reply to one ``MAX_REPLY`` cap.
+            deadline (float | None): the loop time past which a request
+                gives up at once.
+            opens (Opens): how it opens.
+        """
+        if opens == "asked":
+            try:
+                client = await stack.enter_async_context(
+                    self._reach(shared, deadline, "auto")
+                )
+            except Exception as error:
+                # The SDK has an older server shake hands on the connection
+                # it was asked on, which such a server may have closed.
+                if not cut_off(error):
+                    raise
+                logger.debug(
+                    "MCP server closed the connection when asked: %r", error
+                )
+            else:
+                answer = client.session.discover_result
+                # The rest of it may differ each time it is asked, as a time
+                # to live does.
+                self.discover = (
+                    None
+                    if answer is None
+                    else answer.model_dump(
+                        mode="json",
+                        by_alias=True,
+                        exclude_none=True,
+                        include={"supported_versions", "capabilities"},
+                    )
+                )
+                return client
+        if opens == "known" and self.discover is not None:
+            try:
+                prior = types.DiscoverResult.model_validate(self.discover)
+                return await stack.enter_async_context(
+                    self._reach(shared, deadline, LATEST_MODERN_VERSION, prior)
+                )
+            except Exception as error:
+                if unreached(error):
+                    raise
+                logger.debug(
+                    "MCP client did not open without a handshake: %r", error
+                )
+        client = await stack.enter_async_context(
+            self._reach(shared, deadline, "legacy")
+        )
+        # Only a handshake that worked says so: a server that is down may
+        # still speak the newest.
+        self.discover = None
+        return client
+
+    @asynccontextmanager
+    async def _reach(
+        self,
+        shared: bool,
+        deadline: float | None,
+        mode: str,
+        prior: types.DiscoverResult | None = None,
+    ) -> AsyncIterator[Client]:
+        """A client of the server's URL, closed when the block ends.
+
+        Args:
+            shared (bool): hold every reply to one ``MAX_REPLY`` cap.
+            deadline (float | None): the loop time past which a request
+                gives up at once.
+            mode (str): how the SDK settles on a protocol.
+            prior (types.DiscoverResult | None): the earlier answer the
+                client opens on. Its tools are listed at once, which the
+                SDK does in any case to check what a call answers, or,
+                where it has none, it is asked again what it speaks: so a
+                server that has gone back to an older protocol by then
+                fails here and not in a call.
+        """
+        url = self.config.url
         assert url is not None
         headers = self.headers()
 
@@ -545,10 +794,24 @@ class MCPClient(BackendClient):
                 return
             request.extensions["timeout"] = httpx2.Timeout(timeout).as_dict()
 
+        async def end_refused(response: httpx2.Response) -> None:
+            # Some older servers open a session for a request in none, which
+            # they then refuse: no client is told of it, and the server may
+            # keep it for as long as it runs.
+            opened = response.headers.get(MCP_SESSION_ID)
+            inside = MCP_SESSION_ID in response.request.headers
+            if response.status_code < 400 or opened is None or inside:
+                return
+            try:
+                await http.delete(url, headers={MCP_SESSION_ID: opened})
+            except httpx2.HTTPError as error:
+                logger.debug("MCP session end failed: %r", error)
+
         hooks: dict[str, list[Callable[..., Awaitable[None]]]] = {
             "request": [bounded],
             "response": [
-                reply_cap(shared, bool(headers) or self.grant is not None)
+                end_refused,
+                reply_cap(shared, bool(headers) or self.grant is not None),
             ],
         }
         async with httpx2.AsyncClient(
@@ -558,14 +821,22 @@ class MCPClient(BackendClient):
             # Outlasts a request, so a stall ends as the SDK's timeout.
             timeout=httpx2.Timeout(CONNECT_TIMEOUT, read=TIMEOUT + 1),
         ) as http:
-            transport = streamable_http_client(
+            transport: Transport = streamable_http_client(
                 url,
                 http_client=http,
                 max_sse_event_size=MAX_REPLY,
             )
             async with Client(
-                transport, read_timeout_seconds=TIMEOUT, mode="legacy"
+                transport if mode == "legacy" else complete_results(transport),
+                read_timeout_seconds=TIMEOUT,
+                mode=mode,
+                prior_discover=prior,
             ) as client:
+                if prior is not None:
+                    if _lists_tools(_offers(prior.capabilities)):
+                        await client.list_tools()
+                    else:
+                        await client.session.send_discover(mode)
                 yield client
 
     async def list_tools(
@@ -576,20 +847,40 @@ class MCPClient(BackendClient):
         ``prompts``; a server that declares resources or prompts but no
         tools lists none. All its
         pages are held to one reply cap and one ``TIMEOUT``, which also
-        bounds ending the session."""
+        bounds ending the session. It asks for ``discover`` first, so the
+        tools are those the server lists in the protocol they are called
+        in; where the server then fails to list them in it, it gets the
+        handshake instead."""
         deadline = asyncio.get_running_loop().time() + TIMEOUT
-        async with (
-            asyncio.timeout_at(deadline),
-            self.session(shared=True, deadline=deadline) as client,
-        ):
-            declared = client.server_capabilities
-            offers = frozenset(
-                name
-                for name in ("tools", "resources", "prompts")
-                if getattr(declared, name, None) is not None
-            )
+        async with asyncio.timeout_at(deadline):
+            try:
+                return await self._listed(deadline, "asked")
+            except Exception as error:
+                if self.discover is None or unreached(error):
+                    raise
+                logger.debug(
+                    "MCP server did not list its tools without a "
+                    "handshake: %r",
+                    error,
+                )
+            return await self._listed(deadline, "handshake")
+
+    async def _listed(
+        self, deadline: float, opens: Opens
+    ) -> tuple[str, list[types.Tool], frozenset[str]]:
+        """What ``list_tools`` answers, over a session of its own.
+
+        Args:
+            deadline (float): the loop time past which a request gives up
+                at once.
+            opens (Opens): how the session opens.
+        """
+        async with self.session(
+            shared=True, deadline=deadline, opens=opens
+        ) as client:
+            offers = _offers(client.server_capabilities)
             tools: list[types.Tool] = []
-            if "tools" in offers or not offers:
+            if _lists_tools(offers):
                 tools = await _every(
                     lambda cursor: client.list_tools(cursor=cursor),
                     lambda page: page.tools,
@@ -701,14 +992,24 @@ class MCPClient(BackendClient):
         return self._opened
 
     async def call_tool(
-        self, name: str, arguments: dict[str, JsonValue]
+        self,
+        name: str,
+        arguments: dict[str, JsonValue],
+        schema: JsonValue = None,
     ) -> types.CallToolResult:
         """Call one tool, on the kept client unless a network policy
-        listens to the calling session or it is held to another rule.
+        listens to the calling session or it is held to another rule. Its
+        result is the same in any protocol: what the newest has a server
+        say of itself in each is left out of it, and an answer that is no
+        object is under ``result``, as is any answer of a tool whose
+        ``schema`` says it need not be one. A null from any other tool is
+        no answer, and is left out too.
 
         Args:
             name (str): the tool's MCP name.
             arguments (dict[str, JsonValue]): its arguments object.
+            schema (JsonValue): what it declares it answers, None for
+                nothing.
         """
 
         async def call(client: Client) -> types.CallToolResult:
@@ -716,6 +1017,33 @@ class MCPClient(BackendClient):
                 result = await client.call_tool(name, arguments)
                 if result.is_error:
                     fail_operation(span)
+                meta = result.meta or {}
+                said = meta.pop(types.SERVER_INFO_META_KEY, None)
+                older = meta.pop(OLDER_RESULT, None)
+                value = result.structured_content
+                other = (
+                    client.protocol_version in MODERN_PROTOCOL_VERSIONS
+                    and isinstance(schema, dict)
+                    and schema.get("type") != "object"
+                )
+                there = (
+                    older
+                    and isinstance(value, dict)
+                    and [*value] == ["result"]
+                )
+                # Unset rather than None, so a dump of it leaves them out.
+                unset = {"result_type"}
+                if value is None and not other:
+                    unset.add("structured_content")
+                elif (
+                    "structured_content" in result.model_fields_set
+                    and not there
+                    and (other or not isinstance(value, dict))
+                ):
+                    result.structured_content = {"result": value}
+                if (said or older) and not meta:
+                    unset.add("meta")
+                result.model_fields_set.difference_update(unset)
                 return result
 
         return await self._use(call)
@@ -734,11 +1062,15 @@ class MCPClient(BackendClient):
                 return await use(client)
         stop = self._stop
         self._calls[stop] += 1
+        newest = False
         try:
             client = await asyncio.shield(opened)
+            newest = client.protocol_version in MODERN_PROTOCOL_VERSIONS
             return await use(client)
         except Exception as error:
-            if not answered(error):
+            # The next client finds out as it opens whether the server still
+            # speaks the newest protocol.
+            if newest or not answered(error):
                 self._dropped.add(stop)
             raise
         finally:

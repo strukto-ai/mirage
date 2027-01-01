@@ -1511,6 +1511,7 @@ class MountRegistry:
                 keeps_bodies=m.caches_reads
                 and m.read.policy is ReadPolicy.BOUNDED,
                 pinned=m.revisions.__contains__,
+                storage=m.storage,
             )
             for m in self._mounts
         ]

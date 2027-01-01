@@ -80,7 +80,7 @@ export function buildCli(source: MCPSource): CLI {
     source.tools.map((tool, index) => {
       const inputs = leaves[index]?.[1] ?? null
       const fn: CommandFn<MCPClient> = (client, paths, texts, ctx) =>
-        callTool(tool.name, inputs, client, paths, texts, ctx)
+        callTool(tool, inputs, client, paths, texts, ctx)
       return [commandWord(tool.name), new CLIHandler({ fn, write: !toolReadOnly(tool) })]
     }),
   )
@@ -146,6 +146,7 @@ export async function mcpSource(
     })),
     resources: offers.has('resources'),
     prompts: offers.has('prompts'),
+    ...(client.discover === null ? {} : { discover: client.discover }),
   }
 }
 

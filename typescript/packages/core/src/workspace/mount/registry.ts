@@ -136,7 +136,11 @@ export class MountRegistry {
   sessionProcesses?: (session: SessionState) => SessionProcesses
   // Fetches the managed names a tree a mount serves reads, once the executor
   // has picked that mount; the workspace sets it.
-  fillEnv?: (session: SessionState, names: ReadonlySet<string>) => Promise<void>
+  fillEnv?: (
+    session: SessionState,
+    names: ReadonlySet<string>,
+    signal?: AbortSignal,
+  ) => Promise<void>
   observer: Observer | null = null
   private readonly mountList: MountEntry[]
   private ramStores: RAMVFS[] | null = null
@@ -952,6 +956,7 @@ export class MountRegistry {
         keepsListings: mount.indexStore.ttl > 0,
         keepsBodies: mount.cachesReads && mount.read.policy === ReadPolicy.BOUNDED,
         pinned: (path: string) => mount.revisions.has(path),
+        storage: mount.storage,
       }
     })
     return [...this.rowCache]

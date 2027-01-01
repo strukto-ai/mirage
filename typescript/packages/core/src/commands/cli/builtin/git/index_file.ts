@@ -23,7 +23,7 @@ import {
   SKIP_WORKTREE,
   stagedRow,
 } from './index_codec.ts'
-import { exists, lstat, readOptional, rewriting, writeFile } from './io.ts'
+import { exists, lstat, readOptional, writeFile } from './io.ts'
 import { visiblePath } from './pathspec.ts'
 import { Digest } from '../../../../stdlib/hashlib.ts'
 
@@ -246,17 +246,15 @@ export async function writeIndex(
   const gone = new Set([...removed, ...staged.keys()])
   if (gone.size === 0) return
   const path = repo.location.gitdir.join('index')
-  await rewriting(path, async () => {
-    const [version, read] = parseIndex(await readOptional(repo.vfs, path))
-    const held = new Set(read.filter((row) => row.stage === 0).map((row) => row.path))
-    const taken = displaced(repo.location, held, staged.keys())
-    const kept = read.filter(
-      (row) => !gone.has(row.path) && !(row.stage === 0 && taken.has(row.path)),
-    )
-    const added = [...staged].filter(([name]) => !taken.has(name))
-    const rows = [...kept, ...added.map(([name, entry]) => stagedRow(name, entry))]
-    await writeFile(repo.vfs, path, renderIndex(version, rows))
-  })
+  const [version, read] = parseIndex(await readOptional(repo.vfs, path))
+  const held = new Set(read.filter((row) => row.stage === 0).map((row) => row.path))
+  const taken = displaced(repo.location, held, staged.keys())
+  const kept = read.filter(
+    (row) => !gone.has(row.path) && !(row.stage === 0 && taken.has(row.path)),
+  )
+  const added = [...staged].filter(([name]) => !taken.has(name))
+  const rows = [...kept, ...added.map(([name, entry]) => stagedRow(name, entry))]
+  await writeFile(repo.vfs, path, renderIndex(version, rows))
 }
 
 /**

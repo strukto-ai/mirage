@@ -12,32 +12,13 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { VFS } from '../../vfs/base.ts'
 import { enotsup, fsError } from '../../errors/fs.ts'
 import { type PathSpec, WritePolicy } from '../../types.ts'
-import { stripMount, underPath } from '../../utils/key_prefix.ts'
+import { storedAt, underPath } from '../../utils/key_prefix.ts'
 import { rstripSlash } from '../../stdlib/str.ts'
 import type { SessionAccess } from '../../view/types.ts'
 import type { MountRegistry } from './registry.ts'
 import { writeConditions } from './write_policy.ts'
-
-// A driver that knows where its bytes live (a disk root, a bucket and key
-// prefix) says so through `storageLocation`; one that does not is its own
-// location, keyed by identity. Mirrors Python's `vfs_storage_location`.
-const OWN_LOCATION = new WeakMap<VFS, string>()
-let ownLocations = 0
-
-export function vfsStorageLocation(vfs: VFS): string {
-  const location = vfs.storageLocation()
-  if (location !== null) return location
-  let own = OWN_LOCATION.get(vfs)
-  if (own === undefined) {
-    ownLocations += 1
-    own = `${vfs.name}:${String(ownLocations)}`
-    OWN_LOCATION.set(vfs, own)
-  }
-  return own
-}
 
 /**
  * Build the transfer generics' identity function for a mount set.
@@ -67,8 +48,7 @@ export function makeStorageKey(registry: MountRegistry): (path: PathSpec) => str
       // command tries to read it.
       return rstripSlash(path.virtual)
     }
-    const rel = rstripSlash(stripMount(path.virtual, rstripSlash(entry.prefix)))
-    return vfsStorageLocation(entry.vfs) + rel
+    return storedAt(entry.storage, entry.prefix, path.virtual)
   }
 }
 

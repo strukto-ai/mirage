@@ -16,7 +16,7 @@ import { describe, expect, it } from 'vitest'
 import { VFS } from '../../vfs/base.ts'
 import { MountMode, PathSpec } from '../../types.ts'
 import { MountRegistry } from './registry.ts'
-import { makeStorageKey, vfsStorageLocation } from './storage.ts'
+import { makeStorageKey } from './storage.ts'
 
 class StoreVFS extends VFS {
   override readonly name = 'ram'
@@ -79,6 +79,13 @@ describe('makeStorageKey', () => {
     expect(key(spec('/a/sub/x.txt'))).toBe(key(spec('/b/x.txt')))
   })
 
+  it('resolves a folder onto one key with the root of its disk', () => {
+    const key = keyFor({ '/host': new RootedVFS('/'), '/b': new RootedVFS('/srv') })
+    expect(key(spec('/host/srv/x.txt'))).toBe(key(spec('/b/x.txt')))
+    expect(key(spec('/host/srv'))).toBe(key(spec('/b')))
+    expect(key(spec('/b')).startsWith(`${key(spec('/host'))}/`)).toBe(true)
+  })
+
   it('does not fuse roots that merely share a name prefix', () => {
     const key = keyFor({
       '/a': new RootedVFS('/srv/data'),
@@ -87,9 +94,9 @@ describe('makeStorageKey', () => {
     expect(key(spec('/a/y.txt'))).not.toBe(key(spec('/b/y.txt')))
   })
 
-  it('vfsStorageLocation is stable per object', () => {
+  it('is the same for every mount of one store that does not know where it is', () => {
     const store = new StoreVFS()
-    expect(vfsStorageLocation(store)).toBe(vfsStorageLocation(store))
-    expect(vfsStorageLocation(store)).not.toBe(vfsStorageLocation(new StoreVFS()))
+    const [here, there] = [keyFor({ '/m1': store }), keyFor({ '/m2': store })]
+    expect(here(spec('/m1/x.txt'))).toBe(there(spec('/m2/x.txt')))
   })
 })
