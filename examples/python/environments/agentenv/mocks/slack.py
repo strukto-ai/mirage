@@ -142,7 +142,6 @@ class Reads:
         method: str,
         path: str,
         headers: list[tuple[str, str]],
-        query: str = "",
     ) -> list[tuple[str, str]]:
         """The headers a read goes on with.
 
@@ -150,7 +149,6 @@ class Reads:
             method (str): the request's method.
             path (str): its path.
             headers (list[tuple[str, str]]): its headers.
-            query (str): unused.
 
         Raises:
             Refused: it is no read, or its token names no one.

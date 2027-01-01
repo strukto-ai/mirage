@@ -15,7 +15,7 @@
 import { inflateSync } from 'node:zlib'
 
 const LINES = 54
-// The most characters across a page that fit at 10 points even in capitals.
+// The characters across a page: ordinary text at 10 points fits, capitals too.
 const COLUMNS = 80
 // WinAnsiEncoding's characters from 0x80 to 0x9f, a space where it has none;
 // those after them are Latin-1's.
@@ -93,7 +93,7 @@ function winAnsi(char: string): string {
 }
 
 // A line broken at its spaces, and inside a word only where one fills a line.
-const ROW = new RegExp(`.{1,${String(COLUMNS)}}(?: +|$)|.{${String(COLUMNS)}}`, 'g')
+const ROW = new RegExp(`.{0,${String(COLUMNS - 1)}}[^ ](?: +|$)|.{${String(COLUMNS)}}`, 'g')
 
 function wrapped(line: string): string[] {
   return (line.match(ROW) ?? ['']).map((row) => row.trimEnd())

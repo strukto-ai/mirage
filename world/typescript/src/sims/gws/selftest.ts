@@ -1300,17 +1300,17 @@ async function driveLinksHttp(at: string): Promise<void> {
     '•    Move-out – “August 7”…',
   )
   const drawn = [
-    ...pdfOf(`${'word '.repeat(40)}\n${'x'.repeat(200)}\n\n  end`)
+    ...pdfOf(`${'(ok) '.repeat(40)}\n  ${'x'.repeat(200)}\n\n  end`)
       .toString('latin1')
-      .matchAll(/\(([^)]*)\) Tj/g),
-  ].map(([, line = '']) => line)
+      .matchAll(/\(((?:\\.|[^\\)])*)\) Tj/g),
+  ].map(([, line = '']) => line.replace(/\\(.)/g, '$1'))
   eq(
     'drive links: an exported PDF wraps a line longer than its page',
     [drawn.every((line) => line.length <= 80), drawn[0] ?? null, drawn.slice(3)],
     [
       true,
-      'word '.repeat(16).trim(),
-      ['x'.repeat(80), 'x'.repeat(80), 'x'.repeat(40), '', '  end'],
+      '(ok) '.repeat(16).trim(),
+      [`  ${'x'.repeat(78)}`, 'x'.repeat(80), 'x'.repeat(42), '', '  end'],
     ],
   )
   const plain = await uploaded('notes.csv', 'text/csv')
