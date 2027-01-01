@@ -307,6 +307,12 @@ describe('the memory a stream grows', () => {
     expect(size).toBeLessThan(64)
   })
 
+  it('counts what a pattern needs past what 32 bits hold', async () => {
+    const [said, size] = await within(128, 'rg', { patterns: ['\\w'.repeat(215_000)] })
+    expect(said).toMatch(/memory exhausted/)
+    expect(size).toBeLessThan(64)
+  })
+
   it.each(['awk', 'grep', 'rg', 'sed'])(
     'takes no %s program too long to compile in what is left',
     async (kind) => {

@@ -258,7 +258,7 @@ impl Program {
             .iter()
             .map(|pattern| pattern.as_bytes().windows(2).filter(large).count())
             .sum::<usize>();
-        if !options.fixed && !memory_fits(classes * CLASS) {
+        if !options.fixed && !memory_fits(classes.saturating_mul(CLASS)) {
             return Err(StreamError::new("memory exhausted"));
         }
         if let Some(limit) = options.dfa_size_limit {

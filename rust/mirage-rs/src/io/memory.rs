@@ -14,7 +14,7 @@ thread_local! {
 fn size() -> usize {
     #[cfg(target_arch = "wasm32")]
     {
-        std::arch::wasm32::memory_size(0) * 65536
+        std::arch::wasm32::memory_size(0).saturating_mul(65536)
     }
     #[cfg(not(target_arch = "wasm32"))]
     {
