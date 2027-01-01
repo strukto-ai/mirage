@@ -1115,7 +1115,7 @@ fn cancel_retires_the_stack_in_bounded_slices() {
 /// same slices as its stack.
 #[test]
 fn cancel_frees_a_paused_subtraction_across_drains() {
-    let program = "[range(100000) | [.]] - [range(3000) | [.]] | length";
+    let program = "[range(10000) | [range(8), .]] - [range(3000; 6000) | [range(8), .]] | length";
     let mut stream = open(program, 1 << 10);
     let mut wire = Vec::new();
     stream.feed(b"null", &mut wire).unwrap();
@@ -3173,23 +3173,25 @@ fn regex_patterns_compile_when_the_builtin_runs() {
     }
 }
 
-/// Subtracting two long arrays scans one for each item of the other, so
-/// the scan pauses with the budget rather than run in one step.
+/// Subtracting two long arrays takes a few steps for each item, and pauses
+/// with the budget rather than run in one step.
 #[test]
 fn array_subtraction_pauses_with_the_budget() {
-    let program = "[range(3000)] - [range(3000; 6000)] | length";
-    let mut stream = open(program, 1 << 10);
-    let mut wire = Vec::new();
-    stream.feed(b"null", &mut wire).unwrap();
-    stream.finish(&mut wire).unwrap();
-    let mut drains = 0;
-    while stream.busy() {
-        stream.drain(&mut wire).unwrap();
-        drains += 1;
+    let record = "{id: ., a: 0, b: 0, c: 0, d: 0, e: 0, f: 0, g: 0, h: 0}";
+    for item in [".", "tostring", "[.]", "{id: ., name: \"a\"}", record] {
+        let built =
+            format!("[range(30000) | {item}] as $a | [range(20000; 50000) | {item}] as $b | $a");
+        let (base, _) = drains(&format!("{built} | length"), "null", 1 << 10);
+        let program = format!("{built} - $b | length");
+        let (count, got) = drains(&program, "null", 1 << 10);
+        assert!(
+            (base + 50..base + 8000).contains(&count),
+            "{program}: {count} drains, {base} without"
+        );
+        assert_eq!(got, vec![Frame::Out("20000".into())], "{program}");
     }
-    assert!(drains > 100, "{drains} drains");
-    assert_eq!(frames(&wire), vec![Frame::Out("3000".into())]);
     assert_eq!(outputs("[1,2,3,2,[4]] - [2,[4]]", "null"), vec!["[1,3]"]);
+    assert_eq!(outputs("([] - [1]), ([1] - [])", "null"), vec!["[]", "[1]"]);
 }
 
 /// `split`, `/`, `explode`, both `indices` and `contains` work through
