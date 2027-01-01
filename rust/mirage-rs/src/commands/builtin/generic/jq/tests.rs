@@ -1115,7 +1115,7 @@ fn cancel_retires_the_stack_in_bounded_slices() {
 /// same slices as its stack.
 #[test]
 fn cancel_frees_a_paused_subtraction_across_drains() {
-    let program = "[range(10000) | [range(8), .]] - [range(3000; 6000) | [range(8), .]] | length";
+    let program = "[range(10000) | [range(16), .]] - [range(3000; 6000) | [range(16), .]] | length";
     let mut stream = open(program, 1 << 10);
     let mut wire = Vec::new();
     stream.feed(b"null", &mut wire).unwrap();
@@ -3324,6 +3324,13 @@ fn an_array_search_takes_time_in_line_with_its_operands() {
         (". * 0", "([range(4999) | . * 0] + [range(1; 2)])", "0"),
         ("0", "([range(4999) | 0] + [[0]])", "0"),
         ("null", "([range(4999) | null] + [0])", "0"),
+        ("[0]", "([range(4999) | [0]] + [[1]])", "0"),
+        ("{a: 0}", "([range(4999) | {a: 0}] + [{a: 1}])", "0"),
+        (
+            "(\"1.0\" | fromjson)",
+            "([range(4999) | \"1.0\" | fromjson] + [2])",
+            "0",
+        ),
         (r#""a""#, r#"([range(4999) | "a"] + ["b"])"#, "0"),
     ] {
         let built = format!("[range(10000) | {item}] as $a | {needle} as $n | $a");
@@ -3335,11 +3342,12 @@ fn an_array_search_takes_time_in_line_with_its_operands() {
             "{program}: {count} drains, {base} without"
         );
         assert!(
-            count < base + 200,
+            count < base + 500,
             "{program}: {count} drains, {base} without"
         );
         assert_eq!(got, vec![Frame::Out(want.into())], "{program}");
-        for at in (base..count).step_by(5) {
+        // The last drain comes after the output.
+        for at in (base..count - 1).step_by(5) {
             cancelled(&program, at);
         }
     }

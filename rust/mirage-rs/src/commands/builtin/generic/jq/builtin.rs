@@ -2,7 +2,7 @@
 
 use std::borrow::Cow;
 use std::cmp::Ordering;
-use std::ops::Deref;
+use std::ops::{Deref, Range};
 use std::sync::Arc;
 
 use memchr::memmem::Finder;
@@ -13,7 +13,8 @@ use super::meter::{self, Charge};
 use super::parse::parse_value;
 use super::value::StringBuffer;
 use super::value::{
-    Comparing, Key, List, MAX_DEPTH, Number, NumberForm, Object, Str, TooDeep, Value, try_compare,
+    Comparing, DIGESTED_ITEMS, Key, List, MAX_DEPTH, Number, NumberForm, Object, Str, TooDeep,
+    Value, try_compare,
 };
 
 const PATH_DEPTH: usize = 10000;
@@ -1136,14 +1137,21 @@ fn minus(a: &Value, b: &Value) -> Answer {
 }
 
 /// One array subtraction in progress. It stops when the step budget runs
-/// out and goes on at the next drain. Without room for a table, each item of
-/// `from` scans `without`.
+/// out and goes on at the next drain. Each item of `from` scans `without`
+/// from both ends until the steps spent are worth a table, if one fits.
 pub(crate) struct Subtracting {
     from: Arc<List>,
     without: Arc<List>,
     digests: Option<Digests>,
+    /// The steps spent on comparisons since the last try for a table, and how
+    /// many it takes to look for a better way.
+    worked: u64,
+    patience: u64,
+    /// The positions in `from` and `without` compared last.
+    compared: (usize, usize),
     at: usize,
-    /// The link to compare with next; 0 once nothing is left to compare.
+    /// The link to compare with next, or without a table which comparison of
+    /// the scan it is, from 1; 0 once nothing is left to compare.
     against: Option<usize>,
     kept: Vec<Value>,
     comparing: Option<Comparing>,
@@ -1156,11 +1164,30 @@ struct Digests {
     /// The first link of each chain; a power of two of them, for the mask.
     heads: Vec<usize>,
     next: Vec<usize>,
+    /// How many items are not in a chain yet. They go in from the last one, so
+    /// each chain keeps the order of the array.
+    left: usize,
+    /// The chain last looked at and the link that matched there, or 0. It goes
+    /// first, as the next item is often a copy of the last.
+    chain: usize,
+    matched: usize,
+    /// Whether the link to compare with is that one, out of its place.
+    retrying: bool,
+    /// How many levels and items of a value its digest reads.
+    reach: (usize, usize),
     _charge: Charge,
 }
 
 impl Digests {
     const DEPTH: usize = 2;
+    const DEEPER: (usize, usize) = (3, 16);
+    /// How much more comparing must cost than digests do.
+    const WORTH: u64 = 4;
+
+    /// How many steps of comparing are worth a table for `len` items.
+    fn worth(len: usize) -> u64 {
+        4 * len as u64 + 64
+    }
 
     /// Empty chains for `len` items, or None when they would take more than
     /// seven eighths of the memory left: comparing needs some, and a run that
@@ -1171,22 +1198,57 @@ impl Digests {
         (bytes <= meter::room() / 8 * 7).then(|| Self {
             _charge: Charge::open(bytes),
             heads: vec![0; heads],
-            next: Vec::with_capacity(len),
+            next: vec![0; len],
+            left: len,
+            chain: 0,
+            matched: 0,
+            retrying: false,
+            reach: (Self::DEPTH, DIGESTED_ITEMS),
         })
+    }
+
+    /// Empties the chains to fill them again by digests that read more.
+    fn deepen(&mut self) {
+        self.heads.fill(0);
+        (self.left, self.matched, self.reach) = (self.next.len(), 0, Self::DEEPER);
     }
 
     fn chain(&self, digest: u64) -> usize {
         digest as usize & (self.heads.len() - 1)
     }
 
-    fn head(&self, digest: u64) -> usize {
-        self.heads[self.chain(digest)]
+    fn head(&mut self, digest: u64) -> usize {
+        let chain = self.chain(digest);
+        if chain != self.chain {
+            (self.chain, self.matched) = (chain, 0);
+        }
+        self.retrying = self.matched > 0;
+        if self.retrying {
+            self.matched
+        } else {
+            self.heads[chain]
+        }
+    }
+
+    /// The link to try after `link`, past the one that went first.
+    fn after(&mut self, link: usize) -> usize {
+        let next = if std::mem::take(&mut self.retrying) {
+            self.heads[self.chain]
+        } else {
+            self.next[link - 1]
+        };
+        if next > 0 && next == self.matched {
+            self.next[next - 1]
+        } else {
+            next
+        }
     }
 
     fn push(&mut self, digest: u64) {
         let chain = self.chain(digest);
-        self.next.push(self.heads[chain]);
-        self.heads[chain] = self.next.len();
+        self.next[self.left - 1] = self.heads[chain];
+        self.heads[chain] = self.left;
+        self.left -= 1;
     }
 }
 
@@ -1199,7 +1261,10 @@ impl Subtracting {
                 Some(Subtracting {
                     from: Arc::clone(from),
                     without: Arc::clone(without),
-                    digests: Digests::fitting(without.len()),
+                    digests: None,
+                    worked: 0,
+                    patience: Digests::worth(without.len()),
+                    compared: (0, 0),
                     at: 0,
                     against: None,
                     kept: Vec::new(),
@@ -1209,6 +1274,37 @@ impl Subtracting {
             }
             _ => None,
         }
+    }
+
+    /// Builds the table. Once there is one, fills it again by digests that read
+    /// more, if comparing has cost more than those would have, going by the
+    /// two items compared last.
+    fn regroup(&mut self, budget: &mut u64) {
+        let len = self.without.len();
+        if let Some(digests) = &mut self.digests {
+            let steps = |item: &Value| {
+                let mut left = u64::MAX;
+                item.digest(Digests::DEEPER, &mut left);
+                u64::MAX - left
+            };
+            let (at, other) = self.compared;
+            let steps = steps(&self.from[at]).max(steps(&self.without[other]));
+            *budget = budget.saturating_sub(steps);
+            if self.worked / steps <= (len + self.at) as u64 {
+                self.patience = self.worked.saturating_mul(2);
+                return;
+            }
+            digests.deepen();
+            self.patience = u64::MAX;
+        } else {
+            self.worked = 0;
+            self.digests = Digests::fitting(len);
+            if self.digests.is_none() {
+                return;
+            }
+            self.patience = self.patience.max(4096);
+        }
+        self.against = None;
     }
 
     /// Scans on, spending `budget`: None when it ran out before the end.
@@ -1222,33 +1318,56 @@ impl Subtracting {
                 *budget = 0;
                 return None;
             }
-            if let Some(digests) = &mut self.digests
-                && let Some(other) = self.without.get(digests.next.len())
-            {
-                digests.push(other.digest(Digests::DEPTH, budget));
+            if let Some(digests) = &mut self.digests {
+                if digests.left > 0 {
+                    let other = &self.without[digests.left - 1];
+                    digests.push(other.digest(digests.reach, budget));
+                    continue;
+                }
+            }
+            if self.comparing.is_none() && self.against != Some(0) && self.worked > self.patience {
+                self.regroup(budget);
                 continue;
             }
             let item = &self.from[self.at];
-            let link = *self.against.get_or_insert_with(|| match &self.digests {
-                Some(digests) => digests.head(item.digest(Digests::DEPTH, budget)),
+            let link = *self.against.get_or_insert_with(|| match &mut self.digests {
+                Some(digests) => digests.head(item.digest(digests.reach, budget)),
                 None => self.without.len().min(1),
             });
             if link > 0 {
-                let other = &self.without[link - 1];
-                if *budget == 0 {
-                    *budget = 1;
-                }
-                let comparing = self
-                    .comparing
-                    .get_or_insert_with(|| Comparing::equality(item.clone(), other.clone()));
-                let answer = comparing.run(budget)?;
-                self.comparing = None;
-                if answer.is_ok_and(|order| order == Ordering::Equal) {
+                let at = match &self.digests {
+                    None if link % 2 == 0 => self.without.len() - link / 2,
+                    None => link / 2,
+                    Some(_) => link - 1,
+                };
+                self.compared = (self.at, at);
+                let other = &self.without[at];
+                self.worked += 1;
+                let equal = if let Some(equal) = item.quick_equals(other) {
+                    equal
+                } else {
+                    if *budget == 0 {
+                        *budget = 1;
+                    }
+                    let comparing = self
+                        .comparing
+                        .get_or_insert_with(|| Comparing::equality(item.clone(), other.clone()));
+                    let before = *budget;
+                    let answer = comparing.run(budget);
+                    self.worked += before - *budget;
+                    let answer = answer?;
+                    self.comparing = None;
+                    answer.is_ok_and(|order| order == Ordering::Equal)
+                };
+                if equal {
+                    if let Some(digests) = &mut self.digests {
+                        digests.matched = link;
+                    }
                     self.at += 1;
                     self.against = None;
                 } else {
-                    self.against = Some(match &self.digests {
-                        Some(digests) => digests.next[link - 1],
+                    self.against = Some(match &mut self.digests {
+                        Some(digests) => digests.after(link),
                         None if link < self.without.len() => link + 1,
                         None => 0,
                     });
@@ -1445,6 +1564,13 @@ struct ListSearch {
     matched: usize,
     moving: bool,
     borders: Borders,
+    /// The matched items that only share a digest as far as is known.
+    unverified: Range<usize>,
+    /// Whether the item being compared is one of those.
+    verifying: bool,
+    /// What comparing has cost so far, and what of it went to those.
+    worked: u64,
+    verified: u64,
     comparing: Option<Comparing>,
 }
 
@@ -1458,38 +1584,63 @@ impl ListSearch {
             self.advance(budget)?;
             return Some(Found::Searching);
         }
-        self.compare(budget)
-    }
-
-    fn compare(&mut self, budget: &mut u64) -> Option<Found> {
-        let item = &self.items[self.start + self.matched];
-        let wanted = &self.needle[self.matched];
-        if equal(&mut self.comparing, item, wanted, budget)? {
-            self.matched += 1;
-            if self.matched == self.needle.len() {
-                self.moving = true;
+        if self.comparing.is_none() {
+            // Either may be the one that fails at once, so they take turns.
+            self.verifying = !self.unverified.is_empty()
+                && (self.matched == self.needle.len() || self.verified <= self.worked / 2);
+        }
+        if self.same(budget)? {
+            let next = if self.verifying {
+                &mut self.unverified.start
+            } else {
+                &mut self.matched
+            };
+            *next += 1;
+            self.moving = self.matched == self.needle.len() && self.unverified.is_empty();
+            if self.moving {
                 return Some(Found::At(self.start));
             }
-        } else if self.matched == 0 {
-            self.start += 1;
-        } else {
+        } else if self.matched > 0 {
             self.moving = true;
+        } else {
+            self.start += 1;
         }
         Some(Found::Searching)
     }
 
-    /// Moves on past a match once the table covers it, or builds the table
-    /// one step further.
-    fn advance(&mut self, budget: &mut u64) -> Option<()> {
-        if let Some(&kept) = self.borders.lengths.get(self.matched - 1) {
-            self.start += self.matched - kept;
-            self.matched = kept;
-        } else if self.matched == 1 || self.borders.stopped {
-            self.start += 1;
-            self.matched = 0;
+    /// Whether the next item is what the needle has there.
+    fn same(&mut self, budget: &mut u64) -> Option<bool> {
+        let at = if self.verifying {
+            self.unverified.start
         } else {
-            return self.borders.step(&self.needle, &mut self.comparing, budget);
-        }
+            self.matched
+        };
+        let (item, wanted) = (&self.items[self.start + at], &self.needle[at]);
+        let before = *budget;
+        let same = equal(&mut self.comparing, item, wanted, budget);
+        let cost = 1 + before.saturating_sub(*budget);
+        self.worked += cost;
+        self.verified += if self.verifying { cost } else { 0 };
+        same
+    }
+
+    /// Moves on past a match as far as the table tells, or builds the table one
+    /// step further.
+    fn advance(&mut self, budget: &mut u64) -> Option<()> {
+        let grows = |borders: &Borders| {
+            let room = self.items.len().next_power_of_two() * std::mem::size_of::<Value>();
+            borders.grows(&self.needle, room, self.worked)
+        };
+        let (moved, kept) = match self.borders.lengths.get(self.matched - 1) {
+            Some(&kept) => (self.matched - kept, kept),
+            None if self.matched > 1 && (self.comparing.is_some() || grows(&self.borders)) => {
+                return self.borders.step(&self.needle, &mut self.comparing, budget);
+            }
+            None => (1, 0),
+        };
+        self.start += moved;
+        self.matched = kept;
+        self.unverified = 0..if self.borders.digested { kept } else { 0 };
         self.moving = false;
         Some(())
     }
@@ -1498,14 +1649,16 @@ impl ListSearch {
 /// The KMP prefix table, built only as far as a match has reached.
 ///
 /// jq's equality is not transitive: 100000000000000000001 and
-/// 100000000000000000002 differ, but both equal the computed 1e20. The table
-/// stops before any item that could break the search, and a longer match
-/// moves on by one position.
+/// 100000000000000000002 differ, but both equal the computed 1e20. At an item
+/// that could break the search, the table goes on with digests, and what it
+/// keeps of a match is then compared again.
 struct Borders {
     lengths: Vec<usize>,
     longest: usize,
     form: Option<NumberForm>,
-    stopped: bool,
+    digested: bool,
+    /// What digests have cost.
+    cost: u64,
     charge: Charge,
 }
 
@@ -1515,21 +1668,31 @@ impl Borders {
             lengths: Vec::new(),
             longest: 0,
             form: None,
-            stopped: false,
+            digested: false,
+            cost: 0,
             charge: Charge::open(0),
         }
     }
 
     /// Whether jq's equality stays transitive with `item` in the table.
-    fn admit(&mut self, item: &Value) -> bool {
+    fn admits(&self, item: &Value) -> bool {
         match item {
+            _ if self.digested => true,
             Value::Null | Value::False | Value::True | Value::String(_) => true,
             Value::Number(number) => {
                 let form = number.form();
-                form != NumberForm::Literal && *self.form.get_or_insert(form) == form
+                form != NumberForm::Literal && self.form.is_none_or(|seen| seen == form)
             }
             Value::Array(_) | Value::Object(_) => false,
         }
+    }
+
+    /// Whether to build on, now that comparing has cost `worked`: digests cost
+    /// more than they save when a match is rare. What is found needs `room`.
+    fn grows(&self, needle: &List, room: usize, worked: u64) -> bool {
+        let digested = self.digested || !self.admits(&needle[self.lengths.len()]);
+        let bytes = needle.len().next_power_of_two() * std::mem::size_of::<usize>();
+        !digested || self.cost * Digests::WORTH <= worked && 2 * bytes + room <= meter::room()
     }
 
     /// Runs one comparison for the next needle item: None when `budget` ran
@@ -1540,16 +1703,36 @@ impl Borders {
         comparing: &mut Option<Comparing>,
         budget: &mut u64,
     ) -> Option<()> {
-        let at = self.lengths.len();
-        if comparing.is_none() && !self.admit(&needle[at]) {
-            self.stopped = true;
-            return Some(());
+        if comparing.is_none() {
+            let item = &needle[self.lengths.len()];
+            if !self.admits(item) {
+                self.digested = true;
+            } else if !self.digested
+                && let Value::Number(number) = item
+            {
+                self.form.get_or_insert(number.form());
+            }
         }
-        if at > 0 && equal(comparing, &needle[at], &needle[self.longest], budget)? {
-            self.longest += 1;
-        } else if self.longest > 0 {
-            self.longest = self.lengths[self.longest - 1];
-            return Some(());
+        let at = self.lengths.len();
+        if at > 0 {
+            let (item, border) = (&needle[at], &needle[self.longest]);
+            let plain = !self.digested || matches!(item, Value::String(_));
+            let same = if plain {
+                equal(comparing, item, border, budget)?
+            } else {
+                let before = *budget;
+                let reach = (Digests::DEPTH, DIGESTED_ITEMS);
+                let same = item.quick_equals(border) == Some(true)
+                    || item.digest(reach, budget) == border.digest(reach, budget);
+                self.cost += 1 + before - *budget;
+                same
+            };
+            if same {
+                self.longest += 1;
+            } else if self.longest > 0 {
+                self.longest = self.lengths[self.longest - 1];
+                return Some(());
+            }
         }
         self.lengths.push(self.longest);
         self.charge
@@ -1566,6 +1749,11 @@ fn equal(
     b: &Value,
     budget: &mut u64,
 ) -> Option<bool> {
+    if comparing.is_none()
+        && let Some(answer) = a.quick_equals(b)
+    {
+        return Some(answer);
+    }
     if *budget == 0 {
         *budget = 1;
     }
@@ -1618,6 +1806,10 @@ impl Indexing {
                 matched: 0,
                 moving: false,
                 borders: Borders::new(),
+                unverified: 0..0,
+                verifying: false,
+                worked: 0,
+                verified: 0,
                 comparing: None,
             }),
             found: Vec::new(),
@@ -1759,14 +1951,17 @@ impl ListContainment {
 
     fn settle(&mut self, found: bool) {
         if found {
+            if let (Some(link @ 1..), Some(digests)) = (self.link, &mut self.digests) {
+                digests.matched = link;
+            }
             self.at += 1;
             self.scanned = 0;
             self.link = None;
             return;
         }
         self.misses += 1;
-        match (self.link, &self.digests) {
-            (Some(link), Some(digests)) if link > 0 => self.link = Some(digests.next[link - 1]),
+        match (self.link, &mut self.digests) {
+            (Some(link @ 1..), Some(digests)) => self.link = Some(digests.after(link)),
             _ => self.scanned += 1,
         }
     }
@@ -1785,7 +1980,8 @@ impl ListContainment {
         }
         if let Some(digests) = &mut self.digests {
             let shape = &self.wanted[self.shape];
-            if let Some(item) = self.items.get(digests.next.len()) {
+            if digests.left > 0 {
+                let item = &self.items[digests.left - 1];
                 digests.push(item.digest_like(shape, Digests::DEPTH, budget));
                 return Contained::Searching;
             }
@@ -2940,6 +3136,10 @@ mod tests {
             object.insert("a".into(), item);
             Value::Object(Arc::new(object))
         };
+        let long = |middle| {
+            let end = "x".repeat(64);
+            Value::string(format!("{end}{middle}{end}"))
+        };
         let nan = array(Value::number(f64::NAN));
         let large = [
             Value::number(1e20),
@@ -2961,6 +3161,8 @@ mod tests {
             ],
             vec![Value::number(f64::NAN), Value::number(1.0), nan.clone()],
             vec![nan, array(literal("1")), array(Value::number(1.0))],
+            // The strings share a digest, and the array makes the search use digests.
+            vec![long("a"), long("b"), array(Value::Null)],
         ];
         let mut seed = 0x2545_f491_4f6c_dd1d_u64;
         let mut pick = |below: usize| {
@@ -3153,11 +3355,16 @@ mod tests {
         let from = Value::array(vec![Value::number(-1.0)]);
         let without = Value::array((0..100000).map(|i| Value::number(f64::from(i))).collect());
         let mut task = Subtracting::begin(&[Value::Null, from, without]).unwrap();
-        for taken in 1..=2 {
+        for steps in 1..=4 {
             assert!(task.run(&mut 1).is_none());
             assert_eq!(task.at, 0);
-            assert_eq!(task.digests.as_ref().unwrap().next.len(), taken);
+            assert_eq!(task.worked, steps);
             assert!(task.kept.is_empty());
+        }
+        (task.against, task.worked) = (None, u64::MAX);
+        for left in [100000, 99999, 99998] {
+            assert!(task.run(&mut 1).is_none());
+            assert_eq!(task.digests.as_ref().unwrap().left, left);
         }
     }
 
@@ -3222,6 +3429,261 @@ mod tests {
             assert_eq!(task.digests.is_some(), digested);
             drop(task);
             assert_eq!(meter.live(), 0);
+        }
+        let item = |last| Value::array([vec![Value::Null; 9], vec![Value::number(last)]].concat());
+        let from = Value::array(vec![item(-1.0)]);
+        let without = Value::array((0..1000).map(|i| item(f64::from(i))).collect());
+        let meter = Arc::new(Meter::limited(16000));
+        let _installed = meter::install(&meter);
+        let mut task = Subtracting::begin(&[Value::Null, from.clone(), without]).unwrap();
+        let kept = task.run(&mut { u64::MAX }).unwrap();
+        assert!(kept.is_ok_and(|kept| kept.equals(&from)) && task.digests.is_none());
+    }
+
+    #[test]
+    fn subtraction_from_one_item_builds_no_table() {
+        let without = Value::array((0..1000).map(|i| Value::number(f64::from(i))).collect());
+        for item in [0.0, 500.0, 999.0, -1.0] {
+            let from = Value::array(vec![Value::number(item)]);
+            let mut task = Subtracting::begin(&[Value::Null, from, without.clone()]).unwrap();
+            assert!(task.run(&mut { u64::MAX }).is_some());
+            assert!(task.digests.is_none());
+        }
+    }
+
+    /// A digest reads at most the first 16 items of an array, so all of these are
+    /// in one chain. The first is found at once, copies of the last after one search.
+    #[test]
+    fn a_chain_tries_the_last_match_and_then_the_order_of_the_array() {
+        let item = |last: f64| {
+            let mut items = vec![Value::number(0.0); 20];
+            items.push(Value::number(last));
+            Value::array(items)
+        };
+        let without = Value::array((0..1000).map(|i| item(f64::from(i))).collect());
+        for (last, copies, most) in [(0.0, 1, 100), (999.0, 1000, 200_000)] {
+            let mut from = vec![Value::Null; 5];
+            from.extend(vec![item(last); copies]);
+            from.push(item(0.0));
+            let args = [Value::Null, Value::array(from), without.clone()];
+            let mut task = Subtracting::begin(&args).unwrap();
+            let kept = task.run(&mut { u64::MAX }).unwrap();
+            assert!(kept.is_ok_and(|kept| kept.equals(&Value::array(vec![Value::Null; 5]))));
+            assert!(task.digests.is_some());
+            assert!(task.worked < most, "{}", task.worked);
+        }
+        let copies = Value::array(vec![item(999.0); 1000]);
+        let mut task = Containing::begin(&without, &copies).unwrap();
+        let mut pauses = 0;
+        let found = loop {
+            if let Some(answer) = task.run(&mut 1000) {
+                break answer.unwrap_or_else(|_| unreachable!());
+            }
+            pauses += 1;
+        };
+        assert!(found.truthy() && pauses < 1000, "{pauses}");
+    }
+
+    /// The first digest is the same for all items of each kind.
+    #[test]
+    fn a_table_that_does_not_tell_items_apart_reads_more_of_them() {
+        let array = |last| Value::array([vec![Value::Null; 9], vec![last]].concat());
+        let nested = |last| (0..3).fold(last, |item, _| Value::array(vec![item]));
+        let wide = |last| {
+            let mut fields = Object::default();
+            for at in 0..64 {
+                fields.insert(at.to_string().as_str().into(), Value::Null);
+            }
+            fields.insert("last".into(), last);
+            Value::object(fields)
+        };
+        let kinds: [(&dyn Fn(Value) -> Value, u32); 3] =
+            [(&array, 200), (&nested, 200), (&wide, 5000)];
+        for (kind, most) in kinds {
+            let items = |from: i32| (from..from + 1000).map(|i| kind(Value::number(f64::from(i))));
+            let from = Value::array(items(500).collect());
+            let without = Value::array(items(0).collect());
+            let mut task = Subtracting::begin(&[Value::Null, from, without]).unwrap();
+            let mut pauses = 0;
+            let kept = loop {
+                if let Some(answer) = task.run(&mut 1000) {
+                    break answer.unwrap_or_else(|_| unreachable!());
+                }
+                pauses += 1;
+            };
+            assert!(kept.equals(&Value::array(items(1000).take(500).collect())));
+            assert!(pauses < most, "{pauses}");
+        }
+    }
+
+    #[test]
+    fn a_table_that_tells_items_apart_is_not_filled_again() {
+        let large = Value::array(
+            (0..16)
+                .map(|i| Value::array(vec![Value::Null; i]))
+                .collect(),
+        );
+        let item = |i: u32| Value::array(vec![Value::number(f64::from(i)), large.clone()]);
+        let number = |i: u32| Value::number(f64::from(i));
+        let mixed = |i: u32| {
+            if i % 2 == 0 {
+                item(i % 1000)
+            } else {
+                number(i)
+            }
+        };
+        for (from, without, kept) in [
+            ((0..10000).map(item).collect(), vec![item(10000)], 10000),
+            (
+                (0..10000).map(|i| item(i % 100)).collect(),
+                (0..100).map(item).collect(),
+                0,
+            ),
+            (
+                (0..10000).map(mixed).collect(),
+                (0..1000).map(item).collect(),
+                5000,
+            ),
+            (
+                (0..10000).map(|i| Value::array(vec![number(i)])).collect(),
+                (0..8000).map(item).collect(),
+                10000,
+            ),
+        ] {
+            let args = [Value::Null, Value::array(from), Value::array(without)];
+            let mut task = Subtracting::begin(&args).unwrap();
+            let answer = task.run(&mut { u64::MAX }).unwrap();
+            assert!(matches!(answer, Ok(Value::Array(items)) if items.len() == kept));
+            assert!(
+                task.digests
+                    .is_some_and(|digests| digests.reach != Digests::DEEPER)
+            );
+        }
+    }
+
+    #[test]
+    fn a_chain_goes_past_its_last_match_once() {
+        let mut digests = Digests::fitting(3).unwrap();
+        for _ in 0..3 {
+            digests.push(0);
+        }
+        for (matched, order) in [
+            (0, [1, 2, 3]),
+            (1, [1, 2, 3]),
+            (2, [2, 1, 3]),
+            (3, [3, 1, 2]),
+        ] {
+            digests.matched = matched;
+            let first = digests.head(0);
+            let second = digests.after(first);
+            let third = digests.after(second);
+            assert_eq!([first, second, third], order);
+            assert_eq!(digests.after(third), 0);
+        }
+    }
+
+    #[test]
+    fn an_array_search_with_one_match_builds_little_of_its_table() {
+        let item = |at: u32| Value::array(vec![Value::number(f64::from(at)); 8]);
+        let needle: Vec<Value> = (0..1000).map(item).collect();
+        let items = Value::array([needle.clone(), vec![Value::Null; 1000]].concat());
+        let mut task = Indexing::list(&items, &Value::array(needle)).unwrap();
+        assert!(task.run(&mut { u64::MAX }, usize::MAX).is_some());
+        let Within::List(search) = task.within else {
+            unreachable!()
+        };
+        let cost = search.borders.cost;
+        assert!(cost * Digests::WORTH < search.worked + 100, "{cost}");
+    }
+
+    /// All the items share a digest, and only the first tells a match apart.
+    #[test]
+    fn what_the_table_keeps_is_compared_from_its_start() {
+        let item = |last: f64| {
+            let mut items = vec![Value::Null; 8];
+            items.push(Value::number(last));
+            Value::array(items)
+        };
+        let list = |rest: usize| {
+            let same = item(1.0);
+            let rest = std::iter::repeat_n(same, rest);
+            Value::array(std::iter::once(item(0.0)).chain(rest).collect())
+        };
+        let mut task = Indexing::list(&list(2000), &list(999)).unwrap();
+        assert!(task.run(&mut { u64::MAX }, usize::MAX).is_some());
+        let Within::List(search) = task.within else {
+            unreachable!()
+        };
+        assert_eq!(search.borders.lengths.len(), 1000);
+        assert!(search.worked < 100_000, "{}", search.worked);
+    }
+
+    /// The first item differs from what the needle has there, which their
+    /// digests do not tell, and the next one takes long to compare.
+    #[test]
+    fn an_array_search_fails_a_match_at_its_cheapest_item() {
+        let item = |last| Value::array([vec![Value::Null; 8], vec![last]].concat());
+        let long = || item(Value::array(vec![Value::Null; 1000]));
+        let first = item(Value::True);
+        let items = [vec![first.clone()], vec![long(); 1000]].concat();
+        let needle = Value::array(vec![first, long()]);
+        let mut task = Indexing::list(&Value::array(items), &needle).unwrap();
+        assert!(task.run(&mut { u64::MAX }, usize::MAX).is_some());
+        let Within::List(search) = task.within else {
+            unreachable!()
+        };
+        assert!(search.borders.digested);
+        assert!(search.worked < 100_000, "{}", search.worked);
+    }
+
+    #[test]
+    fn a_table_that_goes_on_with_digests_keeps_what_it_has() {
+        let numbers = (0..1000).map(|i| Value::number(f64::from(i)));
+        let last = Value::array(vec![Value::Null]);
+        let needle: Vec<Value> = numbers.chain([last]).collect();
+        let items = Value::array([needle.clone(), needle.clone()].concat());
+        let mut task = Indexing::list(&items, &Value::array(needle)).unwrap();
+        assert!(task.run(&mut { u64::MAX }, usize::MAX).is_some());
+        let Within::List(search) = task.within else {
+            unreachable!()
+        };
+        assert_eq!(search.borders.lengths.len(), 1001);
+        assert!(search.borders.cost < 100, "{}", search.borders.cost);
+    }
+
+    #[test]
+    fn a_nested_array_search_skips_the_table_when_memory_is_tight() {
+        let zero = Value::array(vec![Value::number(0.0)]);
+        let one = Value::array(vec![Value::number(1.0)]);
+        let plain = Value::number(1.0);
+        for (needle, items, kept_len) in [
+            (
+                vec![zero.clone(), zero.clone(), one.clone()],
+                vec![zero.clone(); 256],
+                0,
+            ),
+            (
+                vec![plain.clone(), plain.clone(), zero.clone(), one],
+                vec![plain.clone(), plain, zero.clone(), zero]
+                    .into_iter()
+                    .cycle()
+                    .take(256)
+                    .collect(),
+                2,
+            ),
+        ] {
+            let items = Value::array(items);
+            let needle = Value::array(needle);
+            let meter = Arc::new(Meter::limited(2048));
+            let _installed = meter::install(&meter);
+            let mut task = Indexing::list(&items, &needle).unwrap();
+            let found = task.run(&mut { u64::MAX }, usize::MAX).unwrap();
+            assert!(found.is_ok_and(|found| found.equals(&Value::array(Vec::new()))));
+            let Within::List(search) = task.within else {
+                unreachable!()
+            };
+            assert!(!search.borders.digested && search.borders.lengths.len() == kept_len);
+            assert!(!meter.exceeded());
         }
     }
 
@@ -3291,22 +3753,44 @@ mod tests {
             object(&[("b", Value::True), ("a", Value::Null)]),
             object(&[("a", Value::True), ("b", Value::Null)]),
         ]);
+        let subtract = |from: &[Value], without: &[Value], budget: u64, worked, again| {
+            let args = [Value::Null, array(from), array(without)];
+            let mut task = Subtracting::begin(&args).unwrap();
+            task.worked = worked;
+            loop {
+                if let Some(answer) = task.run(&mut { budget }) {
+                    break format!("{:?}", answer.unwrap_or_else(|_| unreachable!()));
+                }
+                if again {
+                    task.worked = worked;
+                }
+            }
+        };
         for step in 1..=values.len() {
             let without: Vec<Value> = values.iter().step_by(step).cloned().collect();
-            let want: Vec<usize> = (0..values.len())
-                .filter(|&at| !without.iter().any(|other| values[at].equals(other)))
-                .collect();
-            let args = [Value::Null, array(&values), array(&without)];
-            for (budget, digested) in [(1, true), (5, true), (u64::MAX, true), (5, false)] {
-                let mut task = Subtracting::begin(&args).unwrap();
-                task.digests = task.digests.filter(|_| digested);
-                let kept = loop {
-                    if let Some(answer) = task.run(&mut { budget }) {
-                        break answer.unwrap_or_else(|_| unreachable!());
-                    }
-                };
-                let want = want.iter().map(|&at| values[at].clone()).collect();
-                assert_eq!(format!("{kept:?}"), format!("{:?}", Value::array(want)));
+            let keeping = |from: &[Value]| {
+                let kept = from
+                    .iter()
+                    .filter(|item| !without.iter().any(|other| item.equals(other)));
+                format!("{:?}", Value::array(kept.cloned().collect()))
+            };
+            for (budget, worked, again) in [
+                (1, 0, false),
+                (5, 0, false),
+                (5, without.len() as u64, false),
+                (u64::MAX, 0, false),
+                (1, u64::MAX / 2, false),
+                (5, u64::MAX / 2, false),
+                (1, u64::MAX / 2, true),
+                (5, u64::MAX / 2, true),
+            ] {
+                assert_eq!(
+                    subtract(&values, &without, budget, worked, again),
+                    keeping(&values)
+                );
+            }
+            for item in values.chunks(1) {
+                assert_eq!(subtract(item, &without, 5, 0, false), keeping(item));
             }
         }
     }
