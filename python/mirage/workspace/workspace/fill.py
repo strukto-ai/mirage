@@ -49,7 +49,7 @@ from mirage.utils.hidden import var_hidden
 from mirage.workspace.lookup.lookup import lookup
 from mirage.workspace.lookup.types import Consumer
 from mirage.workspace.mount import MountRegistry
-from mirage.workspace.session import SessionState
+from mirage.workspace.session import SessionManager, SessionState
 from mirage.workspace.session.state import deref
 from mirage.workspace.tools.types import CLIInstall
 
@@ -951,7 +951,8 @@ async def fill_names(
 async def fill_env(
     session: SessionState,
     names: frozenset[str],
-    sources: Mapping[str, ResolvedSource] | None = None,
+    sources: Mapping[str, ResolvedSource],
+    sessions: SessionManager,
 ) -> None:
     """Fetch the named managed values into the session.
 
@@ -975,10 +976,13 @@ async def fill_env(
     Args:
         session (SessionState): the session the line runs in, written here.
         names (frozenset[str]): the fetch set (``fill_names``).
-        sources (Mapping[str, ResolvedSource] | None): the workspace's
+        sources (Mapping[str, ResolvedSource]): the workspace's
             declared instances. A pointer naming one fetches through
             its configured source; a pointer naming none falls back to
             the source of that name, built from ambient defaults.
+        sessions (SessionManager): holds the session that ``session`` is,
+            or is a copy of for one call: it is given each value too where
+            it still waits for it, so the next call fetches none.
     """
     if not names:
         return
@@ -993,7 +997,7 @@ async def fill_env(
         # A declared instance is named by the deployment, so the
         # summary is told the source behind it: `{prod: {source: env}}`
         # must redact like `env`, not like an unknown name.
-        declared = sources.get(source) if sources else None
+        declared = sources.get(source)
         provider = declared.source if declared is not None else source
         try:
             secret = await fetch_secret(source, ref, sources)
@@ -1013,3 +1017,9 @@ async def fill_env(
                     f"has {field_summary(secret.fields, provider)}"
                 )
             session.vars[name] = with_value(records[name], value)
+            for held in sessions.copies(session.session_id):
+                kept = held.vars.get(name)
+                if kept is None or kept.value is not None:
+                    continue
+                if kept.managed == records[name].managed:
+                    held.vars[name] = with_value(kept, value)

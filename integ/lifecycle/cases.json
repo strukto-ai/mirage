@@ -9578,6 +9578,88 @@
           }
         }
       ]
+    },
+    {
+      "id": "a_line_beside_another_starts_from_the_session_at_rest",
+      "settings": {
+        "machines": {},
+        "mode": "write",
+        "mounts": {
+          "/data": {
+            "vfs": "ram",
+            "mode": "write"
+          }
+        }
+      },
+      "steps": [
+        {
+          "op": "exec",
+          "command": "trap 'echo bye' EXIT; MODE=dev pid=$$",
+          "expect": {
+            "value": {
+              "exit_code": 0,
+              "stdout": "",
+              "stderr": ""
+            }
+          }
+        },
+        {
+          "op": "concurrent",
+          "steps": [
+            {
+              "op": "exec",
+              "command": "f() { local MODE=prod; TOKEN=secret eval 'touch /data/in; while [ ! -f /data/go ]; do sleep 0.01; done'; echo \"$MODE\"; }; f; (exit 3); echo $?"
+            },
+            {
+              "op": "series",
+              "steps": [
+                {
+                  "op": "exec",
+                  "command": "while [ ! -f in ]; do sleep 0.01; done",
+                  "cwd": "/data"
+                },
+                {
+                  "op": "exec",
+                  "command": "echo \"$MODE ${FUNCNAME[0]-none}\"; printenv TOKEN; [ \"$$\" = \"$pid\" ] || echo \"a pid of its own\"; touch go; exit 0",
+                  "cwd": "/data"
+                }
+              ]
+            }
+          ],
+          "expect": {
+            "value": [
+              {
+                "exit_code": 0,
+                "stdout": "prod\n3\n",
+                "stderr": ""
+              },
+              [
+                {
+                  "exit_code": 0,
+                  "stdout": "",
+                  "stderr": ""
+                },
+                {
+                  "exit_code": 0,
+                  "stdout": "dev none\na pid of its own\n",
+                  "stderr": ""
+                }
+              ]
+            ]
+          }
+        },
+        {
+          "op": "exec",
+          "command": "echo \"$MODE ${TOKEN-unset}\"; [ \"$$\" = \"$pid\" ] && echo \"the same pid\"",
+          "expect": {
+            "value": {
+              "exit_code": 0,
+              "stdout": "dev unset\nthe same pid\n",
+              "stderr": ""
+            }
+          }
+        }
+      ]
     }
   ]
 }

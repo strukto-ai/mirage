@@ -30,6 +30,7 @@ from mirage.policy.types import (
     ProfileScript,
     Scope,
 )
+from mirage.rs.session import ShellVars
 from mirage.runtime.types import ScriptSource
 from mirage.shell.constants import DEFAULT_PATH
 from mirage.shell.variable import ShellVar, with_value
@@ -167,6 +168,70 @@ def test_manager_create_default_unrestricted():
     mgr = SessionManager("default")
     s = mgr.create("worker")
     assert s.mount_modes is None
+
+
+@pytest.mark.asyncio
+async def test_a_session_at_rest_is_as_the_line_running_on_it_found_it():
+    mgr = SessionManager("default")
+    session = mgr.get("default")
+    mgr.begin_line(session)
+    session.vars["K"] = ShellVar(value="line")
+    assert "K" not in mgr.at_rest("default").vars
+    await mgr.end_line(session, "default")
+    assert mgr.at_rest("default") is session
+
+
+def test_a_session_at_rest_has_the_rules_restated_as_a_line_runs():
+    mgr = SessionManager("default")
+    mgr.begin_line(mgr.get("default"))
+    rules = trees({"*": "deny", "cat": "allow"})
+    mgr.restate_commands(lambda _rules: rules)
+    assert mgr.at_rest("default").commands is rules
+
+
+@pytest.mark.asyncio
+async def test_a_session_at_rest_is_as_a_snapshot_restored_it():
+    mgr = SessionManager("default")
+    session = mgr.get("default")
+    mgr.begin_line(session)
+    session.vars = ShellVars.of({"K": ShellVar(value="restored")})
+    await mgr.replace_from_snapshot([session])
+    session.vars["K"] = ShellVar(value="line")
+    assert mgr.at_rest("default").vars["K"].value == "restored"
+
+
+@pytest.mark.asyncio
+async def test_a_session_at_rest_is_none_closed_while_a_line_ran():
+    mgr = SessionManager("default")
+    mgr.begin_line(mgr.create("a"))
+    await mgr.close("a")
+    again = mgr.create("a")
+    assert mgr.at_rest("a") is again
+
+
+@pytest.mark.asyncio
+async def test_a_session_at_rest_is_none_given_another_id_while_a_line_ran():
+    mgr = SessionManager("minted")
+    session = mgr.get("minted")
+    mgr.begin_line(session)
+    mgr.adopt_default("stored")
+    await mgr.end_line(session, "minted")
+    again = mgr.create("minted")
+    assert mgr.at_rest("minted") is again
+    assert mgr.at_rest("stored") is session
+
+
+@pytest.mark.asyncio
+async def test_nothing_is_left_counted_under_an_id_a_session_had():
+    store = RAMNamespaceStore()
+    mgr = SessionManager("minted", store=store)
+    session = mgr.get("minted")
+    counted = mgr.begin_line(session)
+    mgr.adopt_default("stored")
+    await mgr.end_line(session, counted)
+    # One of that id has no line of its own now, so what runs in it is saved.
+    await mgr.end_line(mgr.create("minted"), None)
+    assert "minted" in await store.load()
 
 
 @pytest.mark.asyncio

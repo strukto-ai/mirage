@@ -293,6 +293,100 @@ describe('fillEnv through execute', () => {
     }
   })
 
+  it('fetches once for the calls that run on copies of the session', async () => {
+    const { calls, fetch } = countingSource({ TOKEN: 't0', OTHER: 'o0' })
+    registerSecrets('fake-copies', FakeConfig, fetch)
+    const ws = makeWs({
+      TOKEN: { from: 'fake-copies', ref: 'r' },
+      OTHER: { from: 'fake-copies', ref: 'o' },
+    })
+    const call = async (line: string) => stdoutStr(await ws.shell(line, { env: {} }))
+    let go = (): void => undefined
+    const held = new Promise<void>((resolve) => {
+      go = resolve
+    })
+    try {
+      expect(await call('echo $TOKEN')).toBe('t0\n')
+      expect(await call('echo $TOKEN')).toBe('t0\n')
+      expect(stdoutStr(await ws.shell('echo $TOKEN'))).toBe('t0\n')
+      expect(calls).toEqual(['r'])
+      // Beside a line of the session's own, which is a copy of no other.
+      const stdin = (async function* () {
+        await held
+        yield new TextEncoder().encode('x\n')
+      })()
+      const running = ws.shell('read x', { stdin })
+      expect(await call('echo $OTHER')).toBe('o0\n')
+      expect(await call('echo $OTHER')).toBe('o0\n')
+      go()
+      await running
+      expect(await call('echo $OTHER')).toBe('o0\n')
+      expect(calls).toEqual(['r', 'o'])
+    } finally {
+      await ws.close()
+    }
+  })
+
+  it('fetches once for a call and the next, though a line of the session ends meanwhile', async () => {
+    const waits: (() => void)[] = []
+    const wait = () => new Promise<void>((resolve) => waits.push(resolve))
+    const calls: string[] = []
+    registerSecrets('fake-ended', FakeConfig, async (_config, ref) => {
+      calls.push(ref)
+      await wait()
+      return { fields: { TOKEN: 't0' } }
+    })
+    const ws = makeWs({ TOKEN: { from: 'fake-ended', ref: 'r' } })
+    const stdin = (async function* () {
+      await wait()
+      yield new TextEncoder().encode('x\n')
+    })()
+    const waiting = (count: number) =>
+      vi.waitFor(() => {
+        expect(waits).toHaveLength(count)
+      })
+    try {
+      const running = ws.shell('read x', { stdin })
+      await waiting(1)
+      const call = ws.shell('echo $TOKEN', { env: {} })
+      await waiting(2)
+      waits[0]?.()
+      await running
+      waits[1]?.()
+      expect(stdoutStr(await call)).toBe('t0\n')
+      expect(stdoutStr(await ws.shell('echo $TOKEN', { env: {} }))).toBe('t0\n')
+      expect(calls).toEqual(['r'])
+    } finally {
+      await ws.close()
+    }
+  })
+
+  it('leaves the session the value it set while a call fetched one', async () => {
+    let asked = (): void => undefined
+    const asking = new Promise<void>((resolve) => {
+      asked = resolve
+    })
+    let answer = (): void => undefined
+    registerSecrets('fake-late', FakeConfig, async () => {
+      asked()
+      await new Promise<void>((resolve) => {
+        answer = resolve
+      })
+      return { fields: { TOKEN: 't0' } }
+    })
+    const ws = makeWs({ TOKEN: { from: 'fake-late', ref: 'r' } })
+    try {
+      const call = ws.shell('echo $TOKEN', { env: {} })
+      await asking
+      await ws.shell('TOKEN=mine')
+      answer()
+      expect(stdoutStr(await call)).toBe('t0\n')
+      expect(stdoutStr(await ws.shell('echo $TOKEN'))).toBe('mine\n')
+    } finally {
+      await ws.close()
+    }
+  })
+
   it('a whole-env command fetches an unspelled name', async () => {
     const { calls, fetch } = countingSource({ TOKEN: 't0' })
     registerSecrets('fake-whole', FakeConfig, fetch)
@@ -2344,7 +2438,10 @@ describe('fillEnv under a profile policy', () => {
 })
 
 describe('a managed fetch under the invocation signal', () => {
-  it('releases the caller while the source stalls, and a late value is not written', async () => {
+  it.each([
+    ['a line that names it', 'echo $CLI_ROOT'],
+    ["a command of a mount's tree", 'mycli alpha'],
+  ])('releases %s while the source stalls, and a late value is not written', async (_, line) => {
     const late = { release: (): void => undefined }
     registerSecrets(
       'fake-stalled',
@@ -2352,18 +2449,19 @@ describe('a managed fetch under the invocation signal', () => {
       () =>
         new Promise<ResolvedSecret>((resolve) => {
           late.release = () => {
-            resolve({ fields: { r: 'late' } })
+            resolve({ fields: { CLI_ROOT: 'late' } })
           }
         }),
     )
-    const ws = makeWs({ TOKEN: { from: 'fake-stalled', ref: 'r' } })
+    const ws = makeWs({ CLI_ROOT: { from: 'fake-stalled', ref: 'r' } })
+    ws.mount('/').registerCommands([envCliSpec()])
     try {
-      await expect(
-        ws.shell('echo $TOKEN', { signal: AbortSignal.timeout(50) }),
-      ).rejects.toMatchObject({ name: 'AbortError' })
+      await expect(ws.shell(line, { signal: AbortSignal.timeout(50) })).rejects.toMatchObject({
+        name: 'AbortError',
+      })
       late.release()
       await new Promise((resolve) => setTimeout(resolve, 20))
-      expect(ws.getSession(ws.defaultSessionId).vars.get('TOKEN')?.value).toBeNull()
+      expect(ws.getSession(ws.defaultSessionId).vars.get('CLI_ROOT')?.value).toBeNull()
     } finally {
       await ws.close()
     }

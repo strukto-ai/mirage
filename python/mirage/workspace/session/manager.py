@@ -171,6 +171,8 @@ class SessionManager(SessionOwner):
         self._line_locks: dict[str, asyncio.Lock] = {}
         # The top-level lines running on each session id.
         self._running: dict[str, int] = {}
+        # Each session a line of its own runs on, as that line found it.
+        self._found: dict[str, SessionState] = {}
         # What the store last saw from us, per session id. Flush
         # compares against this to skip clean sessions without a
         # network read, and to avoid clobbering other writers.
@@ -397,7 +399,8 @@ class SessionManager(SessionOwner):
 
     @cwd.setter
     def cwd(self, value: str) -> None:
-        set_cwd(self._sessions[self._default_id], value)
+        for session in self.copies(self._default_id):
+            set_cwd(session, value)
 
     @property
     def env(self) -> Mapping[str, str]:
@@ -405,10 +408,10 @@ class SessionManager(SessionOwner):
 
     @env.setter
     def env(self, value: dict[str, str]) -> None:
-        session = self._sessions[self._default_id]
-        session.vars = ShellVars.of(
-            vars_from_env(value), secure_draw(session.ids)
-        )
+        for session in self.copies(self._default_id):
+            session.vars = ShellVars.of(
+                vars_from_env(value), secure_draw(session.ids)
+            )
 
     def adopt_default(self, session_id: str) -> None:
         """Re-key the default session to an externally decided id.
@@ -426,6 +429,7 @@ class SessionManager(SessionOwner):
         if session_id == self._default_id:
             return
         self._persisted.pop(self._default_id, None)
+        self._found.pop(self._default_id, None)
         if session_id in self._sessions:
             del self._sessions[self._default_id]
             del self._locks[self._default_id]
@@ -558,34 +562,75 @@ class SessionManager(SessionOwner):
                 if self._sessions.get(session.session_id) is session:
                     await self._flush_one(session)
 
-    def begin_line(self, session_id: str) -> None:
-        """Count a top-level line running on ``session_id``.
+    def begin_line(self, session: SessionState) -> str:
+        """Count a top-level line running on ``session``, or beside it on
+        a copy. Gives the id it is counted under, since the session may
+        get another while the line runs.
 
         Args:
-            session_id (str): the session the line runs on.
+            session (SessionState): the session the line runs on.
         """
-        self._running[session_id] = self._running.get(session_id, 0) + 1
+        sid = session.session_id
+        self._running[sid] = self._running.get(sid, 0) + 1
+        if self._sessions.get(sid) is session:
+            self._found[sid] = session.fork()
+        return sid
 
-    async def end_line(self, session_id: str, top_level: bool) -> None:
+    def copies(self, session_id: str) -> tuple[SessionState, ...]:
+        """A session, and its copy as the line running on it found it if
+        one is: what the host gives a session goes to both, so a line
+        beside that one has it too.
+
+        Args:
+            session_id (str): the session.
+        """
+        held = self._sessions.get(session_id), self._found.get(session_id)
+        return tuple(session for session in held if session is not None)
+
+    def at_rest(self, session_id: str) -> SessionState:
+        """A session as the line running on it found it: what a line beside
+        that one is a copy of, since what a line is in the middle of
+        (``TOKEN=x cmd``, a redirect, a test, a function's locals) is its
+        own. What the session may do is as of now, since a profile may
+        have replaced another while the line runs.
+
+        Args:
+            session_id (str): an existing session.
+        """
+        session = self._sessions[session_id]
+        found = self._found.get(session_id)
+        if found is None:
+            return session
+        narrow(found, narrowing_of(session))
+        return found
+
+    async def end_line(
+        self, session: SessionState, counted: str | None
+    ) -> None:
         """Persist a session as a line on it ends. A line run inside a
         top-level one still running on it (`$( )`, `eval`) leaves that to
         the top-level line's end, which writes the same record; once no
         top-level line runs (a host task that outlived its line), the
-        line persists its own write.
+        line persists its own write. A line beside the session's own
+        leaves it to that one's end likewise.
 
         Args:
-            session_id (str): the session the line ran on.
-            top_level (bool): whether ``begin_line`` counted the line.
+            session (SessionState): the session the line ran on.
+            counted (str | None): what ``begin_line`` gave for the line;
+                None for one it did not count.
         """
-        if top_level:
-            left = self._running[session_id] - 1
+        sid = session.session_id
+        if counted is not None:
+            left = self._running.pop(counted, 1) - 1
             if left:
-                self._running[session_id] = left
-            else:
-                del self._running[session_id]
-        elif session_id in self._running:
+                self._running[counted] = left
+            if self._sessions.get(sid) is session:
+                self._found.pop(sid, None)
+            if sid in self._found:
+                return
+        elif sid in self._running:
             return
-        await self.flush(session_id)
+        await self.flush(sid)
 
     async def settle(self) -> None:
         """Wait for admitted session writes before their store closes."""
@@ -661,6 +706,8 @@ class SessionManager(SessionOwner):
         for session in sessions:
             session.commands = self._read_back(session.commands)
             self._has_managed = self._has_managed or _holds_managed(session)
+            if session.session_id in self._found:
+                self._found[session.session_id] = session.fork()
         await self._store.replace_all(
             {sid: fields for sid, (_, fields) in written.items()}
         )
@@ -761,6 +808,7 @@ class SessionManager(SessionOwner):
             await release_inputs(closing.open_inputs(), keep)
             await closing.end_substitutions(wait=False)
             del self._sessions[session_id]
+            self._found.pop(session_id, None)
         del self._locks[session_id]
         self._line_locks.pop(session_id, None)
         self._persisted.pop(session_id, None)

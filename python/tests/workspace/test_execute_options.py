@@ -13,18 +13,24 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import asyncio
+import json
+from contextlib import suppress
 
 import pytest
 
 from mirage import MountMode, Workspace
 from mirage.commands.cli.types import CLI, CLIHandler
 from mirage.commands.spec import CommandSpec
+from mirage.commands.types import Context
 from mirage.io.types import IOResult
+from mirage.policy.profile import PathsBlock, SessionProfile
 from mirage.shell.console import Channel, JobConsole
+from mirage.types import Limit
 from mirage.utils.abort import sleep
 from mirage.utils.errors import MirageAbortError
 from mirage.vfs.ram import RAMVFS
 from mirage.workspace.executor.builtins.sleep.sleep import handle_sleep
+from mirage.workspace.mount.namespace.ram import RAMNamespaceStore
 
 
 def _held(reading: asyncio.Event, release: asyncio.Event):
@@ -337,6 +343,160 @@ async def test_a_cancelled_per_call_line_hands_its_jobs_output_on_unheld():
     own.release.set()
     await asyncio.wait_for(typed, 5)
     assert await reader.snapshot(Channel.STDOUT) == b"w3\nw2\ntyped\n"
+    await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_a_per_call_line_leaves_a_running_line_its_own_status():
+    ws = _make_ws()
+    session = ws.get_session(ws.default_session_id)
+    reading, release = asyncio.Event(), asyncio.Event()
+    typed = asyncio.create_task(
+        ws.shell("(exit 3); read x", stdin=_held(reading, release))
+    )
+    await asyncio.wait_for(reading.wait(), 5)
+    await ws.shell("(exit 4)", cwd="/ram")
+    assert session.last_exit_code == 3
+    release.set()
+    await typed
+    await ws.shell("(exit 4)", cwd="/ram")
+    assert session.last_exit_code == 4
+    await ws.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "typed, line",
+    [
+        pytest.param("{ read x; } > /ram/log", "seq 5", id="to a file"),
+        pytest.param("if read x; then :; fi", "false; echo on", id="a test"),
+        pytest.param(
+            "MODE=prod TOKEN=secret read x",
+            'echo "$MODE"; printenv TOKEN',
+            id="variables for a command",
+        ),
+        pytest.param(
+            "f() { local x=prod; read y; }; f",
+            'echo "$x ${FUNCNAME[0]}"',
+            id="a function",
+        ),
+        pytest.param(
+            "{ read x; } 3> /ram/log", "echo mine >&3", id="a file open"
+        ),
+    ],
+)
+async def test_a_per_call_line_is_the_same_beside_any_line(typed, line):
+    ws = Workspace(
+        {"/ram/": RAMVFS()},
+        mode=MountMode.WRITE,
+        command_limits={"seq": Limit(max_lines=2)},
+    )
+    await ws.shell("set -e; MODE=dev")
+    alone = await ws.shell(line, cwd="/ram")
+    reading, release = asyncio.Event(), asyncio.Event()
+    running = asyncio.create_task(
+        ws.shell(typed, stdin=_held(reading, release))
+    )
+    await asyncio.wait_for(reading.wait(), 5)
+    beside = await ws.shell(line, cwd="/ram")
+    release.set()
+    await running
+    assert await beside.stdout_str() == await alone.stdout_str()
+    assert await beside.stderr_str() == await alone.stderr_str()
+    assert beside.exit_code == alone.exit_code
+    await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_a_per_call_line_may_do_what_the_session_may_now():
+    ws = _make_ws()
+    await ws.shell("echo s > /ram/secret")
+    reading, release = asyncio.Event(), asyncio.Event()
+
+    async def hold(_client, _paths, _texts, _ctx: Context):
+        reading.set()
+        # Not ended by the cancel that a new profile stops its line with.
+        with suppress(asyncio.CancelledError):
+            await release.wait()
+        await release.wait()
+        return None, IOResult()
+
+    spec = CommandSpec(name="hold")
+    ws.register_cli("hold", CLI(spec=spec, handlers={"": CLIHandler(fn=hold)}))
+    stopped = asyncio.create_task(ws.shell("hold"))
+    await asyncio.wait_for(reading.wait(), 5)
+    hidden = SessionProfile(paths=PathsBlock(hide=("/ram/secret",)))
+    await ws.set_session_profile(ws.default_session_id, hidden)
+    beside = await ws.shell("cat secret", cwd="/ram")
+    release.set()
+    await stopped
+    assert (beside.exit_code, await beside.stdout_str()) == (1, "")
+    await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_a_per_call_line_starts_from_what_the_host_gives_the_session():
+    ws = _make_ws()
+    reading, release = asyncio.Event(), asyncio.Event()
+    running = asyncio.create_task(
+        ws.shell("read x", stdin=_held(reading, release))
+    )
+    await asyncio.wait_for(reading.wait(), 5)
+    ws.env = {"MODE": "given"}
+    ws._cwd = "/ram"
+    beside = await ws.shell("pwd; echo $MODE", env={})
+    release.set()
+    await running
+    assert await beside.stdout_str() == "/ram\ngiven\n"
+    await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_a_per_call_line_saves_nothing_a_line_sets_for_its_command():
+    store = RAMNamespaceStore()
+    ws = Workspace(
+        {"/ram/": RAMVFS()}, mode=MountMode.WRITE, session_store=store
+    )
+
+    async def saved() -> str:
+        return json.dumps(list((await store.load()).values()), default=str)
+
+    await ws.shell("KEPT=yes")
+    reading, release = asyncio.Event(), asyncio.Event()
+    line = "SHARED=now; TOKEN=secret read x"
+    running = asyncio.create_task(
+        ws.shell(line, stdin=_held(reading, release))
+    )
+    await asyncio.wait_for(reading.wait(), 5)
+    await ws.shell("true", cwd="/ram")
+    assert "KEPT" in await saved()
+    assert "secret" not in await saved()
+    release.set()
+    await running
+    assert "SHARED" in await saved()
+    assert "secret" not in await saved()
+    await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_a_per_call_line_runs_no_trap_of_the_session_nor_takes_its_pid():
+    ws = _make_ws()
+    await ws.shell("trap 'echo bye' EXIT; trap 'echo term' TERM")
+    pid = await (await ws.shell("echo $$")).stdout_str()
+    reading, release = asyncio.Event(), asyncio.Event()
+    beside = asyncio.create_task(
+        ws.shell(
+            "read x; kill -TERM $BASHPID; exit 0",
+            cwd="/ram",
+            stdin=_held(reading, release),
+        )
+    )
+    await asyncio.wait_for(reading.wait(), 5)
+    assert await (await ws.shell("echo $$")).stdout_str() == pid
+    release.set()
+    assert await (await beside).stdout_str() == ""
+    assert await (await ws.shell("echo $$")).stdout_str() == pid
+    assert await (await ws.shell("exit 0")).stdout_str() == "bye\n"
     await ws.close()
 
 

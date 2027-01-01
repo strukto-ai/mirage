@@ -1242,7 +1242,12 @@ async def _fill_managed(
             sources = await ws.secret_sources()
             await run_with_network(
                 ws.registry.network,
-                fill_env(effective_session, planned.names, sources),
+                fill_env(
+                    effective_session,
+                    planned.names,
+                    sources,
+                    ws.sessions,
+                ),
             )
         replaced = not held
         planned = await plan(served if refused else None)
@@ -1340,6 +1345,7 @@ async def _run_on_line_runtime(
                     effective_session,
                     whole_names,
                     await ws.secret_sources(),
+                    ws.sessions,
                 ),
             )
     # A line a runtime runs whole is one command to it,
@@ -1867,7 +1873,6 @@ async def run_prepared_line(
             return IOResult(exit_code=127, stderr=b"tool unavailable\n")
         ws.registry = copy.copy(ws.registry)
         ws.registry.tools = ws.registry.tools.for_call(install)
-    session_id = session.session_id
     job_table = job_table or session.job_table
     cache_facts = ws.dispatcher.capture_cache_facts()
     effective_session = fork_for_call(session, cwd, env)
@@ -1943,8 +1948,7 @@ async def run_prepared_line(
     recorded = is_line and bool(command.strip("\n"))
     history: LineHistory | None = None
     span_scope = ExitStack()
-    if parent is None:
-        ws.sessions.begin_line(session_id)
+    counted = ws.sessions.begin_line(session) if parent is None else None
     try:
         aliases = expanding_aliases(effective_session)
         ast = (
@@ -2330,7 +2334,7 @@ async def run_prepared_line(
             effective_session._alias_marks.clear()
             effective_session._expand_aliases_marks.clear()
         reset_caller(session_token)
-        await ws.sessions.end_line(session_id, parent is None)
+        await ws.sessions.end_line(session, counted)
         ws.records.add(scope.records)
         if recorded:
             await _end_record(

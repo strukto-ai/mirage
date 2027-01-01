@@ -124,6 +124,102 @@ async def test_lazy_fetches_only_when_referenced_and_only_once():
 
 
 @pytest.mark.asyncio
+async def test_calls_on_copies_of_the_session_fetch_once():
+    calls, fetch = counting_source({"TOKEN": "t0", "OTHER": "o0"})
+    register_secrets("fake", FakeConfig, fetch)
+    ws = _ws(
+        {
+            "TOKEN": {"from": "fake", "ref": "r"},
+            "OTHER": {"from": "fake", "ref": "o"},
+        }
+    )
+    reading, go = asyncio.Event(), asyncio.Event()
+
+    async def call(line: str) -> str:
+        return await (await ws.shell(line, env={})).stdout_str()
+
+    async def held():
+        reading.set()
+        await go.wait()
+        yield b"x\n"
+
+    try:
+        assert await call("echo $TOKEN") == "t0\n"
+        assert await call("echo $TOKEN") == "t0\n"
+        own = await ws.shell("echo $TOKEN")
+        assert await own.stdout_str() == "t0\n"
+        assert calls == ["r"]
+        # Beside a line of the session's own, which is a copy of no other.
+        running = asyncio.create_task(ws.shell("read x", stdin=held()))
+        await reading.wait()
+        assert await call("echo $OTHER") == "o0\n"
+        assert await call("echo $OTHER") == "o0\n"
+        go.set()
+        await running
+        assert await call("echo $OTHER") == "o0\n"
+        assert calls == ["r", "o"]
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_a_call_and_the_next_fetch_once_though_a_line_ends_meanwhile():
+    reading, go = asyncio.Event(), asyncio.Event()
+    asked, answer = asyncio.Event(), asyncio.Event()
+    calls: list[str] = []
+
+    async def fetch(config: FakeConfig, ref: str) -> ResolvedSecret:
+        calls.append(ref)
+        asked.set()
+        await answer.wait()
+        return ResolvedSecret(fields={"TOKEN": "t0"})
+
+    async def held():
+        reading.set()
+        await go.wait()
+        yield b"x\n"
+
+    register_secrets("fake", FakeConfig, fetch)
+    ws = _ws({"TOKEN": {"from": "fake", "ref": "r"}})
+    try:
+        running = asyncio.create_task(ws.shell("read x", stdin=held()))
+        await reading.wait()
+        call = asyncio.create_task(ws.shell("echo $TOKEN", env={}))
+        await asked.wait()
+        go.set()
+        await running
+        answer.set()
+        for line in (call, ws.shell("echo $TOKEN", env={})):
+            assert await (await line).stdout_str() == "t0\n"
+        assert calls == ["r"]
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_the_session_keeps_a_value_it_set_while_a_call_fetched_one():
+    asked, answer = asyncio.Event(), asyncio.Event()
+
+    async def fetch(config: FakeConfig, ref: str) -> ResolvedSecret:
+        asked.set()
+        await answer.wait()
+        return ResolvedSecret(fields={"TOKEN": "t0"})
+
+    register_secrets("fake", FakeConfig, fetch)
+    ws = _ws({"TOKEN": {"from": "fake", "ref": "r"}})
+    try:
+        call = asyncio.create_task(ws.shell("echo $TOKEN", env={}))
+        await asked.wait()
+        await ws.shell("TOKEN=mine")
+        answer.set()
+        assert await (await call).stdout_str() == "t0\n"
+        own = await ws.shell("echo $TOKEN")
+        assert await own.stdout_str() == "mine\n"
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
 async def test_a_managed_value_is_fetched_under_the_workspace_network():
     bound: list[NetworkRule | None] = []
 

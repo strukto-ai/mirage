@@ -26,7 +26,7 @@ import { compileProfile } from './resolve.ts'
 import { RAMNamespaceStore } from '../mount/namespace/ram.ts'
 import { SessionState, varsFromEntries } from './session.ts'
 import type { RecordFields } from '../record/types.ts'
-import { VarAttr, withValue, type ShellVar } from '../../shell/variable.ts'
+import { makeVar, VarAttr, withValue, type ShellVar } from '../../shell/variable.ts'
 import { trees } from '../../test-utils.ts'
 import { OLDER_FORMAT } from './constants.ts'
 import { DEFAULT_PATH } from '../../shell/constants.ts'
@@ -134,6 +134,71 @@ describe('SessionManager', () => {
   it('close throws on the default session', async () => {
     const m = new SessionManager('def')
     await expect(m.close('def')).rejects.toThrow(/Cannot close the default session/)
+  })
+})
+
+describe('SessionManager.atRest', () => {
+  const held = (manager: SessionManager, id: string) => {
+    const session = manager.get(id)
+    manager.beginLine(session)
+    return session
+  }
+
+  it('is the session as the line running on it found it', async () => {
+    const m = new SessionManager('default')
+    const session = held(m, 'default')
+    session.vars.set('K', makeVar('line'))
+    expect(m.atRest('default').vars.has('K')).toBe(false)
+    await m.endLine(session, 'default')
+    expect(m.atRest('default')).toBe(session)
+  })
+
+  it('has the rules that are restated as a line runs', () => {
+    const m = new SessionManager('default')
+    held(m, 'default')
+    const rules = trees({ '*': 'deny', cat: 'allow' })
+    m.restateCommands(() => rules)
+    expect(m.atRest('default').commands).toBe(rules)
+  })
+
+  it('is the session as a snapshot restored it while a line ran', async () => {
+    const m = new SessionManager('default')
+    const session = held(m, 'default')
+    session.vars = { K: makeVar('restored') }
+    await m.replaceFromSnapshot([session])
+    session.vars.set('K', makeVar('line'))
+    expect(m.atRest('default').vars.get('K')?.value).toBe('restored')
+  })
+
+  it('is no session closed while a line ran, once its id is used again', async () => {
+    const m = new SessionManager('default')
+    m.create('a')
+    held(m, 'a')
+    await m.close('a')
+    const next = m.create('a')
+    expect(m.atRest('a')).toBe(next)
+  })
+
+  it('is no session given another id while a line ran', async () => {
+    const m = new SessionManager('minted')
+    const session = held(m, 'minted')
+    m.adoptDefault('stored')
+    await m.endLine(session, 'minted')
+    const next = m.create('minted')
+    expect(m.atRest('minted')).toBe(next)
+    expect(m.atRest('stored')).toBe(session)
+  })
+
+  it('leaves nothing counted under the id a session had as its line began', async () => {
+    const store = new RAMNamespaceStore()
+    const m = new SessionManager('minted', store)
+    const session = m.get('minted')
+    const counted = m.beginLine(session)
+    m.adoptDefault('stored')
+    await m.endLine(session, counted)
+    // One of that id has no line of its own now, so what runs in it is saved.
+    await m.endLine(m.create('minted'), null)
+    expect([...(await store.load()).keys()]).toContain('minted')
   })
 })
 

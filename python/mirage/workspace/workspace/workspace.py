@@ -247,6 +247,7 @@ from mirage.workspace.executor.statement import (
     record_status,
     restore_status,
 )
+from mirage.workspace.executor.traps import inherit_traps
 from mirage.workspace.expand.classify.path import classify_bare_path
 from mirage.workspace.expand.globs import GlobOptions, resolve_globs
 from mirage.workspace.files import Files, WorkspaceFiles
@@ -1417,7 +1418,12 @@ class Workspace:
             names (frozenset[str]): the tree's invoked env names.
         """
         if names and self._has_managed_env:
-            await fill_env(session, names, await self._secret_sources())
+            await fill_env(
+                session,
+                names,
+                await self._secret_sources(),
+                self._session_mgr,
+            )
 
     @property
     def _has_managed_env(self) -> bool:
@@ -4627,12 +4633,14 @@ class Workspace:
             python3 train.py  [running ==========================] done
             nvidia-smi          [runs]
 
-        As ``( ... )`` does, it runs on a fork of the session, so what it
-        changes stays on the fork; its jobs are its own, which its
-        ``wait`` waits on, a callback fired in it included; it has its
+        As ``( ... )`` does, it runs on a fork of the session (as the line
+        running there found it, if one is), so what it changes stays on
+        the fork; it runs none of the session's traps; its jobs are its
+        own, which its ``wait`` waits on, a callback fired in it included; it has its
         own entry in the workspace's process table (``ps``, ``kill``);
         and its status is the session's ``$?`` once it ends, which the
-        caller stamps after the last of its output is delivered. It
+        caller stamps after the last of its output is delivered, unless a
+        line of the session runs, whose own it stays. It
         writes to a terminal of its own, as a typed line does to its
         session's: it answers with what waited on the session's terminal
         first, unless a line of the session runs to answer with it, then
@@ -4664,8 +4672,10 @@ class Workspace:
         source = self._session_mgr.get(
             session_id or self._session_mgr.default_id
         )
-        session = fork_for_call(source, cwd, env)
-        session.process_id = None
+        found = self._session_mgr.at_rest(source.session_id)
+        session = fork_for_call(found, cwd, env)
+        inherit_traps(session)
+        session.process_id = session.shell_pid = None
         session.job_table = self.job_table.child()
         session.tty = Terminal()
         if not self._session_mgr.line_lock_for(source.session_id).locked():
@@ -4996,7 +5006,12 @@ class Workspace:
                     )
                 if sink is not None and isinstance(result, IOResult):
                     await drain_to_sink(sink, result)
-                if source is not None:
+                if (
+                    source is not None
+                    and not self._session_mgr.line_lock_for(
+                        source.session_id
+                    ).locked()
+                ):
                     record_status(source, result.exit_code)
                 return result
             finally:

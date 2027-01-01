@@ -1126,7 +1126,7 @@ async function runPreparedLine(
     lineTimeout(env.registry.commandLimits, effectiveSession.commandLimits),
     env.registry.ceilings.maxLineSeconds,
   )
-  if (parent === null) env.sessions.beginLine(targetSession.sessionId)
+  const counted = parent === null ? env.sessions.beginLine(targetSession) : null
   try {
     // The outermost line, recorded or not, runs under its `@line` deadline,
     // which a nested one shares: past it the tree is stopped like an abort
@@ -1461,10 +1461,7 @@ async function runPreparedLine(
     // every line, success or failure, mirroring Python's finally. It joins
     // under the grace like the tree: a stalled store finishes in the
     // background instead of holding an aborted caller.
-    await runCancellable(
-      env.sessions.endLine(targetSession.sessionId, parent === null),
-      options.signal,
-    )
+    await runCancellable(env.sessions.endLine(targetSession, counted), options.signal)
   }
 }
 
@@ -1585,7 +1582,7 @@ async function fillManaged(
         // would hold for every other workspace's requests too.
         await runWithNetwork(env.registry.network, async () => {
           const sources = await abortable(env.secretSources(), killed)
-          await fillEnv(effectiveSession, names, sources, killed)
+          await fillEnv(effectiveSession, names, sources, env.sessions, killed)
         })
       }
       replaced = !held

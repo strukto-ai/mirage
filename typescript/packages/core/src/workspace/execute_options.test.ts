@@ -23,7 +23,7 @@ import { LINE_EXECUTOR, type LineExecutorMixin } from '../runtime/mixin.ts'
 import type { OutputFn, RunResult } from '../runtime/types.ts'
 import { Channel, type ConsoleChunk, JobConsole, RAMConsoleStore } from '../shell/console/index.ts'
 import { dispatched } from '../test-utils.ts'
-import { MountMode, VFSName } from '../types.ts'
+import { Limit, MountMode, VFSName } from '../types.ts'
 import * as abort from '../utils/abort.ts'
 import { RAMVFS } from '../vfs/ram/ram.ts'
 import { RAMNamespaceStore } from './mount/namespace/ram.ts'
@@ -351,6 +351,121 @@ describe('execute({ cwd }): a process of its own', () => {
     abort.abort()
     await expect(call).rejects.toThrow()
     expect(ws.sessionManager.get(ws.sessionManager.defaultId).lastExitCode).toBe(0)
+    await ws.close()
+  })
+
+  it('leaves a running line its own status, and is the one of the session after it', async () => {
+    const ws = makeWs()
+    const session = ws.sessionManager.get(ws.sessionManager.defaultId)
+    const input = heldInput()
+    const typed = ws.shell('(exit 3); read x', { stdin: input.stdin })
+    await input.reading
+    await ws.shell('(exit 4)', { cwd: '/ram' })
+    expect(session.lastExitCode).toBe(3)
+    input.release()
+    await typed
+    await ws.shell('(exit 4)', { cwd: '/ram' })
+    expect(session.lastExitCode).toBe(4)
+    await ws.close()
+  })
+
+  it.each([
+    ['whose output goes to a file', '{ read x; } > /ram/log', 'seq 5'],
+    ['that is in a test', 'if read x; then :; fi', 'false; echo on'],
+    [
+      'that sets variables for a command',
+      'MODE=prod TOKEN=secret read x',
+      'echo "$MODE"; printenv TOKEN',
+    ],
+    ['that is in a function', 'f() { local x=prod; read y; }; f', 'echo "$x ${FUNCNAME[0]}"'],
+    ['that has a file open', '{ read x; } 3> /ram/log', 'echo mine >&3'],
+  ])('is the same beside a line %s', async (_where, typed, line) => {
+    const commandLimits = { seq: new Limit({ maxLines: 2 }) }
+    const ws = new Workspace({ '/ram/': new RAMVFS() }, { mode: MountMode.WRITE, commandLimits })
+    await ws.shell('set -e; MODE=dev')
+    const alone = await ws.shell(line, { cwd: '/ram' })
+    const input = heldInput()
+    const running = ws.shell(typed, { stdin: input.stdin })
+    await input.reading
+    const beside = await ws.shell(line, { cwd: '/ram' })
+    input.release()
+    await running
+    expect(beside.stdoutText).toBe(alone.stdoutText)
+    expect(beside.stderrText).toBe(alone.stderrText)
+    expect(beside.exitCode).toBe(alone.exitCode)
+    await ws.close()
+  })
+
+  it('may do what the session may now, though the line that its new profile stops has not ended', async () => {
+    const ws = makeWs()
+    await ws.shell('echo s > /ram/secret')
+    const input = heldInput()
+    const fn = async (): Promise<[null, IOResult]> => {
+      await input.stdin[Symbol.asyncIterator]().next()
+      return [null, new IOResult()]
+    }
+    const spec = new CommandSpec({ name: 'hold' })
+    ws.registerCli('hold', new CLI({ spec, handlers: { '': new CLIHandler({ fn }) } }))
+    const stopped = expect(ws.shell('hold')).rejects.toMatchObject({ name: 'AbortError' })
+    await input.reading
+    await ws.setSessionProfile(ws.defaultSessionId, { paths: { hide: ['/ram/secret'] } })
+    const beside = await ws.shell('cat secret', { cwd: '/ram' })
+    input.release()
+    await stopped
+    expect([beside.exitCode, beside.stdoutText]).toEqual([1, ''])
+    await ws.close()
+  })
+
+  it('starts from what the host gives the session as a line of it runs', async () => {
+    const ws = makeWs()
+    const input = heldInput()
+    const running = ws.shell('read x', { stdin: input.stdin })
+    await input.reading
+    ws.env = { MODE: 'given' }
+    ws.cwd = '/ram'
+    const beside = await ws.shell('pwd; echo $MODE', { env: {} })
+    input.release()
+    await running
+    expect(beside.stdoutText).toBe('/ram\ngiven\n')
+    await ws.close()
+  })
+
+  it('saves nothing of what a running line sets for its command', async () => {
+    const store = new RAMNamespaceStore()
+    const ws = new Workspace(
+      { '/ram/': new RAMVFS() },
+      { mode: MountMode.WRITE, sessionStore: store },
+    )
+    const saved = async () => JSON.stringify([...(await store.load()).values()])
+    await ws.shell('KEPT=yes')
+    const input = heldInput()
+    const running = ws.shell('SHARED=now; TOKEN=secret read x', { stdin: input.stdin })
+    await input.reading
+    await ws.shell('true', { cwd: '/ram' })
+    expect(await saved()).toContain('KEPT')
+    expect(await saved()).not.toContain('secret')
+    input.release()
+    await running
+    expect(await saved()).toContain('SHARED')
+    expect(await saved()).not.toContain('secret')
+    await ws.close()
+  })
+
+  it("runs none of the session's traps, and leaves it its `$$`", async () => {
+    const ws = makeWs()
+    await ws.shell("trap 'echo bye' EXIT; trap 'echo term' TERM")
+    const pid = stdoutStr(await ws.shell('echo $$'))
+    const input = heldInput()
+    const beside = ws.shell('read x; kill -TERM $BASHPID; exit 0', {
+      cwd: '/ram',
+      stdin: input.stdin,
+    })
+    await input.reading
+    expect(stdoutStr(await ws.shell('echo $$'))).toBe(pid)
+    input.release()
+    expect(stdoutStr(await beside)).toBe('')
+    expect(stdoutStr(await ws.shell('echo $$'))).toBe(pid)
+    expect(stdoutStr(await ws.shell('exit 0'))).toBe('bye\n')
     await ws.close()
   })
 })

@@ -177,7 +177,7 @@ type Step = (
         | 'load'
         | 'drain_processes'
     }
-  | { op: 'concurrent'; steps: Step[] }
+  | { op: 'concurrent' | 'series'; steps: Step[] }
 ) & { expect?: Record<string, unknown>; session?: string }
 
 type RuleAnswer =
@@ -860,6 +860,11 @@ async function action(
     }
     case 'concurrent':
       return Promise.all(step.steps.map((sub) => action(host, ws, sub, policies, held)))
+    case 'series': {
+      const values: unknown[] = []
+      for (const sub of step.steps) values.push(await action(host, ws, sub, policies, held))
+      return values
+    }
     case 'snapshot':
       held.state = await toStateDict(ws)
       break
