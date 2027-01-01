@@ -78,6 +78,9 @@ struct Config {
     to_unit: Option<Vec<u8>>,
     #[serde(default)]
     round: Round,
+    /// --grouping.
+    #[serde(default)]
+    grouping: bool,
     /// --padding as typed.
     #[serde(default, deserialize_with = "crate::latin1_opt")]
     padding: Option<Vec<u8>>,
@@ -89,13 +92,14 @@ struct Config {
 }
 
 /// A --format: the text around its one directive, and the directive's
-/// zero flag, left alignment, width and precision. GNU unescapes `%%`
+/// zero flag, grouping, left alignment, width and precision. GNU unescapes `%%`
 /// before the directive and copies the text after it as it is.
 #[derive(Default)]
 struct Format {
     prefix: Vec<u8>,
     suffix: Vec<u8>,
     zero: bool,
+    grouping: bool,
     left: bool,
     width: Option<usize>,
     precision: Option<u64>,
@@ -137,12 +141,16 @@ fn format_of(typed: &[u8]) -> Result<Format, StreamError> {
     while let Some((flag, tail)) = rest.split_first() {
         match flag {
             b'0' => format.zero = true,
-            b'\'' | b' ' => {}
+            b'\'' => format.grouping = true,
+            b' ' => {}
             _ => break,
         }
         rest = tail;
     }
-    if let Some(tail) = rest.strip_prefix(b"-") {
+    // A `-` is the width's sign, so with none the directive ends at it.
+    if let Some(tail) = rest.strip_prefix(b"-")
+        && tail.first().is_some_and(u8::is_ascii_digit)
+    {
         format.left = true;
         rest = tail;
     }
@@ -655,7 +663,9 @@ fn fixed<E: Exact>(negative: bool, scaled: &E, places: usize, out: &mut Vec<u8>)
 /// and a scaled one is a whole number, in fixed notation (`1Y` is
 /// twenty-five digits). A scale divides while it can, rounds keeping one
 /// decimal below 10, which can carry it back over the base (999.4 is
-/// 1.0k), and prints through printf, rounding half to even. GNU reads into
+/// 1.0k), and prints through printf, rounding half to even. Under a
+/// precision it rounds to that many decimals, but to no more than three for
+/// each time it divided, so `%.2f` shows 25.75 as 26.00. GNU reads into
 /// a long double, so a value it cannot hold exactly may round up on the way
 /// out (`1.10` prints as `1.11`); mirage keeps the value exact, as printf
 /// does. None where a step does not fit in `E`.
@@ -700,8 +710,10 @@ fn format<E: Exact>(
         denominator = denominator.times(&base)?;
         power += 1;
     }
-    let places = match precision {
-        Some(typed) => usize::try_from(typed).unwrap_or(WIDEST),
+    let shown = precision.map(|typed| usize::try_from(typed).unwrap_or(WIDEST));
+    let places = match shown {
+        // No finer than three decimals a step of the scale.
+        Some(places) => places.min(3 * power),
         None => usize::from(*numerator < ten.times(&denominator)?),
     };
     let mut numerator = rounded(
@@ -715,8 +727,8 @@ fn format<E: Exact>(
         denominator = denominator.times(&base)?;
         power += 1;
     }
-    let places = match precision {
-        Some(_) => places,
+    let places = match shown {
+        Some(places) => places,
         None => usize::from(power > 0 && numerator < ten.times(&denominator)?),
     };
     numerator = numerator.times(&E::power(10, places)?)?;
@@ -753,10 +765,8 @@ struct Numfmt {
     /// left to convert.
     again: bool,
     failed: bool,
-    /// The field being converted and, between blanks, the field converted,
-    /// kept from one field to the next.
+    /// The field being converted, kept from one field to the next.
     field: Vec<u8>,
-    converted: Vec<u8>,
 }
 
 /// --header's count as GNU reads it: blanks, an optional `+` and digits
@@ -778,14 +788,6 @@ pub fn open(config: &[u8]) -> Result<Box<dyn Stream>, StreamError> {
     let from_unit = unit(&config.from_unit)?;
     let to_unit = unit(&config.to_unit)?;
     let padding = config.padding.as_deref().map_or(Ok(0), padding_of)?;
-    let mut format = config.format.as_deref().map(format_of).transpose()?;
-    if let Some(layout) = format.as_mut().filter(|_| config.to != Scale::None) {
-        let shown = quoted(config.format.as_deref().unwrap_or_default());
-        layout.precision = layout
-            .precision
-            .map(|typed| scaled_precision(typed, &shown))
-            .transpose()?;
-    }
     if config
         .delimiters
         .iter()
@@ -808,6 +810,26 @@ pub fn open(config: &[u8]) -> Result<Box<dyn Stream>, StreamError> {
         [list] => intervals(list, Mode::Fields, "numfmt")?,
         _ => return Err(refusal("multiple field specifications".to_owned())),
     };
+    if config.grouping && config.format.is_some() {
+        return Err(refusal(
+            "--grouping cannot be combined with --format".to_owned(),
+        ));
+    }
+    let mut format = config.format.as_deref().map(format_of).transpose()?;
+    if config.to != Scale::None {
+        // The C locale's thousands separator is empty, so grouping groups
+        // nothing, but a scale refuses it all the same.
+        if config.grouping || format.as_ref().is_some_and(|layout| layout.grouping) {
+            return Err(refusal("grouping cannot be combined with --to".to_owned()));
+        }
+        if let Some(layout) = format.as_mut() {
+            let shown = quoted(config.format.as_deref().unwrap_or_default());
+            layout.precision = layout
+                .precision
+                .map(|typed| scaled_precision(typed, &shown))
+                .transpose()?;
+        }
+    }
     Ok(Box::new(Numfmt {
         from_unit,
         to_unit,
@@ -828,18 +850,24 @@ pub fn open(config: &[u8]) -> Result<Box<dyn Stream>, StreamError> {
         again: false,
         failed: false,
         field: Vec::new(),
-        converted: Vec::new(),
     }))
 }
 
 impl Numfmt {
-    /// One field converted, past the `lead` blanks it starts with. A field
+    /// One field converted, past the `lead` blanks it starts with, and
+    /// right-aligned to `width` where no option gives another. A field
     /// that is no number stops the run, or, under --invalid, goes out as it
     /// came, blanks and all, said of unless ignored, and fails the run at
     /// its end under `fail`.
-    fn field(&mut self, field: &[u8], lead: usize, out: &mut Vec<u8>) -> Result<(), StreamError> {
+    fn field(
+        &mut self,
+        field: &[u8],
+        lead: usize,
+        width: usize,
+        out: &mut Vec<u8>,
+    ) -> Result<(), StreamError> {
         let mode = self.config.invalid;
-        match self.convert(&field[lead..], out) {
+        match self.convert(&field[lead..], width, out) {
             Err(error) if mode != Invalid::Abort => {
                 if mode != Invalid::Ignore {
                     self.warnings.extend_from_slice(error.message.as_bytes());
@@ -867,13 +895,19 @@ impl Numfmt {
 
     /// One field with `--suffix` cut off its end when there, scaled by the
     /// units, then the number with the suffix after it, padded and set in
-    /// --format's text. A format's width stands in for --padding; with its
-    /// zero flag the number is zero-filled to it before its unit, as printf
-    /// fills it, and otherwise the whole field is padded with blanks.
-    fn convert(&mut self, value: &[u8], out: &mut Vec<u8>) -> Result<(), StreamError> {
+    /// --format's text. A format's width stands in for --padding, which
+    /// stands in for `width`; with its zero flag the number is zero-filled to
+    /// it before its unit, as printf fills it, and otherwise the whole field
+    /// is padded with blanks.
+    fn convert(
+        &mut self,
+        value: &[u8],
+        width: usize,
+        out: &mut Vec<u8>,
+    ) -> Result<(), StreamError> {
         let mut field = std::mem::take(&mut self.field);
         field.clear();
-        let converted = self.convert_into(value, &mut field, out);
+        let converted = self.convert_into(value, width, &mut field, out);
         crate::release_capacity(&mut field);
         self.field = field;
         converted
@@ -882,6 +916,7 @@ impl Numfmt {
     fn convert_into(
         &self,
         value: &[u8],
+        aligned: usize,
         field: &mut Vec<u8>,
         out: &mut Vec<u8>,
     ) -> Result<(), StreamError> {
@@ -898,15 +933,21 @@ impl Numfmt {
                     .expect("a BigUint holds every step")
             }
         }?;
-        let zero = layout.filter(|layout| layout.zero && !layout.left);
-        if let Some(width) = zero.and_then(|layout| layout.width) {
+        let zero = layout
+            .filter(|layout| layout.zero && !layout.left)
+            .and_then(|layout| layout.width);
+        if let Some(width) = zero {
             let sign = usize::from(field.first() == Some(&b'-'));
             let fill = width.saturating_sub(digits);
             field.splice(sign..sign, std::iter::repeat_n(b'0', fill));
         }
         field.extend_from_slice(suffix);
-        let (width, left) = match layout.and_then(|layout| layout.width.map(|w| (w, layout.left))) {
+        let typed = layout
+            .filter(|_| zero.is_none())
+            .and_then(|layout| Some((layout.width?, layout.left)));
+        let (width, left) = match typed {
             Some(spec) => spec,
+            None if self.padding == 0 => (aligned, false),
             None => (self.padding.unsigned_abs() as usize, self.padding < 0),
         };
         let fill = width.saturating_sub(field.len());
@@ -939,9 +980,9 @@ impl Numfmt {
     /// (coreutils 9.7). At a -d byte every field is between two of them
     /// and a converted one loses its leading blanks. Otherwise one blank
     /// parts two fields and goes out as a space, any more lead the next
-    /// field, and a converted field that had them is right-aligned to its
-    /// width. A selected field holding no number is refused, so is an
-    /// empty record.
+    /// field, and a converted field past the first, or that had them, is
+    /// right-aligned to the width it came in. A selected field holding no
+    /// number is refused, so is an empty record.
     fn record(&mut self, line: &[u8], out: &mut Vec<u8>) -> Result<(), StreamError> {
         if let Some(delimiter) = self.delimiter {
             for (index, field) in line.split(|b| *b == delimiter).enumerate() {
@@ -950,7 +991,7 @@ impl Numfmt {
                 }
                 if self.selected(index as u64 + 1) {
                     let lead = field.iter().take_while(|b| blank(**b)).count();
-                    self.field(field, lead, out)?;
+                    self.field(field, lead, 0, out)?;
                 } else {
                     out.extend_from_slice(field);
                 }
@@ -963,19 +1004,8 @@ impl Numfmt {
             let lead = line[at..].iter().take_while(|b| blank(**b)).count();
             let end = at + lead + line[at + lead..].iter().take_while(|b| !blank(**b)).count();
             if self.selected(index) {
-                let mut converted = std::mem::take(&mut self.converted);
-                converted.clear();
-                let result = self.field(&line[at..end], lead, &mut converted);
-                if result.is_ok() {
-                    if lead > 0 {
-                        let width = end - at;
-                        out.resize(out.len() + width.saturating_sub(converted.len()), b' ');
-                    }
-                    out.extend_from_slice(&converted);
-                }
-                crate::release_capacity(&mut converted);
-                self.converted = converted;
-                result?;
+                let width = if index > 1 || lead > 0 { end - at } else { 0 };
+                self.field(&line[at..end], lead, width, out)?;
             } else {
                 out.extend_from_slice(&line[at..end]);
             }

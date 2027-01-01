@@ -101,6 +101,43 @@
         "stdout": "a.txt b.txt differ: char 1, line 1\nrc=1\n",
         "stderr": ""
       }
+    },
+    {
+      "id": "cmp_says_char_outside_utf8",
+      "seq": 120000158,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "printf 'abc' > /data/cp1; printf 'abd' > /data/cp2; LC_ALL=C cmp /data/cp1 /data/cp2; LC_ALL=C.UTF-8 cmp /data/cp1 /data/cp2; LC_ALL=C cmp -b /data/cp1 /data/cp2; echo rc=$?",
+      "expect": {
+        "exit": 0,
+        "stdout": "/data/cp1 /data/cp2 differ: char 3, line 1\n/data/cp1 /data/cp2 differ: byte 3, line 1\n/data/cp1 /data/cp2 differ: byte 3, line 1 is 143 c 144 d\nrc=1\n",
+        "stderr": ""
+      },
+      "flags": [
+        "b"
+      ]
     }
   ]
 }

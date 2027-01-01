@@ -1,8 +1,8 @@
 //! iconv as glibc 2.41 converts, a chunk at a time over every input in
 //! order. Deliberate divergence: with no `-f` or `-t` the charset is
 //! UTF-8, where glibc takes the locale's (ASCII under `LC_ALL=C`); the
-//! `//TRANSLIT` and `//IGNORE` suffixes are refused, as glibc's
-//! transliteration follows its own locale tables.
+//! `//TRANSLIT` suffix is refused for a target that does not hold every
+//! character, as glibc's transliteration follows its own locale tables.
 
 pub(crate) mod corrections;
 pub(crate) mod table;
@@ -175,8 +175,7 @@ static TABLES: [OnceLock<Tables>; COUNT] = [const { OnceLock::new() }; COUNT];
 /// byte but an ASCII letter, a digit, `_-.,:` and `/`, and reads the rest
 /// without regard to case and with a final slash dropped: `s(jis)//` and
 /// `SJIS/!` are SJIS, while `S_JIS`, `/SJIS` and `ſjis` are not. A name
-/// with nothing left is the default charset. A second slash starts a
-/// suffix, which mirage refuses.
+/// with nothing left is the default charset.
 fn charset_key(name: &[u8]) -> Option<Vec<u8>> {
     let end = name
         .iter()
@@ -199,6 +198,16 @@ fn charset_key(name: &[u8]) -> Option<Vec<u8>> {
         _ if key.contains(&b'/') => None,
         _ => Some(key),
     }
+}
+
+/// A typed charset's name, and the words of the suffix its first `//`
+/// starts, parted by slashes and commas.
+fn parted(typed: &[u8]) -> (&[u8], Vec<&[u8]>) {
+    let Some(at) = typed.windows(2).position(|pair| pair == b"//") else {
+        return (typed, Vec::new());
+    };
+    let words = typed[at..].split(|byte| b"/,".contains(byte)).collect();
+    (&typed[..at], words)
 }
 
 /// The `NAMES` line a typed charset names.
@@ -490,7 +499,10 @@ pub(crate) fn open(config: &[u8]) -> Result<Box<dyn Stream>, StreamError> {
     if config.list {
         return Ok(Box::new(List));
     }
-    let (from, to) = (lookup(&config.from), lookup(&config.to));
+    // A suffix means something after the target's name only.
+    let (from, (name, suffix)) = (lookup(parted(&config.from).0), parted(&config.to));
+    let asks = |word: &[u8]| suffix.iter().any(|typed| typed.eq_ignore_ascii_case(word));
+    let to = lookup(name).filter(|&at| !asks(b"TRANSLIT") || holds_every_character(charset_at(at)));
     let (Some(from), Some(to)) = (from, to) else {
         return Err(unsupported(
             &config.from,
@@ -519,6 +531,8 @@ pub(crate) fn open(config: &[u8]) -> Result<Box<dyn Stream>, StreamError> {
         order: order.unwrap_or(true),
         bom,
         omit: config.omit,
+        ignore: asks(b"IGNORE") && !config.omit,
+        dropped: false,
         inputs: config.inputs,
         input: Input::default(),
         current: 0,
@@ -527,6 +541,13 @@ pub(crate) fn open(config: &[u8]) -> Result<Box<dyn Stream>, StreamError> {
         status: 0,
         stderr: Vec::new(),
     }))
+}
+
+fn holds_every_character(charset: Charset) -> bool {
+    matches!(
+        charset,
+        Charset::Utf8 | Charset::Utf16(_, true) | Charset::Utf32(..)
+    )
 }
 
 /// `iconv -l`.
@@ -555,7 +576,8 @@ struct Input {
 
 /// One conversion over the run's inputs, read one after another. Each
 /// input's positions count from its first byte; an illegal sequence ends
-/// the run unless `-c` drops it, an incomplete one at an input's end is
+/// the run unless `-c` drops it, or `//IGNORE`, which ends the run where
+/// the input it dropped one from does. An incomplete one at an input's end is
 /// reported and the next input read. The byte order a BOM names is set
 /// once, by the first input with a whole unit, as glibc keeps it for the
 /// whole run, and a UTF-16 or UTF-32 output gets its BOM once, as the
@@ -578,6 +600,9 @@ struct Iconv {
     /// The source is UTF-8.
     utf8: bool,
     omit: bool,
+    /// `//IGNORE`, and whether it dropped a sequence of this input.
+    ignore: bool,
+    dropped: bool,
     inputs: usize,
     input: Input,
     current: usize,
@@ -680,19 +705,24 @@ impl Iconv {
     }
 
     /// A sequence at `at` that reads (`illegal`) or writes as nothing: the
-    /// end of the run, or under `-c` a drop.
+    /// end of the run, or a drop.
     fn refuse(&mut self, at: usize, illegal: bool) -> Result<(), StreamError> {
-        if !self.omit {
-            self.stopped = true;
-            let position = self.input.base + at as u64;
-            return Err(StreamError::new(format!(
-                "iconv: illegal input sequence at position {position}"
-            )));
+        if !self.omit && !self.ignore {
+            return Err(self.stop(self.input.base + at as u64));
         }
         if !(self.quiet && illegal) {
             self.status = 1;
+            self.dropped = self.ignore;
         }
         Ok(())
+    }
+
+    /// End the run at an input's byte `position`.
+    fn stop(&mut self, position: u64) -> StreamError {
+        self.stopped = true;
+        StreamError::new(format!(
+            "iconv: illegal input sequence at position {position}"
+        ))
     }
 
     /// Take `bytes` into the current input and convert what a window holds.
@@ -774,7 +804,10 @@ impl Stream for Iconv {
             if self.input.start < self.input.held.len() {
                 self.stderr.extend_from_slice(INCOMPLETE);
                 self.status = 1;
+            } else if self.dropped {
+                return Err(self.stop(self.input.base));
             }
+            self.dropped = false;
             self.input = Input::default();
             self.current += 1;
         }

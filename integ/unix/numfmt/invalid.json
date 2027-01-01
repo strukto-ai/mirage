@@ -38,6 +38,26 @@
         "field",
         "delimiter"
       ]
+    },
+    {
+      "id": "numfmt_refuses_grouping_before_a_scale",
+      "seq": 120000161,
+      "targets": [
+        "ram",
+        "opfs",
+        "disk"
+      ],
+      "command": "export LC_ALL=C; numfmt --grouping --to si 1000; numfmt --to bogus --grouping 1000; numfmt --format '%-f' 1; echo rc=$?",
+      "expect": {
+        "exit": 0,
+        "stdout": "rc=1\n",
+        "stderr": "numfmt: grouping cannot be combined with --to\nnumfmt: invalid argument 'bogus' for '--to'\nValid arguments are:\n  - 'none'\n  - 'si'\n  - 'iec'\n  - 'iec-i'\nTry 'numfmt --help' for more information.\nnumfmt: invalid format '%-f', directive must be %[0]['][-][N][.][N]f\n"
+      },
+      "flags": [
+        "grouping",
+        "to",
+        "format"
+      ]
     }
   ]
 }

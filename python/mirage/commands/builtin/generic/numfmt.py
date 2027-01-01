@@ -46,18 +46,6 @@ async def numfmt_generic(
     headers: list[str] | None = None,
     zero_terminated: bool = False,
 ) -> tuple[ByteSource | None, IOResult]:
-    # mirage's one locale is C, whose thousands separator is empty, so
-    # --grouping groups nothing; GNU still refuses it beside a --to scale.
-    if grouping and to_mode != "none":
-        return None, IOResult(
-            exit_code=1,
-            stderr=b"numfmt: grouping cannot be combined with --to\n",
-        )
-    if grouping and layout is not None:
-        return None, IOResult(
-            exit_code=1,
-            stderr=b"numfmt: --grouping cannot be combined with --format\n",
-        )
     options = {
         "from_unit": from_unit,
         "to_unit": to_unit,
@@ -73,6 +61,7 @@ async def numfmt_generic(
         "delimiters": [byte_view(text) for text in delimiters or []],
         "headers": [byte_view(text) for text in headers or []],
         "zero_terminated": zero_terminated,
+        "grouping": grouping,
         "round": round_mode,
         "invalid": invalid,
         **{

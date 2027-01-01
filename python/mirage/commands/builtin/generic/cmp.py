@@ -32,7 +32,7 @@ from mirage.io.types import (
 from mirage.rs.errors import StreamRefusal
 from mirage.rs.scan import refused, scan
 from mirage.rs.stream import close_stream, merge_output, open_stream
-from mirage.shell.bytes import byte_view
+from mirage.shell.bytes import byte_view, utf8_locale
 from mirage.types import JsonValue, PathSpec, PolymorphicReadFn
 
 logger = logging.getLogger(__name__)
@@ -303,6 +303,7 @@ async def cmp_generic(
         "verbose": verbose,
         "limit": limit,
         "print_bytes": parsed.print_bytes,
+        "utf8": utf8_locale(ctx.env),
     }
     if is_stdin(p0) and is_stdin(p1):
         return await _one_stdin_twice(read, p0, skip, options)

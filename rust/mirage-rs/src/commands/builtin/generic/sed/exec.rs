@@ -1902,9 +1902,11 @@ impl Machine {
             b'N' => {
                 if self.stage == 0 {
                     if wait!(self.is_last()?) {
-                        // POSIX's `N` quits there without printing.
+                        // POSIX's `N` prints nothing there. Under `-s` the
+                        // next file goes on.
                         if self.opts.posix {
-                            self.end_cycle(true);
+                            self.trace_end();
+                            self.end_cycle(false);
                         } else {
                             self.pc = self.commands.len();
                         }
@@ -2104,7 +2106,7 @@ impl Machine {
     /// Take the host's answer to the request in flight.
     pub(super) fn answer(&mut self, reply: &[u8], data: &[u8]) -> Result<(), String> {
         let (request, reply) = self.io.answer(reply)?;
-        if let Request::Stat { .. } = request {
+        if let Request::StatUnread { .. } = request {
             // Only a stop asks (`Feed::leaves_unread`): a host that cannot
             // say leaves the input to be read through.
             self.feed.unread.take(&reply);

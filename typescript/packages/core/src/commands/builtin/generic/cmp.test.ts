@@ -375,6 +375,12 @@ it.each([
   ['mkdir d; exec 3< d; cmp - d <&3; echo rc=$?', 'rc=0\n', '', 0],
   ['mkdir d; ln -s d l; cmp - d < l; echo rc=$?', 'rc=0\n', '', 0],
   ['mkdir d; ln -s d l; exec < l; cmp - d; echo rc=$?', 'rc=0\n', '', 0],
+  [
+    'printf abc > a; printf abd > b; LC_ALL=C cmp a b; LC_ALL=C.UTF-8 cmp a b; cmp -b a b',
+    'a b differ: char 3, line 1\na b differ: byte 3, line 1\na b differ: byte 3, line 1 is 143 c 144 d\n',
+    '',
+    1,
+  ],
 ])('answers %s as GNU diffutils does', async (line, stdout, stderr, status) => {
   const ws = new Workspace({ '/data': new RAMVFS() }, { mode: MountMode.WRITE })
   try {

@@ -17,7 +17,7 @@ import { OutputStream } from '../../../io/stream.ts'
 import { StreamRefusal } from '../../../rs/errors.ts'
 import { refused, scan } from '../../../rs/scan.ts'
 import { closeStream, mergeOutput, openStream } from '../../../rs/stream.ts'
-import { byteView } from '../../../shell/bytes.ts'
+import { byteView, utf8Locale } from '../../../shell/bytes.ts'
 import type { JsonValue } from '../../../types.ts'
 import { specOf } from '../../spec/builtins.ts'
 import { FlagView } from '../../spec/flag_view.ts'
@@ -266,6 +266,7 @@ export async function cmpGeneric(
     verbose: parsed.verbose,
     limit: parsed.limit,
     print_bytes: parsed.printBytes,
+    utf8: utf8Locale(ctx.env),
   }
   if (isStdin(p0) && isStdin(p1)) return oneStdinTwice(read, p0, skip, parsed, options)
   const same = namedFile(p0, ctx.stdin) === namedFile(p1, ctx.stdin) && skip[0] === skip[1]

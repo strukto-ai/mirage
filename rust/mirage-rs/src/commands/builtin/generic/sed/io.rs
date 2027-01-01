@@ -464,7 +464,7 @@ impl Feed {
     pub(super) fn leaves_unread(&mut self, io: &mut Io) -> Option<bool> {
         let index = self.index?;
         if self.unread.asks(&index) {
-            io.push(Request::Stat {
+            io.push(Request::StatUnread {
                 path: self.inputs[index].name.clone(),
             });
         }

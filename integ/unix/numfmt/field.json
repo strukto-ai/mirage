@@ -111,6 +111,27 @@
         "header",
         "z"
       ]
+    },
+    {
+      "id": "numfmt_lines_up_a_later_field",
+      "seq": 120000160,
+      "targets": [
+        "ram",
+        "opfs",
+        "disk"
+      ],
+      "command": "printf 'a -25.75 x\\n' | numfmt --to-unit 7 --field 2; printf 'a 100000 b\\n' | numfmt --to iec --field 2; printf 'a 100000 b\\n' | numfmt --to iec --field 2 --format '<%f>'; printf '100000 x\\n' | numfmt --to iec; printf 'a 100000\\n' | numfmt -d ' ' --to iec --field 2",
+      "expect": {
+        "exit": 0,
+        "stdout": "a  -3.68 x\na    98K b\na <   98K> b\n98K x\na 98K\n",
+        "stderr": ""
+      },
+      "flags": [
+        "to",
+        "field",
+        "format",
+        "d"
+      ]
     }
   ]
 }

@@ -728,6 +728,7 @@ async def tail_generic(
                 follow_lines=n if from_end else None,
                 follow_op=follow_op,
                 processes=ctx.processes,
+                start=(counts.from_byte or 1) - 1,
             )
             return OutputStream(polls, polls.aclose, paced=True), io
         if not opened:

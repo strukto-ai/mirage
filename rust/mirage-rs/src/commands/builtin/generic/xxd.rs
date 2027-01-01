@@ -65,6 +65,9 @@ enum Config {
         cols: usize,
         uppercase: bool,
         capitalize: bool,
+        /// `-b`: each octet in binary.
+        #[serde(default)]
+        bits: bool,
         #[serde(default, deserialize_with = "crate::latin1_opt")]
         name: Option<Vec<u8>>,
     },
@@ -85,7 +88,7 @@ const COLS_MAX: i64 = 256;
 /// xxd's options as vim's xxd (2024-12-07) reads them, the last of each:
 /// `-c`, `-g`, `-s`, `-l` and `-o` through `strtol` at base 0, so a word with
 /// no number is 0 and only its leading number counts. `-b`, `-e`, `-p` and
-/// `-i` each pick a dump, of which a line names one. `-c` is the one value
+/// `-i` each pick a dump, of which a line names one, or `-b` with `-i`. `-c` is the one value
 /// refused, past 256 outside `-p` and `-i`;
 /// `-g` under 1 or past the line is the whole line, and must be a power of 2
 /// under `-e`; a negative `-l` is no limit. What comes back is the dump's
@@ -101,24 +104,16 @@ pub(crate) fn scan(options: &[Typed]) -> Result<Values, StreamError> {
     {
         return Err(unknown("xxd", name));
     }
-    let mut kind: Option<&str> = None;
-    let mut uppercase = false;
-    for (name, _) in options {
-        match name.as_str() {
-            name @ ("b" | "e" | "p" | "i") => {
-                if kind.is_some_and(|picked| picked != name) {
-                    return Err(StreamError::refusal(CONFLICT.as_bytes(), 1));
-                }
-                kind = Some(name);
-            }
-            "u" => uppercase = true,
-            _ => {}
-        }
+    let [plain, include, bits, little, uppercase] =
+        ["p", "i", "b", "e", "u"].map(|name| last(options, name).is_some());
+    if [plain, include || bits, little]
+        .iter()
+        .filter(|&&picked| picked)
+        .count()
+        > 1
+    {
+        return Err(StreamError::refusal(CONFLICT.as_bytes(), 1));
     }
-    let plain = kind == Some("p");
-    let include = kind == Some("i");
-    let bits = kind == Some("b");
-    let little = kind == Some("e");
     let typed = last(options, "c").map(octets);
     if typed.is_some_and(|cols| cols < 0 || (!plain && !include && cols > COLS_MAX)) {
         let refused = format!("xxd: invalid number of columns (max. {COLS_MAX}).");
@@ -127,8 +122,8 @@ pub(crate) fn scan(options: &[Typed]) -> Result<Values, StreamError> {
     let cols = match typed {
         Some(cols) if plain || cols > 0 => cols,
         _ if plain => 30,
-        _ if include => 12,
         _ if bits => 6,
+        _ if include => 12,
         _ => 16,
     };
     let group = last(options, "g").map_or(-1, octets);
@@ -166,6 +161,7 @@ pub(crate) fn scan(options: &[Typed]) -> Result<Values, StreamError> {
             "cols": cols,
             "uppercase": uppercase,
             "capitalize": last(options, "C").is_some(),
+            "bits": bits,
         })
     } else {
         json!({
@@ -241,10 +237,12 @@ pub(crate) fn open(config: &[u8]) -> Result<Box<dyn Stream>, StreamError> {
             cols,
             uppercase,
             capitalize,
+            bits,
             name,
         } => Box::new(Include {
             cols: cols.max(1),
             uppercase,
+            bits,
             name: name.map(|name| c_name(&name, capitalize)),
             capitalize,
             count: 0,
@@ -332,7 +330,7 @@ impl Dump {
             line[lead - number.len()..lead].copy_from_slice(number);
         } else {
             for (place, slot) in line[..lead].iter_mut().rev().enumerate() {
-                *slot = digits[(offset >> (place * 4)) as usize & 15];
+                *slot = LOWER[(offset >> (place * 4)) as usize & 15];
             }
         }
         line[lead] = b':';
@@ -477,11 +475,13 @@ fn c_name(name: &[u8], capitalize: bool) -> Vec<u8> {
     out
 }
 
-/// `-i`: the octets as C hex literals, `cols` a line, inside an array
-/// declaration and followed by its length when the input has a name.
+/// `-i`: the octets as C hex literals, or binary ones under `bits`, `cols` a
+/// line, inside an array declaration and followed by its length when the input
+/// has a name.
 struct Include {
     cols: usize,
     uppercase: bool,
+    bits: bool,
     capitalize: bool,
     name: Option<Vec<u8>>,
     count: u64,
@@ -499,7 +499,8 @@ impl Stream for Include {
             }
         }
         let digits = if self.uppercase { UPPER } else { LOWER };
-        let mut block = [0; 8 * 512];
+        // A literal, the `, ` before it and the indent of a line's first.
+        let mut block = [0; 14 * 512];
         for octets in input.chunks(512) {
             let mut at = 0;
             for &byte in octets {
@@ -516,10 +517,18 @@ impl Stream for Include {
                     block[at..at + 2].copy_from_slice(b"  ");
                     at += 2;
                 }
-                block[at..at + 2].copy_from_slice(if self.uppercase { b"0X" } else { b"0x" });
-                block[at + 2] = digits[usize::from(byte >> 4)];
-                block[at + 3] = digits[usize::from(byte & 15)];
-                at += 4;
+                if self.bits {
+                    block[at..at + 2].copy_from_slice(b"0b");
+                    for bit in 0..8 {
+                        block[at + 2 + bit] = b'0' + (byte >> (7 - bit) & 1);
+                    }
+                    at += 10;
+                } else {
+                    block[at..at + 2].copy_from_slice(if self.uppercase { b"0X" } else { b"0x" });
+                    block[at + 2] = digits[usize::from(byte >> 4)];
+                    block[at + 3] = digits[usize::from(byte & 15)];
+                    at += 4;
+                }
                 self.count += 1;
             }
             out.extend_from_slice(&block[..at]);
@@ -813,7 +822,7 @@ mod tests {
     #[test]
     fn a_dump_pads_a_short_last_group_and_line_at_any_split() {
         let config = r#"{"mode":"dump","cols":5,"group":2,"uppercase":true,"base":4294967295}"#;
-        let expected = "FFFFFFFF: 6869 2E0A 41  hi..A\n100000004: 42            B\n";
+        let expected = "ffffffff: 6869 2E0A 41  hi..A\n100000004: 42            B\n";
         assert_eq!(dump(config, &[b"hi.\nAB"]), expected);
         assert_eq!(dump(config, &[b"h", b"i.\nA", b"", b"B"]), expected);
         assert_eq!(dump(config, &[]), "");

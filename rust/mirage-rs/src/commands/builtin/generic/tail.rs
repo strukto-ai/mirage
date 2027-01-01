@@ -1,5 +1,6 @@
 //! tail's typed values: `-n` and `-c` as head reads them, a leading `+`
-//! counting from the start; `--follow`'s word, which the host hands over
+//! counting from the start, which holds for every count typed after it;
+//! `--follow`'s word, which the host hands over
 //! only when one was typed; `-s`, a whole C `strtod` word of at least 0,
 //! `null` when it is infinite; `--pid`, a process id; and
 //! `--max-unchanged-stats`, a count that is only checked. Each typed
@@ -28,10 +29,14 @@ pub(crate) fn scan(options: &[Typed]) -> Result<Values, StreamError> {
     let mut seconds = SLEEP_INTERVAL;
     let mut process = Json::Null;
     let mut how = Json::Null;
+    let mut from_start = false;
     for (name, raw) in options {
+        if matches!(name.as_str(), "lines" | "bytes") {
+            from_start |= raw.first() == Some(&b'+');
+        }
         match name.as_str() {
-            "lines" => lines = count(raw, head::lines("tail", raw)?),
-            "bytes" => bytes = count(raw, head::bytes("tail", raw)?),
+            "lines" => lines = count(head::lines("tail", raw)?, from_start),
+            "bytes" => bytes = count(head::bytes("tail", raw)?, from_start),
             "sleep_interval" => seconds = interval(raw)?,
             "pid" => process = Json::from(pid(raw)?),
             "max_unchanged_stats" => stats(raw)?,
@@ -55,9 +60,9 @@ pub(crate) fn scan(options: &[Typed]) -> Result<Values, StreamError> {
     Ok(values)
 }
 
-/// A count's magnitude and the end it counts from: the start for a `+`.
-fn count(raw: &[u8], value: i64) -> Json {
-    json!({"count": value.unsigned_abs(), "from_start": raw.first() == Some(&b'+')})
+/// A count's magnitude and the end it counts from.
+fn count(value: i64, from_start: bool) -> Json {
+    json!({"count": value.unsigned_abs(), "from_start": from_start})
 }
 
 fn follow(raw: &[u8]) -> Result<&'static str, StreamError> {
@@ -111,7 +116,7 @@ mod tests {
 
     #[test]
     fn a_plus_counts_from_the_start_and_a_minus_from_the_end() {
-        let typed: &[(&str, &[u8])] = &[("lines", b"+2"), ("bytes", b"-1K")];
+        let typed: &[(&str, &[u8])] = &[("bytes", b"-1K"), ("lines", b"+2")];
         assert_eq!(
             scan("tail", typed).expect("read"),
             json!({
@@ -140,6 +145,19 @@ mod tests {
             refusal("tail", typed).0,
             "tail: invalid number of lines: 'x'"
         );
+    }
+
+    /// `printf '1\n2\n3\n4\n5\n' | tail -n +3 -c 4` prints from the fourth
+    /// byte on with coreutils 9.7, and `-c 2 -n +4` from the fourth line.
+    #[test]
+    fn a_plus_holds_for_the_counts_typed_after_it() {
+        for (first, second) in [("lines", "bytes"), ("bytes", "lines")] {
+            let typed: &[(&str, &[u8])] = &[(first, b"+3"), (second, b"4")];
+            assert_eq!(
+                scan("tail", typed).expect("read")[second],
+                json!({"count": 4, "from_start": true})
+            );
+        }
     }
 
     #[test]

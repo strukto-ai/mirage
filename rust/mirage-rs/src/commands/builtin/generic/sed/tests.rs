@@ -1340,6 +1340,24 @@ fn posix_reads_escapes_and_ends_as_posix_does() {
     assert_eq!(out("s/[\\n]/N/g", "nx\\\n"), "nx\\\n");
 }
 
+// GNU sed 4.9.
+#[test]
+fn posix_n_goes_on_with_the_next_separate_file() {
+    let files = [("/a", "a\nb\nc\n"), ("/b", "e\nf\n")];
+    let posix = |script: &str| {
+        let run = files_run(
+            script,
+            &["/a", "/b"],
+            &files,
+            json!({"posix": true, "separate": true}),
+        );
+        assert_eq!((run.err.as_str(), run.status), ("", 0), "{script}");
+        run.out
+    };
+    assert_eq!(posix("N"), "a\nb\ne\nf\n");
+    assert_eq!(posix("N;P;D"), "a\nb\ne\n");
+}
+
 #[test]
 fn sandbox_refuses_commands_that_reach_files() {
     for (script, want) in [

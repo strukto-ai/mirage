@@ -1782,6 +1782,43 @@ GNU_CHECKSUM = [
         "not be read\n",
         0,
     ),
+    (
+        "echo a > a; sha1sum a > s; echo bad >> s; sha1sum -c --status "
+        "--warn s; echo $?",
+        "a: OK\n0\n",
+        "sha1sum: s: 2: improperly formatted SHA1 checksum line\nsha1sum: "
+        "WARNING: 1 line is improperly formatted\n",
+        0,
+    ),
+    (
+        "echo a > a; sha1sum a > s; echo bad >> s; sha1sum -c --warn "
+        "--status s; echo $?",
+        "0\n",
+        "",
+        0,
+    ),
+    (
+        "echo a > a; sha1sum a > s; echo bad >> s; sha1sum -c --status "
+        "--quiet s; echo $?",
+        "0\n",
+        "sha1sum: WARNING: 1 line is improperly formatted\n",
+        0,
+    ),
+    (
+        "echo a > a; sha1sum a > s; echo bad >> s; sha1sum -c --warn --quiet "
+        "s; echo $?",
+        "0\n",
+        "sha1sum: WARNING: 1 line is improperly formatted\n",
+        0,
+    ),
+    (
+        "echo a > a; sha1sum a > s; echo bad >> s; sha1sum -c --quiet --warn "
+        "s; echo $?",
+        "a: OK\n0\n",
+        "sha1sum: s: 2: improperly formatted SHA1 checksum line\nsha1sum: "
+        "WARNING: 1 line is improperly formatted\n",
+        0,
+    ),
 ]
 
 
