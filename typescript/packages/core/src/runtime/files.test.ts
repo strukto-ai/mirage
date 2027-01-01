@@ -732,12 +732,13 @@ describe('RuntimeFiles landing', () => {
       await guest.pwrite(fd, 0, kept)
       let go = (): void => undefined
       store.armed = new Promise<void>((resolve) => (go = resolve))
-      const slow = guest.stat('/data/slow')
+      // Refused at the stop, which may come well before the close is done.
+      const refused = expect(guest.stat('/data/slow')).rejects.toThrow()
       await store.entered
       stop.abort()
       await guest.close(fd)
       go()
-      await expect(slow).rejects.toThrow()
+      await refused
       expect(Buffer.compare(store.store.files.get('/out.txt') ?? new Uint8Array(), kept)).toBe(0)
     } finally {
       await ws.close()
