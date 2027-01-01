@@ -118,8 +118,9 @@ export class CachedReads {
    * asked for instead of the file, and git reads pack indexes this way.
    * sliceWindow is the same helper the ranged read op falls back to, so
    * warm and cold agree. A window pinned to a version is answered only by a
-   * copy of that version. What the command read ahead answers where a host
-   * has dropped the cache since.
+   * copy of that version. What the command read ahead answers before the
+   * cached copy, which a host may have dropped or another command replaced
+   * since.
    * Mirrors Python's CachedReads.serve.
    */
   async serve(
@@ -129,15 +130,9 @@ export class CachedReads {
     mark: VfsCall,
   ): Promise<ByteSource | null> {
     if (call.direct || !mount.cachesReads || !DISPATCH_READ_OPS.has(call.name)) return null
-    const ahead = mount.cacheManager?.takeAhead(call.path) ?? null
-    const held = (await this.cache.getVersioned(call.path.virtual)) ?? ahead
-    const cached = held?.[0] ?? null
-    const pinned = call.kwargs?.version
+    const held = await this.held(call, mount)
     if (
-      cached === null ||
-      (typeof pinned === 'string' && held?.[1] !== pinned) ||
-      retracted(call.path.virtual) ||
-      !(await this.reconciler.mayServeCached(mount, call.path.virtual)) ||
+      held === null ||
       rendersRead(call, mount) ||
       mount.retiring ||
       this.namespace.tryMountFor(call.path.virtual) !== mount
@@ -145,6 +140,7 @@ export class CachedReads {
       return null
     }
     const [offset, size] = readWindow(call.kwargs)
+    const [cached, token] = held
     const window = sliceWindow(cached, offset, size)
     // Nothing crossed the network, and neither a gate nor a hard cap leaves
     // the caller able to tell: without the stamp a refused warm read is
@@ -161,7 +157,7 @@ export class CachedReads {
     if (keepsVersions(mount.write)) {
       call.readRecords = [
         finishRecord('read', call.path.virtual, 'ram', window.byteLength, startOp(), {
-          fingerprint: held?.[1] ?? null,
+          fingerprint: token,
         }),
       ]
       if (call.stream) {
@@ -172,6 +168,31 @@ export class CachedReads {
       observeReads(call, mount, result.byteLength > 0)
     }
     return result
+  }
+
+  // The bytes that may answer a read, with their token: what the command read
+  // ahead, else the cached copy; null to read the backend.
+  private async held(call: Call, mount: MountEntry): Promise<[Uint8Array, string | null] | null> {
+    const path = call.path.virtual
+    const ahead = mount.cacheManager?.takeAhead(call.path) ?? null
+    const pinned = call.kwargs?.version
+    const unpinned = typeof pinned !== 'string'
+    if (
+      ahead !== null &&
+      (unpinned || ahead[1] === pinned) &&
+      !retracted(path) &&
+      (await this.reconciler.mayServeAhead(mount, path, ahead[1]))
+    )
+      return ahead
+    const cached = await this.cache.getVersioned(path)
+    if (
+      cached === null ||
+      (!unpinned && cached[1] !== pinned) ||
+      retracted(path) ||
+      !(await this.reconciler.mayServeCached(mount, path))
+    )
+      return null
+    return cached
   }
 
   /**

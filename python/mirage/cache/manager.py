@@ -854,6 +854,8 @@ class CacheManager:
                 publish_read(key, shared, token)
                 if joined is not None:
                     joined(shared, token)
+                if ahead:
+                    self._hold_ahead(key, shared, token, flight.generation)
                 return cast(T, shared)
         generation = self._read_generation
         recorder = current_caller().recorder
@@ -886,11 +888,8 @@ class CacheManager:
                 self._admits(key, flight.sent, generation, keep),
             )
             flight.done(data, token)
-            command = command_key()
-            if ahead and command is not None and generation >= self._changed:
-                self._ahead.setdefault(command, ReadAhead()).hold(
-                    key, data, token, self._changed
-                )
+            if ahead:
+                self._hold_ahead(key, data, token, generation)
             return data
         except Exception as exc:
             flight.fail(Unshared() if is_aborting(exc) else exc)
@@ -902,6 +901,24 @@ class CacheManager:
             self._end_fill(key, flight.sent)
             if self._fills.get(key) is flight:
                 del self._fills[key]
+
+    def _hold_ahead(
+        self, key: str, data: bytes, token: str | None, generation: int
+    ) -> None:
+        """Hold a file the running command read ahead, unless something
+        changed while it was read.
+
+        Args:
+            key (str): file cache key.
+            data (bytes): the file.
+            token (str | None): the token it was read with.
+            generation (int): the read generation its fetch began in.
+        """
+        command = command_key()
+        if command is not None and generation >= self._changed:
+            self._ahead.setdefault(command, ReadAhead()).hold(
+                key, data, token, self._changed
+            )
 
     def held_ahead(self, path: PathSpec) -> bool:
         """Whether the running command has read ``path`` ahead and has yet

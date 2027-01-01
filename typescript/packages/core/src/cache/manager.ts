@@ -695,6 +695,7 @@ export class CacheManager {
         const [data, token] = await abortable(held.answer, callerSignal())
         publishRead(key, data, token)
         options.joined?.(data, token)
+        if (options.ahead === true) this.holdAhead(key, data, token, held.generation)
         return data as T
       } catch (err) {
         if (!(err instanceof Unshared)) throw err
@@ -724,7 +725,7 @@ export class CacheManager {
           : latestFingerprint(records?.slice(start), key)
       await this.keep(key, data, () => token, this.admits(key, flight.sent, generation, keep))
       flight.done(data, token)
-      if (options.ahead === true && generation >= this.changed) this.holdAhead(key, data, token)
+      if (options.ahead === true) this.holdAhead(key, data, token, generation)
       return data
     } catch (err) {
       flight.fail(isAborting(err) ? new Unshared() : err)
@@ -735,9 +736,10 @@ export class CacheManager {
     }
   }
 
-  private holdAhead(key: string, data: Uint8Array, token: string | null): void {
+  /** Hold a file the running command read ahead, unless something changed while it was read. */
+  private holdAhead(key: string, data: Uint8Array, token: string | null, generation: number): void {
     const command = commandKey()
-    if (command === null) return
+    if (command === null || generation < this.changed) return
     const ahead = this.ahead.get(command) ?? new ReadAhead()
     this.ahead.set(command, ahead)
     ahead.hold(key, data, token, this.changed)

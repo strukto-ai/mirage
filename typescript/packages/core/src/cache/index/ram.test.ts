@@ -224,14 +224,14 @@ describe('RAMIndexCacheStore', () => {
   })
 })
 
+async function listed(): Promise<RAMIndexCacheStore> {
+  const store = new RAMIndexCacheStore({ ttl: 60 })
+  await store.setDir('/d', [['a', mkEntry('a', 'a')]])
+  return store
+}
+
 describe('a listing the host dropped', () => {
   const EXPIRED = { status: LookupStatus.EXPIRED }
-  const listed = async (): Promise<RAMIndexCacheStore> => {
-    const store = new RAMIndexCacheStore({ ttl: 60 })
-    await store.setDir('/d', [['a', mkEntry('a', 'a')]])
-    return store
-  }
-
   // Twin of test_a_dropped_listing_serves_the_command_that_was_running.
   it('serves the command that was running, and no other', async () => {
     const store = await listed()

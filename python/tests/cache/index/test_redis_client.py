@@ -822,8 +822,9 @@ end}
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("generation", [False, True])
 async def test_subtree_eviction_recovers_an_evicted_path_registry(
-    rolling_client,
+    rolling_client, generation
 ):
     client, prefix = rolling_client
     store = RedisIndexCacheStore(client=client, key_prefix=prefix)
@@ -834,6 +835,9 @@ async def test_subtree_eviction_recovers_an_evicted_path_registry(
     await store.set_dir("/d/sub/buried", [("child", child)])
     await store.invalidate_dir("/d/sub/buried")
     await client.delete(prefix + "mirage:idx:paths")
+    if generation:
+        # The next write begins an index, whose registry leaves these out.
+        await client.delete(prefix + "mirage:idx:generation")
     await store.put("/unrelated", child)
     await store.set_dir("/d", [])
     assert (await store.get("/d/sub/unlisted/deep")).entry is None

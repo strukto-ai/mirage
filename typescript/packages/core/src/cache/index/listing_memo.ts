@@ -287,17 +287,22 @@ export class ListingMemo {
   /**
    * The generations the running command is served listings of: the current
    * one, and each that only drops by this host since it began have replaced.
+   * Each drop names the generation it replaced, so they link up in whichever
+   * order Redis answered them.
    */
   served(current: string): string[] {
     const served = [current]
     const started = commandStarted() ?? Infinity
-    const drops = DROPS_BY_PREFIX.get(this.keyPrefix) ?? []
-    for (let i = drops.length - 1; i >= 0; i -= 1) {
-      const [at, before, after] = drops[i] ?? [0, '', '']
-      if (at < started) break
-      if (after === served.at(-1)) served.push(before)
+    const replaced = new Map<string, string>()
+    for (const [at, before, after] of DROPS_BY_PREFIX.get(this.keyPrefix) ?? [])
+      if (at > started) replaced.set(after, before)
+    for (let at = current; ;) {
+      const before = replaced.get(at)
+      if (before === undefined) return served
+      replaced.delete(at)
+      served.push(before)
+      at = before
     }
-    return served
   }
 
   /** Counts a finished listing write to the key prefix. */

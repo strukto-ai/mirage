@@ -407,11 +407,12 @@ async def test_live_e2b_listener_shares_registry_and_releases_http_on_sigterm():
         # a while.
         assert server.stdout is not None
         said = b""
-        while b"Uvicorn running" not in said:
-            line = await server.stdout.readline()
-            if not line:
-                pytest.fail(said.decode())
-            said += line
+        async with asyncio.timeout(120):
+            while b"Uvicorn running" not in said:
+                line = await server.stdout.readline()
+                if not line:
+                    pytest.fail(said.decode())
+                said += line
         async with AsyncClient(trust_env=False, timeout=25) as client:
             health = await client.get(native_base + "/v1/health")
             assert health.status_code == 200

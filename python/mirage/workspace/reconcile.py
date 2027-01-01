@@ -112,7 +112,9 @@ class Reconciler:
             probed=manager.probed_stat(spec) if keep else None,
         )
 
-    async def _probe(self, mount: MountEntry, path: str) -> Verdict:
+    async def _probe(
+        self, mount: MountEntry, path: str, ahead: str | None = None
+    ) -> Verdict:
         """Re-stat the backend and apply the matching cache/overlay reaction.
 
         A missing path GCs (evict cache + drop overlay); a fingerprint
@@ -126,6 +128,8 @@ class Reconciler:
         Args:
             mount (MountEntry): the resolved mount for ``path``.
             path (str): absolute virtual path to probe.
+            ahead (str | None): the token of bytes the command read ahead,
+                checked in place of the cached copy, which then stays.
         """
         manager = mount.cache_manager
         spec = PathSpec.from_str_path(path)
@@ -158,7 +162,10 @@ class Reconciler:
         if remote_stat is None or remote_stat.fingerprint is None:
             await self._drop(mount, path, keep=True)
             return Verdict.UNKNOWN
-        if not await self._cache.is_fresh(path, remote_stat.fingerprint):
+        if ahead is not None:
+            if ahead != remote_stat.fingerprint:
+                return Verdict.STALE
+        elif not await self._cache.is_fresh(path, remote_stat.fingerprint):
             await self._drop(mount, path, keep=True)
             return Verdict.STALE
         predecessor = (
@@ -177,7 +184,9 @@ class Reconciler:
                 )
         return Verdict.FRESH
 
-    async def _probe_or_unknown(self, mount: MountEntry, path: str) -> Verdict:
+    async def _probe_or_unknown(
+        self, mount: MountEntry, path: str, ahead: str | None = None
+    ) -> Verdict:
         """Probe, treating a failed probe as "cannot verify".
 
         A backend that cannot answer right now is the same situation as one
@@ -190,9 +199,11 @@ class Reconciler:
         Args:
             mount (MountEntry): the resolved mount for ``path``.
             path (str): absolute virtual path to probe.
+            ahead (str | None): the token of bytes the command read ahead,
+                None for the cached copy.
         """
         try:
-            return await self._probe(mount, path)
+            return await self._probe(mount, path, ahead)
         except (FileNotFoundError, NotADirectoryError):
             raise
         except (TypeError, AttributeError, NameError):
@@ -242,6 +253,27 @@ class Reconciler:
         if mount.read.policy is not ReadPolicy.FRESH:
             return True
         verdict = await self._probe_or_unknown(mount, path)
+        if verdict is Verdict.GONE:
+            raise enoent(path)
+        return verdict is Verdict.FRESH
+
+    async def may_serve_ahead(
+        self, mount: MountEntry, path: str, token: str | None
+    ) -> bool:
+        """Gate what the command read ahead, as ``may_serve_cached`` gates
+        the cached copy: under ``fresh`` the probe is held against the token
+        the bytes were read with, whatever the cache holds since.
+
+        Args:
+            mount (MountEntry): the resolved mount for ``path``.
+            path (str): absolute virtual path being read.
+            token (str | None): the token the bytes were read with.
+        """
+        if mount.read.policy is not ReadPolicy.FRESH:
+            return True
+        if token is None:
+            return False
+        verdict = await self._probe_or_unknown(mount, path, token)
         if verdict is Verdict.GONE:
             raise enoent(path)
         return verdict is Verdict.FRESH

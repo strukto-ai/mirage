@@ -323,7 +323,8 @@ class ListingMemo:
     def served(self, current: str) -> list[str]:
         """The generations the running command is served listings of: the
         current one, and each that only drops by this host since it began
-        have replaced.
+        have replaced. Each drop names the generation it replaced, so they
+        link up in whichever order Redis answered them.
 
         Args:
             current (str): the index's generation now.
@@ -333,13 +334,15 @@ class ListingMemo:
         if started is None:
             return served
         with _PREFIX_LOCK:
-            for at, before, after in reversed(
-                _DROPS_BY_PREFIX.get(self._key_prefix, ())
-            ):
-                if at < started:
-                    break
-                if after == served[-1]:
-                    served.append(before)
+            replaced = {
+                after: before
+                for at, before, after in _DROPS_BY_PREFIX.get(
+                    self._key_prefix, ()
+                )
+                if at > started
+            }
+        while (before := replaced.pop(served[-1], None)) is not None:
+            served.append(before)
         return served
 
     def close(self) -> None:

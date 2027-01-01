@@ -11,13 +11,14 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
+import { endsCaller } from '../../../context/session_context.ts'
 import { specOf } from '../../spec/builtins.ts'
 import { FlagView } from '../../spec/flag_view.ts'
 import { missingOperandError } from '../../spec/usage.ts'
 import { IOResult, type CommandOutput, type ByteSource } from '../../../io/types.ts'
 import { FileType, PathSpec, type StatFn } from '../../../types.ts'
 import type { Context } from '../../types.ts'
-import { eloop, enoent, enotdir, isMissingPath, isAborting } from '../../../errors/fs.ts'
+import { eloop, enoent, enotdir, isMissingPath } from '../../../errors/fs.ts'
 import { fsErrorLine } from '../../../errors/render.ts'
 import { parent } from '../../../utils/path.ts'
 import { dispatchStat, linkTarget } from '../utils/paths.ts'
@@ -205,7 +206,7 @@ export async function realpath(
       path = await canon(word)
       if (flags.mode === 'e') await directory(stat, path, word)
     } catch (err) {
-      if (!(err instanceof Error) || isAborting(err)) throw err
+      if (!(err instanceof Error) || endsCaller(err)) throw err
       return [
         null,
         new IOResult({ exitCode: 1, stderr: encodeText(fsErrorLine('realpath', word, err)) }),
@@ -223,7 +224,7 @@ export async function realpath(
     try {
       path = await canon(p.rawPath)
     } catch (err) {
-      if (!(err instanceof Error) || isAborting(err)) throw err
+      if (!(err instanceof Error) || endsCaller(err)) throw err
       failed = true
       if (!flags.quiet) errors.push(fsErrorLine('realpath', p, err))
       continue

@@ -18,7 +18,7 @@ import { ManualClock } from '../../utils/clock.ts'
 import { SeededIdSource } from '../../utils/ids.ts'
 import { CacheManager } from '../manager.ts'
 import { LookupStatus, type IndexDirectory } from './config.ts'
-import { ENTRY_PREFIX, GENERATION_KEY, PATHS_KEY, REGISTRY_PAGE } from './constants.ts'
+import { DROPS_KEPT, ENTRY_PREFIX, GENERATION_KEY, PATHS_KEY, REGISTRY_PAGE } from './constants.ts'
 import { RedisIndexCacheStore, type RedisClientLike } from './redis.ts'
 import { commandScope } from './scope.ts'
 
@@ -290,6 +290,24 @@ ${script}`,
     )
     expect(await store.holdsSubtree('/x/dir')).toBe(true)
   })
+
+  // Twin of test_subtree_eviction_recovers_an_evicted_path_registry.
+  it.each([false, true])(
+    'drops a subtree an evicted path registry lost, the generation gone too: %s',
+    async (generation) => {
+      const client = await redis()
+      const sub = new FileStat({ name: 'sub', type: FileType.DIRECTORY, fingerprint: 'sub' })
+      await store.setDir('/d', [['sub', sub]])
+      await store.put('/d/sub/unlisted/deep', entry('deep', 'deep'))
+      await client.del(`${prefix}mirage:idx:paths`)
+      // The next write begins an index, whose registry leaves these out.
+      if (generation) await client.del(`${prefix}mirage:idx:generation`)
+      await store.put('/unrelated', entry('unrelated', 'unrelated'))
+      await store.setDir('/d', [])
+      expect((await store.get('/d/sub/unlisted/deep')).entry ?? null).toBeNull()
+      expect((await store.get('/unrelated')).entry).toBeDefined()
+    },
+  )
 
   it('rebuilds an evicted path registry before probing a subtree', async () => {
     const client = await redis()
@@ -1435,7 +1453,7 @@ describe('Redis client protocol', () => {
     ])
     expect(vi.mocked(value.eval).mock.calls[0]?.[1]).toEqual({
       keys: [`ids:${GENERATION_KEY}`, `ids:${PATHS_KEY}`],
-      arguments: [expected.uuid7()],
+      arguments: [expected.uuid7(), String(DROPS_KEPT)],
     })
     await store.refillToken()
     expect(vi.mocked(value.eval).mock.calls.at(-1)?.[1].arguments).toEqual([
@@ -2122,8 +2140,13 @@ describe.skipIf(skip)('a listing the host dropped, in Redis', () => {
       expect(await store.refillDir('/d', [['c', row('c')]], fresh)).not.toBeNull()
       expect(await store.refillDir('/d', LISTED, old, null, { partial })).toBeNull()
       expect((await store.listDir('/d')).entries).toEqual(['/d/c'])
+      expect((await peer.listDir('/d')).entries).toEqual(['/d/c'])
+      // Nor once another drop came after both.
+      await peer.outdate()
+      expect(await store.refillDir('/d', LISTED, old, null, { partial })).toBeNull()
+      expect((await store.listDir('/d')).entries).toEqual(['/d/c'])
     })
-    expect((await peer.listDir('/d')).entries).toEqual(['/d/c'])
+    expect(await peer.listDir('/d')).toEqual(EXPIRED)
   })
 
   // Twin of test_many_paths_are_observed_a_page_at_a_time.

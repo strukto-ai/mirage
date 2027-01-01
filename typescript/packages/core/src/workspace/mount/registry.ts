@@ -72,6 +72,7 @@ import { pathVisible } from '../../utils/hidden.ts'
 import { type IdSource, SystemIdSource } from '../../utils/ids.ts'
 import { mountKey } from '../../utils/key_prefix.ts'
 import { normDir } from '../../utils/path.ts'
+import { asyncContextIsolatesTasks } from '../../stdlib/contextvars.ts'
 import { rstripSlash, stripSlash, compareCodePoints } from '../../stdlib/str.ts'
 import type { VFS } from '../../vfs/base.ts'
 import { BinViewVFS } from '../../vfs/bin/bin.ts'
@@ -241,16 +242,23 @@ export class MountRegistry {
    * answer. A host that drops them itself, outside any line, says what later
    * commands may be served and names no change: one already running keeps the
    * answers it has asked for, as a program keeps what it has read, and none of
-   * them is kept for another command. Mirrors Python's
-   * `MountRegistry.drop_caches`.
+   * them is kept for another command. Where async context does not isolate
+   * tasks, a host's call reads as the command's that is running, so every call
+   * that names no client counts as the host's there; a runtime's own goes
+   * through `settle`. Mirrors Python's `MountRegistry.drop_caches`.
    *
    * @param by the client that wrote, whose `reaches` names the mounts it may
    *   have changed; null for every mount.
    */
   async dropCaches(by: BackendClient | null = null): Promise<void> {
+    const within =
+      asyncContextIsolatesTasks && (currentCaller().session !== null || commandStarted() !== null)
+    await this.dropReached(by, by === null && !within)
+  }
+
+  private async dropReached(by: BackendClient | null, outside: boolean): Promise<void> {
     const mounts = this.allMounts()
     const reached = mounts.filter((m) => by === null || (by.reaches?.(m.vfs.client) ?? true))
-    const outside = by === null && currentCaller().session === null && commandStarted() === null
     for (const mount of reached) this.changes.note(mount.prefix, outside)
     const cache = this.cacheStore
     // Every mount: one clear of the file cache, not a scan per mount.
@@ -288,8 +296,8 @@ export class MountRegistry {
     await runtime.settle()
     if (runtime.fileEffectsDispatched) return
     const machine = runtime.machine
-    if (machine === null) await this.dropCaches()
-    else await SERVED_BY.run(machine.name, () => this.dropCaches())
+    if (machine === null) await this.dropReached(null, false)
+    else await SERVED_BY.run(machine.name, () => this.dropReached(null, false))
   }
 
   /**

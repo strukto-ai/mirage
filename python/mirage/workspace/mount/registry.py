@@ -317,13 +317,25 @@ class MountRegistry:
             by (BackendClient | None): the client that wrote, whose ``reaches``
                 names the mounts it may have changed; None for every mount.
         """
-        mounts = self.mounts()
-        reached = [m for m in mounts if by is None or by.reaches(m.vfs.client)]
         outside = (
             by is None
             and current_caller().session is None
             and command_started() is None
         )
+        await self._drop_reached(by, outside)
+
+    async def _drop_reached(
+        self, by: BackendClient | None, outside: bool
+    ) -> None:
+        """Drop what the mounts ``by`` reaches keep.
+
+        Args:
+            by (BackendClient | None): the client that wrote, None for every
+                mount.
+            outside (bool): a host dropped them, outside any line.
+        """
+        mounts = self.mounts()
+        reached = [m for m in mounts if by is None or by.reaches(m.vfs.client)]
         for mount in reached:
             self.changes.note(mount.prefix, dropped=outside)
         cache = self._file_cache
@@ -367,7 +379,7 @@ class MountRegistry:
             machine = runtime.machine
             token = SERVED_BY.set(None if machine is None else machine.name)
             try:
-                await self.drop_caches()
+                await self._drop_reached(None, outside=False)
             finally:
                 SERVED_BY.reset(token)
 

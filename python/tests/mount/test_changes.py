@@ -76,12 +76,13 @@ async def test_a_hosts_own_drop_is_waited_out_and_reaches_no_reader(path):
     changes = RecentChanges(clock, 1)
     changes.note("/data/g")
     count = changes.count
+    clock.advance(0.5)
     changes.note(path, dropped=True)
     assert changes.count == count
     assert not changes.reached_since(0, ["/data/f"])
     assert changes.reached_since(0, ["/data/g"])
     await changes.wait_out({"/data": 0.0}, "box")
-    assert clock.monotonic() == 1.0
+    assert clock.monotonic() == 1.5
     changes.note("/data/f")
     assert not changes.reached_since(0, ["/other"])
     assert changes.reached_since(count, ["/data/f"])

@@ -1372,6 +1372,28 @@ async def test_a_hosts_drop_leaves_a_command_what_it_asked_for():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("changed", [False, True])
+async def test_a_command_holds_what_it_read_ahead_by_another_fetch(changed):
+    manager = CacheManager(
+        RAMFileCacheStore(), RAMIndexCacheStore(ttl=600), "/data/", True
+    )
+    path, fetch = _spec("/data/a"), _Fetches(b"body")
+    reading = asyncio.ensure_future(manager.fill(path, fetch))
+    await asyncio.sleep(0)
+    async with command_scope():
+        joining = asyncio.ensure_future(manager.fill(path, fetch, ahead=True))
+        await asyncio.sleep(0)
+        if changed:
+            await manager.drop()
+        fetch.release.set()
+        assert await reading == await joining == b"body"
+        await manager.drop(outside=True)
+        held = manager.take_ahead(path)
+        assert held == (None if changed else (b"body", None))
+    assert fetch.calls == 1
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("in_flight", [False, True])
 async def test_a_change_takes_from_a_command_what_it_read_ahead(in_flight):
     manager = CacheManager(

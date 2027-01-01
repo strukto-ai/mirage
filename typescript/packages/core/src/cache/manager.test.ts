@@ -1237,6 +1237,23 @@ describe('concurrent cold reads of one file', () => {
     expect(fetch.calls).toBe(2)
   })
 
+  // Twin of test_a_command_holds_what_it_read_ahead_by_another_fetch.
+  it.each([false, true])("are held from another reader's fetch, changed: %s", async (changed) => {
+    const [manager] = managed()
+    const fetch = new Fetches(['body'])
+    const reading = manager.fill(spec(), fetch.fetch)
+    await commandScope(async () => {
+      const joining = manager.fill(spec(), fetch.fetch, undefined, { ahead: true })
+      if (changed) await manager.drop()
+      fetch.release.open()
+      expect(DEC.decode(await reading)).toBe('body')
+      expect(DEC.decode(await joining)).toBe('body')
+      await manager.drop(true, true)
+      expect(manager.takeAhead(spec())).toEqual(changed ? null : [ENC.encode('body'), null])
+    })
+    expect(fetch.calls).toBe(1)
+  })
+
   // Twin of test_a_change_takes_from_a_command_what_it_read_ahead.
   it.each([false, true])('are given up at a change, one in flight: %s', async (inFlight) => {
     const [manager] = managed()

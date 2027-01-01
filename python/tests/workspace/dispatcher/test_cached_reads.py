@@ -13,11 +13,14 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import errno
+from dataclasses import replace
 from unittest.mock import AsyncMock
 
 import pytest
 
+from mirage.cache.context import publish_read
 from mirage.cache.file.config import CacheConfig
+from mirage.cache.index.scope import command_scope
 from mirage.context import (
     reset_caller,
     set_current_session,
@@ -41,11 +44,14 @@ from mirage.types import (
     FileType,
     MountMode,
     PathSpec,
+    ReadPolicy,
+    ReadSpec,
 )
 from mirage.utils.ranges import slice_window
 from mirage.vfs.ram import RAMVFS
 from mirage.workspace import Workspace
 from mirage.workspace.mount.mount import MountEntry
+from mirage.workspace.mount.spec import Mount
 from tests.fixtures.dispatched import TAPE, StandInRAM, Tape, mocked_dispatcher
 from tests.fixtures.dispatched_ops import (
     CachingRAM,
@@ -483,4 +489,48 @@ async def test_retained_stat_runs_current_policy_without_backend(
         call.assert_not_awaited()
     finally:
         reset_caller(token)
+        await ws.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("fresh", [False, True])
+@pytest.mark.parametrize("now", ["v1", "v2"])
+async def test_a_command_reads_what_it_read_ahead_before_a_newer_copy(
+    fresh, now
+):
+    reads: list[str] = []
+
+    class Stamped(CachingRAM):
+        read_revalidatable = True
+
+        async def stat(self, path):
+            return replace(await super().stat(path), fingerprint=now)
+
+        async def read(self, path, *args, **kwargs):
+            reads.append(path.virtual)
+            return await super().read(path, *args, **kwargs)
+
+    vfs = Stamped()
+    vfs._store.files["/f"] = b"backend"
+    policy = ReadSpec(policy=ReadPolicy.FRESH) if fresh else ReadSpec()
+    ws = Workspace({"/data": Mount(vfs, read=policy)}, cache=CacheConfig())
+    path = path_of("/data/f")
+    manager = ws.registry.mount_for("/data/f").cache_manager
+
+    async def ahead() -> bytes:
+        publish_read("/data/f", b"old", "v1")
+        return b"old"
+
+    try:
+        async with command_scope():
+            await manager.fill(path, ahead, ahead=True)
+            await manager.drop(outside=True)
+            # Another command's read, since the drop.
+            await ws.cache.set("/data/f", b"new", fingerprint="v2")
+            served, _ = await ws.dispatch("read", path)
+        assert served == (b"new" if fresh and now == "v2" else b"old")
+        assert reads == []
+        # The newer copy is there for the next command, whatever A was served.
+        assert await ws.cache.get("/data/f") == b"new"
+    finally:
         await ws.close()

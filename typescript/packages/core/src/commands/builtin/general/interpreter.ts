@@ -12,7 +12,12 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { currentCaller, missingProgram, withCaller } from '../../../context/session_context.ts'
+import {
+  currentCaller,
+  missingProgram,
+  withCaller,
+  endsCaller,
+} from '../../../context/session_context.ts'
 import { chunks } from '../../../io/cooperative.ts'
 import { checkMemory } from '../../../io/memory.ts'
 import { BytePipe } from '../../../io/pipe.ts'
@@ -33,7 +38,7 @@ import {
 } from '../../../shell/console/index.ts'
 import { STOP_WAIT_SECONDS } from '../../../execution/job/constants.ts'
 import type { PathSpec, Producer } from '../../../types.ts'
-import { errorVirtualPath, isFsError, isAborting } from '../../../errors/fs.ts'
+import { errorVirtualPath, isFsError } from '../../../errors/fs.ts'
 import { CommandTimeoutError } from '../../../errors/types.ts'
 import { runCancellable } from '../../../utils/abort.ts'
 import { concat } from '../../../stdlib/bytes.ts'
@@ -317,7 +322,7 @@ export function runtimeVersion(
     try {
       return await runtime.version(env, output, errors, stop, timeoutSeconds)
     } catch (err) {
-      if (isAborting(err)) throw err
+      if (endsCaller(err)) throw err
       const message = err instanceof Error ? err.message : String(err)
       await errors(encodeText(`${label}: ${message}\n`))
       return { exitCode: runtimeUnavailable(err) ? NOT_FOUND_STATUS : 1 }

@@ -124,7 +124,13 @@ export class Reconciler {
   // Inside a command, what an earlier probe of the same command got from the
   // backend is reused (CacheManager.probedStat) until a write lands: the
   // verdict and its reactions still run, only the round trip is skipped.
-  private async probe(mount: MountEntry, path: string): Promise<Verdict> {
+  // `ahead`, the token of bytes the command read ahead, is checked in place of
+  // the cached copy, which then stays.
+  private async probe(
+    mount: MountEntry,
+    path: string,
+    ahead: string | null = null,
+  ): Promise<Verdict> {
     const scope = scopeOf(mount, path)
     const manager = mount.cacheManager
     let remoteStat: unknown = manager?.probedStat(scope) ?? null
@@ -163,7 +169,9 @@ export class Reconciler {
       await this.drop(mount, path, true)
       return Verdict.UNKNOWN
     }
-    if (!(await this.cache.isFresh(path, fp))) {
+    if (ahead !== null) {
+      if (ahead !== fp) return Verdict.STALE
+    } else if (!(await this.cache.isFresh(path, fp))) {
       await this.drop(mount, path, true)
       return Verdict.STALE
     }
@@ -187,9 +195,13 @@ export class Reconciler {
   // reads cold. Throwing instead would be strictly worse -- it serves nothing
   // and protects nothing further, and inside a recursive walk one transient
   // stat would abort the whole traversal rather than the one file.
-  private async probeOrUnknown(mount: MountEntry, path: string): Promise<Verdict> {
+  private async probeOrUnknown(
+    mount: MountEntry,
+    path: string,
+    ahead: string | null = null,
+  ): Promise<Verdict> {
     try {
-      return await this.probe(mount, path)
+      return await this.probe(mount, path, ahead)
     } catch (err) {
       if (isEnoent(err) || isEnotdir(err)) throw err
       // A backend that cannot answer is one thing; a bug in the probe path
@@ -218,6 +230,17 @@ export class Reconciler {
     // Bounded: the store expires the entry at the bound it was stored with.
     if (mount.read.policy !== ReadPolicy.FRESH) return true
     const verdict = await this.probeOrUnknown(mount, path)
+    if (verdict === Verdict.GONE) throw enoent(path)
+    return verdict === Verdict.FRESH
+  }
+
+  // Gate what the command read ahead, as mayServeCached gates the cached copy:
+  // under `fresh` the probe is held against the token the bytes were read with,
+  // whatever the cache holds since.
+  async mayServeAhead(mount: MountEntry, path: string, token: string | null): Promise<boolean> {
+    if (mount.read.policy !== ReadPolicy.FRESH) return true
+    if (token === null) return false
+    const verdict = await this.probeOrUnknown(mount, path, token)
     if (verdict === Verdict.GONE) throw enoent(path)
     return verdict === Verdict.FRESH
   }

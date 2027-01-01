@@ -495,9 +495,10 @@ By default, indexed searches inherit `walk_limit`. If you set a finite
 ### `search_inline_bytes`
 
 A search can return each matching file's content with its path, so `grep` and
-`rg` don't have to read the file again. By default one line's searches may
-return 1 MiB of content in all. Mirage reads the files past that again, in
-batches.
+`rg` don't have to read the file again. By default one search may return 1 MiB
+of content, split among the folders the command names. A command whose folders
+sit on several mounts can run a search for each, every one with its own 1 MiB.
+Mirage reads the files past that again, in batches.
 
 If your search has already read every file, as one without a text index has,
 raise the budget. Set `search_inline_bytes` (`searchInlineBytes` in TypeScript)

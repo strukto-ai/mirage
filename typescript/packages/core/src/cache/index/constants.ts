@@ -39,7 +39,7 @@ export const LISTING_TRUST_WINDOW = 1
 // backend stat.
 export const PROBED_LIMIT = 4096
 
-// How many drops by the host a RAM index tells apart. A command that began
+// How many drops by the host an index tells apart. A command that began
 // before the oldest is served as if it had begun just after it, which costs it
 // at most a listing.
 export const DROPS_KEPT = 1024

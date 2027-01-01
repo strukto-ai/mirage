@@ -71,9 +71,10 @@ export interface ReadDirOptions extends Handed {
    */
   readonly remainingDepth?: number
   /**
-   * Fires when the caller is stopped. Mirage stops waiting for the listing
-   * then and keeps nothing it answers, so end the request too. Python cancels
-   * the task.
+   * Fires when nothing wants the listing any more, so end the request then.
+   * Once the line is stopped, Mirage waits for it no longer and keeps nothing
+   * it answers; where only the walk that asked has ended, an answer that still
+   * comes may be kept. Python cancels the task.
    */
   readonly signal?: AbortSignal | undefined
 }

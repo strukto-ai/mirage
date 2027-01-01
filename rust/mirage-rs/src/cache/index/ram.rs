@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::hash::BuildHasher;
 use std::ops::Bound;
 
@@ -20,6 +20,8 @@ const SLASH: u8 = b'/';
 /// token taken before it is refused.
 const OBSERVED_PATHS: usize = 4096;
 const OBSERVED_BYTES: usize = 256 * 1024;
+/// How many `outdate`s a refill in flight is checked against.
+const DROPS_KEPT: usize = 1024;
 
 /// How many folder uses past twice the listings held the index keeps
 /// before it forgets those of folders holding no listing.
@@ -555,8 +557,8 @@ pub struct RAMIndex<R> {
     ttl: f64,
     observation: u64,
     observed: Observed,
-    /// The observation the last `outdate` gave.
-    outdated: u64,
+    /// The observations the latest `DROPS_KEPT` `outdate`s gave, oldest first.
+    outdated: VecDeque<u64>,
     /// The last stamp a listing was given.
     stamps: u64,
     entries: Entries<R>,
@@ -589,7 +591,7 @@ impl<R> RAMIndex<R> {
             ttl,
             observation: 0,
             observed: Observed::default(),
-            outdated: 0,
+            outdated: VecDeque::new(),
             stamps: 0,
             entries: Entries::new(),
             listings: Map::default(),
@@ -1272,7 +1274,8 @@ impl<R> RAMIndex<R> {
     /// When the fetch that took `token` began, None where the listing of
     /// `folder` it brought may not be kept: a store-wide change since, a
     /// child observed in the folder since that `entries` leave out, or a
-    /// listing held that was fetched after an `outdate` it began before.
+    /// listing held that was fetched after an `outdate` it began before,
+    /// however many came since.
     fn refill_began(
         &self,
         token: &[u8],
@@ -1280,11 +1283,13 @@ impl<R> RAMIndex<R> {
         entries: &[(&[u8], R, bool)],
     ) -> Option<u64> {
         let token = std::str::from_utf8(token).ok()?.parse::<u64>().ok()?;
-        let newer = token < self.outdated
-            && self
-                .listings
-                .get(folder)
-                .is_some_and(|held| held.began >= self.outdated);
+        let newer = self.listings.get(folder).is_some_and(|held| {
+            self.outdated
+                .iter()
+                .rev()
+                .take_while(|at| token < **at)
+                .any(|at| *at <= held.began)
+        });
         (token <= self.observation
             && !newer
             && self.observed.admits(
@@ -1300,8 +1305,11 @@ impl<R> RAMIndex<R> {
     /// was there before asks with the one it had, and is served them on.
     pub fn outdate(&mut self) -> u64 {
         self.observation += 1;
-        self.outdated = self.observation;
-        self.outdated
+        self.outdated.push_back(self.observation);
+        if self.outdated.len() > DROPS_KEPT {
+            self.outdated.pop_front();
+        }
+        self.observation
     }
 
     /// Note each path seen to exist, for the refills in flight, and expire
@@ -1468,7 +1476,7 @@ impl<R> RAMIndex<R> {
         let limit = self.limit;
         *self = Self {
             observation: self.observation,
-            outdated: self.outdated,
+            outdated: std::mem::take(&mut self.outdated),
             stamps: self.stamps,
             ..Self::new(self.ttl)
         };
@@ -2166,6 +2174,17 @@ mod tests {
         assert_eq!(seen(&mut store, 0).unwrap(), ["/d/b"]);
         assert_eq!(seen(&mut store, since).unwrap(), ["/d/b"]);
         assert!(refill(&mut store, "/d", &["a"], token, 1.0).is_none());
+        // Nor once another drop came after both.
+        store.outdate();
+        assert!(refill(&mut store, "/d", &["a"], token, 1.0).is_none());
+        assert_eq!(seen(&mut store, since).unwrap(), ["/d/b"]);
+        // Fetches no drop came between replace each other as they land.
+        let (first, second) = (store.refill_token(), {
+            store.invalidate_missing(&[b"/other/x"], 1.0);
+            store.refill_token()
+        });
+        assert!(refill(&mut store, "/d", &["c"], second, 1.0).is_some());
+        assert!(refill(&mut store, "/d", &["d"], first, 1.0).is_some());
         store.clear();
         assert!(refill(&mut store, "/d", &["a"], later, 1.0).is_none());
     }

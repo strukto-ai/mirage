@@ -32,6 +32,7 @@ import {
 import {
   CHILDREN_PREFIX,
   DEFAULT_KEY_PREFIX,
+  DROPS_KEPT,
   ENTRY_PREFIX,
   FOLDERS_PREFIX,
   FRESH_PREFIX,
@@ -91,6 +92,18 @@ const PATH_REGISTRY =
   `
 local function track(registry, prefixes, paths)
   for _, path in ipairs(paths) do redis.call('ZADD', registry, 0, path) end
+end
+-- The registry names every folder with a listing. One it leaves out shows that
+-- Redis evicted the registry with the index's generation and a new one was
+-- begun since, which the host then recovers as it does a missing one.
+local function check_registry(registry, prefix, path)
+  if redis.call('EXISTS', prefix .. path) == 1
+      and not redis.call('ZSCORE', registry, path) then
+    redis.call('ZREM', registry, '')
+  end
+  if not redis.call('ZSCORE', registry, '') then
+    error('MIRAGE_INDEX_REGISTRY_MISSING')
+  end
 end
 local function prune(registry, prefixes, path)
   for _, prefix in ipairs(prefixes) do
@@ -448,13 +461,11 @@ return {0, ARGV[1]}
 const DELETE_PATHS =
   LISTING_HISTORY +
   `
-if not redis.call('ZSCORE', KEYS[1], '') then
-  error('MIRAGE_INDEX_REGISTRY_MISSING')
-end
 local prefixes = {ARGV[1], ARGV[2], ARGV[3], ARGV[4]}
 local removed = cjson.decode(ARGV[5])
 local excluded = cjson.decode(ARGV[7])
 local root, lower, upper = path_range(ARGV[6])
+check_registry(KEYS[1], ARGV[2], root)
 local page = tonumber(ARGV[9])
 local after = ARGV[8] == '' and '[' .. lower or '(' .. ARGV[8]
 local paths = redis.call('ZRANGEBYLEX', KEYS[1], after, '(' .. upper,
@@ -561,13 +572,17 @@ local function observations(state, log, fresh)
   return fresh
 end
 local function refill_holds(generation, token, folder, listing, meta)
-  -- One fetched before a host's drop gives way to one fetched after it.
-  local current = redis.call('GET', generation)
-  if current and string.match(listing.generation, '^(.*):[^:]*$') ~= current then
-    local directory = redis.call('GET', generation .. ':' .. folder)
-    if directory and redis.call('HGET', meta, 'generation')
-        == current .. ':' .. directory then
-      return false
+  -- One fetched before a host's drop gives way to one fetched after it,
+  -- however many drops came since: the index's generations, newest first,
+  -- tell which of the two is older.
+  local began = string.match(listing.generation, '^(.*):[^:]*$')
+  local held = redis.call('HGET', meta, 'generation') or ''
+  local index, directory = string.match(held, '^(.*):([^:]*)$')
+  if index and index ~= began
+      and directory == redis.call('GET', generation .. ':' .. folder) then
+    for _, drop in ipairs(redis.call('LRANGE', generation .. '-drops', 0, -1)) do
+      if drop == began then break end
+      if drop == index then return false end
     end
   end
   local state, log = generation .. '-observations', generation .. '-observed'
@@ -601,7 +616,7 @@ end
 
 // Begins the index's generation where it has none. No listing could be
 // served then, so the path registry is whole as it stands: there is no
-// earlier one's key to scan the server for.
+// earlier one's key to scan the server for, or `check_registry` finds one.
 const INDEX_BEGIN = `
 local function begin_index(generation, registry, token)
   if redis.call('SET', generation, token, 'NX') then
@@ -636,6 +651,9 @@ if before then
 else
   begin_index(KEYS[1], KEYS[2], ARGV[1])
 end
+local drops = KEYS[1] .. '-drops'
+redis.call('LPUSH', drops, ARGV[1])
+redis.call('LTRIM', drops, 0, tonumber(ARGV[2]) - 1)
 return before or ''
 `
 
@@ -681,11 +699,9 @@ if ARGV[8] ~= '' and not refill_holds(
     KEYS[1]) then
   return nil
 end
-if not redis.call('ZSCORE', KEYS[3], '') then
-  error('MIRAGE_INDEX_REGISTRY_MISSING')
-end
 local prefixes = {ARGV[2], ARGV[3], ARGV[4], ARGV[5]}
 local path = string.sub(KEYS[1], #ARGV[3] + 1)
+check_registry(KEYS[3], ARGV[3], path)
 track(KEYS[3], prefixes, {path})
 local _, listed, folders = listing_keys(ARGV[3], path)
 local listing = intact(ARGV[3], path) and redis.call('ZRANGE', listed, 1, -1) or {}
@@ -1595,7 +1611,7 @@ export class RedisIndexCacheStore extends IndexCacheStore {
     const c = await this.client()
     return (await c.eval(RENEW_INDEX, {
       keys: [this.generationKey, this.pathsKey],
-      arguments: [generation],
+      arguments: [generation, String(DROPS_KEPT)],
     })) as string
   }
 

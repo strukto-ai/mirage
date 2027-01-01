@@ -642,7 +642,13 @@ async def test_an_older_fetch_never_replaces_one_from_after_the_drop(
         late = await store.refill_dir("/d", LISTED, old, partial=partial)
         assert late is None
         assert (await store.list_dir("/d")).entries == ["/d/c"]
-    assert (await peer.list_dir("/d")).entries == ["/d/c"]
+        assert (await peer.list_dir("/d")).entries == ["/d/c"]
+        # Nor once another drop came after both.
+        await peer.outdate()
+        late = await store.refill_dir("/d", LISTED, old, partial=partial)
+        assert late is None
+        assert (await store.list_dir("/d")).entries == ["/d/c"]
+    assert await peer.list_dir("/d") == EXPIRED
 
 
 @pytest.mark.asyncio

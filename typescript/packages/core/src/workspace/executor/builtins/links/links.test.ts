@@ -933,3 +933,22 @@ describe('realpath and readlink -f over link loops', () => {
     )
   })
 })
+
+it('ln goes on past a backup rename its backend gave up', async () => {
+  class GivesUp extends RAMVFS {
+    override rename(...args: Parameters<RAMVFS['rename']>): Promise<void> {
+      if (args[0].virtual === '/d/a')
+        return Promise.reject(new DOMException('gave up', 'AbortError'))
+      return super.rename(...args)
+    }
+  }
+  const ws = new Workspace({ '/d': new GivesUp(), '/s': new RAMVFS() }, { mode: MountMode.WRITE })
+  try {
+    await ws.shell('touch /s/a /s/b /d/a /d/b')
+    const io = await ws.shell('ln -sb /s/a /s/b /d; readlink /d/b')
+    expect(DEC.decode(io.stdout)).toBe('/s/b\n')
+    expect(err(io)).toMatch(/^ln: cannot backup '\/d\/a': .*gave up\n$/)
+  } finally {
+    await ws.close()
+  }
+})
