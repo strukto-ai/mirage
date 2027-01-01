@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::commands::builtin::utils::records::{Records, Take};
+use crate::io::memory::memory_fits;
 use crate::utils::utf8::unit_len;
 use crate::{
     Stream, StreamError,
@@ -120,6 +121,11 @@ fn one_utf8_character(raw: &[u8]) -> bool {
 fn option_bytes(text: &str) -> Vec<u8> {
     text.chars().map(|ch| ch as u8).collect()
 }
+
+fn exhausted() -> StreamError {
+    StreamError::refusal(b"join: memory exhausted", 1)
+}
+
 fn refusal(message: impl AsRef<str>) -> StreamError {
     StreamError::new(format!("join: {}", message.as_ref()))
 }
@@ -620,19 +626,25 @@ impl Join {
         self.layout = Some(layout);
     }
 
-    fn print_field(&self, value: &[u8], first: bool, out: &mut Vec<u8>) {
+    fn print_field(&self, value: &[u8], first: bool, out: &mut Vec<u8>) -> Result<(), StreamError> {
         if !first {
             out.extend_from_slice(&self.config.separator);
         }
-        match &self.config.filler {
-            Some(filler) if value.is_empty() => out.extend_from_slice(filler),
-            _ => out.extend_from_slice(value),
+        let value = match &self.config.filler {
+            Some(filler) if value.is_empty() => filler,
+            _ => value,
+        };
+        // A line may name one field any number of times.
+        if !memory_fits(value.len()) {
+            return Err(exhausted());
         }
+        out.extend_from_slice(value);
+        Ok(())
     }
 
     /// A joined line shows FILE1's spelling of the key, as -i joins `a`
     /// with `A`.
-    fn print(&self, lines: [Option<&Line>; 2], out: &mut Vec<u8>) {
+    fn print(&self, lines: [Option<&Line>; 2], out: &mut Vec<u8>) -> Result<(), StreamError> {
         let key = lines[0].or(lines[1]).unwrap().key();
         if let Some(layout) = &self.layout {
             for (at, &[number, index]) in layout.iter().enumerate() {
@@ -644,41 +656,43 @@ impl Join {
                         _ => &[],
                     }
                 };
-                self.print_field(value, at == 0, out);
+                self.print_field(value, at == 0, out)?;
             }
         } else {
-            self.print_field(key, true, out);
+            self.print_field(key, true, out)?;
             for (side, line) in lines.into_iter().enumerate() {
                 let Some(line) = line else { continue };
                 for (index, &span) in line.fields.iter().enumerate() {
                     if index as u64 != self.sides[side].key {
-                        self.print_field(line.field(span), false, out);
+                        self.print_field(line.field(span), false, out)?;
                     }
                 }
             }
         }
         out.push(self.terminator);
+        Ok(())
     }
 
-    fn print_current(&self, side: usize, out: &mut Vec<u8>) {
+    fn print_current(&self, side: usize, out: &mut Vec<u8>) -> Result<(), StreamError> {
         if self.sides[side].shown {
             let mut lines = [None, None];
             lines[side] = self.sides[side].line.as_ref();
-            self.print(lines, out);
+            self.print(lines, out)?;
         }
+        Ok(())
     }
 
-    fn pump(&mut self, out: &mut Vec<u8>) {
+    fn pump(&mut self, out: &mut Vec<u8>) -> Result<(), StreamError> {
         let limit = out.len().saturating_add(OUTPUT);
         loop {
             if out.len() >= limit && self.busy() {
-                return;
+                return Ok(());
             }
             match self.phase {
                 Phase::Open(side) | Phase::AfterHeader(side) => {
                     let header = matches!(self.phase, Phase::AfterHeader(_));
                     if !self.advance(side) {
-                        return;
+                        return Ok(());
                     }
                     if side == 0 {
                         self.phase = if header {
@@ -694,7 +708,7 @@ impl Join {
                         let lines = [self.sides[0].line.as_ref(), self.sides[1].line.as_ref()];
                         if self.config.header && lines.iter().any(Option::is_some) {
                             // Even -v prints headers, which never affect order checks.
-                            self.print(lines, out);
+                            self.print(lines, out)?;
                             self.phase = Phase::AfterHeader(0);
                         }
                     }
@@ -716,19 +730,19 @@ impl Join {
                     // The next line is read, and its order checked, before
                     // this one counts as unpaired (GNU 9.7).
                     let side = usize::from(order.is_gt());
-                    self.print_current(side, out);
+                    self.print_current(side, out)?;
                     self.phase = Phase::Unpaired(side);
                 }
                 Phase::Unpaired(side) => {
                     if !self.advance(side) {
-                        return;
+                        return Ok(());
                     }
                     self.lone_seen = true;
                     self.phase = Phase::Compare;
                 }
                 Phase::Group(side) => {
                     if !self.advance(side) {
-                        return;
+                        return Ok(());
                     }
                     match self.sides[side].line.take() {
                         Some(line) if self.compare(line.key(), self.groups[0][0].key()).is_eq() => {
@@ -753,9 +767,9 @@ impl Join {
                     while self.config.paired && i < left.len() {
                         if out.len() >= limit {
                             self.phase = Phase::Pairs(i, j);
-                            return;
+                            return Ok(());
                         }
-                        self.print([Some(&left[i]), Some(&right[j])], out);
+                        self.print([Some(&left[i]), Some(&right[j])], out)?;
                         j += 1;
                         if j == right.len() {
                             i += 1;
@@ -774,7 +788,7 @@ impl Join {
                     // Once the other file has ended no line counts as
                     // unpaired.
                     if self.sides[side].line.is_some() && self.still_reading(side) {
-                        self.print_current(side, out);
+                        self.print_current(side, out)?;
                         self.phase = Phase::TailRead(side);
                     } else if side == 0 {
                         self.phase = Phase::Tail(1);
@@ -785,16 +799,16 @@ impl Join {
                                 .extend_from_slice(b"join: input is not in sorted order\n");
                         }
                         self.phase = Phase::Done;
-                        return;
+                        return Ok(());
                     }
                 }
                 Phase::TailRead(side) => {
                     if !self.advance(side) {
-                        return;
+                        return Ok(());
                     }
                     self.phase = Phase::Tail(side);
                 }
-                Phase::Done => return,
+                Phase::Done => return Ok(()),
             }
         }
     }
@@ -809,8 +823,7 @@ impl Stream for Join {
     }
 
     fn finish(&mut self, out: &mut Vec<u8>) -> Result<(), StreamError> {
-        self.pump(out);
-        Ok(())
+        self.pump(out)
     }
 
     fn wants(&self) -> Option<usize> {
@@ -833,15 +846,13 @@ impl Stream for Join {
         self.sides[side.min(1)]
             .input
             .push(input)
-            .map_err(|_| StreamError::refusal(b"join: memory exhausted", 1))?;
-        self.pump(out);
-        Ok(())
+            .map_err(|_| exhausted())?;
+        self.pump(out)
     }
 
     fn end_input(&mut self, side: usize, out: &mut Vec<u8>) -> Result<(), StreamError> {
         self.sides[side.min(1)].input.end();
-        self.pump(out);
-        Ok(())
+        self.pump(out)
     }
 
     fn busy(&self) -> bool {
@@ -852,8 +863,7 @@ impl Stream for Join {
     }
 
     fn drain(&mut self, out: &mut Vec<u8>) -> Result<(), StreamError> {
-        self.pump(out);
-        Ok(())
+        self.pump(out)
     }
 
     fn status(&self) -> i32 {
@@ -869,6 +879,7 @@ impl Stream for Join {
 mod tests {
     use super::*;
     use crate::config;
+    use crate::io::memory::within;
 
     fn join(options: &str, left: &[u8], right: &[u8]) -> (Vec<u8>, Vec<u8>, i32) {
         let config = config(
@@ -917,6 +928,31 @@ mod tests {
         );
         let whole = join(r#"{"delimiter":"\n","separator":":"}"#, b"a b\n", b"a b\n");
         assert_eq!(whole.0, b"a b\n");
+    }
+
+    #[test]
+    fn a_line_takes_no_more_at_once_than_the_host_allows() {
+        let filler = "e".repeat(2000);
+        let options = [["o", "1.2,2.7,1.2"], ["e", &filler]];
+        let config = serde_json::json!({
+            "options": options, "operands": ["a", "b"], "argv": ["a", "b"],
+        });
+        let run = || {
+            let mut stream = open(config.to_string().as_bytes()).unwrap();
+            let mut out = Vec::new();
+            stream.feed_input(0, b"a 1\n", &mut out)?;
+            stream.end_input(0, &mut out)?;
+            stream.feed_input(1, b"a 2\n", &mut out)?;
+            stream.end_input(1, &mut out)?;
+            while stream.busy() {
+                stream.drain(&mut out)?;
+            }
+            Ok::<_, StreamError>(out)
+        };
+        let refused = within(1000, run).unwrap_err();
+        assert_eq!(refused.message, "join: memory exhausted");
+        let whole = format!("1 {filler} 1\n");
+        assert_eq!(within(3000, run).unwrap(), whole.as_bytes());
     }
 
     #[test]

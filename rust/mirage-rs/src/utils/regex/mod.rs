@@ -33,6 +33,7 @@ use self::parse::has_raw_byte;
 use self::parse::{Ast, Dialect, TOO_BIG};
 pub(crate) use self::search::{RecordScan, suits_automata};
 pub(crate) use self::step::{STEPS, Step};
+use crate::io::memory::memory_spent;
 use crate::utils::pcre::{self, Pcre};
 
 /// What a search given every step it asks for finds: it never pauses.
@@ -404,6 +405,9 @@ impl Engine {
         let mut hirs = Vec::new();
         let mut programs = Vec::new();
         for &ast in asts {
+            if memory_spent() {
+                return Err("memory exhausted");
+            }
             if backtracked(ast, options) {
                 programs.push(Program::new(ast, word, options.line, shape)?);
             } else {

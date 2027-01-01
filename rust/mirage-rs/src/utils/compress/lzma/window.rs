@@ -147,6 +147,12 @@ impl Tables {
     pub(super) fn bytes(&self) -> u64 {
         (self.hash_count + self.sons_count) as u64 * 4 + u64::from(self.size)
     }
+
+    /// The bytes of the tables a window is made with, before any input.
+    pub(super) fn made(&self) -> u64 {
+        let sons = if self.tree { 0 } else { self.sons_count };
+        (self.hash_count + sons) as u64 * 4
+    }
 }
 
 /// A tree finder's links, two for each position in the dictionary, in

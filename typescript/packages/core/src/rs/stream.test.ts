@@ -12,6 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import type { util } from 'zod'
 import { describe, expect, it, vi } from 'vitest'
 import { CHUNK_SIZE } from '../io/constants.ts'
 import { MemoryExhausted } from '../io/errors.ts'
@@ -32,6 +33,7 @@ import {
 import { StreamModule, compiledModule } from './wasm/stream_module.ts'
 
 const DECODE = { mode: 'decode', ignore_garbage: false }
+const JOIN = { options: [], operands: ['a', 'b'], argv: ['a', 'b'] }
 const MB = 1024 * 1024
 
 // The instance a stream runs on.
@@ -231,20 +233,110 @@ describe('the memory a stream grows', () => {
     })
   })
 
+  // What ends a stream opened and run under a budget of `budget` MB, in its own
+  // words or its host's, and the most the memory came to, in MB. A stream
+  // beside it goes on.
+  async function within(
+    budget: number,
+    kind: string,
+    config: Record<string, util.JSONType>,
+    line = 'x',
+  ): Promise<[string, number]> {
+    const module = new StreamModule(compiledModule(), 4 * MB, true)
+    const beside = new OpenStream('base64', DECODE, false, module)
+    const { memory } = instance(beside) as { memory: WebAssembly.Memory }
+    const inputs = [new TextEncoder().encode(`${line}\n`)]
+    let said = ''
+    await runWithMemory(new MemoryBudget(budget * MB, () => 0), () => {
+      try {
+        const stream = new OpenStream(kind, config, false, module)
+        for (let request = null; ;) {
+          while (stream.busy()) stream.drain()
+          request = stream.request()
+          if (request === null) break
+          const input = request[0].op === 'read' ? inputs.shift() : new Uint8Array()
+          stream.respond(input === undefined ? { end: true } : {}, input ?? [])
+        }
+        said = new TextDecoder().decode(stream.takeStderr())
+        stream.close()
+      } catch (err) {
+        said = String(err)
+      }
+      return Promise.resolve()
+    })
+    expect(new TextDecoder().decode(beside.feed(new TextEncoder().encode('aGk=')))).toBe('hi')
+    const size = memory.buffer.byteLength / MB
+    beside.close()
+    return [said, size]
+  }
+  const rows = (count: number, row: (n: string) => string): string[] =>
+    Array.from({ length: count }, (_, n) => row(String(n)))
+
+  it.each<[string, string, Record<string, util.JSONType>, string?]>([
+    ['a loop that doubles what it holds', 'sed', { pieces: [{ text: ':a;G;h;ba' }] }],
+    [
+      'a replacement that names a 1 MB line 512 times',
+      'sed',
+      { pieces: [{ text: `s/.*/${'&'.repeat(512)}/` }] },
+      'x'.repeat(MB),
+    ],
+    [
+      'a script of expressions',
+      'sed',
+      {
+        pieces: [{ text: rows(6000, (n) => `s/[a-z]x\\wyz${n}/y/I`).join('\n') }],
+        utf8: true,
+        extended: true,
+      },
+    ],
+    [
+      'a list of patterns',
+      'grep',
+      {
+        patterns: rows(8000, (n) => `[a-z]x\\wyz${n}`),
+        syntax: 'extended',
+        ignore_case: true,
+        utf8: true,
+      },
+    ],
+    ['a pattern of Unicode classes', 'rg', { patterns: ['\\w\\W'.repeat(3000)] }],
+    ['a pattern counted a great many times', 'rg', { patterns: ['\\w{100000}'] }],
+  ])('ends %s before it takes much more than is left', async (_, kind, config, line) => {
+    const [said, size] = await within(16, kind, config, line)
+    expect(said).toMatch(/memory exhausted|exceeds size limit/)
+    expect(size).toBeLessThan(64)
+  })
+
+  it.each(['awk', 'grep', 'rg', 'sed'])(
+    'takes no %s program too long to compile in what is left',
+    async (kind) => {
+      const text = 'x'.repeat(MB)
+      const config = {
+        awk: { program: `/${text}/`, operands: [], assignments: [], fs: [], environ: [] },
+        grep: { patterns: [text], syntax: 'basic' },
+        rg: { patterns: [text] },
+        sed: { pieces: [{ text: `/${text}/d` }] },
+      }[kind]
+      const [said, size] = await within(32, kind, config ?? {})
+      expect(said).toBe('Error: memory exhausted')
+      expect(size).toBeLessThan(4)
+    },
+  )
+
   it('counts what it takes as it opens, and leaves nothing open when that is too much', async () => {
     const module = new StreamModule(compiledModule(), 4 * MB, true)
-    const lzma = { operation: 'encode', format: 'lzma' }
-    await runWithMemory(new MemoryBudget(48 * MB, () => 0), () => {
+    const filler = { ...JOIN, options: [['e', 'x'.repeat(8 * MB)]] }
+    await runWithMemory(new MemoryBudget(12 * MB, () => 0), () => {
       const beside = new OpenStream('base64', DECODE, false, module)
       const { exports } = beside as unknown as { exports: { mirage_rs_open_count(): number } }
-      expect(() => new OpenStream('compress', lzma, false, module)).toThrow(MemoryExhausted)
+      expect(() => new OpenStream('join', filler, false, module)).toThrow(MemoryExhausted)
       expect(exports.mirage_rs_open_count()).toBe(1)
       expect(new TextDecoder().decode(beside.feed(new TextEncoder().encode('aGk=')))).toBe('hi')
       beside.close()
       return Promise.resolve()
     })
     await runWithMemory(new MemoryBudget(128 * MB, () => 0), () => {
-      new OpenStream('compress', lzma, false, module).close()
+      new OpenStream('join', filler, false, module).close()
       return Promise.resolve()
     })
   })

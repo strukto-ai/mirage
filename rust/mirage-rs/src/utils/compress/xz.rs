@@ -25,6 +25,7 @@ use self::vli::{vli, vli_size};
 use super::lzma::{self, AloneEncoder, CHUNK_MAX, Lzma2Encoder, MEMUSAGE_BASE, Ret};
 use super::{Codec, Failure, Step};
 use crate::StreamError;
+use crate::io::memory::memory_fits;
 
 const LZMA_HEADER: usize = 13;
 const IO_BUFFER_SIZE: usize = 8192;
@@ -135,10 +136,14 @@ fn block_bound(size: u64) -> u64 {
 
 /// The stages a chain's encoder starts with, as liblzma's makes them:
 /// Options for a start offset its converter refuses, and Mem for tables
-/// past what the engine addresses.
+/// past what the engine addresses or the host lets it take.
 fn admitted(chain: &[Named]) -> Result<Stages, Ret> {
     let stages = Stages::new(&specs(chain))?;
-    if encoder_memory(chain) >= ADDRESSABLE {
+    let made = chain
+        .last()
+        .and_then(Named::coder)
+        .map_or(0, |coder| coder.made());
+    if encoder_memory(chain) >= ADDRESSABLE || !memory_fits(made as usize) {
         return Err(Ret::Mem);
     }
     Ok(stages)

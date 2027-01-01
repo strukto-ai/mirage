@@ -2,6 +2,7 @@ use sha2::{Digest, Sha256};
 
 use super::tests::layout;
 use super::*;
+use crate::io::memory::within;
 
 /// The bytes a pinned line's file holds: a 31-bit linear congruential
 /// sequence's, half of them taken from the opcodes the branch converters
@@ -756,6 +757,27 @@ fn tables_past_what_the_engine_addresses_are_xzs_failed_allocation() {
         "-F lzma -9",
     ] {
         assert!(admitted(chain(options).1.first()).is_ok(), "{options}");
+    }
+}
+
+#[test]
+fn tables_past_what_the_host_allows_are_xzs_failed_allocation() {
+    // The hash table, and the links of a finder that keeps one for each
+    // position; a tree's wait for input.
+    for (options, mebibytes) in [
+        ("-6", 17),
+        ("-9 -e", 65),
+        ("-T1 -9", 65),
+        ("-3", 25),
+        ("-F lzma -7", 33),
+        ("-F raw --lzma2=dict=256MiB,mf=hc3", 1089),
+    ] {
+        let whole = coded(options, b"hello\n", 4096);
+        assert_eq!(whole.1, None, "{options}");
+        let allowed = within(mebibytes << 20, || coded(options, b"hello\n", 4096));
+        assert_eq!(allowed, whole, "{options}");
+        let refused = within((mebibytes - 2) << 20, || coded(options, b"hello\n", 4096));
+        assert_eq!(refused.1.as_deref(), Some(NO_MEMORY), "{options}");
     }
 }
 

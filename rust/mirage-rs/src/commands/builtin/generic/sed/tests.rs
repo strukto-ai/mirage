@@ -3,6 +3,7 @@ use std::collections::HashMap;
 use serde_json::{Value as Json, json};
 
 use crate::host::{Fault, Host};
+use crate::io::memory::within;
 
 struct Run {
     out: String,
@@ -979,6 +980,22 @@ fn script_files_named_dash_are_files() {
     host.files.insert("-".into(), b"DASH\n".to_vec());
     let config = json!({"pieces": expressions(&["R -"]), "inputs": ["/in"]});
     assert_eq!(run_host(config, host).out, "a\nDASH\nb\n");
+}
+
+#[test]
+fn a_space_takes_no_more_at_once_than_the_host_allows() {
+    let line = format!("{}\n", "a".repeat(2000));
+    for script in ["s/.*/&&/", "s/.*/\\u&&/", "s/a*/b&/g", "h;G", "h;H"] {
+        let run = within(1000, || sed(script, &line));
+        assert_eq!(
+            (run.err.as_str(), run.status),
+            ("sed: memory exhausted\n", 1),
+            "{script}"
+        );
+        let allowed = within(3000, || sed(script, &line));
+        assert_eq!(allowed.status, 0, "{script}");
+        assert_eq!(allowed.out, sed(script, &line).out, "{script}");
+    }
 }
 
 #[test]

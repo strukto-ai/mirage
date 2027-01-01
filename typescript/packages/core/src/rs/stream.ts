@@ -15,7 +15,6 @@
 import type { util } from 'zod'
 import { chunks } from '../io/cooperative.ts'
 import { MemoryExhausted } from '../io/errors.ts'
-import { memoryRoom } from '../io/memory.ts'
 import { YieldBudget } from '../io/yield_budget.ts'
 import { concat } from '../stdlib/bytes.ts'
 import { StreamRefusal } from './errors.ts'
@@ -59,7 +58,7 @@ export class OpenStream {
     this.active = { exports, module, handle }
     this.capacity = exports.mirage_rs_input_capacity()
     if (movable) module.keep(exports, this)
-    // An lzma encoder takes all it will hold as it opens.
+    // Opening one takes memory too: a list of patterns is compiled there.
     this.size = exports.memory.buffer.byteLength - grew
     this.charge()
   }
@@ -259,7 +258,10 @@ export class OpenStream {
   // gets a fresh instance.
   private guard<T>(call: () => T): T {
     const active = this.active
-    if (active !== undefined) this.size = active.exports.memory.buffer.byteLength
+    if (active !== undefined) {
+      this.size = active.exports.memory.buffer.byteLength
+      active.module.allow(active.exports, this.grown)
+    }
     try {
       const result = call()
       this.charge()
@@ -275,10 +277,9 @@ export class OpenStream {
 
   // What a stream holds (a record with no end, a table's cells) is in linear
   // memory, where the workspace's budget does not see it, and every stream of
-  // an isolate shares the instance. One whose own calls grew it past what its
-  // workspace has left is refused between calls, so the streams beside it go
-  // on, where a memory that ran out would trap them all. Each may grow it by
-  // what an idle instance keeps, so a full workspace can still sort a listing.
+  // an isolate shares the instance. One whose own calls grew it past what it
+  // may is refused between calls, so the streams beside it go on, where a
+  // memory that ran out would trap them all.
   private charge(): void {
     if (this.active?.module.metered !== true) return
     const { exports, module } = this.active
@@ -286,8 +287,8 @@ export class OpenStream {
     if (size === this.size) return
     this.grown += size - this.size
     this.size = size
-    const room = memoryRoom()
-    if (room === null || this.grown <= Math.max(room, module.recycle)) return
+    const room = module.room()
+    if (room === null || this.grown <= room) return
     this.exhausted = true
     this.close()
     throw new MemoryExhausted()

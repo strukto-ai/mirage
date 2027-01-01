@@ -15,6 +15,8 @@
 import MIRAGE_RS_WASM, { AHEAD } from '#mirage-rs-wasm'
 import type { util } from 'zod'
 import { SEALED } from '../../io/cooperative.ts'
+import { MemoryExhausted } from '../../io/errors.ts'
+import { memoryRoom } from '../../io/memory.ts'
 import { getLogger } from '../../utils/log.ts'
 import { StreamRefusal } from '../errors.ts'
 import { compileSync, type ModuleSource } from './module.ts'
@@ -24,6 +26,7 @@ const logger = getLogger('mirage.rs.wasm.stream_module')
 /** The raw ABI mirage-rs-wasm exports (`rust/wasm/src/lib.rs`). */
 export interface StreamExports {
   readonly memory: WebAssembly.Memory
+  mirage_rs_allow(bytes: number): void
   mirage_rs_args(len: number): number
   mirage_rs_open(kindLen: number, configLen: number): number
   mirage_rs_input_capacity(): number
@@ -65,6 +68,11 @@ const WORKERS =
   (globalThis as { navigator?: { userAgent: string } }).navigator?.userAgent ===
   'Cloudflare-Workers'
 const RECYCLE_BYTES = (WORKERS ? 8 : 32) * 1024 * 1024
+
+// The streams that open by compiling a pattern or a program, and the least
+// that takes for each byte of it.
+const COMPILED = new Set(['awk', 'grep', 'rg', 'sed'])
+const COMPILED_BYTES = 100
 
 const encoder = new TextEncoder()
 const decoder = new TextDecoder()
@@ -138,6 +146,27 @@ export class StreamModule {
     readonly recycle = RECYCLE_BYTES,
     readonly metered = WORKERS,
   ) {}
+
+  /**
+   * The most bytes a stream may grow the instance by: what its workspace has
+   * left, or what an idle instance keeps where that is more, so a full
+   * workspace can still sort a listing. Null where no stream answers for them.
+   */
+  room(): number | null {
+    const room = this.metered ? memoryRoom() : null
+    return room === null ? null : Math.max(room, this.recycle)
+  }
+
+  /**
+   * Say how much the next calls may grow the instance by, for a stream whose
+   * own grew it by `grown`. What would take more refuses before it does, where
+   * `OpenStream.charge` sees only what was taken.
+   */
+  allow(exports: StreamExports, grown = 0): void {
+    if (!this.metered) return
+    const room = this.room() ?? Infinity
+    exports.mirage_rs_allow(Math.min(Math.max(room - grown, 0), 0xffffffff))
+  }
 
   compiledModule(): WebAssembly.Module {
     this.compiled ??= compileSync(this.source)
@@ -232,7 +261,10 @@ export class StreamModule {
     const kindBytes = encoder.encode(kind)
     const configBytes = encoder.encode(JSON.stringify(config))
     const size = kindBytes.byteLength + configBytes.byteLength
+    if (COMPILED.has(kind) && size * COMPILED_BYTES > (this.room() ?? Infinity))
+      throw new MemoryExhausted()
     try {
+      this.allow(exports)
       // The call may grow the memory, which detaches the buffer it had.
       const args = exports.mirage_rs_args(size)
       const view = new Uint8Array(exports.memory.buffer, args, size)

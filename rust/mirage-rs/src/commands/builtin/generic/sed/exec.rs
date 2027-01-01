@@ -8,8 +8,9 @@ use crate::utils::regex::{STEPS, Step};
 use super::debug;
 use super::io::{Failure, Feed, Input, Io, Line, LineReader, Notes, cannot_read, read_error};
 use super::program::{Address, Command, Part, Program, Subst, Translit};
-use super::text::{Refusal, absolute, convert, list, resolve, unit};
+use super::text::{Refusal, absolute, convert, exhausted, list, resolve, unit};
 use crate::constants::{FLUSH, KEPT, MAX_HELD};
+use crate::io::memory::{memory_fits, memory_spent};
 
 const STDOUT: &[u8] = b"/dev/stdout";
 const STDERR: &[u8] = b"/dev/stderr";
@@ -414,13 +415,9 @@ fn expand(
     Ok(())
 }
 
-fn exhausted() -> Refusal {
-    Refusal::new(b"sed: memory exhausted\n".to_vec(), 1)
-}
-
 /// Whether a space of `len` bytes may take `more`.
 fn room(len: usize, more: usize) -> Result<(), Refusal> {
-    if len.saturating_add(more) > MAX_HELD {
+    if len.saturating_add(more) > MAX_HELD || !memory_fits(more) {
         return Err(exhausted());
     }
     Ok(())
@@ -810,7 +807,8 @@ impl Machine {
     }
 
     /// Run up to `budget` steps, stopping early to wait on the host, once
-    /// a window of output is ready, or at the end.
+    /// a window of output is ready or more memory was taken than may be, or
+    /// at the end.
     pub(super) fn run(&mut self, budget: usize) {
         // A numbered print folds Take, two Cycle steps and Ended into
         // one step. Still return to the host as often for cancellation.
@@ -825,6 +823,7 @@ impl Machine {
             && steps < budget
             && self.regex_budget > 0
             && self.out.len() < FLUSH
+            && !memory_spent()
             && !self.done()
         {
             steps += 1;

@@ -1,11 +1,12 @@
 use std::collections::HashMap;
 
+use crate::io::memory::memory_spent;
 use crate::utils::regex::parse::Dialect;
 use crate::utils::regex::posix::{Options, Posix};
 
 use super::debug;
 use super::program::{Address, Command, Part, Piece, Program, Source, Subst, Translit};
-use super::text::{Refusal, unit};
+use super::text::{Refusal, exhausted, unit};
 
 /// The release whose behaviour this follows; `v` refuses a newer one.
 const VERSION: &[u8] = b"4.9";
@@ -378,6 +379,9 @@ impl Compiler {
             self.program.quiet = true;
         }
         loop {
+            if memory_spent() {
+                return Err(exhausted());
+            }
             match self.src.skip(b" \t\n\x0b\x0c\r;") {
                 None => break,
                 Some(b'#') => while self.src.get().is_some_and(|ch| ch != b'\n') {},

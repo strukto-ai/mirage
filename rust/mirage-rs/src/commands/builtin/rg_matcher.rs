@@ -17,6 +17,7 @@ use regex_automata::util::primitives::{NonMaxUsize, StateID};
 use regex_automata::{Anchored, Input, MatchErrorKind, MatchKind, PatternID, Span};
 use regex_syntax::hir::Hir;
 
+use crate::io::memory::{memory_fits, memory_room};
 use crate::utils::pcre::{self, Pcre};
 use crate::utils::regex::counted::{self, Counted, End, Reading};
 use crate::utils::regex::hints::SearchHints;
@@ -37,6 +38,15 @@ const SEARCH_MEMORY_LIMIT: SearchMemoryLimit = SearchMemoryLimit(64 * 1024 * 102
 /// The backtracking steps of a -P search that weigh as much as one byte of
 /// rg's work, so a search past every quick limit ends a step of it.
 const PCRE_STEPS_PER_UNIT: usize = 16;
+
+/// rg's own limit on a compiled pattern, in bytes, and how many times the
+/// size it counts compiling one takes at most.
+const REGEX_SIZE: usize = 100 << 20;
+const COMPILED: usize = 5;
+
+/// What one of Unicode's large classes takes as it is read, in bytes: all
+/// of a pattern's are read before its size is counted.
+const CLASS: usize = 20_000;
 
 /// The states each automaton of a search may hold, in bytes: room for an
 /// ordinary pattern's many times over, and too little for one whose NFA is
@@ -240,8 +250,16 @@ impl Program {
                 builder.line_terminator(Some(0));
             }
         }
-        if let Some(limit) = options.regex_size_limit {
-            builder.size_limit(limit);
+        let limit = options.regex_size_limit.unwrap_or(REGEX_SIZE);
+        let most = memory_room().map_or(limit, |room| room / COMPILED);
+        builder.size_limit(limit.min(most));
+        let large = |pair: &&[u8]| matches!(pair, [b'\\', b'w' | b'W' | b'p' | b'P']);
+        let classes = patterns
+            .iter()
+            .map(|pattern| pattern.as_bytes().windows(2).filter(large).count())
+            .sum::<usize>();
+        if !options.fixed && !memory_fits(classes * CLASS) {
+            return Err(StreamError::new("memory exhausted"));
         }
         if let Some(limit) = options.dfa_size_limit {
             builder.dfa_size_limit(limit);
@@ -2081,6 +2099,7 @@ impl Search {
 #[cfg(test)]
 mod tests {
     use crate::commands::builtin::rg_matcher;
+    use crate::io::memory::within;
     use crate::utils::dice::Dice;
     use grep_matcher::{Captures, Matcher};
     use grep_regex::RegexMatcherBuilder;
@@ -3432,6 +3451,37 @@ mod tests {
             .unwrap();
         assert_eq!(error.message, "compiled regex exceeds size limit of 1");
         compare(&["foo"], b"foo foobar", options, 1);
+        // A fifth of what the host allows, whatever was asked for.
+        for asked in [None, Some(1 << 30)] {
+            let options = rg_matcher::Options {
+                regex_size_limit: asked,
+                ..rg_matcher::Options::default()
+            };
+            let compile = |pattern: &str| {
+                within(40 << 20, || {
+                    rg_matcher::Program::with_options(&[pattern.to_owned()], options)
+                })
+            };
+            let error = compile(r"\w{2000}").err().unwrap();
+            assert_eq!(
+                error.message,
+                "compiled regex exceeds size limit of 8388608"
+            );
+            assert!(compile(r"\w{100}").is_ok());
+            let error = compile(&r"\w\pL".repeat(1100)).err().unwrap();
+            assert_eq!(error.message, "memory exhausted");
+            let options = rg_matcher::Options {
+                fixed: true,
+                ..options
+            };
+            let text = [r"\w\pL".repeat(1100)];
+            assert!(
+                within(40 << 20, || rg_matcher::Program::with_options(
+                    &text, options
+                ))
+                .is_ok()
+            );
+        }
         let options = rg_matcher::Options {
             ban_nul: true,
             ..rg_matcher::Options::default()
