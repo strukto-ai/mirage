@@ -52,6 +52,34 @@ from mirage.workspace.files import Files
 # The flags that shape only the rendering: every mount measures without
 # them, and the line renders once.
 RENDERING = frozenset({"summarize", "max_depth"})
+# What --inodes takes back, which each mount's du would warn of again.
+INEFFECTIVE = frozenset({"apparent_size", "bytes"})
+
+
+def _count_once(
+    paths: list[PathSpec], found: list[list[PathRecord]], present: list[bool]
+) -> None:
+    """Leave out what an earlier operand counted: what it found below a later
+    one, or that operand whole, which then has no row.
+
+    Args:
+        paths (list[PathSpec]): the operands.
+        found (list[list[PathRecord]]): what each operand's walk met.
+        present (list[bool]): whether each operand prints.
+    """
+    counted: set[str] = set()
+    for index, path in enumerate(paths):
+        if not present[index]:
+            continue
+        operand = path.virtual.rstrip("/")
+        present[index] = operand not in counted
+        found[index] = [
+            record
+            for record in found[index]
+            if record.path.virtual.rstrip("/") not in counted
+        ]
+        counted.add(operand)
+        counted.update(r.path.virtual.rstrip("/") for r in found[index])
 
 
 async def run_du(
@@ -105,11 +133,13 @@ async def run_du(
     )
     if isinstance(rendering, IOResult):
         return None, rendering
-    bounded = FlagView(flags, spec=SPECS["du"]).as_bool("one_file_system")
+    view = FlagView(flags, spec=SPECS["du"])
+    bounded = view.as_bool("one_file_system")
     resolved = {k: v for k, v in flags.items() if k != "exclude_from"}
     if rendering.excludes:
         resolved["exclude"] = list(rendering.excludes)
-    measuring = {k: v for k, v in resolved.items() if k not in RENDERING}
+    unused = RENDERING | INEFFECTIVE if rendering.inodes else RENDERING
+    measuring = {k: v for k, v in resolved.items() if k not in unused}
     # Each start is then one mount's own part, and keeps only what that
     # mount owns: a part walked through the dispatcher reaches the mounts
     # below it too, which measure themselves.
@@ -174,6 +204,8 @@ async def run_du(
             or r.path.virtual.rstrip("/") != start.virtual.rstrip("/")
         )
         merged = await merged.merge(io)
+    if not view.as_bool("count_links"):
+        _count_once(paths, found, present)
     targets: list[PathSpec] = []
     measured: dict[PathSpec, list[PathRecord]] = {}
     records: list[PathRecord] = []

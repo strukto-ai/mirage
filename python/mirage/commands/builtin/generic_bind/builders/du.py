@@ -63,6 +63,7 @@ from mirage.workspace.planner.types import WalkCall
 from mirage.workspace.planner.walk import (
     SiblingReads,
     WalkBudget,
+    first_read,
     lists_locally,
     tree_walk,
 )
@@ -534,6 +535,7 @@ async def du(
         and not any(lists_locally(mounts, path) for path in paths)
         else None,
         whole=whole,
+        first=first_read(files.read_tree, mounts),
     )
 
     async def compute_size(path: PathSpec) -> int:

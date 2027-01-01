@@ -27,6 +27,7 @@ import { timeOf } from '../../utils/formatting.ts'
 import { stdinStream } from '../../utils/stream.ts'
 import { depthFirst } from '../../utils/tree.ts'
 import {
+  firstRead,
   listsLocally,
   SiblingReads,
   treeWalk,
@@ -467,7 +468,7 @@ const du: CommandFn = async (_client, paths, _texts, ctx) => {
     opensAll && !paths.some((path) => listsLocally(mounts, path))
       ? mounts?.concurrentReads
       : undefined,
-    { whole, signal: files.signal },
+    { whole, first: firstRead(files.readTree, mounts), signal: files.signal },
   )
   const computeSize: ComputeSize = (p) => walkSize(treeOf(files, listing, reads), tally, follow, p)
   const computeEntries: ComputeEntries = (p) =>

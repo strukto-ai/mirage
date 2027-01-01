@@ -36,6 +36,26 @@ import { mountView } from '../../utils/links.ts'
 // The flags that shape only the rendering: every mount measures without them,
 // and the line renders once.
 export const RENDERING: ReadonlySet<string> = new Set(['summarize', 'max_depth'])
+// What --inodes takes back, which each mount's du would warn of again.
+export const INEFFECTIVE: ReadonlySet<string> = new Set(['apparent_size', 'bytes'])
+
+/**
+ * Leave out what an earlier operand counted: what it found below a later one,
+ * or that operand whole, which then has no row. Mirrors Python's
+ * `_count_once`.
+ */
+function countOnce(paths: readonly PathSpec[], found: PathRecord[][], present: boolean[]): void {
+  const counted = new Set<string>()
+  for (const [index, path] of paths.entries()) {
+    if (present[index] !== true) continue
+    const operand = stripSlash(path.virtual)
+    present[index] = !counted.has(operand)
+    const fresh = (found[index] ?? []).filter((r) => !counted.has(stripSlash(r.path.virtual)))
+    found[index] = fresh
+    counted.add(operand)
+    for (const record of fresh) counted.add(stripSlash(record.path.virtual))
+  }
+}
 
 /**
  * Render du over operands spanning mounts from each mount's own du.
@@ -80,14 +100,17 @@ export async function runDu(
     stdinStream(fileStreamOp(dispatch), stdin),
   )
   if (rendering instanceof IOResult) return [null, rendering]
-  const bounded = new FlagView(bag, specOf('du')).asBool('one_file_system')
+  const view = new FlagView(bag, specOf('du'))
+  const bounded = view.asBool('one_file_system')
   const excludes = rendering.excludes ?? []
   const resolved: Record<string, FlagValue> = Object.fromEntries(
     Object.entries(bag).filter(([k]) => k !== 'exclude_from'),
   )
   if (excludes.length > 0) resolved.exclude = [...excludes]
   const measuring: Record<string, FlagValue> = Object.fromEntries(
-    Object.entries(resolved).filter(([k]) => !RENDERING.has(k)),
+    Object.entries(resolved).filter(
+      ([k]) => !RENDERING.has(k) && !(rendering.inodes === true && INEFFECTIVE.has(k)),
+    ),
   )
   // Each start is then one mount's own part, and keeps only what that mount
   // owns: a part walked through the dispatcher reaches the mounts below it
@@ -172,6 +195,7 @@ export async function runDu(
     )
     merged = await merged.merge(io)
   }
+  if (!view.asBool('count_links')) countOnce(paths, found, present)
   const measured = new Map<PathSpec, PathRecord[]>()
   const records: PathRecord[] = []
   paths.forEach((path, index) => {
