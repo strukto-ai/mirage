@@ -78,6 +78,15 @@ export interface MovableHandle {
 
 const movables = new WeakMap<StreamExports, Set<MovableHandle>>()
 
+/**
+ * Whether `err` stopped an instance inside a call: a trap (a Rust panic), or
+ * the host's stack running out under it. Its state is then still borrowed, so
+ * every later call on it would trap too.
+ */
+export function stopped(err: unknown): boolean {
+  return err instanceof WebAssembly.RuntimeError || err instanceof RangeError
+}
+
 /** Bytes copied out of an instance's memory, which nothing writes again. */
 export function bytesAt(exports: StreamExports, ptr: number, len: number): Uint8Array {
   if (len === 0) return new Uint8Array(0)
@@ -223,19 +232,25 @@ export class StreamModule {
     const kindBytes = encoder.encode(kind)
     const configBytes = encoder.encode(JSON.stringify(config))
     const size = kindBytes.byteLength + configBytes.byteLength
-    // The call may grow the memory, which detaches the buffer it had.
-    const args = exports.mirage_rs_args(size)
-    const view = new Uint8Array(exports.memory.buffer, args, size)
-    view.set(kindBytes)
-    view.set(configBytes, kindBytes.byteLength)
-    const handle = exports.mirage_rs_open(kindBytes.byteLength, configBytes.byteLength)
-    if (handle === 0) {
+    try {
+      // The call may grow the memory, which detaches the buffer it had.
+      const args = exports.mirage_rs_args(size)
+      const view = new Uint8Array(exports.memory.buffer, args, size)
+      view.set(kindBytes)
+      view.set(configBytes, kindBytes.byteLength)
+      const handle = exports.mirage_rs_open(kindBytes.byteLength, configBytes.byteLength)
+      if (handle !== 0) return [exports, handle, exports.memory.buffer.byteLength - before]
       const message = decoder.decode(
         bytesAt(exports, exports.mirage_rs_error(0), exports.mirage_rs_error_len(0)),
       )
       throw new StreamRefusal(message, new Uint8Array(), exports.mirage_rs_error_status(0))
+    } catch (err) {
+      // No stream is left to answer for the instance: one that stopped takes
+      // no other, and what a refused one grew goes as a closed one's does.
+      if (stopped(err)) this.retire(exports, true)
+      else this.retireIfIdle(exports)
+      throw err
     }
-    return [exports, handle, exports.memory.buffer.byteLength - before]
   }
 
   /** Close `stream` when the instance it is on retires. */

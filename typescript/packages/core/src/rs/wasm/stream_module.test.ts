@@ -14,6 +14,7 @@
 
 import type { util } from 'zod'
 import { describe, expect, it, vi } from 'vitest'
+import { StreamRefusal } from '../errors.ts'
 import { OpenStream } from '../stream.ts'
 import type * as Streams from '../stream.ts'
 import { StreamModule, compiledModule } from './stream_module.ts'
@@ -111,6 +112,63 @@ describe('stream lifetime', () => {
     stream.close()
     expect(instance(fresh)).not.toBe(poisoned)
     expect(new TextDecoder().decode(fresh.feed(new TextEncoder().encode('aGk=')))).toBe('hi')
+    fresh.close()
+  })
+
+  it('replaces an instance that stopped as a stream opened', async () => {
+    const module = new StreamModule(compiledModule())
+    const beside = await open(module, 'base64', DECODE)
+    const poisoned = instance(beside) as { mirage_rs_args(len: number): number }
+    expect(() => poisoned.mirage_rs_args(0xffffffff)).toThrow(WebAssembly.RuntimeError)
+    expect(() => new OpenStream('base64', DECODE, false, module)).toThrow(WebAssembly.RuntimeError)
+    const fresh = new OpenStream('base64', DECODE, false, module)
+    expect(instance(fresh)).not.toBe(poisoned)
+    expect(new TextDecoder().decode(fresh.feed(new TextEncoder().encode('aGk=')))).toBe('hi')
+    fresh.close()
+  })
+
+  it('replaces an instance the stack ran out in', async () => {
+    const module = new StreamModule(compiledModule())
+    const beside = await open(module, 'base64', DECODE)
+    // Out of stack, then a stream opened from each frame on the way back
+    // until one opens: the first few run out of it, most in the module.
+    const dive = (): boolean => {
+      let opened = false
+      try {
+        opened = dive()
+      } catch {
+        opened = false
+      }
+      if (opened) return true
+      try {
+        new OpenStream('base64', DECODE, false, module).close()
+        return true
+      } catch (err) {
+        if (err instanceof RangeError) return false
+        throw err
+      }
+    }
+    expect(dive()).toBe(true)
+    const fresh = new OpenStream('base64', DECODE, false, module)
+    expect(new TextDecoder().decode(fresh.feed(new TextEncoder().encode('aGk=')))).toBe('hi')
+    fresh.close()
+    beside.close()
+  })
+
+  it('gives back what a refused stream grew, once nothing is open', async () => {
+    const module = new StreamModule(compiledModule(), 4 * 1024 * 1024)
+    const beside = await open(module, 'base64', DECODE)
+    const grown = instance(beside)
+    const refused = (): OpenStream =>
+      new OpenStream('base64', { mode: 'x'.repeat(8 * 1024 * 1024) }, false, module)
+    expect(refused).toThrow(StreamRefusal)
+    const same = new OpenStream('base64', DECODE, false, module)
+    expect(instance(same)).toBe(grown)
+    same.close()
+    beside.close()
+    expect(refused).toThrow(StreamRefusal)
+    const fresh = new OpenStream('base64', DECODE, false, module)
+    expect(memory(fresh).buffer.byteLength).toBeLessThan(4 * 1024 * 1024)
     fresh.close()
   })
 })

@@ -20,7 +20,13 @@ import { YieldBudget } from '../io/yield_budget.ts'
 import { concat } from '../stdlib/bytes.ts'
 import { StreamRefusal } from './errors.ts'
 import { CHUNK_SIZE } from '../io/constants.ts'
-import { MAIN, bytesAt, type StreamExports, type StreamModule } from './wasm/stream_module.ts'
+import {
+  MAIN,
+  bytesAt,
+  stopped,
+  type StreamExports,
+  type StreamModule,
+} from './wasm/stream_module.ts'
 
 const encoder = new TextEncoder()
 const decoder = new TextDecoder()
@@ -249,9 +255,8 @@ export class OpenStream {
     if (release) active.exports.mirage_rs_close(active.handle)
   }
 
-  // A trap (a Rust panic) stops the instance mid-call with its state still
-  // borrowed, so every later call on it would trap too: this stream is
-  // done, and the next stream gets a fresh instance.
+  // A call that stopped its instance ends this stream, and the next stream
+  // gets a fresh instance.
   private guard<T>(call: () => T): T {
     const active = this.active
     if (active !== undefined) this.size = active.exports.memory.buffer.byteLength
@@ -260,7 +265,7 @@ export class OpenStream {
       this.charge()
       return result
     } catch (err) {
-      if (err instanceof WebAssembly.RuntimeError && active !== undefined) {
+      if (active !== undefined && stopped(err)) {
         this.drop(false)
         active.module.retire(active.exports, true)
       }
