@@ -14,6 +14,8 @@
 
 import asyncio
 import errno
+import logging
+from collections.abc import AsyncIterator, Awaitable, Callable
 from types import MappingProxyType
 from unittest.mock import AsyncMock
 
@@ -32,11 +34,13 @@ from mirage.commands.registry import command
 from mirage.commands.spec import CommandSpec
 from mirage.commands.spec.types import Argument
 from mirage.commands.types import Context
+from mirage.core.api.base import BackendClient
 from mirage.core.ram.client import RAMState
 from mirage.errors.fs import enoent
 from mirage.errors.types import OperationNotSupportedError
 from mirage.io.types import ByteSource, IOResult, materialize
 from mirage.types import FileStat, FileType, MountMode, PathSpec
+from mirage.utils.errors import MirageAbortError
 from mirage.vfs.base import VFS
 from mirage.vfs.ram import RAMVFS
 from mirage.workspace import Workspace
@@ -850,3 +854,212 @@ async def test_a_batch_leaves_out_a_name_its_store_cannot_hold():
     assert list(await mount.batch_read(["/m/a", "/m/n\udcff"], 10)) == ["/m/a"]
     assert await mount.batch_read(["/m/n\udcff"], 10) == {}
     assert vfs.asked == 1
+
+
+class HeldFolders(VFS):
+    """A mount of folders alone, not local, that lists ``d``, ``d/a``,
+    ``d/b`` and ``d/c``, each with a file ``f``, and says when a call
+    begins."""
+
+    name = "folders"
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.asked: list[str] = []
+        self.most = 0
+        self.hold: Callable[[str], Awaitable[None] | None] | None = None
+        self._ram = RAMVFS()
+        self._running = 0
+        for path in ("/d", "/d/a", "/d/b", "/d/c"):
+            self._ram._store.dirs.add(path)
+            self._ram._store.files[f"{path}/f"] = b"\n"
+
+    async def _begun(self, name: str) -> None:
+        self.asked.append(name)
+        self._running += 1
+        self.most = max(self.most, self._running)
+        try:
+            await ((self.hold and self.hold(name)) or asyncio.sleep(0))
+        finally:
+            self._running -= 1
+
+    async def stat(self, path: PathSpec) -> FileStat:
+        await self._begun(f"stat {path.virtual}")
+        return await self._ram.stat(path)
+
+    async def readdir(self, path: PathSpec) -> list[FileStat]:
+        await self._begun(path.virtual)
+        return await self._ram.readdir(path)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "line,call,printed",
+    [
+        ("ls /m/d", "/m/d", "a\nb\nc\nf\n"),
+        ("stat -c %n /m/d/f", "stat /m/d/f", "/m/d/f\n"),
+    ],
+)
+async def test_a_line_does_not_wait_for_a_call_a_stopped_line_left(
+    line, call, printed
+):
+    vfs = HeldFolders()
+    ws = Workspace({"/m": vfs})
+    begun, cancel = asyncio.Event(), asyncio.Event()
+
+    def hold(name: str) -> Awaitable[None] | None:
+        if name != call or begun.is_set():
+            return None
+        begun.set()
+        return asyncio.Event().wait()
+
+    vfs.hold = hold
+    try:
+        stopped = asyncio.create_task(ws.shell(line, cancel=cancel))
+        await begun.wait()
+        # One that came while the call was running, and one after it.
+        waiting = asyncio.create_task(ws.shell(line))
+        await asyncio.sleep(0)
+        cancel.set()
+        with pytest.raises(MirageAbortError):
+            await stopped
+        for result in (await waiting, await ws.shell(line)):
+            assert await result.stdout_str() == printed
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("by, times", [(None, 1), (BackendClient(), 2)])
+async def test_a_walk_reads_ahead_past_a_listing_dropped_as_it_came(by, times):
+    vfs = HeldFolders()
+    ws = Workspace({"/m": vfs})
+    begun, dropped = asyncio.Event(), asyncio.Event()
+
+    def hold(name: str) -> Awaitable[None] | None:
+        if name != "/m/d" or begun.is_set():
+            return None
+        begun.set()
+        return dropped.wait()
+
+    vfs.hold = hold
+    try:
+        running = asyncio.create_task(ws.shell("ls -R /m/d"))
+        await begun.wait()
+        await ws.registry.drop_caches(by)
+        dropped.set()
+        assert await (await running).stdout_str() == (
+            "/m/d:\na\nb\nc\nf\n\n/m/d/a:\nf\n\n/m/d/b:\nf\n\n/m/d/c:\nf\n"
+        )
+        listed = [name for name in vfs.asked if not name.startswith("stat")]
+        # The host's drop names no change, so what came is the line's to use.
+        assert sorted(listed) == [
+            *["/m/d"] * times,
+            "/m/d/a",
+            "/m/d/b",
+            "/m/d/c",
+        ]
+        assert vfs.most == 3
+    finally:
+        await ws.close()
+
+
+class StuckRAM(RAMVFS):
+    """A mount whose calls of one kind are never answered."""
+
+    local = False
+    caches_reads = False
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.stuck = ""
+        for folder in ("/a", "/b"):
+            self._store.dirs.add(folder)
+            self._store.files[f"{folder}/f"] = b"x\n"
+
+    def supports(self, name: str) -> bool:
+        return name not in ("read_tree", "walk_tree") and super().supports(
+            name
+        )
+
+    async def _held(self, name: str) -> None:
+        if self.stuck == name:
+            await asyncio.Event().wait()
+
+    async def stat(self, path: PathSpec) -> FileStat:
+        await self._held("stat")
+        return await super().stat(path)
+
+    async def readdir(self, path: PathSpec) -> list[FileStat]:
+        await self._held("readdir")
+        return await super().readdir(path)
+
+    async def read(
+        self, path: PathSpec, offset: int = 0, size: int | None = None
+    ) -> bytes | AsyncIterator[bytes]:
+        await self._held("read")
+        if self.stuck == "pull":
+            return self._pulls()
+        return await super().read(path, offset, size)
+
+    async def _pulls(self) -> AsyncIterator[bytes]:
+        yield b"x\n"
+        await self._held("pull")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "stuck,line",
+    [
+        ("read", "cp /m/a/f /out"),
+        ("read", "mv /m/a/f /out"),
+        ("read", "tar -cf /out.tar /m/a"),
+        ("read", "cat < /m/a/f"),
+        ("read", "source /m/a/f"),
+        ("read", "diff -r /m/a /m/b"),
+        ("read", "sort /m/a/f"),
+        ("read", "diff /m/a/f /m/b/f"),
+        ("pull", "cp /m/a/f /out"),
+        ("pull", "mv /m/a/f /out"),
+        ("pull", "tar -cf /out.tar /m/a"),
+        ("pull", "cat < /m/a/f"),
+        ("pull", "source /m/a/f"),
+        ("pull", "diff -r /m/a /m/b"),
+        ("pull", "sort /m/a/f"),
+        ("read", "grep -f /m/a/f /m/b/f"),
+        ("read", "find -files0-from /m/a/f"),
+        ("stat", "realpath /m/a/f"),
+        ("stat", "cd /m/a"),
+        ("stat", "find /m/a -ls"),
+        ("readdir", "rm -r /m/a"),
+        ("stat", "stat /m/a/f"),
+        ("stat", "test -f /m/a/f"),
+        ("stat", "cp /m/a/f /out"),
+        ("stat", "rm /m/a/f"),
+        ("stat", "touch /m/a/f"),
+        ("readdir", "ls /m/a"),
+        ("readdir", "find /m/a"),
+        ("readdir", "diff -r /m/a /m/b"),
+        ("readdir", "rg x /m/a"),
+        ("readdir", "cp -r /m/a /out"),
+    ],
+)
+async def test_timeout_ends_a_command_on_a_stuck_call(stuck, line, caplog):
+    mount = StuckRAM()
+    ws = Workspace({"/": RAMVFS(), "/m": mount}, mode=MountMode.WRITE)
+    mount.stuck = stuck
+    running = asyncio.all_tasks()
+    try:
+        result = await ws.shell(f"timeout 0.1 bash -c '{line}'")
+        assert (result.exit_code, await result.stderr_str()) == (124, "")
+        # What it read ahead is stopped with it.
+        if left := asyncio.all_tasks() - running:
+            _, left = await asyncio.wait(left, timeout=10)
+        assert not left
+        # Nothing of it holds up the next command, and nobody is paged for it.
+        mount.stuck = ""
+        after = await ws.shell("cat /m/a/f")
+        assert await after.stdout_str() == "x\n"
+        assert [r for r in caplog.records if r.levelno > logging.DEBUG] == []
+    finally:
+        await ws.close()

@@ -63,7 +63,7 @@ function sharedDir(a: string, b: string): string {
 export class RecentChanges {
   // Oldest first; slots before `head` are emptied as changes expire and
   // dropped in one slice once they make up half the list.
-  private changes: ([number, string | null, string, number] | undefined)[] = []
+  private changes: ([number, string | null, string, number, boolean] | undefined)[] = []
   private head = 0
   private noted = 0
   private readonly expired = new Map<string, [number, number]>()
@@ -91,22 +91,24 @@ export class RecentChanges {
    * everyone's.
    *
    * @param path the virtual path changed; `/` for every mount.
+   * @param dropped the host dropped its caches there and names no change: a
+   *   machine lets go of what it holds, and a reader keeps what it has asked for.
    */
-  note(path: string): void {
+  note(path: string, dropped = false): void {
     const now = this.clock.monotonic()
     this.expire(now)
     const by = asyncContextIsolatesTasks ? (SERVED_BY.getStore() ?? null) : null
-    this.noted += 1
-    this.changes.push([now, by, path, this.noted])
+    if (!dropped) this.noted += 1
+    this.changes.push([now, by, path, this.noted, dropped])
     for (const watcher of this.watchers) watcher(path, by)
   }
 
   /**
    * Whether a change noted after the first `count` reached one of `paths`: it
-   * is the path, a directory above it or a file below it. Expired changes keep
-   * their newest sequence per path. Past the bound, the oldest merges into the
-   * deepest directory it shares with another, and one that shares only the
-   * root counts against every path.
+   * is the path, a directory above it or a file below it. A host's own drop is
+   * no change. Expired changes keep their newest sequence per path. Past the
+   * bound, the oldest merges into the deepest directory it shares with
+   * another, and one that shares only the root counts against every path.
    *
    * @param count `count` as the reader took it.
    * @param paths the virtual paths read.
@@ -122,7 +124,7 @@ export class RecentChanges {
     for (let i = this.changes.length - 1; i >= this.head; i -= 1) {
       const change = this.changes[i]
       if (change === undefined || change[3] <= count) return false
-      if (reached(change[2])) return true
+      if (!change[4] && reached(change[2])) return true
     }
     for (const [path, [number]] of this.expired) {
       if (number > count && reached(path)) return true
@@ -187,7 +189,7 @@ export class RecentChanges {
   private expire(now: number): void {
     let first = this.changes[this.head]
     while (first !== undefined && first[0] <= now - this.window) {
-      this.retainExpired(rstripSlash(first[2]), first[3])
+      if (!first[4]) this.retainExpired(rstripSlash(first[2]), first[3])
       this.changes[this.head] = undefined
       this.head += 1
       first = this.changes[this.head]

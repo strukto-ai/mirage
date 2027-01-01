@@ -152,6 +152,9 @@ export interface MountView {
   // mounts charges each entry to its own backend.
   walkLimit?(path: string): number
   searchLimit?(path: string): number | null
+  // The bytes a line's searches of the mount serving a path may carry (its
+  // VFS's `searchInlineBytes`), null for the usual budget.
+  searchInlineBytes?: (path: string) => number | null
   // The name patterns a recursive grep or rg leaves unread under a path: its
   // mount's `exclude` for the command running.
   exclude?(path: string): readonly string[]

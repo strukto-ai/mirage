@@ -28,6 +28,11 @@ fn read_now(args: &mut Args) -> Result<f64, String> {
     read_float(args)?.ok_or_else(|| "no time".to_string())
 }
 
+#[allow(clippy::cast_sign_loss)]
+fn read_since(args: &mut Args) -> Result<u64, String> {
+    Ok(args.int()? as u64)
+}
+
 #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
 fn read_slot(args: &mut Args) -> Result<u32, String> {
     Ok(args.int()? as u32)
@@ -124,7 +129,8 @@ fn store_call(store: &mut RAMIndex<u32>, op: &str, args: &mut Args) -> Reply {
             let slot = read_slot(args)?;
             let dir = args.flag()?;
             let expired_at = read_float(args)?;
-            store.add_entry(&key, slot, dir, expired_at, read_now(args)?);
+            let now = read_now(args)?;
+            store.add_entry(&key, slot, dir, expired_at, now, read_since(args)?);
             released(store)
         }
         "replace" => {
@@ -137,6 +143,7 @@ fn store_call(store: &mut RAMIndex<u32>, op: &str, args: &mut Args) -> Reply {
             Item::list([Item::Bool(replaced), released(store)])
         }
         "refill_token" => Item::int(store.refill_token()),
+        "outdate" => Item::int(store.outdate()),
         "invalidate_entry" => {
             store.invalidate_entry(&args.bytes()?);
             released(store)
@@ -195,15 +202,23 @@ pub extern "C" fn mirage_rs_ram_index_get(handle: u32, len: usize) -> i32 {
     })
 }
 
+/// A stamp or a `since`, which the host holds as an `f64`.
+#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+fn read_count(wire: &mut Wire) -> Option<u64> {
+    wire.float().map(|count| count as u64)
+}
+
 /// A view's terms as the args buffer carries them: the prefix (missing
 /// for a raw store), a byte of flags (1 owned, 2 unverified, 4 gated), the
-/// nested prefixes (a count, then each) and the gate's answers so far (a
-/// count, then each folder and a byte).
+/// nested prefixes (a count, then each), the gate's answers so far (a
+/// count, then each folder and a byte) and what the reader is served from
+/// (`View::since`).
 struct Terms<'a> {
     prefix: Option<&'a [u8]>,
     flags: u8,
     nested: Vec<&'a [u8]>,
     served: Vec<(&'a [u8], u64, bool)>,
+    since: u64,
 }
 
 impl<'a> Terms<'a> {
@@ -215,15 +230,15 @@ impl<'a> Terms<'a> {
             .map(|_| wire.text())
             .collect::<Option<Vec<_>>>()?;
         let count = wire.word()?;
-        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
         let served = (0..count)
-            .map(|_| Some((wire.text()?, wire.float()? as u64, wire.byte()? != 0)))
+            .map(|_| Some((wire.text()?, read_count(wire)?, wire.byte()? != 0)))
             .collect::<Option<Vec<_>>>()?;
         Some(Terms {
             prefix,
             flags,
             nested,
             served,
+            since: read_count(wire)?,
         })
     }
 
@@ -235,6 +250,7 @@ impl<'a> Terms<'a> {
             unverified: self.flags & 2 != 0,
             gated: self.flags & 4 != 0,
             served: &self.served,
+            since: self.since,
         }
     }
 }
@@ -345,7 +361,7 @@ pub extern "C" fn mirage_rs_ram_index_listing(handle: u32, len: usize) -> i32 {
                     partial: false,
                     window,
                     ..
-                } = store.list_dir(key, Some(b""), now)
+                } = store.list_dir(key, Some(b""), now, view.since)
                 && (glob == 0 || !window)
             {
                 stamp = held;
@@ -505,8 +521,8 @@ pub extern "C" fn mirage_rs_ram_index_set_dir(handle: u32, len: usize) -> i32 {
 }
 
 /// A folder's listing, from the args buffer's first `len` bytes: the key,
-/// the child to narrow it to (missing for every child) and the time. The
-/// reply: 0 for none held, 1 for one past its expiry, else 2, a byte of
+/// the child to narrow it to (missing for every child), the time and what
+/// the reader is served from. The reply: 0 for none held, 1 for one past its expiry, else 2, a byte of
 /// flags (1 partial, 2 window), the version and the children's keys as
 /// `lay_keys` writes them. The reply's length; -1 and -2 as for
 /// `mirage_rs_ram_index_stat`.
@@ -516,12 +532,16 @@ pub extern "C" fn mirage_rs_ram_index_list(handle: u32, len: usize) -> i32 {
         let mut wire = Wire {
             bytes: &args[..len.min(args.len())],
         };
-        let (Some(key), Some(child), Some(now)) = (wire.text(), wire.maybe_text(), wire.float())
-        else {
+        let (Some(key), Some(child), Some(now), Some(since)) = (
+            wire.text(),
+            wire.maybe_text(),
+            wire.float(),
+            read_count(&mut wire),
+        ) else {
             return -1;
         };
         reply_with(handle, |store, reply| {
-            match store.list_dir(key, child, now) {
+            match store.list_dir(key, child, now, since) {
                 Listed::Missing => reply.push(0),
                 Listed::Expired => reply.push(1),
                 Listed::Held {

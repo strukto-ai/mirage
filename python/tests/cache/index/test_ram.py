@@ -17,8 +17,10 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 from mirage.cache.index import RAMIndexCacheStore
-from mirage.cache.index.config import Evicted, LookupStatus
+from mirage.cache.index.config import Evicted, ListResult, LookupStatus
+from mirage.cache.index.constants import DROPS_KEPT
 from mirage.cache.index.ram import ListingCheckStore
+from mirage.cache.index.scope import command_scope
 from mirage.types import FileStat, FileType
 from mirage.utils.clock import ManualClock
 
@@ -328,3 +330,59 @@ async def test_past_its_row_limit_a_store_sheds_the_folder_used_longest_ago():
     assert len(await store.entries()) == 8
     gone = await store.set_dir("/b", _rows("/b", 1))
     assert [child.path for child in gone] == ["/b/f1", "/b/f2", "/b/f3"]
+
+
+EXPIRED = ListResult(status=LookupStatus.EXPIRED)
+
+
+def _file(name: str) -> FileStat:
+    return FileStat(name=name, type=FileType.FILE)
+
+
+@pytest.mark.asyncio
+async def test_a_dropped_listing_serves_the_command_that_was_running(store):
+    await store.set_dir("/d", [("a", _file("a"))])
+    async with command_scope():
+        token = await store.refill_token()
+        await store.outdate()
+        assert (await store.list_dir("/d")).entries == ["/d/a"]
+        assert await store.stored_listing("/d") == ["/d/a"]
+        assert (await store.stored_stat("/d/a")).name == "a"
+        assert list(await store.stored_tree("/d")) == ["a"]
+        # One that was on its way is this command's too.
+        await store.refill_dir("/e", [("b", _file("b"))], token)
+        assert (await store.list_dir("/e")).entries == ["/e/b"]
+        async with command_scope():
+            assert await store.list_dir("/d") == EXPIRED
+            assert await store.list_dir("/e") == EXPIRED
+            assert await store.stored_stat("/d/a") is None
+            assert await store.stored_tree("/d") is None
+    assert await store.list_dir("/d") == EXPIRED
+    assert await store.list_dir("/e") == EXPIRED
+
+
+@pytest.mark.asyncio
+async def test_a_change_drops_a_listing_for_the_running_command_too(store):
+    await store.set_dir("/d", [("a", _file("a"))])
+    async with command_scope():
+        await store.outdate()
+        await store.add_entry("/d/b", _file("b"))
+        assert (await store.list_dir("/d")).entries == ["/d/a", "/d/b"]
+        await store.invalidate()
+        assert await store.list_dir("/d") == EXPIRED
+
+
+@pytest.mark.asyncio
+async def test_a_command_is_served_from_the_last_drop_before_it(store):
+    await store.set_dir("/d", [("a", _file("a"))])
+    await store.outdate()
+    async with command_scope():
+        assert await store.list_dir("/d") == EXPIRED
+        await store.set_dir("/d", [("b", _file("b"))])
+        for _ in range(DROPS_KEPT):
+            await store.outdate()
+        assert (await store.list_dir("/d")).entries == ["/d/b"]
+        # Past those it tells apart, it lists again rather than serve a
+        # wrong one.
+        await store.outdate()
+        assert await store.list_dir("/d") == EXPIRED

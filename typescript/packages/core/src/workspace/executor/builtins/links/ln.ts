@@ -41,6 +41,7 @@ import {
   isEnotdir,
   isFsError,
   isRefusal,
+  isAborting,
 } from '../../../../errors/fs.ts'
 import { posixPhrase } from '../../../../errors/posix.ts'
 import type { FsCondition } from '../../../../errors/types.ts'
@@ -818,6 +819,7 @@ async function attemptLink(
       try {
         await dispatch('rename', linkSpec, [backup])
       } catch (err) {
+        if (isAborting(err)) throw err
         errors.push(`ln: cannot backup '${typed}': ${fsStrerror(err) ?? String(err)}\n`)
         return
       }

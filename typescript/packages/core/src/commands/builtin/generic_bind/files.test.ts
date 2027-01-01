@@ -551,6 +551,46 @@ it('warms the operands after a glob read', async () => {
   expect(vfs.batches).toEqual([warmed.slice(0, 8), warmed.slice(8)])
 })
 
+// Twin of test_a_batch_read_ahead_outlives_a_hosts_drop.
+it.each(['in flight', 'kept'])(
+  "reads no file of a batch again after a host's drop, %s",
+  async (when) => {
+    const names = Array.from({ length: 12 }, (_, i) => `/f${String(i).padStart(2, '0')}`)
+    let drop = (): Promise<void> => Promise.resolve()
+    const dropped: Promise<void>[] = []
+    class DroppedRAM extends BatchedRAM {
+      override async batchRead(paths: PathSpec[]): Promise<Map<string, Uint8Array>> {
+        const bodies = await super.batchRead(paths)
+        const landed = new Promise<void>((resolve) => {
+          if (when === 'in flight') resolve(drop())
+          else
+            setImmediate(() => {
+              resolve(drop())
+            })
+        })
+        dropped.push(landed)
+        if (when === 'in flight') await landed
+        return bodies
+      }
+    }
+    const vfs = new DroppedRAM()
+    for (const name of names) vfs.store.files.set(name, ENC.encode('x\n'))
+    const ws = new Workspace({ '/r': vfs }, { cache: {} })
+    open.push(ws)
+    const outside = currentCaller()
+    drop = () => bindCaller(outside, () => ws.registry.dropCaches())
+    const out = await ws.shell('cat /r/f*')
+    expect(DEC.decode(out.stdout)).toBe('x\n'.repeat(12))
+    const warmed = names.slice(1).map((name) => `/r${name}`)
+    expect(vfs.reads).toEqual(['/r/f00'])
+    expect(vfs.batches).toEqual([warmed.slice(0, 8), warmed.slice(8)])
+    // The next command asks for all of them again.
+    await Promise.all(dropped)
+    await ws.shell('cat /r/f*')
+    expect(vfs.batches.slice(2).flat()).toEqual(warmed)
+  },
+)
+
 // Twin of test_a_glob_read_with_no_cache_reads_each_file_once: a mount that
 // caches reads, in a workspace with no cache to keep them, warms nothing,
 // since a warmed file would be read again. The files are held for the command

@@ -46,7 +46,7 @@ def test_lone_surrogates_key_a_row_whole():
     name = "\ud800-\udcff-😀"
     row = _row(name)
     store.set_dir("/d", [(name, row)], None, False, True, (), None, None, 0.0)
-    assert store.list_dir("/d", None, 1.0)[1] == [f"/d/{name}"]
+    assert store.list_dir("/d", None, 1.0, 0)[1] == [f"/d/{name}"]
     assert store.get(f"/d/{name}") is row
     assert store.stored_tree("/d", *RAW, [], 1.0) == (Stored.ROW, {name: row})
     assert not store.invalidate_missing([f"/d/{name}"], 1.0)
@@ -58,16 +58,16 @@ def test_a_mount_owns_nothing_below_a_nested_mount_nor_once_retired():
     store, rows = _store()
     nested = ("/m/n",)
     listing = store.stored_listing(
-        "/m", False, "/m", True, nested, False, False, [], 1.0
+        "/m", False, "/m", True, nested, False, False, 0, [], 1.0
     )
     assert listing == (Stored.ROW, ["/m/d", "/m/f"])
-    gone = store.stored_stat("/m/f", "/m", False, (), False, False, [], 1.0)
+    gone = store.stored_stat("/m/f", "/m", False, (), False, False, 0, [], 1.0)
     assert gone == (Stored.PASS, None)
 
 
 def test_a_gated_listing_asks_then_serves_or_refuses():
     store, rows = _store()
-    terms = ("/m", True, (), False, True)
+    terms = ("/m", True, (), False, True, 0)
     tag, (folder, version, stamp) = store.stored_stat("/m/f", *terms, [], 1.0)
     assert (tag, folder, version) == (Stored.ASK, "/m", None)
     served = store.stored_stat("/m/f", *terms, [("/m", stamp, True)], 1.0)
@@ -78,7 +78,7 @@ def test_a_gated_listing_asks_then_serves_or_refuses():
 
 def test_a_verdict_lapses_once_its_listing_is_replaced():
     store, rows = _store()
-    terms = ("/m", True, (), False, True)
+    terms = ("/m", True, (), False, True, 0)
     _, (_, _, stamp) = store.stored_stat("/m/f", *terms, [], 1.0)
     store.set_dir(
         "/m", [("f", rows["f"])], None, False, True, (), None, None, 1.0
@@ -109,3 +109,34 @@ def test_a_relist_names_the_gone_and_a_retired_token_writes_nothing():
     assert store.invalidate_missing(["/m/new"], 1.0)
     stale = store.set_dir("/m", [], None, False, True, (), None, token, 1.0)
     assert stale is None
+
+
+def test_an_outdated_listing_serves_only_who_was_there_before():
+    store, rows = _store()
+    token = str(store.refill_token())
+    since = store.outdate()
+    after = (None, True, (), False, False, since)
+    assert store.stored_listing("/m", False, *RAW, [], 1.0)[0] == Stored.ROW
+    assert store.stored_listing("/m", False, *after, [], 1.0) == (
+        Stored.PASS,
+        None,
+    )
+    assert store.stored_stat("/m/f", *RAW, [], 1.0) == (Stored.ROW, rows["f"])
+    assert store.stored_stat("/m/f", *after, [], 1.0) == (Stored.PASS, None)
+    assert store.stored_tree("/m", *after, [], 1.0, 9, True) == (
+        Stored.PASS,
+        None,
+    )
+    assert store.list_dir("/m", None, 1.0, 0)[0] == 2
+    assert store.list_dir("/m", None, 1.0, since)[0] == 1
+    # A fetch that was in flight lands as one from before.
+    store.set_dir(
+        "/e", [("x", rows["f"])], None, False, True, (), None, token, 1.0
+    )
+    assert store.stored_stat("/e/x", *RAW, [], 1.0) == (Stored.ROW, rows["f"])
+    assert store.stored_stat("/e/x", *after, [], 1.0) == (Stored.PASS, None)
+    store.add_entry("/m/new", rows["f"], None, 1.0, since)
+    assert store.stored_stat("/m/new", *after, [], 1.0) == (
+        Stored.ROW,
+        rows["f"],
+    )

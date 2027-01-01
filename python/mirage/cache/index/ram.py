@@ -24,9 +24,11 @@ from mirage.cache.index.config import (
     parse_row,
     row_json,
 )
+from mirage.cache.index.constants import DROPS_KEPT
+from mirage.cache.index.scope import command_started, tick
 from mirage.cache.index.store import IndexCacheStore
 from mirage.errors.fs import enoent
-from mirage.rs.ram_index import RAW, RAMIndex, Stored
+from mirage.rs.ram_index import RAW, RAMIndex, Stored, Terms
 from mirage.types import FileStat, FileType
 from mirage.utils.clock import Clock
 
@@ -90,6 +92,10 @@ class RAMIndexCacheStore(IndexCacheStore):
     ) -> None:
         super().__init__(clock)
         self.rs = RAMIndex(ttl, FileType.DIRECTORY, rows)
+        # The host's drops, oldest first: the tick each came at, and what a
+        # command begun after it is served from.
+        self._drops: list[tuple[int, int]] = []
+        self._forgotten = 0
 
     def seed(
         self,
@@ -127,7 +133,11 @@ class RAMIndexCacheStore(IndexCacheStore):
         expired_at: datetime | None = None,
     ) -> None:
         self.rs.add_entry(
-            vfs_path, entry, _stamp(expired_at), self.clock.now()
+            vfs_path,
+            entry,
+            _stamp(expired_at),
+            self.clock.now(),
+            self.since(),
         )
 
     async def replace_if_unchanged(
@@ -142,7 +152,7 @@ class RAMIndexCacheStore(IndexCacheStore):
         self, vfs_path: str, child: str | None = None
     ) -> ListResult:
         status, children, version, partial, window = self.rs.list_dir(
-            vfs_path, child, self.clock.now()
+            vfs_path, child, self.clock.now(), self.since()
         )
         if status == 0:
             return ListResult(status=LookupStatus.NOT_FOUND)
@@ -216,6 +226,27 @@ class RAMIndexCacheStore(IndexCacheStore):
     async def invalidate(self) -> None:
         self.rs.invalidate(self.clock.now())
 
+    async def outdate(self) -> None:
+        self._drops.append((tick(), self.rs.outdate()))
+        if len(self._drops) > DROPS_KEPT:
+            _, self._forgotten = self._drops.pop(0)
+
+    def since(self) -> int:
+        """What the running command is served from: the last drop by the
+        host that came before it began, and the last of all outside any
+        command."""
+        if not self._drops:
+            return 0
+        started = command_started()
+        for at, since in reversed(self._drops):
+            if started is None or at < started:
+                return since
+        return self._forgotten
+
+    def _raw(self) -> Terms:
+        since = self.since()
+        return (None, True, (), False, False, since) if since else RAW
+
     async def clear(self) -> None:
         self.rs.clear()
 
@@ -223,21 +254,21 @@ class RAMIndexCacheStore(IndexCacheStore):
         self, key: str, glob: bool = False
     ) -> list[str] | None:
         _, children = self.rs.stored_listing(
-            key, glob, *RAW, [], self.clock.now()
+            key, glob, *self._raw(), [], self.clock.now()
         )
         return cast("list[str] | None", children)
 
     async def stored_stat(
         self, key: str, proves: Callable[[str], bool] | None = None
     ) -> FileStat | None:
-        tag, row = self.rs.stored_stat(key, *RAW, [], self.clock.now())
+        tag, row = self.rs.stored_stat(key, *self._raw(), [], self.clock.now())
         return stat_row(tag, row, key, proves)
 
     async def stored_tree(
         self, key: str, limit: int | None = None, *, level: bool = False
     ) -> dict[str, FileStat] | None:
         tag, rows = self.rs.stored_tree(
-            key, *RAW, [], self.clock.now(), limit, level
+            key, *self._raw(), [], self.clock.now(), limit, level
         )
         self._check_tree_limit(tag == Stored.OVER)
         return cast("dict[str, FileStat] | None", rows)

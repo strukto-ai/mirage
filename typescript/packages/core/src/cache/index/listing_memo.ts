@@ -15,13 +15,16 @@
 import { FileStat } from '../../types.ts'
 import type { Clock } from '../../utils/clock.ts'
 import type { ListResult } from './config.ts'
-import { LISTING_TRUST_WINDOW, ROW_READ_BATCH } from './constants.ts'
-import { soleCommandStarted } from './scope.ts'
+import { DROPS_KEPT, LISTING_TRUST_WINDOW, ROW_READ_BATCH } from './constants.ts'
+import { commandStarted, soleCommandStarted, tick } from './scope.ts'
 
 const WRITES_BY_PREFIX = new Map<string, number>()
 const ROW_WRITES_BY_PREFIX = new Map<string, number>()
 // Each row written within the last window, with its write count and time.
 const ROWS_WRITTEN_BY_PREFIX = new Map<string, Map<string, { count: number; at: number }>>()
+// The drops by this process's host, oldest first: the tick each came at, and
+// the index's generation it replaced with the one it began.
+const DROPS_BY_PREFIX = new Map<string, [number, string, string][]>()
 // The open memos on each prefix, which share its write count.
 const HOLDERS_BY_PREFIX = new Map<string, Set<WeakRef<ListingMemo>>>()
 
@@ -270,6 +273,33 @@ export class ListingMemo {
     }
   }
 
+  /**
+   * Note a drop by the host, which replaced one generation of the index with
+   * the next. Each mount's store on the prefix makes one of its own.
+   */
+  dropped(before: string, after: string): void {
+    const drops = DROPS_BY_PREFIX.get(this.keyPrefix) ?? []
+    drops.push([tick(), before, after])
+    if (drops.length > DROPS_KEPT) drops.shift()
+    DROPS_BY_PREFIX.set(this.keyPrefix, drops)
+  }
+
+  /**
+   * The generations the running command is served listings of: the current
+   * one, and each that only drops by this host since it began have replaced.
+   */
+  served(current: string): string[] {
+    const served = [current]
+    const started = commandStarted() ?? Infinity
+    const drops = DROPS_BY_PREFIX.get(this.keyPrefix) ?? []
+    for (let i = drops.length - 1; i >= 0; i -= 1) {
+      const [at, before, after] = drops[i] ?? [0, '', '']
+      if (at < started) break
+      if (after === served.at(-1)) served.push(before)
+    }
+    return served
+  }
+
   /** Counts a finished listing write to the key prefix. */
   wrote(): void {
     WRITES_BY_PREFIX.set(this.keyPrefix, this.written() + 1)
@@ -295,6 +325,7 @@ export class ListingMemo {
     }
     HOLDERS_BY_PREFIX.delete(this.keyPrefix)
     WRITES_BY_PREFIX.delete(this.keyPrefix)
+    DROPS_BY_PREFIX.delete(this.keyPrefix)
     ROW_WRITES_BY_PREFIX.delete(this.keyPrefix)
     ROWS_WRITTEN_BY_PREFIX.delete(this.keyPrefix)
   }

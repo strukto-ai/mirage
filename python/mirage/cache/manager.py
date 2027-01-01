@@ -18,12 +18,13 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from typing import TypeVar, cast
+from weakref import WeakKeyDictionary
 
 from mirage.cache.context import capture_read, publish_read
 from mirage.cache.errors import Unshared
 from mirage.cache.file.io import latest_fingerprint, mutation_lock
 from mirage.cache.file.mixin import FileCacheMixin
-from mirage.cache.flight import Fill, StreamFlight
+from mirage.cache.flight import Fill, ReadAhead, StreamFlight
 from mirage.cache.index.config import Evicted
 from mirage.cache.index.constants import (
     CHECKED_LIMIT,
@@ -31,6 +32,7 @@ from mirage.cache.index.constants import (
     PROBED_LIMIT,
 )
 from mirage.cache.index.scope import (
+    command_key,
     command_started,
     sole_command_started,
     tick,
@@ -41,6 +43,7 @@ from mirage.cache.types import Measured, OwnRead
 from mirage.cache.versions import VersionScope
 from mirage.context.session_context import (
     Caller,
+    CommandKey,
     bind_caller,
     current_caller,
     reset_caller,
@@ -167,10 +170,16 @@ class CacheManager:
         self._check_bound = CHECKED_LIMIT
         self._probed: dict[str, tuple[int, int, FileStat]] = {}
         self._read_generation = 0
+        # The read generation the last change began: every drop but a
+        # host's own, which names none.
+        self._changed = 0
         self._view: IndexView | None = None
         self._fills: dict[str, Fill] = {}
         self._streams: dict[str, StreamFlight] = {}
         self._orders: dict[str, _ReadOrder] = {}
+        self._ahead: WeakKeyDictionary[CommandKey, ReadAhead] = (
+            WeakKeyDictionary()
+        )
 
     @asynccontextmanager
     async def mutation(self) -> AsyncIterator[None]:
@@ -181,7 +190,7 @@ class CacheManager:
         async with mutation_lock(self._file_cache):
             yield
 
-    async def drop(self, bodies: bool = True) -> None:
+    async def drop(self, bodies: bool = True, outside: bool = False) -> None:
         """Drop this mount's listings and bodies, path unspecified.
 
         For a write that went past the dispatcher, so nothing here can say
@@ -203,11 +212,17 @@ class CacheManager:
         Args:
             bodies (bool): drop the bodies too; False when the caller
                 clears the whole file cache itself.
+            outside (bool): the host dropped them, outside any line, and
+                names no change: a command already running keeps its
+                listings and its probes.
         """
         async with self.mutation():
-            self.retire()
+            self.retire(outside=outside)
             if self._owns_path(self._prefix or "/"):
-                await self._index.invalidate()
+                if outside:
+                    await self._index.outdate()
+                else:
+                    await self._index.invalidate()
             if bodies and self._caches_reads and self._file_cache is not None:
                 await self._file_cache.remove(
                     self._prefix or "/", subtree=True
@@ -257,6 +272,8 @@ class CacheManager:
         self,
         key: str | None = None,
         kind: FileChangeKind = FileChangeKind.UNKNOWN,
+        *,
+        outside: bool = False,
     ) -> None:
         """Retire every in-flight read and every remembered probe answer.
 
@@ -268,9 +285,14 @@ class CacheManager:
             key (str | None): the path that changed; None when the drop
                 names none.
             kind (FileChangeKind): how it changed.
+            outside (bool): the host's own drop, which names no change: a
+                probe's answer stays, since only the command that probed is
+                served it.
         """
         self._read_generation += 1
-        self._probed.clear()
+        if not outside:
+            self._changed = self._read_generation
+            self._probed.clear()
         if self._forget is not None:
             self._forget(
                 None if key is None else mount_key(key, self._prefix), kind
@@ -445,8 +467,9 @@ class CacheManager:
 
     @property
     def generation(self) -> int:
-        """Mutation generation, captured before a freshness probe starts."""
-        return self._read_generation
+        """The last change so far, captured before a probe or a listing
+        starts."""
+        return self._changed
 
     def note_probed(self, path: PathSpec, stat: FileStat) -> None:
         """Remember what a probe or a direct stat got from the backend.
@@ -472,7 +495,7 @@ class CacheManager:
             return
         key = self._cache_key(path)
         self._probed.pop(key, None)
-        self._probed[key] = (started, self._read_generation, stat)
+        self._probed[key] = (started, self._changed, stat)
         if len(self._probed) > PROBED_LIMIT:
             del self._probed[next(iter(self._probed))]
 
@@ -497,7 +520,7 @@ class CacheManager:
         if probed is None or started is None:
             return None
         stamp, generation, stat = probed
-        if stamp != started or generation != self._read_generation:
+        if stamp != started or generation != self._changed:
             return None
         return stat
 
@@ -518,7 +541,7 @@ class CacheManager:
         """
         key = self._cache_key(path)
         async with self.mutation():
-            if generation != self._read_generation or not self._owns_path(key):
+            if generation != self._changed or not self._owns_path(key):
                 return
             await self._locked_index().replace_if_unchanged(
                 key, predecessor, entry
@@ -761,18 +784,18 @@ class CacheManager:
         """Whether a cold read in progress may answer another reader.
 
         Only one that no write has retired since it began. Under the
-        ``fresh`` read policy, only one sent after the reader's command
-        started, since one sent before may predate a change the command
-        must see.
+        ``fresh`` read policy, or past a host's own drop, only one sent
+        after the reader's command started, since one sent before may
+        predate a change the command must see.
 
         Args:
             generation (int): the read generation it began in.
             sent (int): the tick it was sent at.
             fresh (bool): the reader's mount reads under ``fresh``.
         """
-        if generation != self._read_generation:
+        if generation < self._changed:
             return False
-        if not fresh:
+        if not fresh and generation == self._read_generation:
             return True
         started = command_started()
         return started is not None and sent > started
@@ -785,6 +808,7 @@ class CacheManager:
         *,
         fresh: bool = False,
         joined: Callable[[bytes, str | None], None] | None = None,
+        ahead: bool = False,
     ) -> T:
         """Run a cold whole-file read and keep its bytes for the next one.
 
@@ -811,6 +835,9 @@ class CacheManager:
             fresh (bool): the mount reads under the ``fresh`` policy.
             joined (Callable[[bytes, str | None], None] | None): told the
                 bytes and token when another read answered this one.
+            ahead (bool): the running command has yet to read the file: its
+                bytes are held for that read, which a host's drop leaves
+                them to.
         """
         key = self._cache_key(path)
         flight = self._fills.get(key)
@@ -859,6 +886,11 @@ class CacheManager:
                 self._admits(key, flight.sent, generation, keep),
             )
             flight.done(data, token)
+            command = command_key()
+            if ahead and command is not None and generation >= self._changed:
+                self._ahead.setdefault(command, ReadAhead()).hold(
+                    key, data, token, self._changed
+                )
             return data
         except Exception as exc:
             flight.fail(Unshared() if is_aborting(exc) else exc)
@@ -870,6 +902,32 @@ class CacheManager:
             self._end_fill(key, flight.sent)
             if self._fills.get(key) is flight:
                 del self._fills[key]
+
+    def held_ahead(self, path: PathSpec) -> bool:
+        """Whether the running command has read ``path`` ahead and has yet
+        to read it.
+
+        Args:
+            path (PathSpec): file asked about.
+        """
+        command = command_key()
+        held = None if command is None else self._ahead.get(command)
+        return held is not None and held.holds(
+            self._cache_key(path), self._changed
+        )
+
+    def take_ahead(self, path: PathSpec) -> tuple[bytes, str | None] | None:
+        """What the running command read ahead of ``path``, with its token,
+        for its read of it.
+
+        Args:
+            path (PathSpec): file being read.
+        """
+        command = command_key()
+        held = None if command is None else self._ahead.get(command)
+        if held is None:
+            return None
+        return held.take(self._cache_key(path), self._changed)
 
     def fill_stream(
         self,
@@ -1158,7 +1216,7 @@ class CacheManager:
             self.retire(key, kind)
             started = command_started()
             if probed is not None and started is not None:
-                self._probed[key] = (started, self._read_generation, probed)
+                self._probed[key] = (started, self._changed, probed)
             if self._caches_reads and self._file_cache is not None:
                 await self._file_cache.remove(key)
             if kind is FileChangeKind.UNKNOWN:

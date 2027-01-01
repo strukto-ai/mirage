@@ -118,7 +118,8 @@ export class CachedReads {
    * asked for instead of the file, and git reads pack indexes this way.
    * sliceWindow is the same helper the ranged read op falls back to, so
    * warm and cold agree. A window pinned to a version is answered only by a
-   * copy of that version.
+   * copy of that version. What the command read ahead answers where a host
+   * has dropped the cache since.
    * Mirrors Python's CachedReads.serve.
    */
   async serve(
@@ -128,7 +129,8 @@ export class CachedReads {
     mark: VfsCall,
   ): Promise<ByteSource | null> {
     if (call.direct || !mount.cachesReads || !DISPATCH_READ_OPS.has(call.name)) return null
-    const held = await this.cache.getVersioned(call.path.virtual)
+    const ahead = mount.cacheManager?.takeAhead(call.path) ?? null
+    const held = (await this.cache.getVersioned(call.path.virtual)) ?? ahead
     const cached = held?.[0] ?? null
     const pinned = call.kwargs?.version
     if (

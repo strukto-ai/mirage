@@ -177,6 +177,12 @@ def _native(root: Path, line: str) -> tuple[int, bytes, bytes]:
         rb"\1         \2",
         stderr,
     )
+    # Git 2.50 says it as it reaches the ref, after those above it.
+    stderr = re.sub(
+        rb"\A((?:(?!error: ).*\n)+)(error: cannot update ref .*\n)",
+        rb"\2\1",
+        stderr,
+    )
     return done.returncode, local(done.stdout), stderr
 
 

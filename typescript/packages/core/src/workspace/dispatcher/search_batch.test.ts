@@ -52,6 +52,15 @@ import {
   search,
 } from '../../../tests/workspace/fixtures/search_hits.ts'
 
+/** A promise to wait on, and what settles it. */
+function gate<T = undefined>(): { promise: Promise<T>; resolve: (value: T) => void } {
+  let resolve: (value: T) => void = () => undefined
+  const promise = new Promise<T>((settle) => {
+    resolve = settle
+  })
+  return { promise, resolve }
+}
+
 it('describes each index answer without search content', async () => {
   class Index extends IndexedRAM {
     override filesContaining(
@@ -636,6 +645,39 @@ it('asks the search again when a cache drop lands while it runs', async () => {
     await ws.close()
   }
 })
+
+// Twin of test_a_search_outlives_a_hosts_own_drop.
+it.each([false, true])(
+  "keeps a search the host's own drop lands on, a page at a time: %s",
+  async (paged) => {
+    const mount = Object.assign(new IndexedRAM([hit('/db/a', 'a', 'apple\n')]), {
+      searchInWalkOrder: paged,
+    })
+    mount.store.files.set('/a', encode('apple\n'))
+    mount.store.files.set('/b', encode('other\n'))
+    const ws = new Workspace({ '/db': mount })
+    const searching = gate()
+    const dropped = gate()
+    mount.beforeYield = () => {
+      searching.resolve(undefined)
+      return dropped.promise
+    }
+    try {
+      const running = ws.shell('rg -l apple /db')
+      await searching.promise
+      await ws.registry.dropCaches(null)
+      dropped.resolve(undefined)
+      const result = await running
+      expect(stdoutStr(result)).toBe('/db/a\n')
+      expect([result.exitCode, mount.searches]).toEqual([0, 1])
+      // What was asked for before the drop is no later line's.
+      await ws.shell('rg -l apple /db')
+      expect(mount.searches).toBe(2)
+    } finally {
+      await ws.close()
+    }
+  },
+)
 
 it.each([
   ['below', 1],

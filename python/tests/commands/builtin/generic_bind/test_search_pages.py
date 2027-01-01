@@ -631,20 +631,19 @@ async def test_lets_go_of_a_folder_deleted_after_it_was_asked_for(
                 asked.set()
 
         db.on_row = note
-        mount = ws.registry.mount_for("/db")
-        observe = mount.observe_batch_hit
+        judge = ws._dispatcher._cached.judge_held
         deleted = False
 
-        async def delete(path):
+        async def delete(*args, **kwargs):
             nonlocal deleted
-            await observe(path)
-            if deleted:
-                return
-            deleted = True
-            await asked.wait()
-            await ws.shell("rm -r /db/a")
+            answer = await judge(*args, **kwargs)
+            if not deleted:
+                deleted = True
+                await asked.wait()
+                await ws.shell("rm -r /db/a")
+            return answer
 
-        monkeypatch.setattr(mount, "observe_batch_hit", delete)
+        monkeypatch.setattr(ws._dispatcher._cached, "judge_held", delete)
 
     db, said = await _searched(f"{command} needle /db/c /db/a /db/b", prepare)
     assert said[0] == _lines(["c/9", "b/6", "b/7", "b/8"])

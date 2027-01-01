@@ -66,8 +66,11 @@ export async function fillAlone(
   const release = await limiter.acquire()
   try {
     const filetype = getExtension(path.virtual)
-    await manager.fill(path, () =>
-      mount.call('read', path.virtual, [], filetype === null ? {} : { filetype }, access),
+    await manager.fill(
+      path,
+      () => mount.call('read', path.virtual, [], filetype === null ? {} : { filetype }, access),
+      undefined,
+      { ahead: true },
     )
   } finally {
     release()

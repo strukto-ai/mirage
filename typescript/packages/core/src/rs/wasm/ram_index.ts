@@ -36,7 +36,7 @@ const stores = new FinalizationRegistry<number>((handle) => {
 })
 
 function termsRoom([prefix, , nested]: Terms, served: Served): number {
-  let size = 9 + WireCursor.room(prefix)
+  let size = 17 + WireCursor.room(prefix)
   for (const held of nested) size += WireCursor.room(held)
   for (const [folder] of served) size += 9 + WireCursor.room(folder)
   return size
@@ -66,7 +66,7 @@ export class RAMIndex<R> {
     stores.register(this, this.handle)
   }
 
-  private putTerms([prefix, owned, nested, unverified, gated]: Terms, served: Served): void {
+  private putTerms([prefix, owned, nested, unverified, gated, since]: Terms, served: Served): void {
     this.io.putText(prefix)
     this.io.putByte((owned ? 1 : 0) | (unverified ? 2 : 0) | (gated ? 4 : 0))
     this.io.putWord(nested.length)
@@ -77,6 +77,7 @@ export class RAMIndex<R> {
       this.io.putFloat(stamp)
       this.io.putByte(serves ? 1 : 0)
     }
+    this.io.putFloat(since)
   }
 
   /** Read from the reply a dedicated read of this store laid out, `size` bytes long. */
@@ -229,10 +230,19 @@ export class RAMIndex<R> {
     this.release(this.write('put', [held, slot, dir], [slot]))
   }
 
-  addEntry(key: string, row: R, dir: boolean, expiredAt: number | null, now: number): void {
+  addEntry(
+    key: string,
+    row: R,
+    dir: boolean,
+    expiredAt: number | null,
+    now: number,
+    since: number,
+  ): void {
     const held = encode(key)
     const slot = this.keep(row)
-    this.release(this.write('add_entry', [held, slot, dir, float(expiredAt), float(now)], [slot]))
+    this.release(
+      this.write('add_entry', [held, slot, dir, float(expiredAt), float(now), since], [slot]),
+    )
   }
 
   /** Replace a row that is there: false when none is. */
@@ -244,13 +254,14 @@ export class RAMIndex<R> {
     return replaced === true
   }
 
-  listDir(key: string, child: string | null, now: number): ListedRow {
+  listDir(key: string, child: string | null, now: number, since: number): ListedRow {
     const wasm = instance()
     const io = this.io
-    io.begin(wasm, 8 + WireCursor.room(key) + WireCursor.room(child))
+    io.begin(wasm, 16 + WireCursor.room(key) + WireCursor.room(child))
     io.putText(key)
     io.putText(child)
     io.putFloat(now)
+    io.putFloat(since)
     this.reply(wasm.mirage_rs_ram_index_list(this.handle, io.used))
     const status = io.takeByte()
     if (status !== 2) return [status, null, null, false, false]
@@ -312,6 +323,11 @@ export class RAMIndex<R> {
 
   refillToken(): number {
     return this.ask('refill_token', []) as number
+  }
+
+  /** Outdate every listing fetched so far: the `since` a later reader asks with. */
+  outdate(): number {
+    return this.ask('outdate', []) as number
   }
 
   invalidateMissing(paths: readonly string[], now: number): boolean {

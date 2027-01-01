@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import { sweep } from '../../../../tests/sim/checks.ts'
 import { shellLines } from '../../../../tests/sim/driver.ts'
 import { currentCaller } from '../../../context/session_context.ts'
@@ -33,6 +33,7 @@ import { mountedPath } from '../../../utils/key_prefix.ts'
 import { RAMVFS } from '../../../vfs/ram/ram.ts'
 import type { BatchStream, FileSearchControls, Handed } from '../../../vfs/types.ts'
 import type { MountView } from '../../../view/types.ts'
+import { CachedReads } from '../../../workspace/dispatcher/cached_reads.ts'
 import { WALK_ROWS } from '../../../workspace/planner/constants.ts'
 import { Workspace } from '../../../workspace/workspace/workspace.ts'
 import { GIT } from '../../cli/builtin/git/index.ts'
@@ -1443,6 +1444,59 @@ class OrderedRAM extends RAMVFS {
   }
 }
 
+// Twin of test_a_search_tells_the_index_of_its_hits_together.
+it.each([
+  ['rg -l', false],
+  ['rg -l', true],
+  ['grep -rl', false],
+  ['grep -rl', true],
+])('%s tells the index of its hits together, paged: %s', async (command, paged) => {
+  class Listed extends OrderedRAM {
+    override readonly local = false
+    override readonly searchInWalkOrder = paged as true
+  }
+  const db = new Listed()
+  db.searchLimit = 100
+  const names = Array.from({ length: 30 }, (_, at) => `/f${String(at).padStart(2, '0')}`)
+  const last = names.at(-1) ?? ''
+  for (const name of names.slice(0, -1)) db.store.files.set(name, ENC.encode('needle\n'))
+  const ws = new Workspace({ '/db': db }, { mode: MountMode.WRITE })
+  try {
+    expect((await ws.shell('ls /db')).exitCode).toBe(0)
+    db.store.files.set(last, ENC.encode('needle\n'))
+    const index = ws.mount('/db').indexStore
+    const told = vi.spyOn(index, 'invalidateMissing')
+    const printed = (await ws.shell(`${command} needle /db | sort`)).stdoutText.trim().split('\n')
+    expect(printed).toEqual(names.map((name) => `/db${name}`))
+    expect(told.mock.calls[0]?.[0]).toEqual(expect.arrayContaining(printed))
+    // Not one call a hit, whatever else the walk looks at.
+    expect(told.mock.calls.length).toBeLessThan(4)
+    // The listing left the new file out.
+    expect((await ws.shell('ls /db')).stdoutText.trim().split('\n').at(-1)).toBe(last.slice(1))
+  } finally {
+    await ws.close()
+  }
+})
+
+/** Run `act` on the path of each hit a search serves, just before. */
+function onHit(act: (path: string) => Promise<void>): void {
+  type Judge = (call: { path: PathSpec }, ...rest: unknown[]) => Promise<unknown>
+  const judges = CachedReads.prototype as unknown as { judgeHeld: Judge }
+  const judge = judges.judgeHeld
+  const spy = vi.spyOn(judges, 'judgeHeld').mockImplementation(async function (
+    this: unknown,
+    call,
+    ...rest
+  ) {
+    const answer = await judge.call(this, call, ...rest)
+    await act(call.path.virtual)
+    return answer
+  })
+  onTestFinished(() => {
+    spy.mockRestore()
+  })
+}
+
 it.each([
   ['rg -q', 'echo absent > /db/a', 'needle\n', 0],
   ['grep -rq', 'echo absent > /db/a', 'needle\n', 0],
@@ -1460,12 +1514,9 @@ it.each([
     db.store.files.set('/a', ENC.encode('needle\n'))
     db.store.files.set('/b', ENC.encode(sibling))
     const ws = new Workspace({ '/db': db }, { mode: MountMode.WRITE })
-    const mount = ws.registry.mountFor('/db')
-    const observe = mount.observeBatchHit.bind(mount)
     let changed = false
-    vi.spyOn(mount, 'observeBatchHit').mockImplementation(async (path) => {
-      await observe(path)
-      if (!changed && path.virtual === '/db/a') {
+    onHit(async (path) => {
+      if (!changed && path === '/db/a') {
         changed = true
         expect(db.yielded[0]).toBe('/a')
         expect((await ws.shell(write)).exitCode).toBe(0)
@@ -1702,12 +1753,7 @@ describe('a search of several folders', () => {
     '%s asks for the next folder while it reads the last files of one',
     async (command) => {
       await twoFolders(async (ws, db, asked) => {
-        const mount = ws.registry.mountFor('/db')
-        const observe = mount.observeBatchHit.bind(mount)
-        vi.spyOn(mount, 'observeBatchHit').mockImplementation(async (path) => {
-          await asked
-          await observe(path)
-        })
+        onHit(() => asked)
         const result = await ws.shell(`${command} needle /db/a /db/b`)
         expect(result.stdoutText).toBe('/db/a/1\n/db/b/2\n')
         expect([db.open, db.mostOpen]).toEqual([0, 1])
@@ -1719,11 +1765,8 @@ describe('a search of several folders', () => {
     '%s leaves a file written to the next folder after it was asked for to the next search',
     async (command) => {
       await twoFolders(async (ws, _, asked) => {
-        const mount = ws.registry.mountFor('/db')
-        const observe = mount.observeBatchHit.bind(mount)
         let written = false
-        vi.spyOn(mount, 'observeBatchHit').mockImplementation(async (path) => {
-          await observe(path)
+        onHit(async () => {
           if (written) return
           written = true
           await asked
@@ -1749,8 +1792,6 @@ describe('a search of several folders', () => {
         // The third page, two files at most, ends the first folder's answer.
         for (const at of [1, 2]) db.store.files.set(`/a/${String(at)}`, ENC.encode('needlework\n'))
         db.store.files.set('/a/3', ENC.encode('needle\n'))
-        const mount = ws.registry.mountFor('/db')
-        const observe = mount.observeBatchHit.bind(mount)
         // The match waits until the next folder is being asked for.
         const asked = new Promise<void>((resolve) => {
           db.onAsk = async (folder) => {
@@ -1761,9 +1802,8 @@ describe('a search of several folders', () => {
             await new Promise((settle) => fileSignal?.addEventListener('abort', settle))
           }
         })
-        vi.spyOn(mount, 'observeBatchHit').mockImplementation(async (path) => {
-          await observe(path)
-          if (path.virtual === '/db/a/3') await asked
+        onHit(async (path) => {
+          if (path === '/db/a/3') await asked
         })
         const result = await ws.shell(`${command} needle /db/a /db/b`)
         expect([result.exitCode, db.asked, db.open]).toEqual([0, ['/db/a', '/db/b'], 0])

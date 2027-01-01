@@ -282,6 +282,13 @@ class VFS:
     # None shares walk_limit.
     search_limit: int | None = None
 
+    # The most bytes of files a line's searches of this mount may hand over
+    # with their hits (``inline_bytes``), split among the folders it
+    # searches; a file past it is read again (``read_many``, else ``read``).
+    # None for 1 MiB. Raise it where a search has read the files anyway: the
+    # bytes count toward ``max_memory``, which bounds them too.
+    search_inline_bytes: int | None = None
+
     # Extensions whose ``read`` is a rendering rather than the stored
     # bytes, each to the name of the method that renders it, which takes
     # ``read``'s arguments, window included. A rendered read is never

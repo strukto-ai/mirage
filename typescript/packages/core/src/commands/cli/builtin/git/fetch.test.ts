@@ -264,6 +264,8 @@ it('clones and fetches between workspace repositories as native git does', async
         "error: cannot update ref '$2': $1\n",
       )
       .replace(/^( [*!] \[new ref\]) ([0-9a-f]{40} -> )/gm, '$1         $2')
+      // Git 2.50 says it as it reaches the ref, after those above it.
+      .replace(/^((?:(?!error: ).*\n)+)(error: cannot update ref .*\n)/, '$2$1')
     expect([got.exitCode, DEC.decode(got.stdout), DEC.decode(got.stderr)], step).toEqual([
       want.status,
       localized(native, want.stdout),

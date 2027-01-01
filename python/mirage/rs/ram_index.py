@@ -19,17 +19,18 @@ from mirage._rs import RAMIndex
 
 # A mount view's terms on reading its store: the prefix (None for a store
 # read raw), whether the mount still owns it, the nested mounts' prefixes,
-# whether the store is unverified, and whether the listing gate is asked.
-Terms: TypeAlias = tuple[str | None, bool, tuple[str, ...], bool, bool]
+# whether the store is unverified, whether the listing gate is asked, and what
+# the reader is served from (``RAMIndex.outdate``).
+Terms: TypeAlias = tuple[str | None, bool, tuple[str, ...], bool, bool, int]
+# The terms of a store read raw: every key owned, every live listing served.
+RAW: Terms = (None, True, (), False, False, 0)
+
 # The listing gate's answers so far: each folder, the stamp of the listing
 # it was asked about, and whether that listing may serve.
 Served: TypeAlias = list[tuple[str, int, bool]]
 # A read's answer: a Stored, then the row, children or rows (ROW), the
 # folder, version and listing stamp to ask the gate about (ASK), or nothing.
 StoredRow: TypeAlias = tuple[int, Any]
-
-# The terms of a store read raw: every key owned, every listing served.
-RAW: Terms = (None, True, (), False, False)
 
 
 class Stored(IntEnum):

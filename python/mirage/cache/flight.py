@@ -27,6 +27,9 @@ from mirage.observe.record import OpRecord
 
 logger = logging.getLogger(__name__)
 
+# The most bytes of files a command has read ahead that are held for it.
+AHEAD_BYTES = 1 << 20
+
 
 @dataclass(frozen=True)
 class Fill:
@@ -61,6 +64,58 @@ class Fill:
         """
         self.answer.set_exception(error)
         self.answer.exception()
+
+
+class ReadAhead:
+    """The files one command has read ahead and not read yet, the newest
+    ``AHEAD_BYTES`` of them, each with its token and the change it was read
+    after. The file cache holds them too, until a host drops it."""
+
+    def __init__(self) -> None:
+        self._files: dict[str, tuple[bytes, str | None, int]] = {}
+        self._size = 0
+
+    def hold(
+        self, key: str, data: bytes, token: str | None, changed: int
+    ) -> None:
+        """Hold a file until it is read or newer ones need its room.
+
+        Args:
+            key (str): file cache key.
+            data (bytes): the file.
+            token (str | None): the token it was read with.
+            changed (int): the last change before it was read.
+        """
+        self.take(key, changed)
+        self._files[key] = (data, token, changed)
+        self._size += len(data)
+        while self._size > AHEAD_BYTES:
+            self.take(next(iter(self._files)), changed)
+
+    def holds(self, key: str, changed: int) -> bool:
+        """Whether the file is held and nothing has changed since.
+
+        Args:
+            key (str): file cache key.
+            changed (int): the last change so far.
+        """
+        held = self._files.get(key)
+        return held is not None and held[2] == changed
+
+    def take(self, key: str, changed: int) -> tuple[bytes, str | None] | None:
+        """The file and its token, held no longer; None for one not held
+        or changed since.
+
+        Args:
+            key (str): file cache key.
+            changed (int): the last change so far.
+        """
+        held = self._files.pop(key, None)
+        if held is None:
+            return None
+        data, token, read_after = held
+        self._size -= len(data)
+        return (data, token) if read_after == changed else None
 
 
 class StreamFlight:

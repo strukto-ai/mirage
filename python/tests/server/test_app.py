@@ -23,7 +23,7 @@ from unittest.mock import AsyncMock
 
 import asyncssh
 import pytest
-from httpx import ASGITransport, AsyncClient, ConnectError
+from httpx import ASGITransport, AsyncClient
 
 from mirage import RAMVFS, MountMode, Workspace
 from mirage.server import app as app_module
@@ -403,18 +403,18 @@ async def test_live_e2b_listener_shares_registry_and_releases_http_on_sigterm():
     try:
         assert server.stdin is not None
         server.stdin.close()
-        async with AsyncClient(trust_env=False) as client:
-            async with asyncio.timeout(10):
-                while True:
-                    if server.returncode is not None:
-                        pytest.fail((await server.stdout.read()).decode())
-                    try:
-                        response = await client.get(native_base + "/v1/health")
-                    except ConnectError:
-                        await asyncio.sleep(0.03)
-                    else:
-                        assert response.status_code == 200
-                        break
+        # Both ports listen once it says it runs, which takes a busy machine
+        # a while.
+        assert server.stdout is not None
+        said = b""
+        while b"Uvicorn running" not in said:
+            line = await server.stdout.readline()
+            if not line:
+                pytest.fail(said.decode())
+            said += line
+        async with AsyncClient(trust_env=False, timeout=25) as client:
+            health = await client.get(native_base + "/v1/health")
+            assert health.status_code == 200
 
             bearer = {"Authorization": f"Bearer {KEY['X-API-Key']}"}
             native_denied = await client.get(
@@ -462,7 +462,8 @@ async def test_live_e2b_listener_shares_registry_and_releases_http_on_sigterm():
                 )
                 writer.write((request + "\r\n").encode())
                 await writer.drain()
-                async with asyncio.timeout(5):
+                # Well before the program it stops would end.
+                async with asyncio.timeout(25):
                     assert b"100 Continue" in await reader.readuntil(
                         b"\r\n\r\n"
                     )

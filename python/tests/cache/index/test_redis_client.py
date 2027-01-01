@@ -77,6 +77,7 @@ def client():
     value.mget = AsyncMock(return_value=[])
     value.set = AsyncMock()
     value.delete = AsyncMock()
+    value.eval = AsyncMock()
     value.get = AsyncMock(
         return_value=(b'{"name":"a.txt","type":"file","fingerprint":"a"}')
     )
@@ -570,9 +571,7 @@ async def test_scalar_initialization_does_not_adopt_replacement_tokens(
     client, prefix = rolling_client
     store = RedisIndexCacheStore(client=client, key_prefix=prefix)
     writer = RedisIndexCacheStore(client=client, key_prefix=prefix)
-    generation_key = f"{prefix}mirage:idx:generation"
-    target = generation_key if scope == "global" else f"{generation_key}:/repo"
-    original_set = client.set
+    original_eval = client.eval
     original_pipeline = client.pipeline
     fresh = FileStat(name="new.txt", type=FileType.FILE, fingerprint="new")
     stale = FileStat(name="old.txt", type=FileType.FILE, fingerprint="old")
@@ -585,13 +584,13 @@ async def test_scalar_initialization_does_not_adopt_replacement_tokens(
             await writer.invalidate_dir("/repo")
         await writer.set_dir("/repo", [("new.txt", fresh)])
 
-    async def set_during_refill(key, value, **options):
-        if key != target or not options.get("nx"):
-            return await original_set(key, value, **options)
-        monkeypatch.setattr(client, "set", original_set)
+    async def begin_during_refill(script, *args):
+        if script != redis_index._BEGIN_INDEX:
+            return await original_eval(script, *args)
+        monkeypatch.setattr(client, "eval", original_eval)
         if timing == "before":
             await refill()
-        result = await original_set(key, value, **options)
+        result = await original_eval(script, *args)
         if timing == "after":
             await refill()
         return result
@@ -614,7 +613,7 @@ async def test_scalar_initialization_does_not_adopt_replacement_tokens(
 
     try:
         if scope == "global":
-            monkeypatch.setattr(client, "set", set_during_refill)
+            monkeypatch.setattr(client, "eval", begin_during_refill)
         else:
             monkeypatch.setattr(client, "pipeline", pipeline_during_refill)
         await store.set_dir(
@@ -888,6 +887,39 @@ async def test_registry_prefix_invalidation_accepts_trailing_slashes(
     ).status == LookupStatus.NOT_FOUND
     assert (await store.get("/literal[1]/nested/child")).entry is not None
     assert (await store.get("/literal[1]sibling/child")).entry is not None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("first", ["set_dir", "add_entry", "put", "outdate"])
+async def test_a_new_prefix_scans_for_no_earlier_paths(
+    rolling_client, monkeypatch, first
+):
+    client, prefix = rolling_client
+    store = RedisIndexCacheStore(client=client, key_prefix=f"{prefix}new:")
+    scanned = []
+    scan = client.scan
+
+    async def counted(*args, **kwargs):
+        scanned.append(kwargs)
+        return await scan(*args, **kwargs)
+
+    monkeypatch.setattr(client, "scan", counted)
+    row = FileStat(name="a", type=FileType.FILE, fingerprint="a")
+    await store.invalidate_entry("/d/a")
+    if first == "set_dir":
+        await store.set_dir("/d", [("a", row)])
+    elif first == "outdate":
+        await store.outdate()
+    else:
+        await getattr(store, first)("/d/a", row)
+    await store.set_dir("/d", [("a", row)])
+    await store.set_dir("/d", [])
+    assert (await store.get("/d/a")).entry is None
+    assert scanned == []
+    # One whose registry was lost is scanned for what is left of it.
+    await client.delete(f"{prefix}new:mirage:idx:paths")
+    await store.set_dir("/d", [("a", row)])
+    assert scanned
 
 
 @pytest.mark.asyncio
@@ -1538,12 +1570,20 @@ async def test_delayed_authoritative_add_preserves_a_newer_publication(
     assert inserted
     assert (await writer.get(f"/dir/{peer_name}")).entry == new
     listing = await writer.list_dir("/dir")
-    assert listing.entries is None
-    assert listing.partial_entries == ([] if peer_name == "a" else ["/dir/b"])
+    # A sibling the peer added says nothing of this one.
+    kept = publication == "add" and peer_name == "b"
+    both = ["/dir/a", "/dir/b"]
+    # A folder that turned into a file leaves its parent's listing partial.
+    if kept and not own_listing:
+        assert listing.entries == both
+    else:
+        assert listing.entries is None
+        left = [] if peer_name == "a" else ["/dir/b"]
+        assert listing.partial_entries == (both if kept else left)
     assert listing.version is None
     assert not listing.window
-    assert await writer.stored_stat("/dir/a") is None
-    if own_listing:
+    assert await writer.stored_stat("/dir/a") == (old if kept else None)
+    if own_listing and not kept:
         assert (await writer.list_dir("/dir/a")).status in {
             LookupStatus.EXPIRED,
             LookupStatus.NOT_FOUND,
@@ -1612,7 +1652,10 @@ async def test_generation_tokens_are_drawn_from_the_id_source():
         await store.invalidate()
         expected = SeededIdSource(5)
         assert await client.get(f"ids:{GENERATION_KEY}") == expected.uuid7()
-        assert await store.refill_token() == f"{expected.uuid7()}:0"
+        epoch, unused = expected.uuid7(), expected.uuid7()
+        generation = await client.get(f"ids:{GENERATION_KEY}")
+        assert generation != unused
+        assert await store.refill_token() == f"{generation} {epoch}:0"
     finally:
         await client.aclose()
 

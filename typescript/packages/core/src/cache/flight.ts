@@ -54,6 +54,44 @@ export class Fill {
   }
 }
 
+// The most bytes of files a command has read ahead that are held for it.
+const AHEAD_BYTES = 1 << 20
+
+/**
+ * The files one command has read ahead and not read yet, the newest
+ * AHEAD_BYTES of them, each with its token and the change it was read after.
+ * The file cache holds them too, until a host drops it. Mirrors Python's
+ * `ReadAhead`.
+ */
+export class ReadAhead {
+  private readonly files = new Map<string, readonly [Uint8Array, string | null, number]>()
+  private size = 0
+
+  hold(key: string, data: Uint8Array, token: string | null, changed: number): void {
+    this.take(key, changed)
+    this.files.set(key, [data, token, changed])
+    this.size += data.byteLength
+    for (const oldest of this.files.keys()) {
+      if (this.size <= AHEAD_BYTES) break
+      this.take(oldest, changed)
+    }
+  }
+
+  /** Whether the file is held and nothing has changed since `changed`. */
+  holds(key: string, changed: number): boolean {
+    return this.files.get(key)?.[2] === changed
+  }
+
+  /** The file and its token, held no longer; null for one not held or changed since. */
+  take(key: string, changed: number): [Uint8Array, string | null] | null {
+    const held = this.files.get(key)
+    if (held === undefined) return null
+    this.files.delete(key)
+    this.size -= held[0].byteLength
+    return held[2] === changed ? [held[0], held[1]] : null
+  }
+}
+
 interface Reader {
   flight: StreamFlight | null
   at: number

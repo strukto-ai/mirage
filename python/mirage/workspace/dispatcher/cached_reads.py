@@ -168,7 +168,8 @@ class CachedReads:
         file, and git reads pack indexes this way. slice_window is the
         same helper the ranged read op falls back to, so warm and cold
         agree. A window pinned to a version is answered only by a copy
-        of that version.
+        of that version. What the command read ahead answers where a host
+        has dropped the cache since.
 
         Args:
             call (Call): the admitted op.
@@ -182,7 +183,9 @@ class CachedReads:
             or call.name not in DISPATCH_READ_OPS
         ):
             return None
-        held = await self._cache.get_versioned(call.path.virtual)
+        manager = mount.cache_manager
+        ahead = None if manager is None else manager.take_ahead(call.path)
+        held = await self._cache.get_versioned(call.path.virtual) or ahead
         cached = held[0] if held is not None else None
         pinned = call.kwargs.get("version")
         if (

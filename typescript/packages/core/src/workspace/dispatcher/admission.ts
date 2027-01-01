@@ -393,7 +393,6 @@ export class Admission {
         this.namespace.tryMountFor(path) !== mount ||
         sessionVisibility(call.view.access) !== call.vis ||
         (stage?.open === true && stage.under(path).length > 0) ||
-        links.size !== this.namespace.nodes.size ||
         this.namespace.registry
           .allMounts()
           .some((other) => other !== mount && other.prefix.startsWith(directory))

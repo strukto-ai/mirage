@@ -58,6 +58,7 @@ export { JobConsole } from './shell/console/index.ts'
 export {
   ContentType,
   DEFAULT_READ_TTL,
+  DirListing,
   DriftPolicy,
   FileChangeKind,
   FileEvent,

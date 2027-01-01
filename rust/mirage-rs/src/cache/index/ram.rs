@@ -383,9 +383,17 @@ struct Listing {
     dropped: Set<Held>,
     /// Moved by every change to the listing.
     stamp: u64,
+    /// `RAMIndex::observation` when the fetch that listed it began.
+    began: u64,
 }
 
 impl Listing {
+    /// Whether the listing may answer at `now` a reader served no fetch
+    /// that began before `since` (`RAMIndex::outdate`).
+    fn serves(&self, now: f64, since: u64) -> bool {
+        now < self.expiry && self.began >= since
+    }
+
     /// Where the listing names `name`, None where it does not or an
     /// invalidation removed it.
     fn named(&self, name: &[u8]) -> Option<usize> {
@@ -547,6 +555,8 @@ pub struct RAMIndex<R> {
     ttl: f64,
     observation: u64,
     observed: Observed,
+    /// The observation the last `outdate` gave.
+    outdated: u64,
     /// The last stamp a listing was given.
     stamps: u64,
     entries: Entries<R>,
@@ -579,6 +589,7 @@ impl<R> RAMIndex<R> {
             ttl,
             observation: 0,
             observed: Observed::default(),
+            outdated: 0,
             stamps: 0,
             entries: Entries::new(),
             listings: Map::default(),
@@ -817,6 +828,7 @@ impl<R> RAMIndex<R> {
                     expiry: expires_at,
                     version: version.map(Into::into),
                     stamp,
+                    began: self.observation,
                     ..Listing::default()
                 },
             );
@@ -870,8 +882,17 @@ impl<R> RAMIndex<R> {
 
     /// Keep a row a create just made, named in its parent's listing: a
     /// live listing gains the name in order and stays what it was; with
-    /// none, the parent gets a partial listing naming the one entry.
-    pub fn add_entry(&mut self, key: &[u8], row: R, dir: bool, expired_at: Option<f64>, now: f64) {
+    /// none a reader `since` may be served, the parent gets a partial
+    /// listing naming the one entry.
+    pub fn add_entry(
+        &mut self,
+        key: &[u8],
+        row: R,
+        dir: bool,
+        expired_at: Option<f64>,
+        now: f64,
+        since: u64,
+    ) {
         let (folder, name) = split(key);
         let held = self.compact(folder);
         let listing = self.listings.get(folder);
@@ -879,7 +900,7 @@ impl<R> RAMIndex<R> {
             || listing
                 .and_then(|listing| listing.flag(name))
                 .unwrap_or(false);
-        let stale = !held || listing.is_none_or(|listing| now >= listing.expiry);
+        let stale = !held || listing.is_none_or(|listing| !listing.serves(now, since));
         if stale {
             self.bury_listed(folder);
         }
@@ -904,6 +925,7 @@ impl<R> RAMIndex<R> {
                     expiry: expired_at.map_or(lifetime, |at| lifetime.min(at)),
                     partial: true,
                     stamp,
+                    began: self.observation,
                     ..Listing::default()
                 },
             );
@@ -942,9 +964,9 @@ impl<R> RAMIndex<R> {
     }
 
     /// Check the walk budget before copying a wide directory's child paths.
-    pub(super) fn listing_over(&self, path: &[u8], now: f64, room: usize) -> bool {
+    pub(super) fn listing_over(&self, path: &[u8], now: f64, since: u64, room: usize) -> bool {
         self.listings.get(path).is_some_and(|listing| {
-            now < listing.expiry
+            listing.serves(now, since)
                 && !listing.partial
                 && !listing.window
                 && listing.children.len().saturating_sub(listing.dropped.len()) > room
@@ -953,9 +975,15 @@ impl<R> RAMIndex<R> {
 
     /// A live name-ordered level can be sliced before constructing host
     /// paths. Leave windows and backends with a different order to readdir.
-    pub(super) fn ordered_level(&mut self, path: &[u8], now: f64, cap: usize) -> Option<Vec<Text>> {
+    pub(super) fn ordered_level(
+        &mut self,
+        path: &[u8],
+        now: f64,
+        since: u64,
+        cap: usize,
+    ) -> Option<Vec<Text>> {
         let listing = self.listings.get(path)?;
-        if now >= listing.expiry
+        if !listing.serves(now, since)
             || listing.partial
             || listing.window
             || listing.children.index.is_some()
@@ -977,13 +1005,13 @@ impl<R> RAMIndex<R> {
     }
 
     /// A folder's listing; given `child`, narrowed to that one key where
-    /// the listing names it.
-    pub fn list_dir(&mut self, path: &[u8], child: Option<&[u8]>, now: f64) -> Listed {
-        let Some(expiry) = self.listings.get(path).map(|listing| listing.expiry) else {
-            return Listed::Missing;
-        };
-        if now >= expiry {
-            return Listed::Expired;
+    /// the listing names it. One whose fetch began before `since` is as
+    /// expired as one past its expiry.
+    pub fn list_dir(&mut self, path: &[u8], child: Option<&[u8]>, now: f64, since: u64) -> Listed {
+        match self.listings.get(path) {
+            None => return Listed::Missing,
+            Some(listing) if !listing.serves(now, since) => return Listed::Expired,
+            Some(_) => {}
         }
         self.use_folder(path);
         let prefix = prefix_of(path);
@@ -1028,12 +1056,16 @@ impl<R> RAMIndex<R> {
         refill: Option<&[u8]>,
         now: f64,
     ) -> Option<Vec<Evicted>> {
-        if refill.is_some_and(|token| !self.refill_holds(token, path, &entries)) {
+        let began = match refill {
+            None => Some(self.observation),
+            Some(token) => self.refill_began(token, path, &entries),
+        };
+        let Some(began) = began else {
             for (_, row, _) in entries {
                 self.released.push(row);
             }
             return None;
-        }
+        };
         let exp = expired_at.unwrap_or(now + self.ttl);
         let prefix = prefix_of(path);
         let mut key = prefix.clone();
@@ -1091,6 +1123,7 @@ impl<R> RAMIndex<R> {
             Listing {
                 children: kids,
                 stamp,
+                began,
                 expiry: exp,
                 partial,
                 window: !(partial || evict),
@@ -1236,22 +1269,39 @@ impl<R> RAMIndex<R> {
         self.observation
     }
 
-    /// Whether a listing of `folder` fetched after `token` was taken may
-    /// be kept: no store-wide change since, and every child observed in
-    /// the folder since among `entries`.
-    fn refill_holds(&self, token: &[u8], folder: &[u8], entries: &[(&[u8], R, bool)]) -> bool {
-        let Some(token) = std::str::from_utf8(token)
-            .ok()
-            .and_then(|token| token.parse::<u64>().ok())
-        else {
-            return false;
-        };
-        token <= self.observation
+    /// When the fetch that took `token` began, None where the listing of
+    /// `folder` it brought may not be kept: a store-wide change since, a
+    /// child observed in the folder since that `entries` leave out, or a
+    /// listing held that was fetched after an `outdate` it began before.
+    fn refill_began(
+        &self,
+        token: &[u8],
+        folder: &[u8],
+        entries: &[(&[u8], R, bool)],
+    ) -> Option<u64> {
+        let token = std::str::from_utf8(token).ok()?.parse::<u64>().ok()?;
+        let newer = token < self.outdated
+            && self
+                .listings
+                .get(folder)
+                .is_some_and(|held| held.began >= self.outdated);
+        (token <= self.observation
+            && !newer
             && self.observed.admits(
                 token,
                 folder,
                 entries.iter().map(|(name, _, dir)| (*name, *dir)),
-            )
+            ))
+        .then_some(token)
+    }
+
+    /// Outdate every listing whose fetch began before now, one still in
+    /// flight included: the `since` a later reader asks with. A reader that
+    /// was there before asks with the one it had, and is served them on.
+    pub fn outdate(&mut self) -> u64 {
+        self.observation += 1;
+        self.outdated = self.observation;
+        self.outdated
     }
 
     /// Note each path seen to exist, for the refills in flight, and expire
@@ -1418,6 +1468,7 @@ impl<R> RAMIndex<R> {
         let limit = self.limit;
         *self = Self {
             observation: self.observation,
+            outdated: self.outdated,
             stamps: self.stamps,
             ..Self::new(self.ttl)
         };
@@ -1495,17 +1546,21 @@ mod tests {
         four(&mut store, "/b", 0.0);
         four(&mut store, "/c", 0.0);
         assert!(store.released.is_empty());
-        assert!(store.list_dir(b"/a", None, 1.0).entries().is_some());
+        assert!(store.list_dir(b"/a", None, 1.0, 0).entries().is_some());
         four(&mut store, "/d", 1.0);
         assert_eq!(store.entries().count(), 8);
         assert_eq!(store.released.len(), 8);
         for folder in [&b"/b"[..], b"/c"] {
-            assert_eq!(store.list_dir(folder, None, 1.0), Listed::Missing);
+            assert_eq!(store.list_dir(folder, None, 1.0, 0), Listed::Missing);
             assert!(store.get(&[folder, b"/a"].concat()).is_none());
         }
         for folder in [&b"/a"[..], b"/d"] {
             assert_eq!(
-                store.list_dir(folder, None, 1.0).entries().unwrap().len(),
+                store
+                    .list_dir(folder, None, 1.0, 0)
+                    .entries()
+                    .unwrap()
+                    .len(),
                 4
             );
         }
@@ -1540,7 +1595,7 @@ mod tests {
             0.0,
         );
         assert!(store.get(b"/base/base.json").is_some());
-        assert!(store.list_dir(b"/base", None, 1.0).entries().is_some());
+        assert!(store.list_dir(b"/base", None, 1.0, 0).entries().is_some());
     }
 
     #[test]
@@ -1555,7 +1610,7 @@ mod tests {
             &[("1", false), ("2", false), ("3", false), ("4", false)],
             0.0,
         );
-        assert_eq!(store.list_dir(b"/a", None, 1.0), Listed::Missing);
+        assert_eq!(store.list_dir(b"/a", None, 1.0, 0), Listed::Missing);
         let refilled = store.set_dir(
             b"/a",
             vec![(&b"x"[..], 7, false)],
@@ -1568,7 +1623,7 @@ mod tests {
             1.0,
         );
         assert!(refilled.is_none());
-        assert_eq!(store.list_dir(b"/a", None, 1.0), Listed::Missing);
+        assert_eq!(store.list_dir(b"/a", None, 1.0, 0), Listed::Missing);
     }
 
     #[test]
@@ -1623,7 +1678,7 @@ mod tests {
         let rows: Vec<(&str, bool)> = four.iter().map(|name| (name.as_str(), false)).collect();
         set(&mut store, "/a", &rows, 1.0);
         set(&mut store, "/b", &rows, 1.0);
-        assert_eq!(store.list_dir(b"/a", None, 2.0), Listed::Missing);
+        assert_eq!(store.list_dir(b"/a", None, 2.0, 0), Listed::Missing);
     }
 
     #[test]
@@ -1680,11 +1735,11 @@ mod tests {
         let names: Vec<String> = (0..8).map(|at| format!("f{at}")).collect();
         let rows: Vec<(&str, bool)> = names.iter().map(|name| (name.as_str(), false)).collect();
         set(&mut store, "/big", &rows, 0.0);
-        assert_eq!(store.list_dir(b"/a", None, 1.0), Listed::Missing);
+        assert_eq!(store.list_dir(b"/a", None, 1.0, 0), Listed::Missing);
         assert_eq!(store.entries().count(), 8);
         set(&mut store, "/c", &[("y", false)], 1.0);
         assert_eq!(store.entries().count(), 9);
-        assert!(store.list_dir(b"/big", None, 1.0).entries().is_some());
+        assert!(store.list_dir(b"/big", None, 1.0, 0).entries().is_some());
         store.clear();
         set(
             &mut store,
@@ -1693,7 +1748,7 @@ mod tests {
             2.0,
         );
         set(&mut store, "/f", &[("a", false), ("b", false)], 2.0);
-        assert_eq!(store.list_dir(b"/e", None, 3.0), Listed::Missing);
+        assert_eq!(store.list_dir(b"/e", None, 3.0, 0), Listed::Missing);
     }
 
     #[test]
@@ -1741,20 +1796,23 @@ mod tests {
     fn a_complete_listing_names_its_children_until_it_expires() {
         let mut store = RAMIndex::new(10.0);
         set(&mut store, "/d", &[("b", false), ("a", true)], 0.0);
-        assert_eq!(entries(&store.list_dir(b"/d", None, 1.0)), ["/d/b", "/d/a"]);
         assert_eq!(
-            entries(&store.list_dir(b"/d", Some(b"/d/a"), 1.0)),
+            entries(&store.list_dir(b"/d", None, 1.0, 0)),
+            ["/d/b", "/d/a"]
+        );
+        assert_eq!(
+            entries(&store.list_dir(b"/d", Some(b"/d/a"), 1.0, 0)),
             ["/d/a"]
         );
         assert!(
             store
-                .list_dir(b"/d", Some(b"/d/z"), 1.0)
+                .list_dir(b"/d", Some(b"/d/z"), 1.0, 0)
                 .entries()
                 .unwrap()
                 .is_empty()
         );
-        assert_eq!(store.list_dir(b"/d", None, 10.0), Listed::Expired);
-        assert_eq!(store.list_dir(b"/e", None, 1.0), Listed::Missing);
+        assert_eq!(store.list_dir(b"/d", None, 10.0, 0), Listed::Expired);
+        assert_eq!(store.list_dir(b"/e", None, 1.0, 0), Listed::Missing);
         assert!(store.get(b"/d/a").unwrap().dir);
     }
 
@@ -1771,7 +1829,7 @@ mod tests {
                 folder: true
             }]
         );
-        assert_eq!(store.list_dir(b"/d/a", None, 1.0), Listed::Missing);
+        assert_eq!(store.list_dir(b"/d/a", None, 1.0, 0), Listed::Missing);
         assert!(store.get(b"/d/a/x").is_none());
         assert_eq!(store.released.len(), 3);
     }
@@ -1811,11 +1869,11 @@ mod tests {
         );
         assert_eq!(store.released.len(), 6);
         assert_eq!(store.get(b"/d/d2").unwrap().row, 42);
-        assert_eq!(store.list_dir(b"/d/d2", None, 1.0), Listed::Missing);
+        assert_eq!(store.list_dir(b"/d/d2", None, 1.0, 0), Listed::Missing);
         assert!(!store.holds_subtree(b"/d/d1"));
         assert!(store.get(b"/d/d1/deep/drop").is_none());
         assert_eq!(
-            entries(&store.list_dir(b"/d/d2/pin", None, 1.0)),
+            entries(&store.list_dir(b"/d/d2/pin", None, 1.0, 0)),
             ["/d/d2/pin/z"]
         );
         assert!(store.get(b"/d/d2/pin/z").is_some());
@@ -1842,7 +1900,7 @@ mod tests {
             .unwrap();
         assert!(gone.is_empty());
         assert!(store.get(b"/d/a/x").is_some());
-        assert_eq!(entries(&store.list_dir(b"/d/a", None, 1.0)), ["/d/a/x"]);
+        assert_eq!(entries(&store.list_dir(b"/d/a", None, 1.0, 0)), ["/d/a/x"]);
         assert_eq!(
             set(&mut store, "/d", &[("f", false)], 2.0),
             [Evicted {
@@ -1857,13 +1915,13 @@ mod tests {
     fn a_create_lands_in_order_and_keeps_a_complete_listing_complete() {
         let mut store = RAMIndex::new(10.0);
         set(&mut store, "/d", &[("a", false), ("c", false)], 0.0);
-        store.add_entry(b"/d/b", 9, false, None, 1.0);
+        store.add_entry(b"/d/b", 9, false, None, 1.0, 0);
         assert_eq!(
-            entries(&store.list_dir(b"/d", None, 1.0)),
+            entries(&store.list_dir(b"/d", None, 1.0, 0)),
             ["/d/a", "/d/b", "/d/c"]
         );
-        store.add_entry(b"/e/x", 9, false, None, 1.0);
-        let listed = store.list_dir(b"/e", None, 1.0);
+        store.add_entry(b"/e/x", 9, false, None, 1.0, 0);
+        let listed = store.list_dir(b"/e", None, 1.0, 0);
         assert_eq!(names(listed.partial_entries().unwrap()), ["/e/x"]);
     }
 
@@ -1876,13 +1934,13 @@ mod tests {
             &[("z", false), ("a", false), ("m", false)],
             0.0,
         );
-        store.add_entry(b"/d/b", 9, false, None, 1.0);
+        store.add_entry(b"/d/b", 9, false, None, 1.0, 0);
         assert_eq!(
-            entries(&store.list_dir(b"/d", None, 1.0)),
+            entries(&store.list_dir(b"/d", None, 1.0, 0)),
             ["/d/b", "/d/z", "/d/a", "/d/m"]
         );
         assert_eq!(
-            entries(&store.list_dir(b"/d", Some(b"/d/m"), 1.0)),
+            entries(&store.list_dir(b"/d", Some(b"/d/m"), 1.0, 0)),
             ["/d/m"]
         );
     }
@@ -1892,7 +1950,7 @@ mod tests {
         let mut store = RAMIndex::new(10.0);
         set(&mut store, "/d", &[("a", false), ("b", false)], 0.0);
         store.invalidate_entry(b"/d/a");
-        let listed = store.list_dir(b"/d", None, 1.0);
+        let listed = store.list_dir(b"/d", None, 1.0, 0);
         assert_eq!(names(listed.partial_entries().unwrap()), ["/d/b"]);
         let gone = set(&mut store, "/d", &[("b", false)], 1.0);
         let paths: Vec<Text> = gone.into_iter().map(|evicted| evicted.path).collect();
@@ -1933,7 +1991,10 @@ mod tests {
         let token = store.refill_token();
         store.invalidate_missing(&[b"/", b"/d", b"/d/a", b"/e", b"/e/x"], 1.0);
         assert!(refill(&mut store, "/d", &["a", "b"], token, 1.0).is_some());
-        assert_eq!(entries(&store.list_dir(b"/d", None, 1.0)), ["/d/a", "/d/b"]);
+        assert_eq!(
+            entries(&store.list_dir(b"/d", None, 1.0, 0)),
+            ["/d/a", "/d/b"]
+        );
         assert!(refill(&mut store, "/", &["e/"], token, 1.0).is_none());
         assert!(refill(&mut store, "/", &["d/", "e/"], token, 1.0).is_some());
     }
@@ -2019,7 +2080,7 @@ mod tests {
         let token = store.refill_token();
         assert!(!store.invalidate_missing(&[b"/d/a"], 1.0));
         assert!(store.invalidate_missing(&[b"/d/new"], 1.0));
-        assert_eq!(store.list_dir(b"/d", None, 1.0), Listed::Expired);
+        assert_eq!(store.list_dir(b"/d", None, 1.0, 0), Listed::Expired);
         let stale = store.set_dir(
             b"/d",
             vec![],
@@ -2052,7 +2113,7 @@ mod tests {
             )
             .unwrap();
         assert!(gone.is_empty());
-        assert!(store.list_dir(b"/d", None, 1.0).window());
+        assert!(store.list_dir(b"/d", None, 1.0, 0).window());
     }
 
     #[test]
@@ -2061,11 +2122,64 @@ mod tests {
         set(&mut store, "/d", &[("m", true), ("x", false)], 0.0);
         set(&mut store, "/d/m", &[("y", false)], 0.0);
         store.invalidate_prefix(b"/d", &[b"/d/m"], false);
-        assert_eq!(store.list_dir(b"/d", None, 1.0), Listed::Missing);
+        assert_eq!(store.list_dir(b"/d", None, 1.0, 0), Listed::Missing);
         assert!(matches!(
-            store.list_dir(b"/d/m", None, 1.0),
+            store.list_dir(b"/d/m", None, 1.0, 0),
             Listed::Held { .. }
         ));
         assert!(store.holds_subtree(b"/d"));
+    }
+
+    /// What a reader `since` is told of `/d` at time 1.
+    fn seen(store: &mut RAMIndex<u32>, since: u64) -> Option<Vec<String>> {
+        match store.list_dir(b"/d", None, 1.0, since) {
+            Listed::Held { children, .. } => Some(names(&children)),
+            _ => None,
+        }
+    }
+
+    #[test]
+    fn an_outdated_listing_serves_the_reader_that_was_there_before() {
+        let mut store = RAMIndex::new(10.0);
+        set(&mut store, "/d", &[("a", false)], 0.0);
+        let since = store.outdate();
+        assert_eq!(seen(&mut store, 0).unwrap(), ["/d/a"]);
+        assert_eq!(seen(&mut store, since), None);
+        assert_eq!(store.list_dir(b"/d", None, 1.0, since), Listed::Expired);
+        // Its own time still ends it, and so does a change.
+        assert_eq!(store.list_dir(b"/d", None, 10.0, 0), Listed::Expired);
+        store.invalidate(1.0);
+        assert_eq!(seen(&mut store, 0), None);
+    }
+
+    #[test]
+    fn a_fetch_in_flight_when_its_listing_is_outdated_is_kept_as_an_old_one() {
+        let mut store = RAMIndex::new(10.0);
+        let token = store.refill_token();
+        let since = store.outdate();
+        assert!(refill(&mut store, "/d", &["a"], token, 1.0).is_some());
+        assert_eq!(seen(&mut store, 0).unwrap(), ["/d/a"]);
+        assert_eq!(seen(&mut store, since), None);
+        // One that began after it serves both, and no older one replaces it.
+        let later = store.refill_token();
+        assert!(refill(&mut store, "/d", &["b"], later, 1.0).is_some());
+        assert_eq!(seen(&mut store, 0).unwrap(), ["/d/b"]);
+        assert_eq!(seen(&mut store, since).unwrap(), ["/d/b"]);
+        assert!(refill(&mut store, "/d", &["a"], token, 1.0).is_none());
+        store.clear();
+        assert!(refill(&mut store, "/d", &["a"], later, 1.0).is_none());
+    }
+
+    #[test]
+    fn a_create_adds_to_an_outdated_listing_only_for_the_reader_it_serves() {
+        let mut store = RAMIndex::new(10.0);
+        set(&mut store, "/d", &[("a", false)], 0.0);
+        let since = store.outdate();
+        store.add_entry(b"/d/b", 9, false, None, 1.0, 0);
+        assert_eq!(seen(&mut store, 0).unwrap(), ["/d/a", "/d/b"]);
+        assert_eq!(seen(&mut store, since), None);
+        store.add_entry(b"/d/c", 9, false, None, 1.0, since);
+        let listed = store.list_dir(b"/d", None, 1.0, since);
+        assert_eq!(names(listed.partial_entries().unwrap()), ["/d/c"]);
     }
 }

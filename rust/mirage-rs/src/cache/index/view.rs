@@ -22,6 +22,9 @@ pub struct View<'a> {
     /// The gate's answers so far: each folder, the stamp of the listing
     /// it was asked about, and whether that listing may serve.
     pub served: &'a [(&'a [u8], u64, bool)],
+    /// The reader is served no listing whose fetch began before this
+    /// (`RAMIndex::outdate`).
+    pub since: u64,
 }
 
 impl View<'_> {
@@ -110,7 +113,7 @@ impl<R> RAMIndex<R> {
         if view.unverified {
             return Ok(Listed::Expired);
         }
-        let mut listed = self.list_dir(path, child, now);
+        let mut listed = self.list_dir(path, child, now, view.since);
         if let Listed::Held {
             children,
             version,
@@ -203,7 +206,7 @@ impl<R> RAMIndex<R> {
         if !view.owns(key) || view.unverified || view.gated || !view.nested.is_empty() {
             return Tree::Missing;
         }
-        let Some(children) = self.ordered_level(key, now, cap) else {
+        let Some(children) = self.ordered_level(key, now, view.since, cap) else {
             return Tree::Missing;
         };
         let mut rows = Vec::with_capacity(children.len());
@@ -233,7 +236,8 @@ impl<R> RAMIndex<R> {
             if !view.owns(&dir) || view.unverified {
                 return Ok(Tree::Missing);
             }
-            if limit.is_some_and(|cap| self.listing_over(&dir, now, cap - found.len())) {
+            if limit.is_some_and(|cap| self.listing_over(&dir, now, view.since, cap - found.len()))
+            {
                 return Ok(Tree::Over);
             }
             let Some(children) = self.stored_listing(view, &dir, true, now)? else {
@@ -445,5 +449,27 @@ mod tests {
         };
         let keys: Vec<&[u8]> = tree.iter().map(|(key, _)| &key[..]).collect();
         assert_eq!(keys, [&b"/m/d"[..], b"/m/f", b"/m/n", b"/m/d/g"]);
+    }
+
+    #[test]
+    fn a_reader_is_served_no_listing_outdated_before_it_came() {
+        let mut store = store();
+        let after = View {
+            since: store.outdate(),
+            ..mount(&[])
+        };
+        let before = mount(&[]);
+        assert_eq!(store.stored_stat(&before, b"/m/f", 1.0), Stored::Row(&2));
+        assert_eq!(store.stored_stat(&after, b"/m/f", 1.0), Stored::Pass);
+        for (view, held) in [(&before, true), (&after, false)] {
+            let listing = store.stored_listing(view, b"/m", false, 1.0);
+            assert_eq!(listing.ok().flatten().is_some(), held);
+            for limit in [None, Some(1), Some(9)] {
+                let tree = store.stored_tree(view, b"/m/d", 1.0, limit);
+                assert_eq!(matches!(tree, Ok(Tree::Rows(_))), held);
+            }
+            let level = store.stored_level(view, b"/m", 1.0, 9);
+            assert_eq!(matches!(level, Tree::Rows(_)), held);
+        }
     }
 }

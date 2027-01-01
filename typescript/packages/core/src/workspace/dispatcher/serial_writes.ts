@@ -15,7 +15,7 @@
 import { drainBudget, type FileCacheMixin } from '../../cache/file/mixin.ts'
 import { type KeyHold, KeyLock } from '../../cache/lock.ts'
 import { bindCaller, callerSignal, currentCaller } from '../../context/session_context.ts'
-import { exdev } from '../../errors/fs.ts'
+import { exdev, isAborting } from '../../errors/fs.ts'
 import type { ByteSource } from '../../io/types.ts'
 import {
   activeLost,
@@ -301,7 +301,11 @@ export class SerialWrites {
         )
         enter()
         await finished.catch((err: unknown) => {
-          if (turn.late) logger.warn?.(`${label} failed after its timeout: ${String(err)}`)
+          if (!turn.late) return
+          const told = `${label} failed after its timeout: ${String(err)}`
+          // A source the stop ended too is the timeout its caller was told of.
+          if (isAborting(err)) logger.debug?.(told)
+          else logger.warn?.(told)
         })
       }
       void keys.reduceRight<(holds: readonly KeyHold[]) => Promise<void>>(

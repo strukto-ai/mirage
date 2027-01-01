@@ -364,6 +364,7 @@ export class NamespaceReader implements NamespaceLinks {
         if (row.searchLimit < 0) return limit
         return limit < 0 ? row.searchLimit : Math.min(limit, row.searchLimit)
       },
+      searchInlineBytes: (path: string) => owner(path)?.searchInlineBytes ?? null,
       exclude: (path: string) => {
         const row = owner(path)
         return row === null

@@ -43,14 +43,15 @@ fn ask_py<'py>(
 
 /// A mount view's terms as the host hands them: the prefix (None for a
 /// raw store), whether it still owns it, the nested mounts' prefixes,
-/// whether the store is unverified, whether a gate is asked, and the
-/// gate's answers so far.
+/// whether the store is unverified, whether a gate is asked, what the
+/// reader is served from (`View::since`), and the gate's answers so far.
 struct Terms<'a> {
     prefix: Option<Cow<'a, [u8]>>,
     owned: bool,
     nested: Vec<Vec<u8>>,
     unverified: bool,
     gated: bool,
+    since: u64,
     served: Vec<(Cow<'a, [u8]>, u64, bool)>,
 }
 
@@ -61,6 +62,7 @@ impl<'a> Terms<'a> {
         nested: &'a Bound<'_, PyAny>,
         unverified: bool,
         gated: bool,
+        since: u64,
         served: &'a Bound<'_, PyAny>,
     ) -> PyResult<Self> {
         let prefix = if prefix.is_none() {
@@ -79,6 +81,7 @@ impl<'a> Terms<'a> {
             nested: texts_of(nested)?,
             unverified,
             gated,
+            since,
             served: answers,
         })
     }
@@ -126,6 +129,7 @@ impl RAMIndex {
             unverified: terms.unverified,
             gated: terms.gated,
             served,
+            since: terms.since,
         }
     }
 }
@@ -211,10 +215,17 @@ impl RAMIndex {
         row: &Bound<'_, PyAny>,
         expired_at: Option<f64>,
         now: f64,
+        since: u64,
     ) -> PyResult<()> {
         let dir = self.dir(row)?;
-        self.inner
-            .add_entry(&utf8_of(key)?, row.clone().unbind(), dir, expired_at, now);
+        self.inner.add_entry(
+            &utf8_of(key)?,
+            row.clone().unbind(),
+            dir,
+            expired_at,
+            now,
+            since,
+        );
         self.settle();
         Ok(())
     }
@@ -237,9 +248,12 @@ impl RAMIndex {
         key: &Bound<'py, PyAny>,
         child: Option<&Bound<'py, PyAny>>,
         now: f64,
+        since: u64,
     ) -> PyResult<Bound<'py, PyTuple>> {
         let child = child.map(utf8_of).transpose()?;
-        let listed = self.inner.list_dir(&utf8_of(key)?, child.as_deref(), now);
+        let listed = self
+            .inner
+            .list_dir(&utf8_of(key)?, child.as_deref(), now, since);
         let (status, children, version, partial, window) = match listed {
             Listed::Missing => (0u8, None, None, false, false),
             Listed::Expired => (1, None, None, false, false),
@@ -318,6 +332,12 @@ impl RAMIndex {
         self.inner.refill_token()
     }
 
+    /// Outdate every listing fetched so far: the `since` a later reader
+    /// asks with.
+    fn outdate(&mut self) -> u64 {
+        self.inner.outdate()
+    }
+
     fn invalidate_missing(&mut self, paths: &Bound<'_, PyAny>, now: f64) -> PyResult<bool> {
         let paths = texts_of(paths)?;
         let paths: Vec<&[u8]> = paths.iter().map(|path| &path[..]).collect();
@@ -375,10 +395,11 @@ impl RAMIndex {
         nested: &Bound<'py, PyAny>,
         unverified: bool,
         gated: bool,
+        since: u64,
         served: &Bound<'py, PyAny>,
         now: f64,
     ) -> PyResult<(u8, Bound<'py, PyAny>)> {
-        let terms = Terms::of(prefix, owned, nested, unverified, gated, served)?;
+        let terms = Terms::of(prefix, owned, nested, unverified, gated, since, served)?;
         let nested: Vec<&[u8]> = terms.nested.iter().map(|text| &text[..]).collect();
         let served: Vec<(&[u8], u64, bool)> = terms
             .served
@@ -447,10 +468,11 @@ impl RAMIndex {
         nested: &Bound<'py, PyAny>,
         unverified: bool,
         gated: bool,
+        since: u64,
         served: &Bound<'py, PyAny>,
         now: f64,
     ) -> PyResult<(u8, Bound<'py, PyAny>)> {
-        let terms = Terms::of(prefix, owned, nested, unverified, gated, served)?;
+        let terms = Terms::of(prefix, owned, nested, unverified, gated, since, served)?;
         let nested: Vec<&[u8]> = terms.nested.iter().map(|text| &text[..]).collect();
         let served: Vec<(&[u8], u64, bool)> = terms
             .served
@@ -474,7 +496,7 @@ impl RAMIndex {
     /// the directory, `(3, (folder, version, stamp))` for a gate question,
     /// `(4, None)` when a level read is needed to stay within the limit.
     #[allow(clippy::too_many_arguments)]
-    #[pyo3(signature = (key, prefix, owned, nested, unverified, gated, served, now, limit=None, level=false))]
+    #[pyo3(signature = (key, prefix, owned, nested, unverified, gated, since, served, now, limit=None, level=false))]
     fn stored_tree<'py>(
         &mut self,
         py: Python<'py>,
@@ -484,12 +506,13 @@ impl RAMIndex {
         nested: &Bound<'py, PyAny>,
         unverified: bool,
         gated: bool,
+        since: u64,
         served: &Bound<'py, PyAny>,
         now: f64,
         limit: Option<usize>,
         level: bool,
     ) -> PyResult<(u8, Bound<'py, PyAny>)> {
-        let terms = Terms::of(prefix, owned, nested, unverified, gated, served)?;
+        let terms = Terms::of(prefix, owned, nested, unverified, gated, since, served)?;
         let nested: Vec<&[u8]> = terms.nested.iter().map(|text| &text[..]).collect();
         let served: Vec<(&[u8], u64, bool)> = terms
             .served

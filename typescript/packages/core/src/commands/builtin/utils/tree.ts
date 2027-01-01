@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { classify } from '../../../errors/classify.ts'
-import { isFsError } from '../../../errors/fs.ts'
+import { isAborting, isFsError } from '../../../errors/fs.ts'
 import type { FsCondition } from '../../../errors/types.ts'
 import type { DispatchFn } from '../../../runtime/types.ts'
 import { PathSpec } from '../../../types.ts'
@@ -57,7 +57,8 @@ export async function beforeFullWalk(
       logger.debug?.(`walk guard at ${path.virtual}: ${String(err)}`)
       return
     }
-    if (err instanceof UsageError || isFsError(err) || !(err instanceof Error)) throw err
+    if (err instanceof UsageError || isFsError(err) || isAborting(err) || !(err instanceof Error))
+      throw err
     throw new UsageError(`${command}: ${err.message}`, exitCode)
   }
 }

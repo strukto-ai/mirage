@@ -20,7 +20,7 @@ from collections.abc import AsyncIterator
 
 import pytest
 
-from mirage.cache.flight import StreamFlight
+from mirage.cache.flight import ReadAhead, StreamFlight
 from mirage.io.constants import CHUNK_SIZE, SPOOL_MEMORY_LIMIT
 from mirage.io.spool import ByteSpool
 
@@ -214,3 +214,25 @@ async def test_the_last_reader_leaving_closes_the_source_and_keeps_nothing() -> 
     assert kept == []
     assert left
     assert not flight.joinable
+
+
+def test_what_is_read_ahead_is_held_until_it_is_read():
+    ahead = ReadAhead()
+    ahead.hold("/a", b"a", "token", 1)
+    assert ahead.holds("/a", 1)
+    assert not ahead.holds("/a", 2)
+    assert not ahead.holds("/b", 1)
+    assert ahead.take("/a", 1) == (b"a", "token")
+    assert ahead.take("/a", 1) is None
+    ahead.hold("/a", b"a", None, 1)
+    assert ahead.take("/a", 2) is None
+    half = bytes(1 << 19)
+    for key in ("/a", "/b", "/b", "/c"):
+        ahead.hold(key, half, None, 2)
+    assert [ahead.holds(key, 2) for key in ("/a", "/b", "/c")] == [
+        False,
+        True,
+        True,
+    ]
+    ahead.hold("/d", bytes((1 << 20) + 1), None, 2)
+    assert not any(ahead.holds(key, 2) for key in ("/b", "/c", "/d"))

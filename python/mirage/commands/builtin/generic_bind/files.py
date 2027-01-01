@@ -916,6 +916,7 @@ class ReadAhead:
                 )
                 self.reading.add(task)
                 task.add_done_callback(self.reading.discard)
+                self._tied(task)
                 if not held:
                     self.unheld.add(task)
                 for name in names:
@@ -924,7 +925,9 @@ class ReadAhead:
                     pending = run.warming.pop(path.virtual, None)
         if pending is None:
             return None
-        batch = await asyncio.shield(pending)
+        batch = await self._answered(pending)
+        if batch is None:
+            return None
         if batch.concurrent_reads is not None:
             self.warm_width = batch.concurrent_reads
             if batch.holds:
@@ -956,6 +959,41 @@ class ReadAhead:
                     run.unsized_bytes * (run.samples - 1) + sample
                 ) // run.samples
         return data
+
+    def _tied(self, batch: asyncio.Future[ReadBatch]) -> None:
+        """End a batch with the read that began it, once that is stopped: the
+        command is, and what it reads ahead is for no one.
+
+        Args:
+            batch (asyncio.Future[ReadBatch]): the batch.
+        """
+        reader = asyncio.current_task()
+        if reader is None:
+            return
+
+        def stopped(read: asyncio.Task[Any]) -> None:
+            if read.cancelled():
+                batch.cancel()
+
+        reader.add_done_callback(stopped)
+        batch.add_done_callback(lambda _: reader.remove_done_callback(stopped))
+
+    async def _answered(
+        self, batch: asyncio.Future[ReadBatch]
+    ) -> ReadBatch | None:
+        """What a batch read, None for one that ended with another read
+        (``_tied``), which leaves its files to the reads of them.
+
+        Args:
+            batch (asyncio.Future[ReadBatch]): the batch.
+        """
+        reader = asyncio.current_task()
+        try:
+            return await asyncio.shield(batch)
+        except asyncio.CancelledError:
+            if not batch.cancelled() or reader is None or reader.cancelling():
+                raise
+            return None
 
     def _unhold(self, run: _Run, at: int) -> None:
         """Forget what ``run`` sent before the command knew its mount holds

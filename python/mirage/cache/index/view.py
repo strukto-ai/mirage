@@ -158,7 +158,7 @@ class IndexView(IndexCacheStore):
         store = self._ram()
         if store is not None:
             async with self._fence():
-                prefix, owned, nested, _, _ = self._terms()
+                prefix, owned, nested, *_ = self._terms(store)
                 return store.rs.get_many(
                     list(dict.fromkeys(vfs_paths)), prefix, owned, nested
                 )
@@ -232,33 +232,42 @@ class IndexView(IndexCacheStore):
             return store
         return None
 
-    def _terms(self) -> Terms:
+    def _terms(self, store: RAMIndexCacheStore) -> Terms:
         """This view's terms on reading a RAM store: its prefix, whether
         the mount still owns it, the nested mounts, whether the store is
-        unverified, and whether a listing gate is asked."""
+        unverified, whether a listing gate is asked, and what the caller is
+        served from.
+
+        Args:
+            store (RAMIndexCacheStore): the store read.
+        """
         return (
             self._prefix,
             self._owns(self._prefix),
             self._excluded_prefixes(),
             self._unverified,
             self._may_serve_listing is not None,
+            store.since(),
         )
 
     async def _read(
-        self, read: Callable[[Terms, Served, float], StoredRow]
+        self,
+        store: RAMIndexCacheStore,
+        read: Callable[[Terms, Served, float], StoredRow],
     ) -> StoredRow:
         """Read a RAM store under this view's terms, in one call behind
         the write fence, asking the listing gate of each listing the read
         would serve and reading again with its answer.
 
         Args:
+            store (RAMIndexCacheStore): the store read.
             read (Callable[[Terms, Served, float], StoredRow]): the read,
                 given the terms, the gate's answers so far and the time.
         """
         served: Served = []
         while True:
             async with self._fence():
-                answer = read(self._terms(), served, self.clock.now())
+                answer = read(self._terms(store), served, self.clock.now())
             tag, asked = answer
             gate = self._may_serve_listing
             if tag != Stored.ASK or gate is None:
@@ -276,7 +285,7 @@ class IndexView(IndexCacheStore):
         def read(terms: Terms, served: Served, now: float) -> StoredRow:
             return store.rs.stored_listing(key, glob, *terms, served, now)
 
-        return cast("list[str] | None", (await self._read(read))[1])
+        return cast("list[str] | None", (await self._read(store, read))[1])
 
     async def stored_stat(
         self, key: str, proves: Callable[[str], bool] | None = None
@@ -288,7 +297,7 @@ class IndexView(IndexCacheStore):
         def read(terms: Terms, served: Served, now: float) -> StoredRow:
             return store.rs.stored_stat(key, *terms, served, now)
 
-        tag, row = await self._read(read)
+        tag, row = await self._read(store, read)
         return stat_row(tag, row, key, proves)
 
     async def stored_tree(
@@ -303,7 +312,7 @@ class IndexView(IndexCacheStore):
         def read(terms: Terms, served: Served, now: float) -> StoredRow:
             return store.rs.stored_tree(key, *terms, served, now, limit, level)
 
-        tag, rows = await self._read(read)
+        tag, rows = await self._read(store, read)
         self._check_tree_limit(tag == Stored.OVER)
         return cast("dict[str, FileStat] | None", rows)
 

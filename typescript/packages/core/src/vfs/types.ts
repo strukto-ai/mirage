@@ -70,6 +70,12 @@ export interface ReadDirOptions extends Handed {
    * descendant listings in `DirListing.seeds`.
    */
   readonly remainingDepth?: number
+  /**
+   * Fires when the caller is stopped. Mirage stops waiting for the listing
+   * then and keeps nothing it answers, so end the request too. Python cancels
+   * the task.
+   */
+  readonly signal?: AbortSignal | undefined
 }
 
 /**

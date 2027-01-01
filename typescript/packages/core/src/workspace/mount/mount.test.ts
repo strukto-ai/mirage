@@ -24,7 +24,10 @@ import type { RAMState } from '../../core/ram/client.ts'
 import { RAMVFS } from '../../vfs/ram/ram.ts'
 import { revisionFor } from '../../observe/context.ts'
 import { ANY_WRITE } from '../../cache/types.ts'
-import type { Handed } from '../../vfs/types.ts'
+import { BackendClient } from '../../core/api/base.ts'
+import { captureLogs } from '../../test-utils.ts'
+import { VFS } from '../../vfs/base.ts'
+import type { Handed, ReadDirOptions } from '../../vfs/types.ts'
 import { eacces, eloop, enoent } from '../../errors/fs.ts'
 import { FileStat, FileType, MountMode, PathSpec } from '../../types.ts'
 import { Workspace } from '../workspace/workspace.ts'
@@ -33,6 +36,15 @@ import type { DispatchFn } from '../../runtime/types.ts'
 import { Files } from '../files.ts'
 import { SessionProfile } from '../../policy/profile.ts'
 import { command } from '../../commands/registry.ts'
+
+/** A promise to wait on, and what settles it. */
+function gate<T = undefined>(): { promise: Promise<T>; resolve: (value: T) => void } {
+  let resolve: (value: T) => void = () => undefined
+  const promise = new Promise<T>((settle) => {
+    resolve = settle
+  })
+  return { promise, resolve }
+}
 
 const BASIC_SPEC = new CommandSpec({
   arguments: [new Argument('paths', { metavar: '', type: 'path', nargs: '*' })],
@@ -1883,6 +1895,227 @@ it.each([
     }
     expect(child.reads).toEqual([])
     expect(calls.some((path) => path.startsWith('/tree/10-private'))).toBe(false)
+  } finally {
+    await ws.close()
+  }
+})
+
+// A mount of folders alone, not local, that lists `d`, `d/a`, `d/b` and `d/c`,
+// each with a file `f`, and says when a call begins. Twin of Python's
+// HeldFolders.
+class HeldFolders extends VFS {
+  override readonly name = 'folders'
+  readonly asked: string[] = []
+  most = 0
+  signal: AbortSignal | undefined
+  hold: ((name: string) => Promise<unknown> | undefined) | null = null
+  private readonly ram = new RAMVFS()
+  private running = 0
+
+  constructor() {
+    super()
+    for (const path of ['/d', '/d/a', '/d/b', '/d/c']) {
+      this.ram.store.dirs.add(path)
+      this.ram.store.files.set(`${path}/f`, new Uint8Array([10]))
+    }
+  }
+
+  private async answered<T>(name: string, answer: Promise<T>): Promise<T> {
+    this.asked.push(name)
+    this.most = Math.max(this.most, ++this.running)
+    await (this.hold?.(name) ?? new Promise((resolve) => setImmediate(resolve)))
+    this.running--
+    return answer
+  }
+
+  override stat(path: PathSpec): Promise<FileStat> {
+    return this.answered(`stat ${path.virtual}`, this.ram.stat(path))
+  }
+
+  override readdir(path: PathSpec, options?: ReadDirOptions): Promise<FileStat[]> {
+    this.signal = options?.signal
+    return this.answered(path.virtual, this.ram.readdir(path))
+  }
+}
+
+// Twins of test_a_line_does_not_wait_for_a_call_a_stopped_line_left.
+it.each([
+  ['ls /m/d', '/m/d', 'a\nb\nc\nf\n'],
+  ['stat -c %n /m/d/f', 'stat /m/d/f', '/m/d/f\n'],
+])('%s does not wait for a call a stopped line left', async (line, call, printed) => {
+  const vfs = new HeldFolders()
+  const ws = new Workspace({ '/m': vfs })
+  const begun = gate()
+  let stuck = true
+  vfs.hold = (name) => {
+    if (name !== call || !stuck) return undefined
+    stuck = false
+    begun.resolve(undefined)
+    return new Promise(() => undefined)
+  }
+  const controller = new AbortController()
+  try {
+    const stopped = ws.shell(line, { signal: controller.signal })
+    await begun.promise
+    // One that came while the call was running, and one after it.
+    const waiting = ws.shell(line)
+    controller.abort()
+    await expect(stopped).rejects.toMatchObject({ name: 'AbortError' })
+    expect((await waiting).stdoutText).toBe(printed)
+    expect((await ws.shell(line)).stdoutText).toBe(printed)
+  } finally {
+    await ws.close()
+  }
+})
+
+// A mount whose calls of one kind are never answered, whatever stops their line.
+class StuckRAM extends RAMVFS {
+  override readonly local = false
+  override readonly cachesReads = false
+  stuck = ''
+
+  private never(name: string): Promise<never> | null {
+    return this.stuck === name ? new Promise(() => undefined) : null
+  }
+
+  override supports(name: string): boolean {
+    return !['read_tree', 'walk_tree', 'find'].includes(name) && super.supports(name)
+  }
+
+  override stat(path: PathSpec): Promise<FileStat> {
+    return this.never('stat') ?? super.stat(path)
+  }
+
+  override readdir(path: PathSpec): Promise<FileStat[]> {
+    return this.never('readdir') ?? super.readdir(path)
+  }
+
+  override read(...args: Parameters<RAMVFS['read']>): ReturnType<RAMVFS['read']> {
+    if (this.stuck === 'pull') return this.pulls()
+    return this.never('read') ?? super.read(...args)
+  }
+
+  private async *pulls(): AsyncGenerator<Uint8Array> {
+    yield new TextEncoder().encode('x\n')
+    await this.never('pull')
+  }
+}
+
+// Twin of test_timeout_ends_a_command_on_a_stuck_call.
+it.each([
+  ['read', 'cp /m/a/f /out'],
+  ['read', 'mv /m/a/f /out'],
+  ['read', 'tar -cf /out.tar /m/a'],
+  ['read', 'cat < /m/a/f'],
+  ['read', 'source /m/a/f'],
+  ['read', 'diff -r /m/a /m/b'],
+  ['read', 'sort /m/a/f'],
+  ['pull', 'cp /m/a/f /out'],
+  ['pull', 'mv /m/a/f /out'],
+  ['pull', 'tar -cf /out.tar /m/a'],
+  ['pull', 'cat < /m/a/f'],
+  ['pull', 'source /m/a/f'],
+  ['pull', 'diff -r /m/a /m/b'],
+  ['pull', 'sort /m/a/f'],
+  ['read', 'grep -f /m/a/f /m/b/f'],
+  ['read', 'find -files0-from /m/a/f'],
+  ['stat', 'realpath /m/a/f'],
+  ['stat', 'cd /m/a'],
+  ['stat', 'find /m/a -ls'],
+  ['readdir', 'rm -r /m/a'],
+  ['stat', 'stat /m/a/f'],
+  ['stat', 'test -f /m/a/f'],
+  ['stat', 'cp /m/a/f /out'],
+  ['stat', 'rm /m/a/f'],
+  ['stat', 'touch /m/a/f'],
+  ['readdir', 'ls /m/a'],
+  ['readdir', 'find /m/a'],
+  ['readdir', 'diff -r /m/a /m/b'],
+  ['readdir', 'rg x /m/a'],
+  ['readdir', 'cp -r /m/a /out'],
+])('timeout ends a stuck %s under %s', async (stuck, line) => {
+  const mount = new StuckRAM()
+  for (const folder of ['/a', '/b']) {
+    mount.store.dirs.add(folder)
+    mount.store.files.set(`${folder}/f`, new Uint8Array([120, 10]))
+  }
+  const root = new RAMVFS()
+  const ws = new Workspace({ '/': root, '/m': mount }, { mode: MountMode.WRITE })
+  const logs = captureLogs()
+  mount.stuck = stuck
+  try {
+    const result = await ws.shell(`timeout 0.1 bash -c '${line}'`)
+    expect([result.exitCode, result.stderrText]).toEqual([124, ''])
+    // Nothing of it holds up the next command, and nobody is paged for it.
+    mount.stuck = ''
+    expect((await ws.shell('cat /m/a/f')).stdoutText).toBe('x\n')
+    expect(logs.records.filter(({ level }) => level !== 'debug')).toEqual([])
+  } finally {
+    logs.restore()
+    await ws.close()
+  }
+})
+
+it('tells a listing that its line was stopped, and keeps no late answer', async () => {
+  const vfs = new HeldFolders()
+  const ws = new Workspace({ '/m': vfs })
+  const begun = gate<AbortSignal | undefined>()
+  const late = gate()
+  vfs.hold = (name) => {
+    if (name !== '/m/d') return undefined
+    vfs.hold = null
+    begun.resolve(vfs.signal)
+    return late.promise
+  }
+  const controller = new AbortController()
+  try {
+    const stopped = ws.shell('ls /m/d', { signal: controller.signal })
+    const signal = await begun.promise
+    expect(signal?.aborted).toBe(false)
+    controller.abort()
+    await expect(stopped).rejects.toMatchObject({ name: 'AbortError' })
+    expect(signal?.aborted).toBe(true)
+    late.resolve(undefined)
+    await new Promise((resolve) => setImmediate(resolve))
+    await ws.shell('ls /m/d')
+    expect(vfs.asked.filter((name) => name === '/m/d')).toHaveLength(2)
+  } finally {
+    await ws.close()
+  }
+})
+
+// Twin of test_a_walk_reads_ahead_past_a_listing_dropped_as_it_came.
+it.each([
+  ['the host', null, 1],
+  ['a write', new BackendClient(), 2],
+])('reads ahead past a listing %s dropped as it came', async (_who, by, times) => {
+  const vfs = new HeldFolders()
+  const ws = new Workspace({ '/m': vfs })
+  const begun = gate()
+  const dropped = gate()
+  vfs.hold = (name) => {
+    if (name !== '/m/d') return undefined
+    vfs.hold = null
+    begun.resolve(undefined)
+    return dropped.promise
+  }
+  try {
+    const running = ws.shell('ls -R /m/d')
+    await begun.promise
+    await ws.registry.dropCaches(by)
+    dropped.resolve(undefined)
+    expect((await running).stdoutText).toBe(
+      '/m/d:\na\nb\nc\nf\n\n/m/d/a:\nf\n\n/m/d/b:\nf\n\n/m/d/c:\nf\n',
+    )
+    const listed = vfs.asked.filter((name) => !name.startsWith('stat'))
+    // The host's drop names no change, so what came is the line's to use.
+    expect(listed.sort()).toEqual([
+      ...Array<string>(times).fill('/m/d'),
+      '/m/d/a',
+      '/m/d/b',
+      '/m/d/c',
+    ])
+    expect(vfs.most).toBe(3)
   } finally {
     await ws.close()
   }

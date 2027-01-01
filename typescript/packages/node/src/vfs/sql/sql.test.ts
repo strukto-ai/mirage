@@ -16,6 +16,7 @@ import { randomUUID } from 'node:crypto'
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import {
   DEFAULT_CHUNK_SIZE,
   DIR,
@@ -1470,13 +1471,16 @@ describe('SqlVFS on a folder of its database', () => {
   })
 })
 
-// A node:sqlite connection, whose limits a caller may lower.
+// A node:sqlite connection, whose limits a caller may lower from Node 24.15 on.
 interface Limited {
   readonly limits: Record<string, number>
 }
+const probe = new DatabaseSync(':memory:')
+const LOWERS_LIMITS = 'limits' in probe
+probe.close()
 
 // D1 and Durable Objects run SQLite with these limits lowered to 100.
-describe("SqlVFS over SQLite at workerd's limits", () => {
+describe.skipIf(!LOWERS_LIMITS)("SqlVFS over SQLite at workerd's limits", () => {
   behaves(async () => {
     const driver = new SqliteDriver()
     const db = await (driver as unknown as { open(): Promise<Limited> }).open()

@@ -34,7 +34,15 @@ import {
 import { depthFirstOrder, modifiedTs } from '../../core/generic/find.ts'
 import { printfKind, treeHas, treeHasTime } from '../../core/generic/find_eval.ts'
 import { ELSE_PLACE, QUIT_PLACE } from '../../core/generic/types.ts'
-import { ebusy, enoent, enotempty, isEbadf, isFsError, strerrorOf } from '../../errors/fs.ts'
+import {
+  ebusy,
+  enoent,
+  enotempty,
+  isEbadf,
+  isFsError,
+  strerrorOf,
+  isAborting,
+} from '../../errors/fs.ts'
 import { posixPhrase } from '../../errors/posix.ts'
 import type { ProcessTable } from '../../execution/process/table.ts'
 import { CHUNK_SIZE } from '../../io/constants.ts'
@@ -435,6 +443,7 @@ async function deleteRow(
     await dispatch(op, ps)
     return true
   } catch (err) {
+    if (isAborting(err)) throw err
     const why = err instanceof PolicyDenied ? err.message : strerrorOf(err)
     errors.push(encodeText(`find: cannot delete '${path}': ${why}\n`))
     return false
@@ -471,6 +480,7 @@ async function rowStat(
   try {
     st = link ?? (await statPath(ps))
   } catch (err) {
+    if (isAborting(err)) throw err
     // GNU words it with the errno text; a policy refusal carries its
     // reason there (`frozen`, not the `Permission denied` its EACCES
     // code would spell).
@@ -604,6 +614,7 @@ export async function openFindFiles(
     try {
       await dispatch('write', fileSpec(file, cwd), [new Uint8Array()])
     } catch (err) {
+      if (isAborting(err)) throw err
       return encodeText(`find: ${quoteArg(file, expr.utf8)}: ${strerrorOf(err)}\n`)
     }
   }
@@ -668,6 +679,7 @@ export async function runListedFind(
   try {
     names = await listedNames(fileSpec(source, cwd), stream)
   } catch (err) {
+    if (isAborting(err)) throw err
     return new IOResult({
       exitCode: 1,
       stderr: encodeText(
@@ -754,6 +766,7 @@ async function writeFiles(
     try {
       await dispatch('write', spec, [concat(rows)])
     } catch (err) {
+      if (isAborting(err)) throw err
       failed.push(encodeText(`find: ${quoteArg(file, utf8)}: ${strerrorOf(err)}\n`))
     }
   }

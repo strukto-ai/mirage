@@ -42,6 +42,7 @@ from mirage.types import (
 from mirage.utils.clock import ManualClock
 from mirage.utils.key_prefix import mounted_path, normalize
 from mirage.vfs.base import VFS
+from mirage.vfs.ram import RAMVFS
 from mirage.vfs.types import FileSearchControls
 from mirage.workspace import Workspace
 
@@ -1401,3 +1402,42 @@ async def test_original_regex_rejects_reversed_decoys_before_the_candidate_cap(
         assert await _shell(db, command) == expected
         assert db.candidate_counts == [candidates]
         assert len(db.reads) == (160 if candidates is None else candidates)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "raised,max_memory,line,handed",
+    [
+        (None, None, "rg -l apple /m", [1 << 20]),
+        (8 << 20, None, "rg -l apple /m", [8 << 20]),
+        (8 << 20, None, "grep -rl apple /m", [8 << 20]),
+        (0, None, "rg -l apple /m", [0]),
+        # Shared among the folders of a mount a line names, and by no other
+        # mount's.
+        (8 << 20, None, "rg -l apple /m/a /m/b", [4 << 20, 4 << 20]),
+        (8 << 20, None, "rg -l apple /m/a /usual", [8 << 20, 1 << 20]),
+        # Never more than the workspace may hold.
+        (8 << 20, 2 << 20, "rg -l apple /m", None),
+    ],
+)
+async def test_a_mount_raises_what_its_searches_may_carry(
+    raised, max_memory, line, handed
+) -> None:
+    budgets: list[int] = []
+
+    class Budgeted(RAMVFS):
+        async def search_files(self, scope, query, *, controls):
+            budgets.append(controls.inline_bytes)
+            return None
+
+    mount = Budgeted()
+    mount.search_inline_bytes = raised
+    mount._store.dirs.update({"/a", "/b"})
+    limits = {} if max_memory is None else {"max_memory": max_memory}
+    with Workspace({"/m": mount, "/usual": Budgeted()}, **limits) as ws:
+        await ws.shell(line)
+    if handed is None:
+        assert len(budgets) == 1
+        assert 1 << 20 < budgets[0] <= max_memory
+    else:
+        assert budgets == handed

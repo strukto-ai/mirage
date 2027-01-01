@@ -21,8 +21,16 @@ from time import monotonic
 from weakref import WeakSet
 
 from mirage.cache.index.config import ListResult
-from mirage.cache.index.constants import LISTING_TRUST_WINDOW, ROW_READ_BATCH
-from mirage.cache.index.scope import sole_command_started
+from mirage.cache.index.constants import (
+    DROPS_KEPT,
+    LISTING_TRUST_WINDOW,
+    ROW_READ_BATCH,
+)
+from mirage.cache.index.scope import (
+    command_started,
+    sole_command_started,
+    tick,
+)
 from mirage.types import FileStat
 from mirage.utils.clock import Clock
 
@@ -30,6 +38,9 @@ _WRITES_BY_PREFIX: Counter[str] = Counter()
 _ROW_WRITES_BY_PREFIX: Counter[str] = Counter()
 # Each row written within the last window, with its write count and time.
 _ROWS_WRITTEN_BY_PREFIX: dict[str, OrderedDict[str, tuple[int, float]]] = {}
+# The drops by this process's host, oldest first: the tick each came at, and
+# the index's generation it replaced with the one it began.
+_DROPS_BY_PREFIX: dict[str, list[tuple[int, str, str]]] = {}
 # The open memos on each prefix, which share its write count.
 _HOLDERS_BY_PREFIX: dict[str, WeakSet["ListingMemo"]] = {}
 _PREFIX_LOCK = threading.Lock()
@@ -294,6 +305,43 @@ class ListingMemo:
         with _PREFIX_LOCK:
             _WRITES_BY_PREFIX[self._key_prefix] += 1
 
+    def dropped(self, before: str, after: str) -> None:
+        """Note a drop by the host, which replaced one generation of the
+        index with the next. Each mount's store on the prefix makes one of
+        its own.
+
+        Args:
+            before (str): the generation replaced.
+            after (str): the generation begun.
+        """
+        with _PREFIX_LOCK:
+            drops = _DROPS_BY_PREFIX.setdefault(self._key_prefix, [])
+            drops.append((tick(), before, after))
+            if len(drops) > DROPS_KEPT:
+                drops.pop(0)
+
+    def served(self, current: str) -> list[str]:
+        """The generations the running command is served listings of: the
+        current one, and each that only drops by this host since it began
+        have replaced.
+
+        Args:
+            current (str): the index's generation now.
+        """
+        served = [current]
+        started = command_started()
+        if started is None:
+            return served
+        with _PREFIX_LOCK:
+            for at, before, after in reversed(
+                _DROPS_BY_PREFIX.get(self._key_prefix, ())
+            ):
+                if at < started:
+                    break
+                if after == served[-1]:
+                    served.append(before)
+        return served
+
     def close(self) -> None:
         """Drop the kept listings and release the key prefix.
 
@@ -312,5 +360,6 @@ class ListingMemo:
             if not holders:
                 _HOLDERS_BY_PREFIX.pop(self._key_prefix, None)
                 _WRITES_BY_PREFIX.pop(self._key_prefix, None)
+                _DROPS_BY_PREFIX.pop(self._key_prefix, None)
                 _ROW_WRITES_BY_PREFIX.pop(self._key_prefix, None)
                 _ROWS_WRITTEN_BY_PREFIX.pop(self._key_prefix, None)

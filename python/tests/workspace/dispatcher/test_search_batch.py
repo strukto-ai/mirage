@@ -12,6 +12,7 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import asyncio
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime
 from unittest.mock import patch
@@ -703,6 +704,35 @@ async def test_search_asks_again_when_a_cache_drop_lands_while_it_runs() -> (
         assert mount.searches == 2
         assert await result.stdout_str() == "/db/a\n"
         assert result.exit_code == 0
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("paged", [False, True])
+async def test_a_search_outlives_a_hosts_own_drop(paged: bool) -> None:
+    mount = IndexedRAM([hit("/db/a", "a", b"apple\n")])
+    mount.search_in_walk_order = paged
+    mount._store.files.set_many([("/a", b"apple\n"), ("/b", b"other\n")])
+    ws = Workspace({"/db": mount})
+    searching, dropped = asyncio.Event(), asyncio.Event()
+
+    async def hold() -> None:
+        searching.set()
+        await dropped.wait()
+
+    mount.before_yield = hold
+    try:
+        running = asyncio.create_task(ws.shell("rg -l apple /db"))
+        await searching.wait()
+        await ws.registry.drop_caches()
+        dropped.set()
+        result = await running
+        assert await result.stdout_str() == "/db/a\n"
+        assert (result.exit_code, mount.searches) == (0, 1)
+        # What was asked for before the drop is no later line's.
+        await ws.shell("rg -l apple /db")
+        assert mount.searches == 2
     finally:
         await ws.close()
 

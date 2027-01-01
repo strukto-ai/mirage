@@ -18,7 +18,7 @@ import { ManualClock } from '../../utils/clock.ts'
 import { SeededIdSource } from '../../utils/ids.ts'
 import { CacheManager } from '../manager.ts'
 import { LookupStatus, type IndexDirectory } from './config.ts'
-import { ENTRY_PREFIX, GENERATION_KEY, REGISTRY_PAGE } from './constants.ts'
+import { ENTRY_PREFIX, GENERATION_KEY, PATHS_KEY, REGISTRY_PAGE } from './constants.ts'
 import { RedisIndexCacheStore, type RedisClientLike } from './redis.ts'
 import { commandScope } from './scope.ts'
 
@@ -334,6 +334,35 @@ ${script}`,
     expect(await store.holdsSubtree('/x/dir')).toBe(true)
   })
 
+  // Twin of test_a_new_prefix_scans_for_no_earlier_paths.
+  it.each(['setDir', 'addEntry', 'put', 'outdate'] as const)(
+    'scans for no earlier paths under a new prefix, %s first',
+    async (first) => {
+      const client = await redis()
+      const fresh = new RedisIndexCacheStore({ client, keyPrefix: `${prefix}new:` })
+      const scan = vi.spyOn(client, 'scanIterator')
+      const row = entry('a', 'a')
+      try {
+        await fresh.invalidateEntry('/d/a')
+        if (first === 'setDir') await fresh.setDir('/d', [['a', row]])
+        else if (first === 'outdate') await fresh.outdate()
+        else await fresh[first]('/d/a', row)
+        await fresh.setDir('/d', [['a', row]])
+        await fresh.setDir('/d', [])
+        expect((await fresh.get('/d/a')).entry ?? null).toBeNull()
+        expect(scan).not.toHaveBeenCalled()
+        // One whose registry was lost is scanned for what is left of it.
+        await client.del(`${prefix}new:mirage:idx:paths`)
+        await fresh.setDir('/d', [['a', row]])
+        expect(scan).toHaveBeenCalled()
+      } finally {
+        scan.mockRestore()
+        await fresh.clear()
+        await fresh.close()
+      }
+    },
+  )
+
   it('recovers a cold registry without scanning inside Lua', async () => {
     const client = await redis()
     const child = entry('child', 'child')
@@ -507,7 +536,7 @@ ${script}`,
     const client = await redis()
     const paths = Array.from({ length: 100 }, (_, i) => `/dir-${String(i)}`)
     const get = vi.spyOn(client, 'get')
-    const set = vi.spyOn(client, 'set')
+    const evaluated = vi.spyOn(client, 'eval')
     const mGet = vi.spyOn(client, 'mGet')
     const multi = client.multi.bind(client)
     const commands: number[] = []
@@ -539,7 +568,7 @@ ${script}`,
       store.seed(new Map(), new Map([['/dir-0', []]]), deadline)
       await store.entries()
       expect(get).toHaveBeenCalledTimes(1)
-      expect(set).toHaveBeenCalledTimes(1)
+      expect(evaluated).toHaveBeenCalledTimes(1)
       expect(mGet).toHaveBeenCalledTimes(1)
       expect(mGet.mock.calls.map(([keys]) => keys.length)).toEqual([100])
       expect(transactions).toHaveBeenCalledTimes(2)
@@ -547,7 +576,7 @@ ${script}`,
       expect(commands).toEqual([101, 102])
     } finally {
       get.mockRestore()
-      set.mockRestore()
+      evaluated.mockRestore()
       mGet.mockRestore()
       transactions.mockRestore()
     }
@@ -734,14 +763,15 @@ ${script}`,
         const key = `${prefix}mirage:idx:generation${token === 'directory' ? ':/snapshot' : ''}`
         const set = client.set.bind(client)
         let intercepted = false
-        const spy = vi.spyOn(client, 'set').mockImplementation(async (path, value, options) => {
-          if (path !== key || intercepted || options?.NX !== true) return set(path, value, options)
+        const evaluate = client.eval.bind(client)
+        const spy = vi.spyOn(client, 'eval').mockImplementation(async (script, options) => {
+          if (options.keys[0] !== key || intercepted) return evaluate(script, options)
           intercepted = true
-          if (race === 'lost NX') await set(path, 'concurrent-winner')
-          const result = await set(path, value, options)
+          if (race === 'lost NX') await set(key, 'concurrent-winner')
+          const result = await evaluate(script, options)
           if (race === 'replaced after initialization') {
-            await client.del(path)
-            await set(path, 'concurrent-replacement')
+            await client.del(key)
+            await set(key, 'concurrent-replacement')
           }
           return result
         })
@@ -1101,12 +1131,18 @@ ${script}`,
       expect(inserted).toBe(true)
       expect((await store.get(`/dir/${peerName}`)).entry).toEqual(next)
       const listing = await store.listDir('/dir')
-      expect(listing.entries ?? null).toBeNull()
-      expect(listing.partialEntries).toEqual(peerName === 'a' ? [] : ['/dir/b'])
+      // A sibling the peer added says nothing of this one.
+      const kept = publication === 'add' && peerName === 'b'
+      const both = ['/dir/a', '/dir/b']
+      // A folder that turned into a file leaves its parent's listing partial.
+      const complete = kept && !ownListing
+      expect(listing.entries ?? null).toEqual(complete ? both : null)
+      const left = peerName === 'a' ? [] : ['/dir/b']
+      if (!complete) expect(listing.partialEntries).toEqual(kept ? both : left)
       expect(listing.version ?? null).toBeNull()
       expect(listing.window ?? false).toBe(false)
-      expect(await store.storedStat('/dir/a')).toBeNull()
-      if (ownListing)
+      expect(await store.storedStat('/dir/a')).toEqual(kept ? old : null)
+      if (ownListing && !kept)
         expect([LookupStatus.EXPIRED, LookupStatus.NOT_FOUND]).toContain(
           (await store.listDir('/dir/a')).status,
         )
@@ -1397,9 +1433,15 @@ describe('Redis client protocol', () => {
       `ids:${GENERATION_KEY}-observations`,
       `ids:${GENERATION_KEY}-observed`,
     ])
-    expect(value.set).toHaveBeenCalledWith(`ids:${GENERATION_KEY}`, expected.uuid7())
+    expect(vi.mocked(value.eval).mock.calls[0]?.[1]).toEqual({
+      keys: [`ids:${GENERATION_KEY}`, `ids:${PATHS_KEY}`],
+      arguments: [expected.uuid7()],
+    })
     await store.refillToken()
-    expect(vi.mocked(value.eval).mock.calls.at(-1)?.[1].arguments).toEqual([expected.uuid7()])
+    expect(vi.mocked(value.eval).mock.calls.at(-1)?.[1].arguments).toEqual([
+      expected.uuid7(),
+      expected.uuid7(),
+    ])
   })
 
   it.each([0, 1])('conditional replacement passes exact wire bytes to CAS: %s', async (result) => {
@@ -1516,7 +1558,10 @@ describe('Redis client protocol', () => {
     const store = new RedisIndexCacheStore({ client: value })
     expect((await store.listDir('/old')).status).toBe(LookupStatus.EXPIRED)
     await store.setDir('/new', [])
-    const generation = vi.mocked(value.set).mock.calls[0]?.[1]
+    const begun = vi
+      .mocked(value.eval)
+      .mock.calls.find(([, { keys }]) => keys[1]?.endsWith(PATHS_KEY) === true)
+    const generation = begun?.[1].arguments[0]
     expect(generation).toBeDefined()
     expect(generation).not.toBe('old')
     expect(value.eval).toHaveBeenCalled()
@@ -1614,6 +1659,8 @@ type StoreRead =
   | 'storedStat'
   | 'storedTree'
   | 'close'
+  // What it expires depends on the reader: a suite of its own below.
+  | 'outdate'
 
 type Classified = keyof typeof COUNTING | keyof typeof NOT_COUNTING | StoreRead
 const CLASSIFIED: [
@@ -1946,5 +1993,160 @@ describe.skipIf(skip)('RedisIndexCacheStore listing reads in one command', () =>
       }
     })
     expect(sent.mock.calls).toHaveLength(4)
+  })
+})
+
+describe.skipIf(skip)('a listing the host dropped, in Redis', () => {
+  const EXPIRED = { status: LookupStatus.EXPIRED }
+  const prefix = `mirage:idx:test:${String(Date.now())}:${Math.random().toString(36).slice(2)}:`
+  const open = (): RedisIndexCacheStore =>
+    new RedisIndexCacheStore({ url: REDIS_URL ?? '', keyPrefix: prefix, ttl: 60 })
+  let store: RedisIndexCacheStore
+  let peer: RedisIndexCacheStore
+
+  beforeEach(async () => {
+    store = open()
+    peer = open()
+    await store.clear()
+    await store.setDir('/d', LISTED)
+  })
+
+  afterEach(async () => {
+    await store.clear()
+    await store.close()
+    await peer.close()
+  })
+
+  // Twin of test_a_dropped_listing_serves_the_command_that_was_running.
+  it('serves the command that was running, and no other', async () => {
+    await commandScope(async () => {
+      const token = await store.refillToken()
+      await store.outdate()
+      expect((await store.listDir('/d')).entries).toEqual(['/d/a', '/d/b'])
+      expect((await store.listDir('/d', '/d/a')).entries).toEqual(['/d/a'])
+      expect((await store.storedStat('/d/a'))?.name).toBe('a')
+      // One that was on its way is this command's too.
+      expect(await store.refillDir('/e', LISTED, token)).toEqual([])
+      expect((await store.listDir('/e')).entries).toEqual(['/e/a', '/e/b'])
+      for (const reader of [store, peer])
+        await commandScope(async () => {
+          for (const folder of ['/d', '/e']) expect(await reader.listDir(folder)).toEqual(EXPIRED)
+        })
+    })
+    for (const folder of ['/d', '/e']) expect(await store.listDir(folder)).toEqual(EXPIRED)
+  })
+
+  // Twin of test_a_drop_reaches_every_mounts_store_on_the_prefix.
+  it("outlives a drop of each mount's store on the prefix", async () => {
+    await commandScope(async () => {
+      for (const mount of [store, peer, store]) await mount.outdate()
+      for (const mount of [store, peer])
+        expect((await mount.listDir('/d')).entries).toEqual(['/d/a', '/d/b'])
+    })
+    for (const mount of [store, peer]) expect(await mount.listDir('/d')).toEqual(EXPIRED)
+  })
+
+  // Twin of test_a_dropped_listing_follows_the_changes_to_it.
+  it('follows the changes to it while its command runs', async () => {
+    await commandScope(async () => {
+      await store.outdate()
+      await store.addEntry('/d/c', row('c'))
+      expect((await store.listDir('/d')).entries).toEqual(['/d/a', '/d/b', '/d/c'])
+      await store.outdate()
+      await peer.invalidateEntry('/d/a')
+      expect((await store.listDir('/d', '/d/b')).partialEntries).toEqual(['/d/b'])
+      expect((await store.listDir('/d', '/d/a')).partialEntries).toEqual([])
+      await commandScope(async () => {
+        expect(await store.listDir('/d')).toEqual(EXPIRED)
+        await store.addEntry('/d/e', row('e'))
+        expect((await store.listDir('/d')).partialEntries).toEqual(['/d/e'])
+      })
+      // What the newer command left is the newest there is.
+      expect((await store.listDir('/d')).partialEntries).toEqual(['/d/e'])
+    })
+  })
+
+  // Twin of test_children_that_change_at_once_all_stay_listed.
+  it('keeps every child that changes at once', async () => {
+    await Promise.all([
+      ...['a', 'b', 'c', 'd'].map((name) => store.addEntry(`/d/${name}`, row(`new-${name}`))),
+      ...['e', 'f'].map((name) => peer.addEntry(`/d/${name}`, row(name))),
+    ])
+    expect((await store.listDir('/d')).entries).toEqual(
+      ['a', 'b', 'c', 'd', 'e', 'f'].map((name) => `/d/${name}`),
+    )
+    expect((await store.storedStat('/d/b'))?.fingerprint).toBe('new-b')
+    await Promise.all([store.addEntry('/d/g', row('g')), peer.invalidateEntry('/d/a')])
+    expect((await store.storedStat('/d/g'))?.name).toBe('g')
+    expect((await store.get('/d/a')).entry ?? null).toBeNull()
+  })
+
+  // Twin of test_an_add_gives_way_to_a_change_of_its_own_child.
+  it.each(['invalidateEntry', 'invalidateDir'] as const)(
+    'gives way to a %s that came while it was sent',
+    async (method) => {
+      const client = await (store as unknown as { client(): Promise<RedisClientLike> }).client()
+      const pipeline = client.multi.bind(client)
+      vi.spyOn(client, 'multi').mockImplementationOnce(() => {
+        const pipe = pipeline()
+        const exec = pipe.exec.bind(pipe)
+        pipe.exec = (async () => {
+          await peer.addEntry('/d/b', row('b'))
+          await peer[method](method === 'invalidateDir' ? '/d' : '/d/a')
+          return exec()
+        }) as typeof pipe.exec
+        return pipe
+      })
+      await store.addEntry('/d/a', row('stale'))
+      vi.restoreAllMocks()
+      expect((await store.get('/d/a')).entry?.fingerprint).not.toBe('stale')
+    },
+  )
+
+  // Twin of test_a_change_drops_what_a_host_had_outdated.
+  it.each(['store', 'peer'])('is gone once %s drops everything for a change', async (who) => {
+    await commandScope(async () => {
+      await store.outdate()
+      await (who === 'store' ? store : peer).invalidate()
+      await store.outdate()
+      expect(await store.listDir('/d')).toEqual(EXPIRED)
+    })
+  })
+
+  // Twin of test_an_older_fetch_never_replaces_one_from_after_the_drop.
+  it.each([false, true])('never replaces one from after the drop, partial: %s', async (partial) => {
+    await commandScope(async () => {
+      const old = await store.refillToken()
+      await store.outdate()
+      const fresh = await store.refillToken()
+      expect(await store.refillDir('/d', [['c', row('c')]], fresh)).not.toBeNull()
+      expect(await store.refillDir('/d', LISTED, old, null, { partial })).toBeNull()
+      expect((await store.listDir('/d')).entries).toEqual(['/d/c'])
+    })
+    expect((await peer.listDir('/d')).entries).toEqual(['/d/c'])
+  })
+
+  // Twin of test_many_paths_are_observed_a_page_at_a_time.
+  it('observes many paths a page at a time', async () => {
+    await store.setDir('/z', LISTED)
+    const client = await (store as unknown as { client(): Promise<RedisClientLike> }).client()
+    const sent = vi.spyOn(client, 'eval')
+    const seen = Array.from({ length: 1500 }, (_, at) => `/d/${String(at).padStart(4, '0')}`)
+    expect(await store.invalidateMissing([...seen, '/z/new'])).toBe(true)
+    expect(sent.mock.calls.map(([, { arguments: args }]) => args.length > 1000)).toEqual([
+      true,
+      false,
+    ])
+    vi.restoreAllMocks()
+    expect(await store.listDir('/z')).toEqual(EXPIRED)
+  })
+
+  // Twin of test_an_outdated_listing_that_leaves_a_path_out_is_expired.
+  it('is gone once a path it leaves out is seen', async () => {
+    await commandScope(async () => {
+      await store.outdate()
+      expect(await store.invalidateMissing(['/d/new'])).toBe(true)
+      expect(await store.listDir('/d')).toEqual(EXPIRED)
+    })
   })
 })

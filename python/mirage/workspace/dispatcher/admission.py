@@ -461,7 +461,6 @@ class Admission:
                 or mount.retiring
                 or self._namespace.try_mount_for(path) is not mount
                 or (stage is not None and stage.open and stage.under(path))
-                or len(links) != len(self._namespace.nodes)
                 or any(under_path(link, path) for link in links)
                 or any(
                     other is not mount and other.prefix.startswith(below)

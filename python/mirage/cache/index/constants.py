@@ -39,6 +39,11 @@ LISTING_TRUST_WINDOW = 1.0
 # one backend stat.
 PROBED_LIMIT = 4096
 
+# How many drops by the host a RAM index tells apart. A command that began
+# before the oldest is served as if it had begun just after it, which costs it
+# at most a listing.
+DROPS_KEPT = 1024
+
 # How many remembered listing version checks a mount keeps before it drops
 # those no caller can trust any more. A dropped entry costs at most one more
 # check, never a stale listing.

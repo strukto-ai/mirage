@@ -12,13 +12,14 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import { eacces } from '../../../errors/fs.ts'
 import type { Policy } from '../../../policy/base.ts'
 import { PolicyDenied, PolicyError } from '../../../policy/errors.ts'
 import { type FileEntry, FileStat, FileType, Limit, MountMode, PathSpec } from '../../../types.ts'
 import { mountedPath } from '../../../utils/key_prefix.ts'
 import { RAMVFS } from '../../../vfs/ram/ram.ts'
+import { CachedReads } from '../../../workspace/dispatcher/cached_reads.ts'
 import { Workspace } from '../../../workspace/workspace/workspace.ts'
 import { compareComponents } from '../../../stdlib/str.ts'
 
@@ -511,14 +512,24 @@ describe.each(COMMANDS)('%s over several pages of an index', (command) => {
           if (each.asked.at(-1) === '/db/a') resolve()
         }
       })
-      const mount = ws.registry.mountFor('/db')
-      const observe = mount.observeBatchHit.bind(mount)
-      vi.spyOn(mount, 'observeBatchHit').mockImplementation(async (path) => {
-        await observe(path)
-        if (deleted) return
-        deleted = true
-        await asked
-        await ws.shell('rm -r /db/a')
+      const judges = CachedReads.prototype as unknown as {
+        judgeHeld: (...args: unknown[]) => Promise<unknown>
+      }
+      const judge = judges.judgeHeld
+      const spy = vi.spyOn(judges, 'judgeHeld').mockImplementation(async function (
+        this: unknown,
+        ...args
+      ) {
+        const answer = await judge.apply(this, args)
+        if (!deleted) {
+          deleted = true
+          await asked
+          await ws.shell('rm -r /db/a')
+        }
+        return answer
+      })
+      onTestFinished(() => {
+        spy.mockRestore()
       })
     })
     expect(said[0]).toBe('/db/c/9\n/db/b/6\n/db/b/7\n/db/b/8\n')

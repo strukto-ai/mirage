@@ -513,11 +513,16 @@ class RAMIndex:
     ) -> dict[str, Any]: ...
     def put(self, key: str, row: Any) -> None: ...
     def add_entry(
-        self, key: str, row: Any, expired_at: float | None, now: float
+        self,
+        key: str,
+        row: Any,
+        expired_at: float | None,
+        now: float,
+        since: int,
     ) -> None: ...
     def replace(self, key: str, row: Any) -> bool: ...
     def list_dir(
-        self, key: str, child: str | None, now: float
+        self, key: str, child: str | None, now: float, since: int
     ) -> ListedRow: ...
     def set_dir(
         self,
@@ -532,6 +537,7 @@ class RAMIndex:
         now: float,
     ) -> list[tuple[str, bool]] | None: ...
     def refill_token(self) -> int: ...
+    def outdate(self) -> int: ...
     def invalidate_missing(self, paths: Iterable[str], now: float) -> bool: ...
     def invalidate_entry(self, key: str) -> None: ...
     def invalidate_dir(self, key: str) -> None: ...
@@ -549,6 +555,7 @@ class RAMIndex:
         nested: Iterable[str],
         unverified: bool,
         gated: bool,
+        since: int,
         served: Iterable[tuple[str, int, bool]],
         now: float,
     ) -> tuple[int, Any]: ...
@@ -561,6 +568,7 @@ class RAMIndex:
         nested: Iterable[str],
         unverified: bool,
         gated: bool,
+        since: int,
         served: Iterable[tuple[str, int, bool]],
         now: float,
     ) -> tuple[int, Any]: ...
@@ -572,6 +580,7 @@ class RAMIndex:
         nested: Iterable[str],
         unverified: bool,
         gated: bool,
+        since: int,
         served: Iterable[tuple[str, int, bool]],
         now: float,
         limit: int | None = None,

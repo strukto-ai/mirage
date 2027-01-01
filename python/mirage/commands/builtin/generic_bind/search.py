@@ -1373,9 +1373,11 @@ async def _search_batches(
     ends_at: Callable[[PathSpec], bool] | None,
     sharing: int,
     concurrent_reads: Callable[[str], int] | None,
+    inline_bytes: Callable[[str], int | None] | None,
 ) -> dict[str, FileBatch | SearchCursor]:
     """Ask once per distinct scope, as many together as the mount takes,
-    sharing one allowance across operands, ``sharing`` of them at least, with
+    sharing one allowance across operands, ``sharing`` of them at least, or
+    what the mount serving one raises it to (``inline_bytes``), with
     what the walk may search below each (``_query_for``); a scope
     whose mount refuses is settled (``_asked``). A dotted
     scope's answer cannot stand in for its walk, so its mount is asked
@@ -1391,8 +1393,14 @@ async def _search_batches(
     if not scopes:
         return {}
     room = memory_room()
-    budget = READ_AHEAD_BYTES if room is None else min(READ_AHEAD_BYTES, room)
-    allowance = 0 if redirected else budget // max(len(scopes), sharing)
+    among = max(len(scopes), sharing)
+
+    def allowance(scope: PathSpec) -> int:
+        if redirected:
+            return 0
+        raised = inline_bytes(scope.virtual) if inline_bytes else None
+        budget = READ_AHEAD_BYTES if raised is None else raised
+        return (budget if room is None else min(budget, room)) // among
 
     async def asked(
         scope: PathSpec,
@@ -1403,7 +1411,7 @@ async def _search_batches(
             scope,
             query_for(scope),
             settled,
-            inline_bytes=allowance,
+            inline_bytes=allowance(scope),
             prune=prune,
             page_files=page_files if prune else None,
             ends_at=ends_at,
@@ -2609,6 +2617,7 @@ async def search_inputs(
                     originals,
                 ),
                 concurrent_reads=mounts.concurrent_reads if mounts else None,
+                inline_bytes=mounts.search_inline_bytes if mounts else None,
             )
             if can_group
             else {}

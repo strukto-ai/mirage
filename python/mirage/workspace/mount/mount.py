@@ -1664,7 +1664,9 @@ class MountEntry:
                 finally:
                     reset_caller(token)
 
-    async def drop_caches(self, bodies: bool = True) -> None:
+    async def drop_caches(
+        self, bodies: bool = True, outside: bool = False
+    ) -> None:
         """Drop what this mount keeps after a write that went past the
         dispatcher: its listings and bodies (``CacheManager.drop``), and
         the answers its client keeps of its own (``BackendClient.forget``).
@@ -1672,9 +1674,13 @@ class MountEntry:
         Args:
             bodies (bool): drop the bodies too; False when the registry
                 clears the whole file cache itself.
+            outside (bool): the host dropped them and names no change
+                (``CacheManager.drop``).
         """
         if self.cache_manager is not None:
-            await self.cache_manager.drop(bodies)
+            await self.cache_manager.drop(bodies, outside)
+        elif outside:
+            await self.index_store.outdate()
         else:
             await self.index_store.invalidate()
         self.client.forget()
@@ -2217,13 +2223,13 @@ class MountEntry:
         await index.invalidate_dir(folder_of(key))
         return await entry_at(index, key, warm) or fetched.get(key)
 
-    async def observe_batch_hit(self, path: PathSpec) -> None:
-        """Expire listings contradicted by an admitted search answer.
+    async def observe_hits(self, paths: Iterable[str]) -> None:
+        """Expire the listings a search's answer contradicts.
 
         Args:
-            path (PathSpec): file whose metadata or content was accepted.
+            paths (Iterable[str]): the files it described, by virtual path.
         """
-        await self._observe(self.index, [self._scope(path)])
+        await self._observe(self.index, [self._scope(path) for path in paths])
 
     async def _observe(
         self, index: IndexCacheStore, scopes: Sequence[PathSpec]
@@ -2421,13 +2427,18 @@ class MountEntry:
         virtual: str,
         limit: int | None,
         read_depth: Callable[[], int] | None,
+        again: bool = True,
     ) -> dict[str, FileStat] | None:
         """Answer a walk from a live listing and its complete child stats.
+
+        One retired as it came, by a change, is asked for ``again``, once:
+        a walk left without its rows opens each folder below on its own.
 
         Args:
             virtual (str): the directory.
             limit (int | None): the listing's limit, as a walk hands it.
             read_depth (Callable | None): depth advice to admit on a miss.
+            again (bool): ask once more for a listing that was retired.
         """
         index = self.index
         if limit is not None and not self._names_only:
@@ -2456,7 +2467,9 @@ class MountEntry:
             else listing.partial_entries
         )
         if held is None:
-            return None
+            if not again:
+                return None
+            return await self._level(virtual, limit, read_depth, again=False)
         live = set(held)
         rows = await index.get_many(names)
         found: dict[str, FileStat] = {}

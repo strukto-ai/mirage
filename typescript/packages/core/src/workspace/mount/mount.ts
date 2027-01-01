@@ -57,6 +57,9 @@ import {
   callerSignal,
   currentCaller,
   effectiveMountMode,
+  getCurrentEvaluation,
+  inLanding,
+  lineSignal,
   requirePathsWritable,
   sessionVisibility,
   strongestModeUnder,
@@ -113,7 +116,10 @@ import {
   Effect,
 } from '../../types.ts'
 import { Activity } from '../../utils/activity.ts'
+import { abortable, hasAborted, mergeSignals, settledWithin } from '../../stdlib/asyncio.ts'
 import { concat } from '../../stdlib/bytes.ts'
+import { asyncContextIsolatesTasks } from '../../stdlib/contextvars.ts'
+import { ABORT_JOIN_MS } from '../../utils/constants.ts'
 import { getExtension } from '../../utils/filetype.ts'
 import { pathVisible } from '../../utils/hidden.ts'
 import { type IdSource, SystemIdSource } from '../../utils/ids.ts'
@@ -970,7 +976,12 @@ export class MountEntry {
                 ? advice()
                 : 1
             currentCaller().fileSignal?.throwIfAborted()
-            const options: ReadDirOptions = Object.freeze({ ...handedOf(kw), remainingDepth })
+            const signal = callerSignal()
+            const options: ReadDirOptions = Object.freeze({
+              ...handedOf(kw),
+              remainingDepth,
+              ...(signal === undefined ? {} : { signal }),
+            })
             return vfs.readdir(scope, options)
           },
         ]
@@ -1391,9 +1402,12 @@ export class MountEntry {
     return (this.asksByPath || this.vfs.supports('write')) && unprovenMiss(index, key)
   }
 
-  /** Expire listings contradicted by an admitted search answer. */
-  async observeBatchHit(path: PathSpec): Promise<void> {
-    await this.observe(this.index, [this.scope(path.virtual)])
+  /** Expire the listings contradicted by a search's answer, the files it described by virtual path. */
+  async observeHits(paths: readonly string[]): Promise<void> {
+    await this.observe(
+      this.index,
+      paths.map((path) => this.scope(path)),
+    )
   }
 
   /** Invalidate cached absences disproved by current backend answers. Mirrors Python's _observe. */
@@ -1424,11 +1438,12 @@ export class MountEntry {
     source: AsyncIterable<Uint8Array>,
   ): AsyncIterable<Uint8Array> {
     const iterator = source[Symbol.asyncIterator]()
+    const stop = this.lineStop()
     let observed = false
     try {
       for (;;) {
         currentCaller().fileSignal?.throwIfAborted()
-        const next = await iterator.next()
+        const next = await abortable(iterator.next(), stop)
         currentCaller().fileSignal?.throwIfAborted()
         if (next.done === true) break
         const chunk = next.value
@@ -1441,7 +1456,10 @@ export class MountEntry {
       }
       if (!observed) await this.observe(index, [scope])
     } finally {
-      await closeQuietly(iterator)
+      // A source stuck in a pull closes no sooner than the pull ends.
+      const closed = closeQuietly(iterator)
+      if (hasAborted(stop)) await settledWithin(closed, ABORT_JOIN_MS / 1000)
+      else await closed
     }
   }
 
@@ -1459,7 +1477,7 @@ export class MountEntry {
     const generation = this.cacheManager?.generation
     try {
       currentCaller().fileSignal?.throwIfAborted()
-      const row = await this.vfs.stat(scope, handed)
+      const row = await abortable(this.vfs.stat(scope, handed), this.lineStop())
       currentCaller().fileSignal?.throwIfAborted()
       if (this.wants('stat').length === 0) await this.observe(index, [scope])
       this.noteLive(scope, index, row, generation)
@@ -1492,7 +1510,18 @@ export class MountEntry {
     const refill = await index.refillToken()
     const generation = this.cacheManager?.generation
     currentCaller().fileSignal?.throwIfAborted()
-    const listed = await this.vfs.readdir(path, Object.freeze({ ...handed, remainingDepth: 1 }))
+    const signal = callerSignal()
+    const listed = await abortable(
+      this.vfs.readdir(
+        path,
+        Object.freeze({
+          ...handed,
+          remainingDepth: 1,
+          ...(signal === undefined ? {} : { signal }),
+        }),
+      ),
+      this.lineStop(),
+    )
     currentCaller().fileSignal?.throwIfAborted()
     return keepListing(
       index,
@@ -1548,12 +1577,17 @@ export class MountEntry {
     return found
   }
 
-  /** Answer a walk from a live listing and its complete child stats. */
+  /**
+   * Answer a walk from a live listing and its complete child stats. One retired
+   * as it came, by a change, is asked for `again`, once: a walk left without
+   * its rows opens each folder below on its own.
+   */
   private async level(
     virtual: string,
     limit: number | undefined,
     advice: OpKwargs[typeof WALK_REMAINING_DEPTH],
     access?: SessionAccess,
+    again = true,
   ): Promise<Map<string, FileStat> | null> {
     const index = this.index
     if (limit !== undefined && !this.namesOnly) {
@@ -1578,7 +1612,7 @@ export class MountEntry {
     )) as string[]
     const listing = await index.listDir(indexKey(this.prefix, this.scope(virtual)))
     const held = listing.entries ?? listing.partialEntries ?? null
-    if (held === null) return null
+    if (held === null) return again ? this.level(virtual, limit, advice, access, false) : null
     const live = new Set(held)
     const rows = await index.getMany(names)
     const found = new Map<string, FileStat>()
@@ -1595,7 +1629,8 @@ export class MountEntry {
   private async statAt(index: IndexCacheStore, path: PathSpec): Promise<FileStat> {
     const stored = (await this.stored('stat', path, index)) as FileStat | null
     if (stored !== null) return stored
-    return this.vfs.stat(path, await this.handedFor('stat', path, null, index))
+    const handed = await this.handedFor('stat', path, null, index)
+    return abortable(this.vfs.stat(path, handed), this.lineStop())
   }
 
   /**
@@ -1655,8 +1690,14 @@ export class MountEntry {
     if (metadata?.path === scope && index instanceof ListingCheckStore)
       handed = { ...handed, metadataFields: metadata.fields }
     currentCaller().fileSignal?.throwIfAborted()
+    // A write is seen through: only what it was told says whether it landed.
+    const effect = declared(this.vfs.constructor, name)?.effect
+    const signal =
+      effect === Effect.READ || effect === Effect.METADATA ? this.lineStop() : undefined
+    const ask = (given: Handed): Promise<unknown> =>
+      abortable(Promise.resolve(call(scope, args, { ...kwargs, handed: given })), signal)
     try {
-      return await call(scope, args, { ...kwargs, handed })
+      return await ask(handed)
     } catch (err) {
       if (
         !isEnoent(err) ||
@@ -1671,7 +1712,21 @@ export class MountEntry {
     await this.forget(scope, dst, index)
     const again = await this.handedFor(name, scope, dst, index)
     currentCaller().fileSignal?.throwIfAborted()
-    return call(scope, args, { ...kwargs, handed: again })
+    return ask(again)
+  }
+
+  /**
+   * What ends the wait for a read, whatever the mount does with the signal it
+   * is handed: a stopped line leaves the call behind, for it to hold
+   * up no later one. A walk that needs a listing no more is no such stop
+   * (`callerSignal` has both): its line goes on, and waits for what it began.
+   * Python cancels the task either way.
+   */
+  private lineStop(): AbortSignal | undefined {
+    const { session, readSignal } = currentCaller()
+    if (!asyncContextIsolatesTasks || session === null || readSignal !== null || inLanding())
+      return callerSignal()
+    return mergeSignals(getCurrentEvaluation()?.frame.abortSignal, lineSignal(session))
   }
 
   /** Drop the listings a stale stat was handed from. Mirrors Python's `_forget`. */
@@ -1880,7 +1935,7 @@ export class MountEntry {
     // One listing of a folder at a time: a reader arriving while another
     // lists it waits, then answers from what that one kept.
     if (name === 'readdir' && this.lists) {
-      return indexLock(index, indexKey(this.prefix, scope), answer)
+      return indexLock(index, indexKey(this.prefix, scope), answer, callerSignal())
     }
     return answer()
   }
@@ -2596,10 +2651,11 @@ export class MountEntry {
    *
    * @param bodies drop the bodies too; false when the registry clears the
    *   whole file cache itself.
+   * @param outside the host dropped them and names no change (`CacheManager.drop`).
    */
-  async dropCaches(bodies = true): Promise<void> {
-    if (this.cacheManager !== null) await this.cacheManager.drop(bodies)
-    else await this.indexStore.invalidate()
+  async dropCaches(bodies = true, outside = false): Promise<void> {
+    if (this.cacheManager !== null) await this.cacheManager.drop(bodies, outside)
+    else await (outside ? this.indexStore.outdate() : this.indexStore.invalidate())
     this.client.forget?.()
   }
 
