@@ -1316,60 +1316,76 @@ describe('a tree through a view', () => {
   )
 
   // Twin of test_a_tree_opens_each_folder_as_it_is_by_then.
+  const MEANWHILE: [string, Record<string, string | null> | null][] = [
+    ['a child is observed', null],
+    ['the folder is listed', { sub: null, 'sub/y': 'y' }],
+    ['a row is written', { sub: null, 'sub/x': 'new' }],
+    ['the host drops its caches', { sub: null, 'sub/x': 'x' }],
+  ]
   it.each(
-    KINDS.flatMap((kind): [string, string, [string, string | null][] | null][] => [
-      [kind, 'a child is observed', null],
-      [
-        kind,
-        'the folder is listed',
-        [
-          ['sub', null],
-          ['sub/y', 'y'],
-        ],
-      ],
-      [
-        kind,
-        'a row is written',
-        [
-          ['sub', null],
-          ['sub/x', 'new'],
-        ],
-      ],
-      [
-        kind,
-        'the host drops its caches',
-        [
-          ['sub', null],
-          ['sub/x', 'x'],
-        ],
-      ],
-    ]),
-  )('opens each folder as it is by then (%s, %s)', (kind, meanwhile, found) =>
+    KINDS.flatMap((kind) =>
+      MEANWHILE.flatMap(([meanwhile, found]) =>
+        ['/data', '/data/sub'].flatMap((asked) =>
+          [false, true].map((kept) => ({ kind, meanwhile, found, asked, kept })),
+        ),
+      ),
+    ),
+  )(
+    'opens each folder as it is by then ($kind, $meanwhile as $asked is asked, kept=$kept)',
+    ({ kind, meanwhile, found, asked, kept }) =>
+      withStore(kind, async (store) => {
+        const row = (name: string, fingerprint = name): FileStat =>
+          new FileStat({ name, type: FileType.FILE, fingerprint })
+        let acting = false
+        await store.refillDirs(
+          [
+            ['/data', [['sub', dir('sub')]]],
+            ['/data/sub', [['x', row('x')]]],
+          ],
+          await store.refillToken(),
+        )
+        const view: IndexView = new IndexView(store, new RAMFileCacheStore(), '/data', () => true, {
+          mayServeListing: async (folder) => {
+            if (folder !== asked || !acting) return true
+            if (meanwhile === 'a child is observed') await view.invalidateMissing(['/data/sub/new'])
+            else if (meanwhile === 'the folder is listed')
+              await store.setDir('/data/sub', [['y', row('y')]])
+            else if (meanwhile === 'a row is written')
+              await store.put('/data/sub/x', row('x', 'new'))
+            else await store.outdate()
+            return true
+          },
+        })
+        const tree = await commandScope(async () => {
+          if (kept) expect(await view.storedTree('/data')).not.toBeNull()
+          acting = true
+          return view.storedTree('/data')
+        })
+        expect(
+          tree &&
+            Object.fromEntries([...tree].map(([path, held]) => [path, held.fingerprint ?? null])),
+        ).toEqual(found)
+      }),
+  )
+
+  // Twin of test_a_tree_serves_no_version_its_gate_was_not_asked_about.
+  it.each(KINDS)('serves no version its gate was not asked about (%s)', (kind) =>
     withStore(kind, async (store) => {
-      const row = (name: string, fingerprint = name): FileStat =>
-        new FileStat({ name, type: FileType.FILE, fingerprint })
-      await store.refillDirs(
-        [
-          ['/data', [['sub', dir('sub')]]],
-          ['/data/sub', [['x', row('x')]]],
-        ],
-        await store.refillToken(),
-      )
-      const view: IndexView = new IndexView(store, new RAMFileCacheStore(), '/data', () => true, {
-        mayServeListing: async (folder) => {
-          if (folder !== '/data') return true
-          if (meanwhile === 'a child is observed') await view.invalidateMissing(['/data/sub/new'])
-          else if (meanwhile === 'the folder is listed')
-            await store.setDir('/data/sub', [['y', row('y')]])
-          else if (meanwhile === 'a row is written') await store.put('/data/sub/x', row('x', 'new'))
-          else await store.outdate()
+      const asked: (string | null)[] = []
+      await store.setDir('/data', [['old', file('old')]], null, { version: 'v1' })
+      const view = new IndexView(store, new RAMFileCacheStore(), '/data', () => true, {
+        mayServeListing: async (folder, version) => {
+          asked.push(version)
+          if (version === 'v1')
+            await store.setDir(folder, [['new', file('new')]], null, { version: 'v2' })
           return true
         },
       })
-      const tree = await commandScope(() => view.storedTree('/data'))
-      expect(tree && [...tree].map(([path, held]) => [path, held.fingerprint ?? null])).toEqual(
-        found,
+      expect(await view.storedTree('/data')).toBeNull()
+      expect([...((await view.storedTree('/data')) ?? new Map<string, FileStat>()).keys()]).toEqual(
+        ['new'],
       )
+      expect(asked).toEqual(['v1', 'v2'])
     }),
   )
 

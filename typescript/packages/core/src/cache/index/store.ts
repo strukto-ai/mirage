@@ -325,9 +325,9 @@ export abstract class IndexCacheStore {
   }
 
   /**
-   * Whether a listing read ahead stands as its folder is opened: false once
-   * something written here since may have changed it. A store that reads no
-   * further than it is asked holds none that could.
+   * Whether what was read of a folder stands, asked as the walk opens it and
+   * once the listing gate has answered: false once something written here since
+   * may have changed it. A store that cannot tell serves what it read.
    */
   servesAhead(_read: DirRead): boolean {
     return true
@@ -366,12 +366,21 @@ export abstract class IndexCacheStore {
         ahead = await this.readDirs(pending.slice(-TREE_READ_PAGE))
         read = ahead.get(folder)
       }
-      pending.pop()
-      ahead.delete(folder)
-      if (read === undefined || read.listing.window === true) return null
+      if (read?.listing.entries == null || read.listing.window === true) return null
+      const version = read.listing.version ?? null
+      if (!(await this.servesListing(folder, version))) return null
+      if (!this.servesAhead(read)) {
+        // The gate answered for a version, so what is read again may be served
+        // where that has not moved.
+        ahead = await this.readDirs(pending.slice(-TREE_READ_PAGE))
+        read = ahead.get(folder)
+        if (read === undefined || read.listing.window === true) return null
+        if ((read.listing.version ?? null) !== version) return null
+      }
       const children = read.listing.entries ?? null
       if (children === null) return null
-      if (!(await this.servesListing(folder, read.listing.version ?? null))) return null
+      pending.pop()
+      ahead.delete(folder)
       if (limit !== undefined) this.checkTreeLimit(found.size + children.length > limit)
       for (const child of children) {
         let row: unknown = null

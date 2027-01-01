@@ -19,6 +19,7 @@ import { RAW, Stored, type StoredRow, type Terms } from '../../rs/ram_index.ts'
 import {
   LookupStatus,
   rowJson,
+  type DirRead,
   type Evicted,
   type ListResult,
   type LookupResult,
@@ -259,6 +260,11 @@ export class RAMIndexCacheStore extends IndexCacheStore {
     } catch (error) {
       return Promise.reject(error as Error)
     }
+  }
+
+  override servesAhead(_read: DirRead): boolean {
+    // To read again is one call here, so a gated walk always does.
+    return false
   }
 
   override storedTree(

@@ -272,7 +272,12 @@ export class ListingMemo {
       if (row == null) return null
       rows.set(child, copied(row))
     }
-    return { listing: answer(kept.listing, undefined, kept), rows }
+    return {
+      listing: answer(kept.listing, undefined, kept),
+      rows,
+      mark: { stamp, writes: kept.writesBefore, rowWrites: kept.rowWrites, at: kept.readAt },
+      expiresAt: kept.expiresAt,
+    }
   }
 
   /** Drop the rows of a kept listing written since they were read. */
