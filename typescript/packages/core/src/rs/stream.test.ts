@@ -329,6 +329,14 @@ describe('the memory a stream grows', () => {
     },
   )
 
+  it('counts as compiled only what is', async () => {
+    const config = { program: 'BEGIN { print 1 }', operands: [], assignments: [], fs: [] }
+    const environ = [`A=${'x'.repeat(MB)}`]
+    const [said, size] = await within(32, 'awk', { ...config, environ })
+    expect(said).toBe('')
+    expect(size).toBeLessThan(32)
+  })
+
   it('counts what it takes as it opens, and leaves nothing open when that is too much', async () => {
     const module = new StreamModule(compiledModule(), 4 * MB, true)
     const filler = { ...JOIN, options: [['e', 'x'.repeat(8 * MB)]] }

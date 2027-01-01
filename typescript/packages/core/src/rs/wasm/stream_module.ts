@@ -69,9 +69,14 @@ const WORKERS =
   'Cloudflare-Workers'
 const RECYCLE_BYTES = (WORKERS ? 8 : 32) * 1024 * 1024
 
-// The streams that open by compiling a pattern or a program, and the least
-// that takes for each byte of it.
-const COMPILED = new Set(['awk', 'grep', 'rg', 'sed'])
+// The streams that open by compiling a pattern or a program, what their config
+// calls it, and the least that takes for each byte of it.
+const COMPILED = new Map([
+  ['awk', 'program'],
+  ['grep', 'patterns'],
+  ['rg', 'patterns'],
+  ['sed', 'pieces'],
+])
 const COMPILED_BYTES = 100
 
 const encoder = new TextEncoder()
@@ -261,8 +266,12 @@ export class StreamModule {
     const kindBytes = encoder.encode(kind)
     const configBytes = encoder.encode(JSON.stringify(config))
     const size = kindBytes.byteLength + configBytes.byteLength
-    if (COMPILED.has(kind) && size * COMPILED_BYTES > (this.room() ?? Infinity))
-      throw new MemoryExhausted()
+    const room = this.room()
+    const compiled = COMPILED.get(kind)
+    if (room !== null && compiled !== undefined) {
+      const source = JSON.stringify(config[compiled] ?? null)
+      if (source.length * COMPILED_BYTES > room) throw new MemoryExhausted()
+    }
     try {
       this.allow(exports)
       // The call may grow the memory, which detaches the buffer it had.

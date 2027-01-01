@@ -136,8 +136,8 @@ describe('stream lifetime', () => {
       let opened = false
       try {
         opened = dive()
-      } catch {
-        opened = false
+      } catch (err) {
+        if (!(err instanceof RangeError)) throw err
       }
       if (opened) return true
       try {
