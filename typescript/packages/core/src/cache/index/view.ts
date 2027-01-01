@@ -286,6 +286,10 @@ export class IndexView extends IndexCacheStore {
     return this.mayServeListing?.(folder, version) ?? Promise.resolve(true)
   }
 
+  override servesRow(path: string): boolean {
+    return this.owns(path)
+  }
+
   private fencedListDir(path: string, child: string | undefined): Promise<ListResult> {
     return this.fence(async () => {
       if (!this.owns(path)) return { status: LookupStatus.NOT_FOUND }
@@ -492,6 +496,7 @@ export class IndexView extends IndexCacheStore {
     expiredAt?: Date | null,
     excluded: readonly string[] = [],
     refused: ReadonlyMap<string, string> = new Map(),
+    written = new Map<string, Evicted[]>(),
   ): Promise<Map<string, Evicted[]>> {
     const givingWay = new Map(refused)
     if (this.mayServeListing !== undefined) {
@@ -501,31 +506,41 @@ export class IndexView extends IndexCacheStore {
         if (!(await this.servesListing(folder, held.version))) givingWay.set(folder, held.stamp)
       }
     }
-    const gone = await this.fence(async () => {
-      if (this.unverified) return new Map<string, Evicted[]>()
-      const owned = listings
-        .filter(([folder]) => this.owns(folder))
-        .map(([folder, entries]): [string, [string, FileStat][]] => {
-          const prefix = rstripSlash(folder) + '/'
-          return [folder, entries.filter(([name]) => this.owns(prefix + name))]
-        })
-      const written = await this.inner.refillDirs(
-        owned,
-        token,
-        this.deadline(expiredAt),
-        [...excluded, ...this.excludedPrefixes()],
-        givingWay,
-      )
-      for (const folder of written.keys()) this.noted(folder)
-      return new Map(
-        [...written].map(([folder, children]) => [
-          folder,
-          children.filter((child) => this.owns(child.path)),
-        ]),
-      )
-    })
-    await this.reportGone([...gone.values()].flat())
-    return gone
+    // A write that fails leaves the other folders' written, and their deletions
+    // are reported nowhere else.
+    try {
+      await this.fence(async () => {
+        if (this.unverified) return
+        const owned = listings
+          .filter(([folder]) => this.owns(folder))
+          .map(([folder, entries]): [string, [string, FileStat][]] => {
+            const prefix = rstripSlash(folder) + '/'
+            return [folder, entries.filter(([name]) => this.owns(prefix + name))]
+          })
+        const stored = new Map<string, Evicted[]>()
+        try {
+          await this.inner.refillDirs(
+            owned,
+            token,
+            this.deadline(expiredAt),
+            [...excluded, ...this.excludedPrefixes()],
+            givingWay,
+            stored,
+          )
+        } finally {
+          for (const [folder, children] of stored) {
+            this.noted(folder)
+            written.set(
+              folder,
+              children.filter((child) => this.owns(child.path)),
+            )
+          }
+        }
+      })
+    } finally {
+      await this.reportGone([...written.values()].flat())
+    }
+    return written
   }
 
   invalidateEntry(vfsPath: string): Promise<void> {

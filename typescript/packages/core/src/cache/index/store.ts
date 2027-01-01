@@ -167,6 +167,9 @@ export abstract class IndexCacheStore {
    * @param excluded nested mounts to preserve.
    * @param refused the stamp `heldDirs` gave each live listing that may not
    *   be served, which gives way.
+   * @param written what is returned, filled as folders are written, so a
+   *   caller that passes it has their deletions when another folder's write
+   *   fails.
    * @returns the deletions of each folder written; one that kept its listing,
    *   or whose fetch was retired, is left out.
    */
@@ -176,8 +179,8 @@ export abstract class IndexCacheStore {
     expiredAt?: Date | null,
     excluded: readonly string[] = [],
     refused: ReadonlyMap<string, string> = new Map(),
+    written = new Map<string, Evicted[]>(),
   ): Promise<Map<string, Evicted[]>> {
-    const written = new Map<string, Evicted[]>()
     for (const [folder, entries] of listings) {
       if (!refused.has(folder) && (await this.listDir(folder)).entries != null) continue
       const gone = await this.refillDir(folder, entries, token, expiredAt, { excluded })
@@ -321,6 +324,15 @@ export abstract class IndexCacheStore {
   }
 
   /**
+   * Whether a row read ahead with its listing may be served now. A raw store
+   * belongs to no mount, so it serves each one; a mount's view asks whether the
+   * mount still owns the key.
+   */
+  servesRow(_path: string): boolean {
+    return true
+  }
+
+  /**
    * A subtree read the stored listings answer, null when one does not: every
    * entry below the directory as its parent's listing holds it, keyed by its
    * path below `key`, which is what a walk of `readdir` and `stat` over the
@@ -352,8 +364,9 @@ export abstract class IndexCacheStore {
       if (!(await this.servesListing(folder, read.listing.version ?? null))) return null
       if (limit !== undefined) this.checkTreeLimit(found.size + children.length > limit)
       for (const child of children) {
-        const row: unknown =
-          read.rows === null ? (await this.get(child)).entry : read.rows.get(child)
+        let row: unknown = null
+        if (read.rows === null) row = (await this.get(child)).entry
+        else if (this.servesRow(child)) row = read.rows.get(child)
         if (!(row instanceof FileStat)) return null
         found.set(child.slice(base.length + 1), row)
         if (row.type === FileType.DIRECTORY) pending.push(child)

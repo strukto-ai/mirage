@@ -1464,11 +1464,9 @@ async def test_a_stored_tree_answers_as_its_listings_do(store, in_command):
             listings[f"/d/{path}"] = []
     await store.refill_dirs(list(listings.items()), await store.refill_token())
     async with command_scope() if in_command else nullcontext():
-        # Asked again within the command, and handed rows of its own each time.
+        # Asked again within the command.
         for _ in range(3):
-            found = await store.stored_tree("/d", len(tree))
-            assert found == tree
-            found["c0/c1"].extra["edited"] = True
+            assert await store.stored_tree("/d", len(tree)) == tree
         with pytest.raises(OperationNotSupportedError):
             await store.stored_tree("/d", len(tree) - 1)
 

@@ -248,8 +248,8 @@ class ListingMemo:
         expires_at: float,
         rows: dict[str, FileStat],
     ) -> _Read | None:
-        """Keep a listing for the command that read it, None where no command
-        did or a listing write has finished since.
+        """Keep a copy of a listing for the command that read it, None where
+        no command did or a listing write has finished since.
 
         Args:
             mark (ReadMark): where the read began.
@@ -273,6 +273,7 @@ class ListingMemo:
             mark.row_writes,
             {path: _copied(row) for path, row in rows.items()},
         )
+        read.listing = _answer(listing, None, read)
         self._reads.pop((mark.stamp, folder), None)
         self._reads[mark.stamp, folder] = read
         return read

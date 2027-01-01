@@ -17,7 +17,7 @@ import { FileChangeKind, FileStat, FileType } from '../../types.ts'
 import { ManualClock } from '../../utils/clock.ts'
 import { SeededIdSource } from '../../utils/ids.ts'
 import { CacheManager } from '../manager.ts'
-import { LookupStatus, type IndexDirectory } from './config.ts'
+import { LookupStatus, type Evicted, type IndexDirectory } from './config.ts'
 import { DROPS_KEPT, ENTRY_PREFIX, GENERATION_KEY, REGISTRY_PAGE } from './constants.ts'
 import { RedisIndexCacheStore, type RedisClientLike } from './redis.ts'
 import { commandScope } from './scope.ts'
@@ -1697,6 +1697,7 @@ type StoreRead =
   | 'readDirs'
   | 'heldDirs'
   | 'servesListing'
+  | 'servesRow'
   | 'reportGone'
   | 'entries'
   | 'listedThisCommand'
@@ -2375,16 +2376,63 @@ describe.skipIf(skip)('a tree in Redis', () => {
     })
   })
 
-  // Twin of test_a_tree_write_scans_once_for_every_folder_that_goes.
-  it('scans once for every folder that goes', async () => {
+  // Twin of test_a_tree_read_hands_out_a_listing_and_rows_of_its_own.
+  it('hands out a listing and rows of its own', async () => {
+    await store.refillDirs(treeOf(2, 3), await store.refillToken())
+    const listed = ['/m/d0', '/m/d1', '/m/f0']
+    await commandScope(async () => {
+      // Read from Redis, then twice from what the command keeps.
+      for (let i = 0; i < 3; i++) {
+        const read = (await store.readDirs(['/m'])).get('/m')
+        const row = read?.rows?.get('/m/d0')
+        expect(read?.listing.entries).toEqual(listed)
+        expect(row?.extra).toEqual({})
+        read?.listing.entries?.splice(0)
+        if (row !== undefined) row.extra.edited = true
+      }
+      expect((await store.listDir('/m')).entries).toEqual(listed)
+      expect((await store.get('/m/d0')).entry?.extra).toEqual({})
+    })
+  })
+
+  /**
+   * Listings that name a folder each of `treeOf`'s first three lacks, with the
+   * path registry lost, so their writes need a scan.
+   */
+  async function listFoldersGone(): Promise<void> {
     const past = new Date(Date.now() - 1000)
     for (let i = 0; i < 3; i++) {
       await store.setDir(`/m/d${String(i)}`, [['dead', dir('dead')]], past)
       await store.setDir(`/m/d${String(i)}/dead`, [['y', dir('y')]])
     }
-    const c = await redis()
-    await c.del(`${prefix}mirage:idx:paths`)
-    const scan = vi.spyOn(c, 'scanIterator')
+    await (await redis()).del(`${prefix}mirage:idx:paths`)
+  }
+
+  // Twin of test_a_failed_scan_keeps_what_the_other_folders_answered.
+  it('keeps what the other folders answered when the scan fails', async () => {
+    await listFoldersGone()
+    vi.spyOn(
+      store as unknown as { recoverPaths: () => Promise<void> },
+      'recoverPaths',
+    ).mockRejectedValue(new Error('unavailable'))
+    const written = new Map<string, Evicted[]>()
+    await expect(
+      store.refillDirs(treeOf(20, 40), await store.refillToken(), null, [], new Map(), written),
+    ).rejects.toThrow('unavailable')
+    expect(written).toEqual(
+      new Map(
+        ['/m', ...Array.from({ length: 17 }, (_, i) => `/m/d${String(i + 3)}`)].map((path) => [
+          path,
+          [],
+        ]),
+      ),
+    )
+  })
+
+  // Twin of test_a_tree_write_scans_once_for_every_folder_that_goes.
+  it('scans once for every folder that goes', async () => {
+    await listFoldersGone()
+    const scan = vi.spyOn(await redis(), 'scanIterator')
     const written = await store.refillDirs(treeOf(20, 40), await store.refillToken())
     expect(written.size).toBe(21)
     expect([...written].filter(([, gone]) => gone.length > 0)).toEqual(

@@ -21,6 +21,7 @@ from uuid import uuid4
 
 import pytest
 from fakeredis.aioredis import FakeRedis
+from redis.exceptions import ResponseError
 
 from mirage.cache.file.io import mutation_lock
 from mirage.cache.file.ram import RAMFileCacheStore
@@ -1179,6 +1180,73 @@ async def test_a_tree_asks_the_gate_of_a_folder_as_it_opens_it(kind):
         )
         assert await view.stored_tree("/data") is None
         assert asked == ["/data", "/data/sub"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("kind", ["ram", "fake-redis", "redis"])
+@pytest.mark.parametrize("taken", ["before the walk", "as the gate is asked"])
+async def test_a_tree_serves_no_row_its_mount_does_not_own(kind, taken):
+    lost: set[str] = set()
+
+    async def gate(folder: str, version: str | None) -> bool:
+        if folder == "/data/sub":
+            lost.add("/data/sub/x")
+        return True
+
+    async with _store(kind, 600) as store:
+        await store.refill_dirs(_TREE, await store.refill_token())
+        view = IndexView(
+            store,
+            RAMFileCacheStore(),
+            "/data",
+            lambda key: key not in lost,
+            may_serve_listing=gate,
+        )
+        if taken == "before the walk":
+            await gate("/data/sub", None)
+        assert await view.stored_tree("/data") is None
+
+
+async def _refuse_writes(store: IndexCacheStore, folder: str) -> None:
+    """Make each write of one folder's listing fail."""
+    if isinstance(store, RedisIndexCacheStore):
+        await store._client.set(store._children_key(folder), "no listing")
+        return
+    refill = store.refill_dir
+
+    async def refuse(path, *args, **kwargs):
+        if path == folder:
+            raise ResponseError("no listing")
+        return await refill(path, *args, **kwargs)
+
+    setattr(store, "refill_dir", refuse)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("kind", ["ram", "fake-redis", "redis"])
+async def test_a_failed_folder_leaves_the_others_cleaned_up(kind):
+    noted: list[str] = []
+    gone: list[Evicted] = []
+
+    async def on_gone(children: list[Evicted]) -> None:
+        gone.extend(children)
+
+    async with _store(kind, 600) as store:
+        past = datetime.now(timezone.utc) - timedelta(seconds=1)
+        await store.set_dir("/data", [("stale", _row("stale"))], past)
+        await _refuse_writes(store, "/data/sub/nested")
+        view = IndexView(
+            store,
+            RAMFileCacheStore(),
+            "/data",
+            _owns_all,
+            on_gone=on_gone,
+            note_written=noted.append,
+        )
+        with pytest.raises(ResponseError):
+            await view.refill_dirs(_TREE, await view.refill_token())
+        assert noted == ["/data", "/data/sub"]
+        assert gone == [Evicted("/data/stale", folder=False)]
 
 
 @pytest.mark.asyncio

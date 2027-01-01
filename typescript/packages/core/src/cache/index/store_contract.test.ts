@@ -1352,12 +1352,9 @@ for (const backend of ['ram', 'redis']) {
           }
           await store.refillDirs([...listings], await store.refillToken())
           const walk = async (): Promise<void> => {
-            // Asked again within the command, and handed rows of its own each time.
+            // Asked again within the command.
             for (let i = 0; i < 3; i++) {
-              const found = await store.storedTree('/d', tree.size)
-              expect(found).toEqual(tree)
-              const edited = found?.get('c0/c1')
-              if (edited !== undefined) edited.extra.edited = true
+              expect(await store.storedTree('/d', tree.size)).toEqual(tree)
             }
             await expect(store.storedTree('/d', tree.size - 1)).rejects.toMatchObject({
               code: 'ENOTSUP',
