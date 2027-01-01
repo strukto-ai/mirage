@@ -1164,8 +1164,7 @@ struct Digests {
     /// The first link of each chain; a power of two of them, for the mask.
     heads: Vec<usize>,
     next: Vec<usize>,
-    /// How many items are not in a chain yet. They go in from the last one, so
-    /// each chain keeps the order of the array.
+    /// How many items are not in a chain yet.
     left: usize,
     /// The chain last looked at and the link that matched there, or 0. It goes
     /// first, as the next item is often a copy of the last.
@@ -1242,15 +1241,24 @@ impl Digests {
         }
     }
 
-    fn push(&mut self, digest: u64) {
+    fn push(&mut self, at: usize, digest: u64) {
         let chain = self.chain(digest);
-        self.next[self.left - 1] = self.heads[chain];
-        self.heads[chain] = self.left;
+        self.next[at] = self.heads[chain];
+        self.heads[chain] = at + 1;
         self.left -= 1;
     }
 }
 
 impl Subtracting {
+    /// Index of a one-based comparison in the scan from both ends.
+    fn two_ended_index(len: usize, step: usize) -> usize {
+        if step % 2 == 0 {
+            len - step / 2
+        } else {
+            step / 2
+        }
+    }
+
     /// The scan `_minus`'s operands ask for, when both are arrays and the
     /// first is not empty.
     pub(crate) fn begin(args: &[Value]) -> Option<Subtracting> {
@@ -1318,8 +1326,10 @@ impl Subtracting {
             }
             if let Some(digests) = &mut self.digests {
                 if digests.left > 0 {
-                    let other = &self.without[digests.left - 1];
-                    digests.push(other.digest(digests.reach, budget));
+                    // Prepending in reverse scan order keeps the scan order in each chain.
+                    let at = Self::two_ended_index(self.without.len(), digests.left);
+                    let other = &self.without[at];
+                    digests.push(at, other.digest(digests.reach, budget));
                     continue;
                 }
             }
@@ -1334,8 +1344,7 @@ impl Subtracting {
             });
             if link > 0 {
                 let at = match &self.digests {
-                    None if link % 2 == 0 => self.without.len() - link / 2,
-                    None => link / 2,
+                    None => Self::two_ended_index(self.without.len(), link),
                     Some(_) => link - 1,
                 };
                 self.compared = (self.at, at);
@@ -1906,8 +1915,9 @@ impl ListContainment {
         if let Some(digests) = &mut self.digests {
             let shape = &self.wanted[self.shape];
             if digests.left > 0 {
-                let item = &self.items[digests.left - 1];
-                digests.push(item.digest_like(shape, Digests::DEPTH, budget));
+                let at = self.items.len() - digests.left;
+                let item = &self.items[at];
+                digests.push(at, item.digest_like(shape, Digests::DEPTH, budget));
                 return Contained::Searching;
             }
             if self.link.is_none() {
@@ -3371,16 +3381,16 @@ mod tests {
     }
 
     /// A digest reads at most the first 16 items of an array, so all of these are
-    /// in one chain. The first is found at once, copies of the last after one search.
+    /// in one chain. The first is cheap to find, and repeated hits reuse the last match.
     #[test]
-    fn a_chain_tries_the_last_match_and_then_the_order_of_the_array() {
+    fn colliding_array_items_keep_first_and_repeated_matches_cheap() {
         let item = |last: f64| {
             let mut items = vec![Value::number(0.0); 20];
             items.push(Value::number(last));
             Value::array(items)
         };
         let without = Value::array((0..1000).map(|i| item(f64::from(i))).collect());
-        for (last, copies, most) in [(0.0, 1, 100), (999.0, 1000, 200_000)] {
+        for (last, copies, most) in [(0.0, 1, 100), (500.0, 1000, 200_000)] {
             let mut from = vec![Value::Null; 5];
             from.extend(vec![item(last); copies]);
             from.push(item(0.0));
@@ -3391,7 +3401,7 @@ mod tests {
             assert!(task.digests.is_some());
             assert!(task.worked < most, "{}", task.worked);
         }
-        let copies = Value::array(vec![item(999.0); 1000]);
+        let copies = Value::array(vec![item(500.0); 1000]);
         let mut task = Containing::begin(&without, &copies).unwrap();
         let mut pauses = 0;
         let found = loop {
@@ -3401,6 +3411,31 @@ mod tests {
             pauses += 1;
         };
         assert!(found.truthy() && pauses < 1000, "{pauses}");
+    }
+
+    #[test]
+    fn colliding_array_items_keep_alternating_late_matches_cheap() {
+        let item = |last| {
+            let mut items = vec![Value::number(0.0); 16];
+            items.push(Value::number(f64::from(last)));
+            Value::array(items)
+        };
+        let candidates = Value::array((0..4000).map(item).collect());
+        let wanted = Value::array((0..1000).map(|i| item(3999 - i % 2)).collect());
+
+        let args = [Value::Null, wanted.clone(), candidates.clone()];
+        let mut subtracting = Subtracting::begin(&args).unwrap();
+        let kept = (0..64)
+            .find_map(|_| subtracting.run(&mut { meter::STEPS }))
+            .expect("too many drains for array subtraction");
+        assert!(matches!(kept, Ok(Value::Array(items)) if items.is_empty()));
+        assert!(subtracting.digests.is_some());
+
+        let mut containing = Containing::begin(&candidates, &wanted).unwrap();
+        let found = (0..64)
+            .find_map(|_| containing.run(&mut { meter::STEPS }))
+            .expect("too many drains for array containment");
+        assert!(matches!(found, Ok(Value::True)));
     }
 
     /// The first digest is the same for all items of each kind.
@@ -3483,8 +3518,8 @@ mod tests {
     #[test]
     fn a_chain_goes_past_its_last_match_once() {
         let mut digests = Digests::fitting(3).unwrap();
-        for _ in 0..3 {
-            digests.push(0);
+        for at in (0..3).rev() {
+            digests.push(at, 0);
         }
         for (matched, order) in [
             (0, [1, 2, 3]),
