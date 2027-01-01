@@ -328,8 +328,11 @@ export class IndexView extends IndexCacheStore {
       const nested = this.excludedPrefixes()
       const read = new Map<string, DirRead>()
       for (const [folder, found] of await this.inner.readDirs(owned, [...excluded, ...nested])) {
-        if (this.owns(folder))
-          read.set(folder, { ...found, listing: this.without(new Set(nested), found.listing) })
+        if (!this.owns(folder)) continue
+        read.set(folder, {
+          listing: this.without(new Set(nested), found.listing),
+          rows: found.rows && new Map([...found.rows].filter(([child]) => this.owns(child))),
+        })
       }
       return read
     })

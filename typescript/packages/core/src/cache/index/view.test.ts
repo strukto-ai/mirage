@@ -1314,6 +1314,23 @@ describe('a tree through a view', () => {
     }),
   )
 
+  // Twin of test_a_tree_read_leaves_out_rows_its_mount_does_not_own.
+  it.skipIf(process.env.REDIS_URL === undefined)(
+    'leaves out rows its mount does not own when read directly',
+    () =>
+      withStore('redis', async (store) => {
+        await store.refillDirs(TREE, await store.refillToken())
+        const view = new IndexView(
+          store,
+          new RAMFileCacheStore(),
+          '/data',
+          (key) => key !== '/data/a',
+        )
+        const read = (await view.readDirs(['/data'])).get('/data')
+        expect(read?.rows).toEqual(new Map([['/data/sub', dir('sub')]]))
+      }),
+  )
+
   // Twin of test_a_failed_observation_ends_a_tree_being_read.
   it.each(KINDS)('is given up once an observation fails (%s)', (kind) =>
     withStore(kind, async (store) => {
