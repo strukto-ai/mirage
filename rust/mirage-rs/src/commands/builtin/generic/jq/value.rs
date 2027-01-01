@@ -1429,6 +1429,24 @@ impl Value {
         hasher.finish()
     }
 
+    /// The digest of only the fields `shape` has too, between objects.
+    pub(crate) fn digest_like(&self, shape: &Value, depth: usize, budget: &mut u64) -> u64 {
+        let (Self::Object(fields), Self::Object(shape)) = (self, shape) else {
+            return self.digest(depth, budget);
+        };
+        *budget = budget.saturating_sub(1);
+        let mut hasher = FixedState::default().build_hasher();
+        if depth > 0 {
+            for (key, shape) in shape.iter().take(DIGESTED_FIELDS) {
+                let value = fields.get(key);
+                value
+                    .map(|value| value.digest_like(shape, depth - 1, budget))
+                    .hash(&mut hasher);
+            }
+        }
+        hasher.finish()
+    }
+
     pub(crate) fn truthy(&self) -> bool {
         !matches!(self, Self::Null | Self::False)
     }

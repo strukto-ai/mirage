@@ -1169,16 +1169,16 @@ impl Digests {
         }
     }
 
-    fn chain(&self, item: &Value, budget: &mut u64) -> usize {
-        item.digest(Self::DEPTH, budget) as usize & (self.heads.len() - 1)
+    fn chain(&self, digest: u64) -> usize {
+        digest as usize & (self.heads.len() - 1)
     }
 
-    fn head(&self, item: &Value, budget: &mut u64) -> usize {
-        self.heads[self.chain(item, budget)]
+    fn head(&self, digest: u64) -> usize {
+        self.heads[self.chain(digest)]
     }
 
-    fn push(&mut self, item: &Value, budget: &mut u64) {
-        let chain = self.chain(item, budget);
+    fn push(&mut self, digest: u64) {
+        let chain = self.chain(digest);
         self.next.push(self.heads[chain]);
         self.heads[chain] = self.next.len();
     }
@@ -1217,13 +1217,13 @@ impl Subtracting {
                 return None;
             }
             if let Some(other) = self.without.get(self.digests.next.len()) {
-                self.digests.push(other, budget);
+                self.digests.push(other.digest(Digests::DEPTH, budget));
                 continue;
             }
             let item = &self.from[self.at];
             let link = *self
                 .against
-                .get_or_insert_with(|| self.digests.head(item, budget));
+                .get_or_insert_with(|| self.digests.head(item.digest(Digests::DEPTH, budget)));
             if link > 0 {
                 let other = &self.without[link - 1];
                 if *budget == 0 {
@@ -1698,19 +1698,101 @@ impl Indexing {
 }
 
 /// One `contains` in progress: jv_contains walked with a stack of the
-/// levels it is in, one pair a step, so long arrays, which it matches item
-/// against item, pause between drains.
+/// levels it is in, one pair a step, so long arrays pause between drains.
 pub(crate) struct Containing {
     stack: Vec<Containment>,
     answer: Option<bool>,
     charge: Charge,
 }
 
-/// A level of `contains`: an object's keys checked so far, or an array's
-/// wanted item and the candidate it is being matched against.
+/// A level of `contains`: an object's keys checked so far, or an array.
 enum Containment {
     Object(Arc<Object>, Arc<Object>, usize),
-    Array(Arc<List>, Arc<List>, usize, usize),
+    Array(ListContainment),
+}
+
+/// An array's wanted item and the search for it. After many misses, the items
+/// that agree with the wanted one on its fields are tried before the rest.
+struct ListContainment {
+    items: Arc<List>,
+    wanted: Arc<List>,
+    at: usize,
+    scanned: usize,
+    misses: usize,
+    /// The misses that build the next table, doubled each time to keep them few.
+    patience: usize,
+    digests: Option<Digests>,
+    /// The position of the wanted item whose fields the digests read.
+    shape: usize,
+    link: Option<usize>,
+}
+
+impl ListContainment {
+    fn new(items: &Arc<List>, wanted: &Arc<List>) -> Self {
+        Self {
+            items: Arc::clone(items),
+            wanted: Arc::clone(wanted),
+            at: 0,
+            scanned: 0,
+            misses: 0,
+            patience: items.len() + 16,
+            digests: None,
+            shape: 0,
+            link: None,
+        }
+    }
+
+    fn settle(&mut self, found: bool) {
+        if found {
+            self.at += 1;
+            self.scanned = 0;
+            self.link = None;
+            return;
+        }
+        self.misses += 1;
+        match (self.link, &self.digests) {
+            (Some(link), Some(digests)) if link > 0 => self.link = Some(digests.next[link - 1]),
+            _ => self.scanned += 1,
+        }
+    }
+
+    fn step(&mut self, budget: &mut u64) -> Contained {
+        let Some(wanted) = self.wanted.get(self.at) else {
+            return Contained::Answer(true);
+        };
+        if self.misses > self.patience {
+            self.misses = 0;
+            self.patience *= 2;
+            self.digests = Some(Digests::new(self.items.len()));
+            self.shape = self.at;
+            self.link = None;
+        }
+        if let Some(digests) = &mut self.digests {
+            let shape = &self.wanted[self.shape];
+            if let Some(item) = self.items.get(digests.next.len()) {
+                digests.push(item.digest_like(shape, Digests::DEPTH, budget));
+                return Contained::Searching;
+            }
+            if self.link.is_none() {
+                let digest = wanted.digest_like(shape, Digests::DEPTH, budget);
+                self.link = Some(digests.head(digest));
+            }
+        }
+        let candidate = match self.link {
+            Some(link) if link > 0 => link - 1,
+            _ => self.scanned,
+        };
+        match self.items.get(candidate) {
+            Some(item) => Contained::Pair(item.clone(), wanted.clone()),
+            None => Contained::Answer(false),
+        }
+    }
+}
+
+enum Contained {
+    Pair(Value, Value),
+    Searching,
+    Answer(bool),
 }
 
 impl Containing {
@@ -1739,7 +1821,7 @@ impl Containing {
             }
             (Value::Array(x), Value::Array(y)) => {
                 self.stack
-                    .push(Containment::Array(Arc::clone(x), Arc::clone(y), 0, 0));
+                    .push(Containment::Array(ListContainment::new(x, y)));
                 None
             }
             (Value::String(x), Value::String(y)) => Some(x.contains(y.as_str())),
@@ -1757,6 +1839,10 @@ impl Containing {
                 return None;
             }
             *budget -= 1;
+            if meter::should_pause() {
+                *budget = 0;
+                return None;
+            }
             let next = match self.stack.last_mut() {
                 None => return Some(Ok(Value::bool(self.answer.unwrap_or(true)))),
                 Some(Containment::Object(x, y, at)) => {
@@ -1780,26 +1866,18 @@ impl Containing {
                         },
                     }
                 }
-                Some(Containment::Array(x, y, i, j)) => {
+                Some(Containment::Array(list)) => {
                     if let Some(found) = self.answer.take() {
-                        if found {
-                            *i += 1;
-                            *j = 0;
-                        } else {
-                            *j += 1;
-                        }
+                        list.settle(found);
                     }
-                    if *i >= y.len() {
-                        None
-                    } else if *j >= x.len() {
-                        self.stack.pop();
-                        self.answer = Some(false);
-                        continue;
-                    } else if !same_kind(&x[*j], &y[*i]) {
-                        *j += 1;
-                        continue;
-                    } else {
-                        Some((x[*j].clone(), y[*i].clone()))
+                    match list.step(budget) {
+                        Contained::Pair(item, wanted) => Some((item, wanted)),
+                        Contained::Searching => continue,
+                        Contained::Answer(found) => {
+                            self.stack.pop();
+                            self.answer = Some(found);
+                            continue;
+                        }
                     }
                 }
             };
@@ -1831,7 +1909,9 @@ impl Containing {
     pub(crate) fn retire(&mut self) -> Option<Value> {
         self.stack.pop().map(|level| match level {
             Containment::Object(x, y, _) => Value::array(vec![Value::Object(x), Value::Object(y)]),
-            Containment::Array(x, y, ..) => Value::array(vec![Value::Array(x), Value::Array(y)]),
+            Containment::Array(list) => {
+                Value::array(vec![Value::Array(list.items), Value::Array(list.wanted)])
+            }
         })
     }
 }
@@ -3063,6 +3143,19 @@ mod tests {
             assert_eq!(task.digests.next.len(), taken);
             assert!(task.kept.is_empty());
         }
+    }
+
+    #[test]
+    fn array_containment_stops_at_the_memory_limit() {
+        let meter = Arc::new(Meter::limited(60000));
+        let _installed = meter::install(&meter);
+        let numbers = Value::array((0..1000).map(|i| Value::number(f64::from(i))).collect());
+        let last = Value::array(vec![Value::number(999.0); 1000]);
+        let mut task = Containing::begin(&numbers, &last).unwrap();
+        assert!(task.run(&mut { u64::MAX }).is_none());
+        assert!(meter.exceeded());
+        drop((task, numbers, last));
+        assert_eq!(meter.live(), 0);
     }
 
     #[test]
