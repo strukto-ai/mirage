@@ -282,8 +282,11 @@ export class IndexView extends IndexCacheStore {
     return result
   }
 
-  override servesListing(folder: string, version: string | null): Promise<boolean> {
-    return this.mayServeListing?.(folder, version) ?? Promise.resolve(true)
+  override async servesListing(folder: string, version: string | null): Promise<boolean> {
+    const served = (await this.mayServeListing?.(folder, version)) ?? true
+    // Either may have changed as the gate was asked, or since a listing was
+    // read ahead.
+    return served && !this.unverified && this.owns(folder)
   }
 
   override servesRow(path: string): boolean {

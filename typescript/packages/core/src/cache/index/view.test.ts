@@ -1277,23 +1277,56 @@ describe('a tree through a view', () => {
     }),
   )
 
-  // Twin of test_a_tree_serves_no_row_its_mount_does_not_own.
+  // Twin of test_a_tree_serves_nothing_its_mount_does_not_own.
   it.each(
     KINDS.flatMap((kind) => [
-      [kind, 'before the walk'],
-      [kind, 'as the gate is asked'],
+      [kind, '/data/sub/x', null],
+      [kind, '/data/sub/x', '/data/sub'],
+      // An empty folder, read ahead of the one the walk opens first.
+      [kind, '/data/none', '/data/sub'],
+      [kind, '/data/none', '/data/none'],
     ]),
-  )('serves no row its mount does not own (%s, taken %s)', (kind, taken) =>
+  )('serves nothing its mount does not own (%s, %s taken as %s is asked)', (kind, taken, asked) =>
     withStore(kind, async (store) => {
       const lost = new Set<string>()
-      await store.refillDirs(TREE, await store.refillToken())
+      await store.refillDirs(
+        [
+          [
+            '/data',
+            [
+              ['none', dir('none')],
+              ['sub', dir('sub')],
+            ],
+          ],
+          ['/data/none', []],
+          ['/data/sub', [['x', file('x')]]],
+        ],
+        await store.refillToken(),
+      )
       const view = new IndexView(store, new RAMFileCacheStore(), '/data', (key) => !lost.has(key), {
         mayServeListing: (folder) => {
-          if (folder === '/data/sub') lost.add('/data/sub/x')
+          if (folder === asked) lost.add(taken)
           return Promise.resolve(true)
         },
       })
-      if (taken === 'before the walk') lost.add('/data/sub/x')
+      if (asked === null) lost.add(taken)
+      expect(await view.storedTree('/data')).toBeNull()
+    }),
+  )
+
+  // Twin of test_a_failed_observation_ends_a_tree_being_read.
+  it.each(KINDS)('is given up once an observation fails (%s)', (kind) =>
+    withStore(kind, async (store) => {
+      await store.refillDirs(TREE, await store.refillToken())
+      const view: IndexView = new IndexView(store, new RAMFileCacheStore(), '/data', () => true, {
+        mayServeListing: async (folder) => {
+          if (folder === NESTED) {
+            vi.spyOn(store, 'invalidateMissing').mockRejectedValueOnce(new Error('unavailable'))
+            await expect(view.invalidateMissing(['/data/new'])).rejects.toThrow('unavailable')
+          }
+          return true
+        },
+      })
       expect(await view.storedTree('/data')).toBeNull()
     }),
   )

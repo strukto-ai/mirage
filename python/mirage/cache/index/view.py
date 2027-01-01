@@ -192,7 +192,10 @@ class IndexView(IndexCacheStore):
 
     async def serves_listing(self, folder: str, version: str | None) -> bool:
         gate = self._may_serve_listing
-        return gate is None or await gate(folder, version)
+        served = gate is None or await gate(folder, version)
+        # Either may have changed as the gate was asked, or since a listing
+        # was read ahead.
+        return served and not self._unverified and self._owns(folder)
 
     def serves_row(self, vfs_path: str) -> bool:
         return self._owns(vfs_path)

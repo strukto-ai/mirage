@@ -1184,13 +1184,58 @@ async def test_a_tree_asks_the_gate_of_a_folder_as_it_opens_it(kind):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("kind", ["ram", "fake-redis", "redis"])
-@pytest.mark.parametrize("taken", ["before the walk", "as the gate is asked"])
-async def test_a_tree_serves_no_row_its_mount_does_not_own(kind, taken):
+@pytest.mark.parametrize(
+    ("taken", "asked"),
+    [
+        ("/data/sub/x", None),
+        ("/data/sub/x", "/data/sub"),
+        # An empty folder, read ahead of the one the walk opens first.
+        ("/data/none", "/data/sub"),
+        ("/data/none", "/data/none"),
+    ],
+)
+async def test_a_tree_serves_nothing_its_mount_does_not_own(
+    kind, taken, asked
+):
     lost: set[str] = set()
 
     async def gate(folder: str, version: str | None) -> bool:
-        if folder == "/data/sub":
-            lost.add("/data/sub/x")
+        if folder == asked:
+            lost.add(taken)
+        return True
+
+    async with _store(kind, 600) as store:
+        await store.refill_dirs(
+            [
+                (
+                    "/data",
+                    [("none", _folder("none")), ("sub", _folder("sub"))],
+                ),
+                ("/data/none", []),
+                ("/data/sub", [("x", _row("x"))]),
+            ],
+            await store.refill_token(),
+        )
+        view = IndexView(
+            store,
+            RAMFileCacheStore(),
+            "/data",
+            lambda key: key not in lost,
+            may_serve_listing=gate,
+        )
+        if asked is None:
+            lost.add(taken)
+        assert await view.stored_tree("/data") is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("kind", ["ram", "fake-redis", "redis"])
+async def test_a_failed_observation_ends_a_tree_being_read(kind, monkeypatch):
+    async def gate(folder: str, version: str | None) -> bool:
+        if folder == "/data/sub/nested":
+            monkeypatch.setattr(store, "invalidate_missing", _unavailable)
+            with pytest.raises(RuntimeError, match="unavailable"):
+                await view.invalidate_missing(["/data/new"])
         return True
 
     async with _store(kind, 600) as store:
@@ -1199,11 +1244,9 @@ async def test_a_tree_serves_no_row_its_mount_does_not_own(kind, taken):
             store,
             RAMFileCacheStore(),
             "/data",
-            lambda key: key not in lost,
+            _owns_all,
             may_serve_listing=gate,
         )
-        if taken == "before the walk":
-            await gate("/data/sub", None)
         assert await view.stored_tree("/data") is None
 
 
