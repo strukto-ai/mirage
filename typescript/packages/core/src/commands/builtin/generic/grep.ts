@@ -36,7 +36,13 @@ import {
   type ReadStreamFn,
 } from '../../../types.ts'
 import type { CommandFnResult, Context } from '../../types.ts'
-import { inlinePatterns, matcherSyntax, patternWarnings, resolvePattern } from '../grep_pattern.ts'
+import {
+  MATCHER_OPTIONS,
+  inlinePatterns,
+  matcherSyntax,
+  patternWarnings,
+  resolvePattern,
+} from '../grep_pattern.ts'
 import {
   compiledHints,
   grepOriginals,
@@ -67,7 +73,6 @@ import type { Nested } from '../utils/types.ts'
 
 const logger = getLogger('mirage.commands.builtin.generic.grep')
 
-const ENC = new TextEncoder()
 // GNU grep with no pattern prints its synopsis and the help hint, exit 2
 // (grep 3.11; the same two lines follow `option requires an argument`).
 const GREP_NO_PATTERN = usageHint('grep')
@@ -169,11 +174,11 @@ export function recurses(fl: FlagView): boolean {
  * Whether grep ends before it looks at an operand, as grep 3.11 does where no
  * line can be selected: under -m 0, which does not even compile the pattern,
  * with no pattern (null), or with only an empty one under -v, which every line
- * holds. -L, which lists the files with none selected, goes on. Mirrors
- * Python's `ends_early`.
+ * holds. -L, which lists the files with none selected, goes on unless -q has
+ * it print nothing. Mirrors Python's `ends_early`.
  */
 export function endsEarly(f: GrepFlags, pattern: string | null): boolean {
-  if (f.filesWithoutMatch) return false
+  if (f.filesWithoutMatch && !f.quiet) return false
   if (f.maxCount === 0) return true
   if (pattern === null) return !f.invert
   return f.invert && /^\n*$/.test(pattern) && !f.wholeWord && !f.lineRegexp
@@ -220,10 +225,34 @@ function ignoresCase(fl: FlagView): boolean {
  * then the pattern's compile-time warnings. Mirrors Python's `line_warnings`.
  */
 export function lineWarnings(fl: FlagView, matcher: LineRegex | null): string {
-  return (
-    (fl.asBool('unix_byte_offsets') ? UNIX_BYTE_OFFSETS : '') +
-    (matcher === null ? '' : patternWarnings(matcher))
-  )
+  return obsoleteWarnings(fl) + (matcher === null ? '' : patternWarnings(matcher))
+}
+
+/**
+ * What grep says of each -u as it reads the line's options, which it stops
+ * doing at the first one it refuses. Mirrors Python's `obsolete_warnings`.
+ */
+function obsoleteWarnings(fl: FlagView): string {
+  if (!fl.asBool('unix_byte_offsets')) return ''
+  let said = ''
+  let matcher: string | null = null
+  const read = ['unix_byte_offsets', ...Object.keys(MATCHER_OPTIONS), ...SCANNED]
+  for (const [name, raw] of fl.texts(...read)) {
+    if (name === 'unix_byte_offsets') said += UNIX_BYTE_OFFSETS
+    else if (name in MATCHER_OPTIONS) {
+      if (matcher !== null && matcher !== name) break
+      matcher = name
+    } else {
+      try {
+        scanned('grep', [[name, raw]])
+      } catch (error) {
+        if (!(error instanceof UsageError)) throw error
+        logger.debug?.(`grep reads no option past this one: ${error.message}`)
+        break
+      }
+    }
+  }
+  return said
 }
 
 /** The winning filename flag: true for -H, false for -h, null for neither. */
@@ -251,7 +280,24 @@ function reason(error: unknown): string {
   return fsStrerror(error) ?? (error instanceof Error ? error.message : String(error))
 }
 
+/**
+ * What `settle` answers, its refusal worded as grep prints it, past what grep
+ * says of each -u it read first. Mirrors Python's `after_warnings`.
+ */
+export function afterWarnings<T>(fl: FlagView, settle: () => T): T {
+  try {
+    return settle()
+  } catch (error) {
+    if (!(error instanceof UsageError)) throw error
+    throw new UsageError(obsoleteWarnings(fl) + error.message, error.exitCode)
+  }
+}
+
 export function parseFlags(fl: FlagView): GrepFlags {
+  return afterWarnings(fl, () => settled(fl))
+}
+
+function settled(fl: FlagView): GrepFlags {
   const values = scanValues(fl)
   const mode = values.binary_mode
   const filename = filenameMode(fl)
@@ -267,7 +313,8 @@ export function parseFlags(fl: FlagView): GrepFlags {
     skipDevices: values.skip_devices,
     filters: {
       fileGlobs: parseFileGlobs(fl),
-      excludeDir: fl.asList('exclude_dir'),
+      // grep ignores the slashes a glob ends in.
+      excludeDir: fl.asList('exclude_dir').map((glob) => glob.replace(/(?<=[^/])\/+$/, '')),
     },
     ignoreCase: ignoresCase(fl),
     invert: fl.asBool('invert_match'),
@@ -298,11 +345,23 @@ export function parseFlags(fl: FlagView): GrepFlags {
   }
 }
 
-export function searchTargetAdmitted(f: GrepFlags, path: PathSpec, info: FileStat): boolean {
-  if (info.type === FileType.DIRECTORY) return f.skipDirectories !== true
+/**
+ * Whether grep searches an operand, or a file its walk found (`walked`), with
+ * known metadata. Mirrors Python's `search_target_admitted`.
+ */
+export function searchTargetAdmitted(
+  f: GrepFlags,
+  path: PathSpec,
+  info: FileStat,
+  walked = false,
+): boolean {
+  if (info.type === FileType.DIRECTORY) {
+    return f.skipDirectories !== true && (walked || dirAdmitted(path.rawPath, f.filters, true))
+  }
+  if (isStdin(path)) return true
   return (
-    (f.skipDevices !== true || !DEVICE_TYPES.has(info.type) || isStdin(path)) &&
-    fileAdmitted(path.rawPath, f.filters)
+    (f.skipDevices !== true || !DEVICE_TYPES.has(info.type)) &&
+    fileAdmitted(path.rawPath, f.filters, !walked)
   )
 }
 
@@ -349,13 +408,13 @@ export async function grepGeneric(
       null,
       new IOResult({
         exitCode: 2,
-        stderr: encodeText(resolution.error ?? `${GREP_NO_PATTERN}\n`),
+        stderr: encodeText(obsoleteWarnings(fl) + (resolution.error ?? `${GREP_NO_PATTERN}\n`)),
       }),
     ]
   const pattern = resolution.neverMatch ? null : resolution.pattern
   if (endsEarly(f, pattern)) {
-    const stderr = fl.asBool('unix_byte_offsets') ? ENC.encode(UNIX_BYTE_OFFSETS) : null
-    return [null, new GrepResult({ exitCode: 1, stderr })]
+    const said = encodeText(obsoleteWarnings(fl))
+    return [null, new GrepResult({ exitCode: 1, stderr: said.byteLength > 0 ? said : null })]
   }
   if (resolution.neverMatch) f.fixedString = false
   const utf8 = utf8Locale(ctx.env)
@@ -370,18 +429,17 @@ export async function grepGeneric(
       streamConfig(f, pattern, utf8, lookup, fl.asList('file')),
     )
     searcher = opened
-    warning = fl.asBool('unix_byte_offsets')
-      ? concat([ENC.encode(UNIX_BYTE_OFFSETS), warnings])
-      : warnings
+    warning = concat([encodeText(obsoleteWarnings(fl)), warnings])
   } catch (error) {
     if (!(error instanceof UsageError)) throw error
-    return [null, new IOResult({ exitCode: 2, stderr: encodeText(error.message + '\n') })]
+    const said = `${obsoleteWarnings(fl)}${error.message}\n`
+    return [null, new IOResult({ exitCode: 2, stderr: encodeText(said) })]
   }
   // The named operands grep searches are fetched together only once the
   // pattern has compiled, so a line grep refuses reads none of them.
   if (readMany !== undefined && readsEveryOperand(fl)) {
     try {
-      await readMany(paths.filter((p) => fileAdmitted(p.rawPath, f.filters)))
+      await readMany(paths.filter((p) => fileAdmitted(p.rawPath, f.filters, true)))
     } catch (error) {
       searcher.close()
       throw error
@@ -531,6 +589,7 @@ export async function grepGeneric(
     chain: readonly string[] = [],
   ): Nested<Target> {
     let info: FileStat
+    let passedOver: boolean
     let entries: Iterable<string> | AsyncIterable<string> = []
     try {
       // The probes below go by `virtual`, which cannot carry the walk's
@@ -550,7 +609,9 @@ export async function grepGeneric(
         }
         chain = [...chain, here]
       }
-      if (info.type === FileType.DIRECTORY && f.recursive) {
+      // grep opens what it names before its options pass over it.
+      passedOver = info.type === FileType.DIRECTORY && !searchTargetAdmitted(f, p, info, walked)
+      if (info.type === FileType.DIRECTORY && f.recursive && !passedOver) {
         if (!walked) {
           const found = await enter(p.virtual)
           switch (found.kind) {
@@ -576,7 +637,7 @@ export async function grepGeneric(
       return
     }
     if (info.type === FileType.DIRECTORY) {
-      if (f.skipDirectories === true) return
+      if (passedOver) return
       if (!f.recursive) {
         later(`${name}: ${p.rawPath}: Is a directory`)
         // grep 3.11 opens it, reads nothing and goes on, so -c still counts it
@@ -607,7 +668,7 @@ export async function grepGeneric(
       return
     }
     if (walked && info.type !== FileType.FILE) return
-    if (!searchTargetAdmitted(f, p, info)) return
+    if (!searchTargetAdmitted(f, p, info, walked)) return
     if (walked && excluded?.(p.virtual) === true) return
     if (guarded && writes(p)) {
       later(`grep: ${p.rawPath}: input file is also the output`)

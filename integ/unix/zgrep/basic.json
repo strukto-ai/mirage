@@ -127,6 +127,47 @@
         "stdout": "/data/z4/app.log.gz:error: disk full\n/data/z4/app.log.gz:error: timeout\n",
         "stderr": ""
       }
+    },
+    {
+      "id": "zgrep_reads_its_listing_options_as_grep_does_each_file",
+      "seq": 120000180,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "mkdir -p /data/zgl; cd /data/zgl; echo needle | gzip > a.gz; echo other > b; zgrep -H -h needle a.gz b; zgrep -l -L needle a.gz b; zgrep -L -q needle a.gz b; echo rc=$?; zgrep -L nosuch a.gz b; echo rc=$?; zgrep -P -G x a.gz b; echo rc=$?",
+      "expect": {
+        "exit": 0,
+        "stdout": "needle\na.gz\nb\nrc=0\na.gz\nb\nrc=1\nrc=2\n",
+        "stderr": "grep: conflicting matchers specified\ngrep: conflicting matchers specified\n"
+      },
+      "flags": [
+        "H",
+        "h",
+        "l",
+        "L",
+        "q"
+      ]
     }
   ]
 }

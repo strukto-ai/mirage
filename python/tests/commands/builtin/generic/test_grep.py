@@ -983,6 +983,31 @@ GNU_GREP = [
         "",
         0,
     ),
+    (
+        "echo x | grep -u -u x; echo x | grep -E -P -u x; echo $?; echo x | "
+        "grep -E -u -P x; echo $?",
+        "x\n2\n2\n",
+        "grep: warning: --unix-byte-offsets (-u) is obsolete\ngrep: warning: "
+        "--unix-byte-offsets (-u) is obsolete\ngrep: conflicting matchers "
+        "specified\ngrep: warning: --unix-byte-offsets (-u) is obsolete\n"
+        "grep: conflicting matchers specified\n",
+        0,
+    ),
+    (
+        "mkdir s; echo x > s/a; echo x > b; grep --exclude-dir s x s; echo "
+        "$?; grep --exclude 's/a' x s/a b; grep --exclude '*' x - < b; grep "
+        "-r --exclude-dir '*' x .; echo $?",
+        "1\nb:x\nx\n1\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir s; echo x > b; grep -q -L -m 0 x s b; echo $?; grep -L -m 0 x "
+        "b; echo $?; grep -q -L y s b; echo $?",
+        "1\nb\n1\n2\n",
+        "grep: s: Is a directory\n",
+        0,
+    ),
 ]
 
 

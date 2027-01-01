@@ -51,6 +51,7 @@ from mirage.commands.builtin.generic.crossmount.utils import (
 )
 from mirage.commands.builtin.generic.grep import (
     GrepResult,
+    after_warnings,
     ends_early,
     filename_mode,
     line_warnings,
@@ -65,7 +66,6 @@ from mirage.commands.builtin.generic.rg import (
     ignore_reader,
     ignore_rules,
     is_implicit_cwd,
-    json_summary,
     label_flags,
     maps_ahead,
     maps_files,
@@ -213,7 +213,7 @@ def _admit_grep(
         return dir_admitted(path.virtual, flags.filters)
     return (
         info.type == FileType.FILE
-        and search_target_admitted(flags, path, info)
+        and search_target_admitted(flags, path, info, walked=True)
         and (excluded is None or not excluded(path.virtual))
     )
 
@@ -423,16 +423,17 @@ async def run_search(
     if grep is not None:
         pattern = pattern_arg(texts, view)
         if pattern is not None:
-            matcher = compile_pattern(
-                byte_view(pattern, context.utf8),
-                grep.ignore_case,
-                grep.fixed_string,
-                grep.whole_word,
-                grep.syntax,
-                context.utf8,
-                grep.line_regexp,
-                view.as_list("file"),
-            )
+            with after_warnings(view):
+                matcher = compile_pattern(
+                    byte_view(pattern, context.utf8),
+                    grep.ignore_case,
+                    grep.fixed_string,
+                    grep.whole_word,
+                    grep.syntax,
+                    context.utf8,
+                    grep.line_regexp,
+                    view.as_list("file"),
+                )
     quiet = grep.quiet if grep is not None else bool(rg and rg.quiet)
     # -q stops at the first match, but --stats and --json count every file.
     stops = quiet and not (rg is not None and (rg.stats or rg.json))
@@ -446,10 +447,10 @@ async def run_search(
     walk = walk_filter(rg, None, ignores, excluded) if rg is not None else None
     if rg is not None and not rg.list_files:
         patterns = pattern_arguments(texts, view)
+        if rg.max_count == 0 or not (patterns or view.raw("file") is None):
+            return None, IOResult(exit_code=1)
         if patterns:
             open_rg(patterns, rg).stream.close()
-        elif view.raw("file") is not None:
-            return None, IOResult(exit_code=1)
 
     def admit(path: PathSpec, info: FileStat) -> bool:
         assert grep is not None
@@ -767,9 +768,7 @@ async def run_search(
                 if stream is not None:
                     await stream.aclose()
 
-    footed = (
-        rg is not None and not rg.list_files and (rg.stats or json_summary(rg))
-    )
+    footed = rg is not None and not rg.list_files and (rg.stats or rg.json)
     separator = run_separator(name, flags)
     # --stats counts the separators one thread writes.
     counted = 0 if rg is None or runs_parallel(rg) else len(separator)
@@ -1017,12 +1016,11 @@ def _cut_footer(
     """
     if isinstance(run, RgResult) and not run.footed:
         return data
-    summary = json_summary(f)
-    head, part = split_footer(data, summary)
+    head, part = split_footer(data, f.json)
     if part is None:
         return data
     totals.merge(part)
-    apart = walked and not summary and runs_parallel(f)
+    apart = walked and not f.json and runs_parallel(f)
     return head.removesuffix(between_files(f)) if apart else head
 
 
@@ -1038,8 +1036,7 @@ def _total_footer(
         started (float): when the line started, for the total time.
     """
     total = time.perf_counter() - started
-    summary = json_summary(f)
-    if summary:
+    if f.json:
         return format_totals(totals, "summary", total)
     apart = printed and runs_parallel(f)
     return (between_files(f) if apart else b"") + format_totals(

@@ -762,6 +762,46 @@
       "flags": [
         "binary-files"
       ]
+    },
+    {
+      "id": "grep_warns_of_each_u_before_it_refuses",
+      "seq": 120000178,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "echo x | grep -u -u x; echo x | grep -E -P -u x; echo rc=$?; echo x | grep -E -u -P x; echo rc=$?; grep -u -m x x </dev/null; echo rc=$?",
+      "expect": {
+        "exit": 0,
+        "stdout": "x\nrc=2\nrc=2\nrc=2\n",
+        "stderr": "grep: warning: --unix-byte-offsets (-u) is obsolete\ngrep: warning: --unix-byte-offsets (-u) is obsolete\ngrep: conflicting matchers specified\ngrep: warning: --unix-byte-offsets (-u) is obsolete\ngrep: conflicting matchers specified\ngrep: warning: --unix-byte-offsets (-u) is obsolete\ngrep: invalid max count\n"
+      },
+      "flags": [
+        "u",
+        "E",
+        "P",
+        "m"
+      ]
     }
   ]
 }

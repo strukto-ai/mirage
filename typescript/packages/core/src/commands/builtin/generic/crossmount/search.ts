@@ -16,7 +16,14 @@ import { combinedExit } from './fanout/exit.ts'
 import { crossesOwners, indexedLinkNames, ownedScopes } from './scopes.ts'
 import type { CrossResult, RunSingle, OwnedScope, OperandOrigin } from './types.ts'
 import { operandOutput, runSeparator } from './utils.ts'
-import { GrepResult, endsEarly, filenameMode, lineWarnings, parseFlags } from '../grep.ts'
+import {
+  GrepResult,
+  afterWarnings,
+  endsEarly,
+  filenameMode,
+  lineWarnings,
+  parseFlags,
+} from '../grep.ts'
 import {
   betweenFiles,
   labelFlags,
@@ -28,7 +35,6 @@ import {
   haystacks,
   ignoreReader,
   ignoreRules,
-  jsonSummary,
   runsParallel,
   sortHaystacks,
   rgTypeListing,
@@ -308,15 +314,17 @@ export async function runSearch(
   if (grep !== null) {
     const pattern = patternArg(texts, view)
     if (pattern !== null)
-      matcher = compilePattern(
-        byteView(pattern, utf8),
-        grep.ignoreCase,
-        grep.fixedString,
-        grep.wholeWord,
-        grep.syntax,
-        utf8,
-        grep.lineRegexp,
-        view.asList('file'),
+      matcher = afterWarnings(view, () =>
+        compilePattern(
+          byteView(pattern, utf8),
+          grep.ignoreCase,
+          grep.fixedString,
+          grep.wholeWord,
+          grep.syntax,
+          utf8,
+          grep.lineRegexp,
+          view.asList('file'),
+        ),
       )
   }
   const quiet = grep?.quiet ?? rg?.quiet ?? false
@@ -327,6 +335,7 @@ export async function runSearch(
   const walk = rg === null ? null : walkFilter(rg, undefined, ignores ?? undefined, excluded)
   if (rg !== null && !rg.listFiles) {
     const patterns = patternArguments(texts, view)
+    if (rg.maxCount === 0) return [null, new IOResult({ exitCode: 1 })]
     if (patterns.length > 0) {
       const program = await openRg(patterns, rg)
       program.stream.close()
@@ -593,7 +602,7 @@ export async function runSearch(
       await ahead?.return(undefined)
     }
   }
-  const footed = rg !== null && !rg.listFiles && (rg.stats === true || jsonSummary(rg))
+  const footed = rg !== null && !rg.listFiles && (rg.stats === true || rg.json === true)
   const separator = runSeparator(name, flags)
   // --stats counts the separators one thread writes.
   const counted = rg === null || runsParallel(rg) ? 0 : encodeText(separator).length
@@ -768,7 +777,7 @@ function cutFooter(
   totals: Totals,
 ): Uint8Array {
   if (run instanceof RgResult && !run.footed) return data
-  const summary = jsonSummary(f)
+  const summary = f.json === true
   const [head, part] = splitFooter(data, summary)
   if (part === null) return data
   totals.merge(part)
@@ -788,7 +797,7 @@ async function totalFooter(
   started: number,
 ): Promise<Uint8Array> {
   const total = (performance.now() - started) / 1000
-  if (jsonSummary(f)) return formatTotals(totals, 'summary', total)
+  if (f.json === true) return formatTotals(totals, 'summary', total)
   const apart = printed && runsParallel(f)
   return concat([
     encodeText(apart ? betweenFiles(f) : ''),
