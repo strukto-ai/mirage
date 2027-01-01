@@ -16,11 +16,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { FileChangeKind, FileStat, FileType } from '../../types.ts'
 import { ManualClock } from '../../utils/clock.ts'
 import { SeededIdSource } from '../../utils/ids.ts'
+import { RAMFileCacheStore } from '../file/ram.ts'
 import { CacheManager } from '../manager.ts'
 import { LookupStatus, type Evicted, type IndexDirectory } from './config.ts'
 import { DROPS_KEPT, ENTRY_PREFIX, GENERATION_KEY, REGISTRY_PAGE } from './constants.ts'
 import { RedisIndexCacheStore, type RedisClientLike } from './redis.ts'
 import { commandScope } from './scope.ts'
+import { IndexView } from './view.ts'
 
 describe('RedisIndexCacheStore default keyPrefix', () => {
   it('namespaces keys under mirage:index: by default', () => {
@@ -1698,6 +1700,7 @@ type StoreRead =
   | 'heldDirs'
   | 'servesListing'
   | 'servesRow'
+  | 'servesAhead'
   | 'reportGone'
   | 'entries'
   | 'listedThisCommand'
@@ -2348,6 +2351,24 @@ describe.skipIf(skip)('a tree in Redis', () => {
         expect((await store.get('/m/d0')).entry).toBeDefined()
         expect(sent).toEqual([])
       })
+    },
+  )
+
+  // Twin of test_a_write_costs_a_gated_tree_one_read_more.
+  it.each([[[]], [['/m/d150', '/m/d90', '/m/d3']]])(
+    'reads a gated tree once more for each write (%j)',
+    async (written: string[]) => {
+      await store.refillDirs(treeOf(200, 300), await store.refillToken())
+      const view = new IndexView(store, new RAMFileCacheStore(), '/m', () => true, {
+        mayServeListing: async (folder) => {
+          if (written.includes(folder)) await store.setDir('/elsewhere', [])
+          return true
+        },
+      })
+      const read = vi.spyOn(store, 'readDirs')
+      expect((await view.storedTree('/m'))?.size).toBe(500)
+      expect(read.mock.calls.length).toBeGreaterThanOrEqual(3)
+      expect(read.mock.calls.length).toBeLessThanOrEqual(3 + written.length)
     },
   )
 

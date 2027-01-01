@@ -1479,9 +1479,13 @@ export class RedisIndexCacheStore extends IndexCacheStore {
         }
         this.listings.keep(mark, path, listing, expiresAt, rows ?? new Map())
       }
-      read.set(path, { listing, rows })
+      read.set(path, { listing, rows, mark, expiresAt })
     }
     return read
+  }
+
+  override servesAhead(read: DirRead): boolean {
+    return this.listings.stands(read)
   }
 
   override async heldDirs(folders: readonly string[]): Promise<Map<string, DirStamp>> {

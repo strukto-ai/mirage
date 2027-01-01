@@ -289,6 +289,10 @@ export class IndexView extends IndexCacheStore {
     return served && !this.unverified && this.owns(folder)
   }
 
+  override servesAhead(read: DirRead): boolean {
+    return this.inner.servesAhead(read)
+  }
+
   override servesRow(path: string): boolean {
     return this.owns(path)
   }
@@ -330,6 +334,7 @@ export class IndexView extends IndexCacheStore {
       for (const [folder, found] of await this.inner.readDirs(owned, [...excluded, ...nested])) {
         if (!this.owns(folder)) continue
         read.set(folder, {
+          ...found,
           listing: this.without(new Set(nested), found.listing),
           rows: found.rows && new Map([...found.rows].filter(([child]) => this.owns(child))),
         })

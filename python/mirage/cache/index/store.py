@@ -508,6 +508,17 @@ class IndexCacheStore:
         """
         return True
 
+    def serves_ahead(self, read: DirRead) -> bool:
+        """Whether a listing read ahead stands as its folder is opened.
+
+        False once something written here since may have changed it. A store
+        that reads no further than it is asked holds none that could.
+
+        Args:
+            read (DirRead): what ``read_dirs`` answered of the folder.
+        """
+        return True
+
     def serves_row(self, vfs_path: str) -> bool:
         """Whether a row read ahead with its listing may be served now.
 
@@ -542,18 +553,11 @@ class IndexCacheStore:
         pending = [key]
         ahead: dict[str, DirRead] = {}
         while pending:
-            if pending[-1] not in ahead:
-                ahead.update(
-                    await self.read_dirs(
-                        [
-                            f
-                            for f in pending[-TREE_READ_PAGE:]
-                            if f not in ahead
-                        ]
-                    )
-                )
+            read = ahead.pop(pending[-1], None)
+            if read is None or not self.serves_ahead(read):
+                ahead = await self.read_dirs(pending[-TREE_READ_PAGE:])
+                read = ahead.pop(pending[-1], None)
             folder = pending.pop()
-            read = ahead.pop(folder, None)
             if read is None or read.listing.window:
                 return None
             children = read.listing.entries

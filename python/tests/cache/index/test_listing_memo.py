@@ -18,7 +18,7 @@ from uuid import uuid4
 import pytest
 
 from mirage.cache.index import LookupStatus, listing_memo
-from mirage.cache.index.config import ListResult
+from mirage.cache.index.config import DirRead, ListResult
 from mirage.cache.index.constants import LISTING_TRUST_WINDOW
 from mirage.cache.index.listing_memo import ListingMemo
 from mirage.cache.index.scope import command_scope
@@ -265,6 +265,38 @@ async def test_a_listing_is_never_served_past_its_expiry(memo, clock):
         clock.elapsed = LISTING_TRUST_WINDOW / 4
         await memo.read("/d", folder)
     assert folder.reads == 2
+
+
+@pytest.mark.parametrize(
+    ("since", "stands"),
+    [
+        ("nothing", True),
+        ("a drop by the host", True),
+        ("a listing written", False),
+        ("a row written", False),
+        ("the window", False),
+        ("its expiry", False),
+    ],
+)
+def test_a_listing_read_ahead_stands_as_long_as_a_kept_one(
+    memo, clock, since, stands
+):
+    listing = ListResult(entries=["/d/a"])
+    expiry = WALL + LISTING_TRUST_WINDOW / 2
+    read = DirRead(listing, {}, memo.mark(), expiry)
+    assert memo.stands(read) and memo.stands(DirRead(listing))
+    if since == "a drop by the host":
+        memo.dropped("before", "after")
+    elif since == "a listing written":
+        memo.wrote()
+    elif since == "a row written":
+        memo.row_wrote("/d/a")
+    elif since == "the window":
+        read = DirRead(listing, {}, memo.mark(), WALL + 60)
+        clock.elapsed = LISTING_TRUST_WINDOW
+    elif since == "its expiry":
+        clock.elapsed = LISTING_TRUST_WINDOW / 2
+    assert memo.stands(read) is stands
 
 
 @pytest.mark.asyncio

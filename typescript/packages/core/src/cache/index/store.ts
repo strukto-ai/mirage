@@ -325,6 +325,15 @@ export abstract class IndexCacheStore {
   }
 
   /**
+   * Whether a listing read ahead stands as its folder is opened: false once
+   * something written here since may have changed it. A store that reads no
+   * further than it is asked holds none that could.
+   */
+  servesAhead(_read: DirRead): boolean {
+    return true
+  }
+
+  /**
    * Whether a row read ahead with its listing may be served now. A raw store
    * belongs to no mount, so it serves each one; a mount's view asks whether the
    * mount still owns the key.
@@ -350,14 +359,14 @@ export abstract class IndexCacheStore {
     const found = new Map<string, FileStat>()
     const base = key === '/' ? '' : key
     const pending = [key]
-    const ahead = new Map<string, DirRead>()
+    let ahead = new Map<string, DirRead>()
     for (let folder = pending.at(-1); folder !== undefined; folder = pending.at(-1)) {
-      if (!ahead.has(folder)) {
-        const unread = pending.slice(-TREE_READ_PAGE).filter((path) => !ahead.has(path))
-        for (const [path, read] of await this.readDirs(unread)) ahead.set(path, read)
+      let read = ahead.get(folder)
+      if (read === undefined || !this.servesAhead(read)) {
+        ahead = await this.readDirs(pending.slice(-TREE_READ_PAGE))
+        read = ahead.get(folder)
       }
       pending.pop()
-      const read = ahead.get(folder)
       ahead.delete(folder)
       if (read === undefined || read.listing.window === true) return null
       const children = read.listing.entries ?? null

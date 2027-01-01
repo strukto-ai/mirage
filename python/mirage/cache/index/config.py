@@ -124,16 +124,30 @@ class ListResult(BaseModel):
 
 
 @dataclass(frozen=True, slots=True)
+class ReadMark:
+    """Where a read of Redis began: the write counts before it, the time,
+    and the command that made it, None outside one."""
+
+    stamp: int | None
+    writes: int
+    row_writes: int
+    at: float
+
+
+@dataclass(frozen=True, slots=True)
 class DirRead:
     """A folder's listing, with its children's rows where one read found
     both.
 
     ``rows`` leaves out a child whose row is not held, and is None where
-    the rows were not read.
+    the rows were not read. ``mark`` and ``expires_at`` say how long one read
+    ahead stands; a store that reads no further than it is asked sets neither.
     """
 
     listing: ListResult
     rows: dict[str, FileStat] | None = None
+    mark: ReadMark | None = None
+    expires_at: float | None = None
 
 
 @dataclass(frozen=True, slots=True)

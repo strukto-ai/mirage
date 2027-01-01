@@ -14,6 +14,7 @@
 
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from contextlib import AbstractAsyncContextManager, nullcontext
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from typing import cast
 
@@ -197,6 +198,9 @@ class IndexView(IndexCacheStore):
         # was read ahead.
         return served and not self._unverified and self._owns(folder)
 
+    def serves_ahead(self, read: DirRead) -> bool:
+        return self._store.serves_ahead(read)
+
     def serves_row(self, vfs_path: str) -> bool:
         return self._owns(vfs_path)
 
@@ -253,9 +257,10 @@ class IndexView(IndexCacheStore):
                 excluded + nested,
             )
             return {
-                folder: DirRead(
-                    self._without(set(nested), found.listing),
-                    None
+                folder: replace(
+                    found,
+                    listing=self._without(set(nested), found.listing),
+                    rows=None
                     if found.rows is None
                     else {
                         child: row

@@ -14,7 +14,7 @@
 
 import { FileStat } from '../../types.ts'
 import type { Clock } from '../../utils/clock.ts'
-import type { DirRead, ListResult } from './config.ts'
+import type { DirRead, ListResult, ReadMark } from './config.ts'
 import { DROPS_KEPT, LISTING_TRUST_WINDOW, ROW_READ_BATCH } from './constants.ts'
 import { commandStarted, soleCommandStarted, tick } from './scope.ts'
 
@@ -27,17 +27,6 @@ const ROWS_WRITTEN_BY_PREFIX = new Map<string, Map<string, { count: number; at: 
 const DROPS_BY_PREFIX = new Map<string, [number, string, string][]>()
 // The open memos on each prefix, which share its write count.
 const HOLDERS_BY_PREFIX = new Map<string, Set<WeakRef<ListingMemo>>>()
-
-/**
- * Where a read of Redis began: the write counts before it, the time, and the
- * command that made it, null outside one.
- */
-export interface ReadMark {
-  readonly stamp: number | null
-  readonly writes: number
-  readonly rowWrites: number
-  readonly at: number
-}
 
 interface Read {
   readonly writesBefore: number
@@ -125,11 +114,27 @@ export class ListingMemo {
     return ROW_WRITES_BY_PREFIX.get(this.keyPrefix) ?? 0
   }
 
-  private live(kept: Read): boolean {
+  private current(writes: number, readAt: number, expiresAt: number | null): boolean {
     return (
-      kept.writesBefore === this.written() &&
-      performance.now() - kept.readAt < LISTING_TRUST_WINDOW * 1000 &&
-      this.clock.now() < kept.expiresAt
+      writes === this.written() &&
+      performance.now() - readAt < LISTING_TRUST_WINDOW * 1000 &&
+      (expiresAt === null || this.clock.now() < expiresAt)
+    )
+  }
+
+  private live(kept: Read): boolean {
+    return this.current(kept.writesBefore, kept.readAt, kept.expiresAt)
+  }
+
+  /**
+   * Whether a listing read ahead may still be used: for as long as a kept one is
+   * served, and while no row has been written either.
+   */
+  stands({ mark, expiresAt }: DirRead): boolean {
+    return (
+      mark === undefined ||
+      (this.current(mark.writes, mark.at, expiresAt ?? null) &&
+        mark.rowWrites === this.rowsWritten())
     )
   }
 

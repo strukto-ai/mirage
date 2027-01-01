@@ -34,6 +34,7 @@ from mirage.cache.index.config import (
 )
 from mirage.cache.index.ram import ListingCheckStore, RAMIndexCacheStore
 from mirage.cache.index.redis import RedisIndexCacheStore
+from mirage.cache.index.scope import command_scope
 from mirage.cache.index.store import IndexCacheStore
 from mirage.cache.index.view import IndexView
 from mirage.errors.types import OperationNotSupportedError
@@ -1226,6 +1227,55 @@ async def test_a_tree_serves_nothing_its_mount_does_not_own(
         if asked is None:
             lost.add(taken)
         assert await view.stored_tree("/data") is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("kind", ["ram", "fake-redis", "redis"])
+@pytest.mark.parametrize(
+    ("meanwhile", "found"),
+    [
+        ("a child is observed", None),
+        ("the folder is listed", {"sub": None, "sub/y": "y"}),
+        ("a row is written", {"sub": None, "sub/x": "new"}),
+        ("the host drops its caches", {"sub": None, "sub/x": "x"}),
+    ],
+)
+async def test_a_tree_opens_each_folder_as_it_is_by_then(
+    kind, meanwhile, found
+):
+    async def gate(folder: str, version: str | None) -> bool:
+        if folder != "/data":
+            return True
+        if meanwhile == "a child is observed":
+            await view.invalidate_missing(["/data/sub/new"])
+        elif meanwhile == "the folder is listed":
+            await store.set_dir("/data/sub", [("y", _row("y"))])
+        elif meanwhile == "a row is written":
+            await store.put("/data/sub/x", _row("new"))
+        else:
+            await store.outdate()
+        return True
+
+    async with _store(kind, 600) as store:
+        await store.refill_dirs(
+            [
+                ("/data", [("sub", _folder("sub"))]),
+                ("/data/sub", [("x", _row("x"))]),
+            ],
+            await store.refill_token(),
+        )
+        view = IndexView(
+            store,
+            RAMFileCacheStore(),
+            "/data",
+            _owns_all,
+            may_serve_listing=gate,
+        )
+        async with command_scope():
+            tree = await view.stored_tree("/data")
+        assert (
+            tree and {path: row.fingerprint for path, row in tree.items()}
+        ) == found
 
 
 @pytest.mark.asyncio

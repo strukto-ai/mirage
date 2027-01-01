@@ -24,6 +24,7 @@ import { mutationLock } from '../file/io.ts'
 import { RAMFileCacheStore } from '../file/ram.ts'
 import { ListingCheckStore, RAMIndexCacheStore } from './ram.ts'
 import { RedisIndexCacheStore, type RedisClientLike } from './redis.ts'
+import { commandScope } from './scope.ts'
 import { ManualClock } from '../../utils/clock.ts'
 import { IndexCacheStore, type SetDirOptions } from './store.ts'
 import { IndexView } from './view.ts'
@@ -1311,6 +1312,64 @@ describe('a tree through a view', () => {
       })
       if (asked === null) lost.add(taken)
       expect(await view.storedTree('/data')).toBeNull()
+    }),
+  )
+
+  // Twin of test_a_tree_opens_each_folder_as_it_is_by_then.
+  it.each(
+    KINDS.flatMap((kind): [string, string, [string, string | null][] | null][] => [
+      [kind, 'a child is observed', null],
+      [
+        kind,
+        'the folder is listed',
+        [
+          ['sub', null],
+          ['sub/y', 'y'],
+        ],
+      ],
+      [
+        kind,
+        'a row is written',
+        [
+          ['sub', null],
+          ['sub/x', 'new'],
+        ],
+      ],
+      [
+        kind,
+        'the host drops its caches',
+        [
+          ['sub', null],
+          ['sub/x', 'x'],
+        ],
+      ],
+    ]),
+  )('opens each folder as it is by then (%s, %s)', (kind, meanwhile, found) =>
+    withStore(kind, async (store) => {
+      const row = (name: string, fingerprint = name): FileStat =>
+        new FileStat({ name, type: FileType.FILE, fingerprint })
+      await store.refillDirs(
+        [
+          ['/data', [['sub', dir('sub')]]],
+          ['/data/sub', [['x', row('x')]]],
+        ],
+        await store.refillToken(),
+      )
+      const view: IndexView = new IndexView(store, new RAMFileCacheStore(), '/data', () => true, {
+        mayServeListing: async (folder) => {
+          if (folder !== '/data') return true
+          if (meanwhile === 'a child is observed') await view.invalidateMissing(['/data/sub/new'])
+          else if (meanwhile === 'the folder is listed')
+            await store.setDir('/data/sub', [['y', row('y')]])
+          else if (meanwhile === 'a row is written') await store.put('/data/sub/x', row('x', 'new'))
+          else await store.outdate()
+          return true
+        },
+      })
+      const tree = await commandScope(() => view.storedTree('/data'))
+      expect(tree && [...tree].map(([path, held]) => [path, held.fingerprint ?? null])).toEqual(
+        found,
+      )
     }),
   )
 
