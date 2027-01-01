@@ -345,7 +345,14 @@ async def test_a_failed_message_says_why(failure, status, error):
 
 
 @pytest.mark.parametrize(
-    "method", ["chat.scheduledMessages.list", "emoji.list", "users.list"]
+    "method",
+    [
+        "chat.getPermalink",
+        "chat.scheduledMessages.list",
+        "emoji.list",
+        "users.list",
+        "users.lookupByEmail",
+    ],
 )
 async def test_a_read_goes_to_the_mock_whatever_its_verb(method):
     gateway, upstream = Gateway(SlackTools), Upstream()

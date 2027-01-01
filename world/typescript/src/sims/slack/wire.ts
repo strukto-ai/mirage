@@ -82,7 +82,8 @@ function isJson(ctx: Ctx): boolean {
   )
 }
 
-function formFields(ctx: Ctx): URLSearchParams {
+// A read's arguments on a method that takes no JSON body, which Slack ignores there.
+export function formFields(ctx: Ctx): URLSearchParams {
   const out = new URLSearchParams(ctx.query)
   if (isFormUrlEncoded(ctx.headers)) {
     for (const [key, value] of new URLSearchParams(ctx.body.toString('utf8'))) {

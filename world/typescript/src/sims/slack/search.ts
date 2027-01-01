@@ -15,7 +15,7 @@
 import type { Ctx, JsonValue, Reply } from '../../engine/index.ts'
 import { matchesWords, parseQuery, withinDates } from './query.ts'
 import type { ParsedQuery, Place } from './query.ts'
-import { isReply, personOf, workspaceUrl } from './reads.ts'
+import { isReply, permalinkOf, personOf } from './reads.ts'
 import { channels, filesSharedIn, messagesOf, sharesOf, users } from './store.ts'
 import type { MessageRow } from './store.ts'
 import type { ChannelRow, FileRow, UserRow } from './wire.ts'
@@ -204,9 +204,7 @@ export async function searchMessages(ctx: Ctx): Promise<Reply> {
     .map((m) => ({
       type: 'message',
       ...(m.subtype ? { subtype: m.subtype } : {}),
-      permalink:
-        `${workspaceUrl(ctx)}/archives/${m.channelId}/p${m.ts.replace('.', '')}` +
-        (threadOf(m) ? `?thread_ts=${threadOf(m) ?? ''}` : ''),
+      permalink: permalinkOf(ctx, m.channelId, m.ts, threadOf(m)),
       user: m.userId,
       username: s.userName.get(m.userId) ?? m.userId,
       ts: m.ts,

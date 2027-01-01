@@ -271,6 +271,19 @@ describe('slack api', () => {
     expect((await call('files.list channel=C2')).files).toMatchObject([{ name: 'plan.txt' }])
   })
 
+  it('links to a message and finds a user by email', async () => {
+    const message = `channel=C1 message_ts=${LUNCH}`
+    const permalink = expect.stringContaining(`/archives/C1/p${LUNCH.replace('.', '')}`)
+    for (const verb of ['', '-X GET ']) {
+      expect(await call(`chat.getPermalink ${verb}${message}`)).toMatchObject({
+        channel: 'C1',
+        permalink,
+      })
+      const found = await call(`users.lookupByEmail ${verb}email=ana@example.com`)
+      expect(found.user).toMatchObject({ id: 'U1', name: 'ana' })
+    }
+  })
+
   it('pins and reacts using Slack timestamp and name parameters', async () => {
     const message = `channel=C1 timestamp=${LUNCH}`
     await call(`pins.add ${message}`)

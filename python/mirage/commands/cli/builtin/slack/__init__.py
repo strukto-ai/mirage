@@ -36,6 +36,11 @@ METHODS = {
         True,
         "channel=C0123 scheduled_message_id=Q0123",
     ),
+    "chat.getPermalink": (
+        "Get a link to a message",
+        False,
+        "channel=C0123 message_ts=1712345678.123456",
+    ),
     "chat.postMessage": (
         "Post a message to a channel or thread",
         True,
@@ -133,6 +138,11 @@ METHODS = {
     ),
     "users.info": ("Get a user", False, "user=U0123"),
     "users.list": ("List users", False, "limit=20"),
+    "users.lookupByEmail": (
+        "Find a user by email",
+        False,
+        "email=ana@example.com",
+    ),
 }
 
 GLOBAL_OPTIONS = (
