@@ -266,6 +266,11 @@ function landedVersions(
   return Promise.resolve(paths.map((path) => landing.get(path.virtual) ?? null))
 }
 
+// The location of each driver that does not know its own, the same for every
+// mount of it, as Python's id() of it is.
+const OWN_LOCATION = new WeakMap<VFS, string>()
+let ownLocations = 0
+
 export class MountEntry {
   visible: ((sessionId: string | null) => boolean) | null = null
   readonly mountId: string
@@ -766,6 +771,20 @@ export class MountEntry {
   /** Refuse a keyword `name` does not take, as a cold call would. Mirrors Python's `refuse_keywords`. */
   refuseKeywords(name: string, kwargs: OpKwargs): void {
     takenKeywords(name, kwargs)
+  }
+
+  /**
+   * Where the mount's bytes live, as one string. A driver that knows (a disk
+   * root, a bucket and key prefix) says so through `storageLocation`; one that
+   * does not is its own location, keyed by identity.
+   */
+  get storage(): string {
+    const location = this.vfs.storageLocation() ?? OWN_LOCATION.get(this.vfs)
+    if (location !== undefined) return location
+    ownLocations += 1
+    const own = `${this.vfs.name}:${String(ownLocations)}`
+    OWN_LOCATION.set(this.vfs, own)
+    return own
   }
 
   /**

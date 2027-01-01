@@ -12,8 +12,13 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import asyncio
+import re
+import threading
 from collections.abc import Iterable
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
+from unittest.mock import patch
 
 import pytest
 from dulwich.repo import BaseRepo
@@ -26,10 +31,12 @@ from mirage.commands.cli.builtin.git.errors import (
 from mirage.commands.cli.builtin.git.session import opened
 from mirage.commands.spec.flag_view import FlagView
 from mirage.commands.types import Context
+from mirage.io.types import ByteSource, IOResult
 from mirage.types import MountMode, PathSpec
 from mirage.vfs.disk import DiskVFS
 from mirage.vfs.ram import RAMVFS
 from mirage.workspace import Workspace
+from mirage.workspace.dispatcher.reader import NamespaceReader
 from mirage.workspace.mount import Mount
 from tests.commands.cli.builtin.git.conftest import (
     answers,
@@ -356,3 +363,269 @@ async def test_output_opens_a_file_as_linux_does():
     with Workspace({"/repo/": RAMVFS()}, mode=MountMode.WRITE) as ws:
         ws.register_cli("git", GIT)
         assert await (await ws.shell(kept)).stdout_str() == "kept\n"
+
+
+class _HeldRAM(RAMVFS):
+    """Files whose first write to a path that matches ``gate`` waits to be
+    let on."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.gate: str | None = None
+        self.arrived, self.let_on = asyncio.Event(), asyncio.Event()
+
+    async def write(
+        self, path: PathSpec, data: ByteSource, *, atomic: bool = False
+    ) -> None:
+        if self.gate is not None and re.search(self.gate, path.virtual):
+            self.gate = None
+            self.arrived.set()
+            await self.let_on.wait()
+        await super().write(path, data, atomic=atomic)
+
+
+async def _held_repo(lines: str) -> tuple[Workspace, _HeldRAM]:
+    files = _HeldRAM()
+    ws = Workspace({"/r": files}, mode=MountMode.WRITE)
+    ws.register_cli("git", GIT)
+    made = await ws.shell(
+        "cd /r; git init -q -b main; echo old > f; git add f; "
+        f"git commit -qm base; {lines}"
+    )
+    assert await made.stderr_str() == ""
+    return ws, files
+
+
+OBJECT = r"objects/[0-9a-f]{2}/"
+
+
+async def _queued(
+    ws: Workspace, line: str, cwd: str = "/r"
+) -> asyncio.Task[IOResult]:
+    """Start ``line``, and go on once it has come to its repository's queue,
+    whose name it asks for as it does."""
+    came = asyncio.Event()
+    named = NamespaceReader.storage_key
+
+    def storage_key(reader: NamespaceReader, path: str) -> str:
+        came.set()
+        return named(reader, path)
+
+    with patch.object(NamespaceReader, "storage_key", storage_key):
+        task = asyncio.create_task(ws.shell(line, cwd=cwd))
+        await came.wait()
+    return task
+
+
+async def _let_run(theirs: Workspace, line: str) -> None:
+    """Give what is in the queue the time that ``line`` takes twice in
+    ``theirs``, where nothing waits: it would end by then, if it didn't."""
+    for _ in range(2):
+        assert (await theirs.shell(line, cwd="/r")).exit_code == 0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("lines", "gate", "first", "second", "seen", "left"),
+    [
+        pytest.param(
+            "echo new > f; echo b > b; git add b",
+            r"\.git/index$",
+            "git commit -qam A",
+            "git commit -q --allow-empty -m B",
+            "git log --format=%s; git show HEAD:f HEAD:b; git status --short",
+            "B\nA\nbase\nnew\nb\n",
+            id="the commit of a tracked change",
+        ),
+        pytest.param(
+            "",
+            OBJECT,
+            "git commit -q --allow-empty -m A",
+            "git commit -q --allow-empty -m B",
+            "git log --format=%s",
+            "B\nA\nbase\n",
+            id="another commit",
+        ),
+        pytest.param(
+            "git branch other",
+            r"\.git/HEAD$",
+            "git switch -q other",
+            "git commit -q --allow-empty -m B",
+            "git log --format=%s other; git log --format=%s main",
+            "B\nbase\nbase\n",
+            id="a switch",
+        ),
+        pytest.param(
+            "git checkout -q --detach",
+            OBJECT,
+            "git commit -q --allow-empty -m A",
+            "git switch -q main && git commit -q --allow-empty -m B",
+            "git branch --show-current; git log --format=%s main",
+            "main\nB\nbase\n",
+            id="the commit of a detached HEAD",
+        ),
+        pytest.param(
+            "echo a > a; echo b > b",
+            r"\.git/index$",
+            "git add a",
+            "git add b",
+            "git status --short",
+            "A  a\nA  b\n",
+            id="an add",
+        ),
+    ],
+)
+async def test_a_verb_starts_from_what_one_beside_it_left(
+    lines, gate, first, second, seen, left
+):
+    ws, files = await _held_repo(lines)
+    theirs, _ = await _held_repo(lines)
+    try:
+        files.gate = gate
+        one = asyncio.create_task(ws.shell(first, cwd="/r"))
+        await files.arrived.wait()
+        other = await _queued(ws, second)
+        await _let_run(theirs, second)
+        files.let_on.set()
+        for result in await asyncio.gather(one, other):
+            assert (result.exit_code, await result.stderr_str()) == (0, "")
+        found = await ws.shell(seen, cwd="/r")
+        assert await found.stdout_str() == left
+    finally:
+        await ws.close()
+        await theirs.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("git", "cwd"),
+    [
+        pytest.param("git2", "/r", id="another install of git"),
+        pytest.param("git", "/r/link", id="a link to it"),
+        pytest.param("git", "/other", id="another workspace with its store"),
+    ],
+)
+async def test_a_verb_waits_for_one_that_came_to_the_repository_otherwise(
+    git, cwd
+):
+    ws, files = await _held_repo("ln -s /r /r/link")
+    theirs, _ = await _held_repo("")
+    beside = Workspace({"/other": files}, mode=MountMode.WRITE)
+    commit = "commit -q --allow-empty -m"
+    try:
+        ws.register_cli("git2", GIT)
+        beside.register_cli("git", GIT)
+        files.gate = OBJECT
+        one = asyncio.create_task(ws.shell(f"git {commit} A", cwd="/r"))
+        await files.arrived.wait()
+        at = beside if cwd == "/other" else ws
+        other = await _queued(at, f"{git} {commit} B", cwd)
+        await _let_run(theirs, f"git {commit} B")
+        files.let_on.set()
+        for result in await asyncio.gather(one, other):
+            assert (result.exit_code, await result.stderr_str()) == (0, "")
+        log = await ws.shell("git log --format=%s", cwd="/r")
+        assert await log.stdout_str() == "B\nA\nbase\n"
+    finally:
+        await beside.close()
+        await ws.close()
+        await theirs.close()
+
+
+@pytest.mark.asyncio
+async def test_a_verb_waits_for_none_stopped_as_its_store_hung():
+    ws, files = await _held_repo("")
+    commit = "git commit -q --allow-empty -m"
+    try:
+        files.gate = OBJECT
+        first = asyncio.create_task(ws.shell(f"{commit} A", cwd="/r"))
+        await files.arrived.wait()
+        first.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await first
+        assert (await ws.shell(f"{commit} B", cwd="/r")).exit_code == 0
+        files.let_on.set()
+        log = await ws.shell("git log --format=%s", cwd="/r")
+        assert await log.stdout_str() == "B\nbase\n"
+    finally:
+        await ws.close()
+
+
+def test_a_verb_waits_for_none_on_another_loop(tmp_path):
+    arrived, let_on = threading.Event(), threading.Event()
+
+    class Held(DiskVFS):
+        async def write(
+            self, path: PathSpec, data: ByteSource, *, atomic: bool = False
+        ) -> None:
+            if re.search(OBJECT, path.virtual):
+                arrived.set()
+                await asyncio.to_thread(let_on.wait)
+            await super().write(path, data, atomic=atomic)
+
+    async def run(vfs: DiskVFS, line: str) -> int:
+        ws = Workspace({"/r": vfs}, mode=MountMode.WRITE)
+        ws.register_cli("git", GIT)
+        try:
+            return (await ws.shell(line, cwd="/r")).exit_code
+        finally:
+            await ws.close()
+
+    root = str(tmp_path)
+    commit = "git commit -q --allow-empty -m"
+    assert asyncio.run(run(DiskVFS(root), f"git init -q; {commit} base")) == 0
+    with ThreadPoolExecutor() as pool:
+        held = pool.submit(asyncio.run, run(Held(root), f"{commit} A"))
+        try:
+            assert arrived.wait(10)
+            other = pool.submit(asyncio.run, run(DiskVFS(root), f"{commit} B"))
+            assert other.result(10) == 0
+        finally:
+            let_on.set()
+        assert held.result(10) == 0
+
+
+@pytest.mark.asyncio
+async def test_a_verb_still_waits_when_one_between_them_is_cancelled():
+    ws, files = await _held_repo("")
+    theirs, _ = await _held_repo("")
+
+    commit = "git commit -q --allow-empty -m"
+    try:
+        files.gate = OBJECT
+        first = asyncio.create_task(ws.shell(f"{commit} A", cwd="/r"))
+        await files.arrived.wait()
+        second = await _queued(ws, f"{commit} B")
+        second.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await second
+        third = await _queued(ws, f"{commit} C")
+        await _let_run(theirs, f"{commit} C")
+        files.let_on.set()
+        for result in await asyncio.gather(first, third):
+            assert (result.exit_code, await result.stderr_str()) == (0, "")
+        log = await ws.shell("git log --format=%s", cwd="/r")
+        assert await log.stdout_str() == "C\nA\nbase\n"
+    finally:
+        await ws.close()
+        await theirs.close()
+
+
+@pytest.mark.asyncio
+async def test_a_verb_waits_for_no_other_repository_nor_workspace():
+    ws, files = await _held_repo("git init -q -b main other")
+    theirs, _ = await _held_repo("")
+    commit = "git commit -q --allow-empty -m B"
+    try:
+        files.gate = OBJECT
+        line = ws.shell("git commit -q --allow-empty -m A", cwd="/r")
+        first = asyncio.create_task(line)
+        await files.arrived.wait()
+        async with asyncio.timeout(5):
+            assert (await ws.shell(commit, cwd="/r/other")).exit_code == 0
+            assert (await theirs.shell(commit, cwd="/r")).exit_code == 0
+        files.let_on.set()
+        assert (await first).exit_code == 0
+    finally:
+        await ws.close()
+        await theirs.close()

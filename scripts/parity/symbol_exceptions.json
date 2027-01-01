@@ -836,6 +836,11 @@
     "same": "Python compares two dicts with !=; a Map has no value equality."
    }
   },
+  "commands/cli/builtin/git/session": {
+   "typescript_only": {
+    "LANDING_SECONDS": "Python cancels the write of a stopped verb with its task, so the next verb starts at once; a TypeScript write cannot be taken back, and the next verb waits for it this long at most."
+   }
+  },
   "commands/cli/builtin/git/repo": {
    "python_only": {
     "overrides_text": "dulwich reads config from one file's bytes, so command-line values join that text; isomorphic-git asks a hook for each key, and fs.ts answers there."
@@ -1904,7 +1909,7 @@
   "commands/cli/builtin/git/io": {
    "typescript_only": {
     "REWRITES": "The last step rewriting queued on each path.",
-    "rewriting": "Queues one read and rewrite of a file behind the last, for .git/index and .git/shallow; Python's _shallow_held sits in objects.py beside add_shallow, a module TypeScript folds into repo.ts."
+    "rewriting": "Queues one read and rewrite of a file behind the last, for .git/shallow; Python's _shallow_held sits in objects.py beside add_shallow, a module TypeScript folds into repo.ts."
    },
    "python_only": {
     "write_once": "dulwich's object store writes through Mirage's files one path at a time; isomorphic-git writes its own objects."
@@ -2595,6 +2600,8 @@
   },
   "workspace/mount/mount": {
    "typescript_only": {
+    "OWN_LOCATION": "Numbers each VFS that has no location; Python has id().",
+    "ownLocations": "Numbers each VFS that has no location; Python has id().",
     "dstArg": "The dispatcher passes an op's arguments in one array, so each is checked as it is taken; Python binds them to parameters.",
     "writeSource": "The dispatcher passes an op's arguments in one array, so each is checked as it is taken; Python binds them to parameters."
    }
@@ -2612,12 +2619,6 @@
   "workspace/mount/spec": {
    "typescript_only": {
     "MountSpecOptions": "The keywords Python passes, which TypeScript takes in one object."
-   }
-  },
-  "workspace/mount/storage": {
-   "typescript_only": {
-    "OWN_LOCATION": "Numbers each VFS that has no location; Python has id().",
-    "ownLocations": "Numbers each VFS that has no location; Python has id()."
    }
   },
   "workspace/node/inner_lines": {

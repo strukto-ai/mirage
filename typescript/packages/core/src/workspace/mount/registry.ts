@@ -956,6 +956,7 @@ export class MountRegistry {
         keepsListings: mount.indexStore.ttl > 0,
         keepsBodies: mount.cachesReads && mount.read.policy === ReadPolicy.BOUNDED,
         pinned: (path: string) => mount.revisions.has(path),
+        storage: mount.storage,
       }
     })
     return [...this.rowCache]

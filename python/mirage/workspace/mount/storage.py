@@ -19,23 +19,8 @@ from mirage.errors.fs import enotsup, fs_error
 from mirage.errors.types import FsCondition
 from mirage.types import CheckFn, PathSpec, WritePolicy
 from mirage.utils.key_prefix import strip_mount, under_path
-from mirage.vfs.base import VFS
 from mirage.workspace.mount.registry import MountRegistry
 from mirage.workspace.mount.write_policy import write_conditions
-
-
-def vfs_storage_location(vfs: VFS) -> str:
-    """Where a VFS's bytes live, as one string.
-
-    A driver that knows (a disk root, a bucket and key prefix) says so
-    through ``storage_location``; one that does not is its own location,
-    keyed by identity.
-
-    Args:
-        vfs (VFS): The mounted VFS.
-    """
-    location = vfs.storage_location()
-    return location if location is not None else f"{vfs.name}:{id(vfs):x}"
 
 
 def make_storage_key(registry: MountRegistry) -> Callable[[PathSpec], str]:
@@ -71,7 +56,7 @@ def make_storage_key(registry: MountRegistry) -> Callable[[PathSpec], str]:
             # when the command tries to read it.
             return path.virtual.rstrip("/")
         rel = strip_mount(path.virtual, entry.prefix.rstrip("/")).rstrip("/")
-        return vfs_storage_location(entry.vfs) + rel
+        return entry.storage + rel
 
     return storage_key
 

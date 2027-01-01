@@ -16,7 +16,7 @@ import { describe, expect, it } from 'vitest'
 import { VFS } from '../../vfs/base.ts'
 import { MountMode, PathSpec } from '../../types.ts'
 import { MountRegistry } from './registry.ts'
-import { makeStorageKey, vfsStorageLocation } from './storage.ts'
+import { makeStorageKey } from './storage.ts'
 
 class StoreVFS extends VFS {
   override readonly name = 'ram'
@@ -87,9 +87,9 @@ describe('makeStorageKey', () => {
     expect(key(spec('/a/y.txt'))).not.toBe(key(spec('/b/y.txt')))
   })
 
-  it('vfsStorageLocation is stable per object', () => {
+  it('is the same for every mount of one store that does not know where it is', () => {
     const store = new StoreVFS()
-    expect(vfsStorageLocation(store)).toBe(vfsStorageLocation(store))
-    expect(vfsStorageLocation(store)).not.toBe(vfsStorageLocation(new StoreVFS()))
+    const [here, there] = [keyFor({ '/m1': store }), keyFor({ '/m2': store })]
+    expect(here(spec('/m1/x.txt'))).toBe(there(spec('/m2/x.txt')))
   })
 })

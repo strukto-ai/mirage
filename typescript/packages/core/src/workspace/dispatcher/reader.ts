@@ -18,6 +18,7 @@ import { excludeBound, walkBound } from '../../policy/builtin/output_cap.ts'
 import { type FileStat, Limit, PathSpec, type Visibility } from '../../types.ts'
 import { getLogger } from '../../utils/log.ts'
 import { hiddenUnder, leadsHidden, pathVisible } from '../../utils/hidden.ts'
+import { stripMount } from '../../utils/key_prefix.ts'
 import { norm, normDir, ownerPrefix, posixNormpath } from '../../utils/path.ts'
 import { rstripSlash, compareCodePoints } from '../../stdlib/str.ts'
 import { namespaceNames } from '../../view/namespace_view.ts'
@@ -123,6 +124,17 @@ export class NamespaceReader implements NamespaceLinks {
       path,
     )
     return rows.find((m) => m.prefix === found) ?? null
+  }
+
+  /**
+   * `path` by where its bytes live, every link on it followed: one name from
+   * each mount and workspace that reaches it, for a command that takes turns.
+   */
+  storageKey(path: string): string {
+    const at = this.follow(path)
+    const row = this.owner(at)
+    if (row === null) return at
+    return (row.storage ?? '') + rstripSlash(stripMount(at, rstripSlash(row.prefix)))
   }
 
   /**

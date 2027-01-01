@@ -52,6 +52,7 @@ from mirage.commands.cli.builtin.git.reset import reset
 from mirage.commands.cli.builtin.git.restore import restore
 from mirage.commands.cli.builtin.git.rm import rm
 from mirage.commands.cli.builtin.git.session import (
+    alone,
     diverting,
     index_locked,
     verb,
@@ -2814,18 +2815,20 @@ GIT = CLI(
         "show": CLIHandler(fn=verb(diverting(show)), write_when=("--output",)),
         "diff": CLIHandler(fn=verb(diverting(diff)), write_when=("--output",)),
         "branch": CLIHandler(fn=verb(branch, branch_read_only), write=True),
-        "add": CLIHandler(fn=verb(add, index_locked), write=True),
-        "reset": CLIHandler(fn=verb(reset, index_locked), write=True),
-        "commit": CLIHandler(fn=verb(commit, index_locked), write=True),
+        "add": CLIHandler(fn=verb(alone(add), index_locked), write=True),
+        "reset": CLIHandler(fn=verb(alone(reset), index_locked), write=True),
+        "commit": CLIHandler(fn=verb(alone(commit), index_locked), write=True),
         "checkout": CLIHandler(
-            fn=verb(checkout, checkout_read_only), write=True
+            fn=verb(alone(checkout), checkout_read_only), write=True
         ),
         "switch": CLIHandler(
-            fn=verb(switch_branch, switch_read_only), write=True
+            fn=verb(alone(switch_branch), switch_read_only), write=True
         ),
-        "restore": CLIHandler(fn=verb(restore, index_locked), write=True),
-        "rm": CLIHandler(fn=verb(rm, index_locked), write=True),
-        "mv": CLIHandler(fn=verb(mv, index_locked), write=True),
+        "restore": CLIHandler(
+            fn=verb(alone(restore), index_locked), write=True
+        ),
+        "rm": CLIHandler(fn=verb(alone(rm), index_locked), write=True),
+        "mv": CLIHandler(fn=verb(alone(mv), index_locked), write=True),
         "tag": CLIHandler(fn=verb(tag, tag_read_only), write=True),
     },
 )

@@ -15,7 +15,9 @@
 import { Buffer } from 'buffer'
 import type { ConfigClient } from '../../../../core/api/base.ts'
 import { materialize } from '../../../../io/types.ts'
+import { abortable, Future, settledWithin } from '../../../../stdlib/asyncio.ts'
 import { concat } from '../../../../stdlib/bytes.ts'
+import { runCancellable } from '../../../../utils/abort.ts'
 import { FlagView } from '../../../spec/flag_view.ts'
 import { discover, requireDirectory } from './discover.ts'
 import {
@@ -37,7 +39,7 @@ import { checkColor, commandLineConfig, fatal, gitBool, startPoint, requireVfs }
 import { fsStrerror, isErofs } from '../../../../errors/fs.ts'
 import type { CommandFnResult, Context } from '../../../types.ts'
 import { encodeText } from '../../../../shell/bytes.ts'
-import type { Files } from '../../../../workspace/files.ts'
+import { type Files, readerOf } from '../../../../workspace/files.ts'
 import { type CommandFn } from '../../../types.ts'
 
 // The ambiguity warnings each invocation collects, keyed by the argv array
@@ -47,6 +49,11 @@ const AMBIGUOUS = new WeakMap<readonly string[], string[]>()
 // The repository each invocation opened, for the refusal a read-only mount
 // gets in git's words.
 const LOCATIONS = new WeakMap<readonly string[], RepoLocation>()
+// When each repository that a verb is changing is free, by where its bytes live (`alone`).
+const CHANGING = new Map<string, Promise<void>>()
+// How long the next verb waits for what a stopped one was writing: S3's client
+// gives a write as long.
+const LANDING_SECONDS = 30
 
 /** The refusal of every verb whose first write is the index's. */
 export const indexLocked: ReadOnlyRefusal = (_texts, _ctx, location) =>
@@ -208,6 +215,43 @@ export function verb(
   }
 }
 
+/**
+ * A verb that changes the index or the commit HEAD is at, one at a time in a
+ * repository: one run beside it waits, and starts from what it left. git holds
+ * the index's lock for as long, and refuses the other. One that is stopped keeps
+ * its turn until what it was writing has landed or failed, for `LANDING_SECONDS`
+ * at most: landing later, it would undo what the next one wrote. Mirrors Python's
+ * `alone`, where a cancelled write is over with its task.
+ */
+export function alone(fn: CommandFn<ConfigClient>): CommandFn<ConfigClient> {
+  return async (client, paths, texts, ctx) => {
+    const run = async () => fn(client, paths, texts, ctx)
+    const location = await inside(ctx, new FlagView(ctx.flags))
+    if (location === null) return run()
+    if (ctx.argv !== undefined) LOCATIONS.set(ctx.argv, location)
+    const at = readerOf(requireVfs(ctx)).storageKey(location.commondir.virtual)
+    const before = CHANGING.get(at) ?? Promise.resolve()
+    const turn = new Future()
+    // One that is cancelled as it waits still leaves the next behind those before it.
+    const free = before.then(() => turn.promise)
+    CHANGING.set(at, free)
+    void free.then(() => {
+      if (CHANGING.get(at) === free) CHANGING.delete(at)
+    })
+    let running: Promise<unknown> = Promise.resolve()
+    try {
+      await abortable(before, ctx.signal)
+      const result = run()
+      running = result
+      return await runCancellable(result, ctx.signal)
+    } finally {
+      void settledWithin(running, LANDING_SECONDS).then(() => {
+        turn.resolve()
+      })
+    }
+  }
+}
+
 /** The repository the line runs in, null outside one. */
 export async function inside(ctx: Context, fl: FlagView): Promise<RepoLocation | null> {
   try {
@@ -266,7 +310,8 @@ async function prepared(ctx: Context, fl: FlagView, workTree: boolean) {
   // The mount root is the session's files' `mountOf`, the same answer a
   // runtime's guest gets.
   const vfs = requireVfs(ctx)
-  const location = await located(ctx, fl)
+  const found = ctx.argv === undefined ? undefined : LOCATIONS.get(ctx.argv)
+  const location = found ?? (await located(ctx, fl))
   if (ctx.argv !== undefined) LOCATIONS.set(ctx.argv, location)
   if (workTree) await requireWorkTree(vfs, location)
   // Discovery read the config file's core.bare. git reads what -c says of it

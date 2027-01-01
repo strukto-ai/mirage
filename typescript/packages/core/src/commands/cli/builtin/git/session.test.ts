@@ -17,10 +17,11 @@ import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { afterAll, beforeAll, expect, it } from 'vitest'
+import { afterAll, afterEach, beforeAll, expect, it, vi } from 'vitest'
 
 import { MountMode } from '../../../../types.ts'
 import { RAMVFS } from '../../../../vfs/ram/ram.ts'
+import { NamespaceReader } from '../../../../workspace/dispatcher/reader.ts'
 import { Workspace } from '../../../../workspace/workspace/workspace.ts'
 import { answers, type Answer } from '../../../../../tests/fixtures/git_lines.ts'
 import { GIT } from './index.ts'
@@ -35,6 +36,10 @@ let fixture: string
 beforeAll(() => {
   fixture = join(mkdtempSync(join(tmpdir(), 'mirage-git-session-')), 'repo')
   execFileSync('bash', [BUILDER, fixture], { stdio: 'ignore' })
+})
+
+afterEach(() => {
+  vi.useRealTimers()
 })
 
 afterAll(() => {
@@ -276,4 +281,254 @@ it('opens an --output file as Linux does', async () => {
     expect(got.stdoutText).toBe('one\n')
   }
   await ws.close()
+})
+
+/** Files whose first write to a path that matches `gate` waits to be let on. */
+class HeldRAM extends RAMVFS {
+  gate: RegExp | null = null
+  letOn = (): void => undefined
+  private arrive = (): void => undefined
+  readonly arrived = new Promise<void>((resolve) => {
+    this.arrive = resolve
+  })
+
+  override async write(...args: Parameters<RAMVFS['write']>): Promise<void> {
+    if (this.gate?.test(args[0].virtual) === true) {
+      this.gate = null
+      this.arrive()
+      await new Promise<void>((resolve) => {
+        this.letOn = resolve
+      })
+    }
+    return super.write(...args)
+  }
+}
+
+async function heldRepo(lines: string): Promise<{ ws: Workspace; files: HeldRAM }> {
+  const files = new HeldRAM()
+  const ws = new Workspace({ '/r': files }, { mode: MountMode.WRITE })
+  ws.registerCli('git', GIT)
+  const made = await ws.shell(
+    `cd /r; git init -q -b main; echo old > f; git add f; git commit -qm base; ${lines}`,
+  )
+  expect(made.stderrText).toBe('')
+  return { ws, files }
+}
+
+const OBJECT = /objects\/[0-9a-f]{2}\//
+
+/**
+ * Start `line`, and go on once it has come to its repository's queue, whose
+ * name it asks for as it does. Gives what the line comes to.
+ */
+async function queued(ws: Workspace, line: string, options: { cwd: string; signal?: AbortSignal }) {
+  const named = vi.spyOn(NamespaceReader.prototype, 'storageKey')
+  const over = ws.shell(line, options)
+  await vi.waitFor(
+    () => {
+      expect(named).toHaveBeenCalled()
+    },
+    { interval: 1 },
+  )
+  named.mockRestore()
+  return { over }
+}
+
+/**
+ * Give what is in the queue the time that `line` takes twice in `theirs`, where
+ * nothing waits: it would end by then, if it didn't.
+ */
+async function letRun(theirs: Workspace, line: string): Promise<void> {
+  for (let run = 0; run < 2; run++)
+    expect((await theirs.shell(line, { cwd: '/r' })).exitCode).toBe(0)
+}
+
+/**
+ * Stop `line` in `ws` as its write is held, and let the time pass that a
+ * stopped line is given to end. Timers stand still from then on.
+ */
+async function stopHeld(ws: Workspace, files: HeldRAM, line: string): Promise<void> {
+  const stop = new AbortController()
+  const stopped = expect(ws.shell(line, { cwd: '/r', signal: stop.signal })).rejects.toThrow(
+    'aborted',
+  )
+  await files.arrived
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  stop.abort()
+  await vi.advanceTimersByTimeAsync(1_000)
+  await stopped
+}
+
+it.each([
+  {
+    beside: 'the commit of a tracked change',
+    lines: 'echo new > f; echo b > b; git add b',
+    gate: /\.git\/index$/,
+    first: 'git commit -qam A',
+    second: 'git commit -q --allow-empty -m B',
+    seen: 'git log --format=%s; git show HEAD:f HEAD:b; git status --short',
+    left: 'B\nA\nbase\nnew\nb\n',
+  },
+  {
+    beside: 'another',
+    lines: '',
+    gate: OBJECT,
+    first: 'git commit -q --allow-empty -m A',
+    second: 'git commit -q --allow-empty -m B',
+    seen: 'git log --format=%s',
+    left: 'B\nA\nbase\n',
+  },
+  {
+    beside: 'a switch',
+    lines: 'git branch other',
+    gate: /\.git\/HEAD$/,
+    first: 'git switch -q other',
+    second: 'git commit -q --allow-empty -m B',
+    seen: 'git log --format=%s other; git log --format=%s main',
+    left: 'B\nbase\nbase\n',
+  },
+  {
+    beside: 'the commit of a detached HEAD',
+    lines: 'git checkout -q --detach',
+    gate: OBJECT,
+    first: 'git commit -q --allow-empty -m A',
+    second: 'git switch -q main && git commit -q --allow-empty -m B',
+    seen: 'git branch --show-current; git log --format=%s main',
+    left: 'main\nB\nbase\n',
+  },
+  {
+    beside: 'an add',
+    lines: 'echo a > a; echo b > b',
+    gate: /\.git\/index$/,
+    first: 'git add a',
+    second: 'git add b',
+    seen: 'git status --short',
+    left: 'A  a\nA  b\n',
+  },
+])('starts from what $beside left, when run beside it', async (at) => {
+  const { ws, files } = await heldRepo(at.lines)
+  const { ws: theirs } = await heldRepo(at.lines)
+  try {
+    files.gate = at.gate
+    const first = ws.shell(at.first, { cwd: '/r' })
+    await files.arrived
+    const second = await queued(ws, at.second, { cwd: '/r' })
+    await letRun(theirs, at.second)
+    files.letOn()
+    for (const { exitCode, stderrText } of await Promise.all([first, second.over]))
+      expect([exitCode, stderrText]).toEqual([0, ''])
+    expect((await ws.shell(at.seen, { cwd: '/r' })).stdoutText).toBe(at.left)
+  } finally {
+    await ws.close()
+    await theirs.close()
+  }
+})
+
+it.each([
+  { other: 'another install of git', git: 'git2', cwd: '/r' },
+  { other: 'a link to it', git: 'git', cwd: '/r/link' },
+  { other: 'another workspace with its store', git: 'git', cwd: '/other' },
+])('starts from what one that came to the repository by $other left', async ({ git, cwd }) => {
+  const { ws, files } = await heldRepo('ln -s /r /r/link')
+  const { ws: theirs } = await heldRepo('')
+  const beside = new Workspace({ '/other': files }, { mode: MountMode.WRITE })
+  const commit = (said: string) => `git commit -q --allow-empty -m ${said}`
+  try {
+    ws.registerCli('git2', GIT)
+    beside.registerCli('git', GIT)
+    files.gate = OBJECT
+    const first = ws.shell(commit('A'), { cwd: '/r' })
+    await files.arrived
+    const at = cwd === '/other' ? beside : ws
+    const second = await queued(at, commit('B').replace('git', git), { cwd })
+    await letRun(theirs, commit('B'))
+    files.letOn()
+    for (const { exitCode, stderrText } of await Promise.all([first, second.over]))
+      expect([exitCode, stderrText]).toEqual([0, ''])
+    expect((await ws.shell('git log --format=%s', { cwd: '/r' })).stdoutText).toBe('B\nA\nbase\n')
+  } finally {
+    await beside.close()
+    await ws.close()
+    await theirs.close()
+  }
+})
+
+it('waits for what a stopped one was writing, which would undo its own', async () => {
+  const { ws, files } = await heldRepo('echo a > a; echo b > b')
+  const { ws: theirs } = await heldRepo('echo a > a; echo b > b')
+  const beside = new Workspace({ '/other': files }, { mode: MountMode.WRITE })
+  try {
+    beside.registerCli('git', GIT)
+    files.gate = /\.git\/index$/
+    await stopHeld(ws, files, 'git add a')
+    vi.useRealTimers()
+    const second = await queued(beside, 'git add b', { cwd: '/other' })
+    await letRun(theirs, 'git add b')
+    files.letOn()
+    expect((await second.over).exitCode).toBe(0)
+    expect((await ws.shell('git status --short', { cwd: '/r' })).stdoutText).toBe('A  a\nA  b\n')
+  } finally {
+    await beside.close()
+    await ws.close()
+    await theirs.close()
+  }
+})
+
+it('waits for a stopped one no longer than a write may take', async () => {
+  const { ws, files } = await heldRepo('')
+  const commit = (said: string) => `git commit -q --allow-empty -m ${said}`
+  try {
+    files.gate = OBJECT
+    await stopHeld(ws, files, commit('A'))
+    const second = ws.shell(commit('B'), { cwd: '/r' })
+    await vi.advanceTimersByTimeAsync(30_000)
+    vi.useRealTimers()
+    expect((await second).exitCode).toBe(0)
+    files.letOn()
+    expect((await ws.shell('git log --format=%s', { cwd: '/r' })).stdoutText).toBe('B\nbase\n')
+  } finally {
+    await ws.close()
+  }
+})
+
+it('still waits for the first when one between them is cancelled', async () => {
+  const { ws, files } = await heldRepo('')
+  const { ws: theirs } = await heldRepo('')
+  const commit = (said: string) => `git commit -q --allow-empty -m ${said}`
+  try {
+    files.gate = OBJECT
+    const first = ws.shell(commit('A'), { cwd: '/r' })
+    await files.arrived
+    const stop = new AbortController()
+    const second = await queued(ws, commit('B'), { cwd: '/r', signal: stop.signal })
+    stop.abort()
+    await expect(second.over).rejects.toThrow('aborted')
+    const third = await queued(ws, commit('C'), { cwd: '/r' })
+    await letRun(theirs, commit('C'))
+    files.letOn()
+    for (const { exitCode, stderrText } of await Promise.all([first, third.over]))
+      expect([exitCode, stderrText]).toEqual([0, ''])
+    expect((await ws.shell('git log --format=%s', { cwd: '/r' })).stdoutText).toBe('C\nA\nbase\n')
+  } finally {
+    await ws.close()
+    await theirs.close()
+  }
+})
+
+it('waits for no other repository, nor for one at its path in another workspace', async () => {
+  const { ws, files } = await heldRepo('git init -q -b main other')
+  const { ws: theirs } = await heldRepo('')
+  const commit = 'git commit -q --allow-empty -m B'
+  try {
+    files.gate = OBJECT
+    const first = ws.shell('git commit -q --allow-empty -m A', { cwd: '/r' })
+    await files.arrived
+    expect((await ws.shell(commit, { cwd: '/r/other' })).exitCode).toBe(0)
+    expect((await theirs.shell(commit, { cwd: '/r' })).exitCode).toBe(0)
+    files.letOn()
+    expect((await first).exitCode).toBe(0)
+  } finally {
+    await ws.close()
+    await theirs.close()
+  }
 })

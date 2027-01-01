@@ -2224,81 +2224,81 @@ export const GIT = new CLI({
     }),
     add: new CLIHandler({
       fn: lazyVerb(async () => {
-        const [{ verb, indexLocked }, { add }] = await Promise.all([
+        const [{ alone, verb, indexLocked }, { add }] = await Promise.all([
           import('./session.ts'),
           import('./add.ts'),
         ])
-        return verb(add, indexLocked)
+        return verb(alone(add), indexLocked)
       }),
       write: true,
     }),
     reset: new CLIHandler({
       fn: lazyVerb(async () => {
-        const [{ verb, indexLocked }, { reset }] = await Promise.all([
+        const [{ alone, verb, indexLocked }, { reset }] = await Promise.all([
           import('./session.ts'),
           import('./reset.ts'),
         ])
-        return verb(reset, indexLocked)
+        return verb(alone(reset), indexLocked)
       }),
       write: true,
     }),
     commit: new CLIHandler({
       fn: lazyVerb(async () => {
-        const [{ verb, indexLocked }, { commit }] = await Promise.all([
+        const [{ alone, verb, indexLocked }, { commit }] = await Promise.all([
           import('./session.ts'),
           import('./commit.ts'),
         ])
-        return verb(commit, indexLocked)
+        return verb(alone(commit), indexLocked)
       }),
       write: true,
     }),
     checkout: new CLIHandler({
       fn: lazyVerb(async () => {
-        const [{ verb }, { checkout, checkoutReadOnly }] = await Promise.all([
+        const [{ alone, verb }, { checkout, checkoutReadOnly }] = await Promise.all([
           import('./session.ts'),
           import('./checkout.ts'),
         ])
-        return verb(checkout, checkoutReadOnly)
+        return verb(alone(checkout), checkoutReadOnly)
       }),
       write: true,
     }),
     switch: new CLIHandler({
       fn: lazyVerb(async () => {
-        const [{ verb }, { switchBranch, switchReadOnly }] = await Promise.all([
+        const [{ alone, verb }, { switchBranch, switchReadOnly }] = await Promise.all([
           import('./session.ts'),
           import('./switch.ts'),
         ])
-        return verb(switchBranch, switchReadOnly)
+        return verb(alone(switchBranch), switchReadOnly)
       }),
       write: true,
     }),
     restore: new CLIHandler({
       fn: lazyVerb(async () => {
-        const [{ verb, indexLocked }, { restore }] = await Promise.all([
+        const [{ alone, verb, indexLocked }, { restore }] = await Promise.all([
           import('./session.ts'),
           import('./restore.ts'),
         ])
-        return verb(restore, indexLocked)
+        return verb(alone(restore), indexLocked)
       }),
       write: true,
     }),
     rm: new CLIHandler({
       fn: lazyVerb(async () => {
-        const [{ verb, indexLocked }, { rm }] = await Promise.all([
+        const [{ alone, verb, indexLocked }, { rm }] = await Promise.all([
           import('./session.ts'),
           import('./rm.ts'),
         ])
-        return verb(rm, indexLocked)
+        return verb(alone(rm), indexLocked)
       }),
       write: true,
     }),
     mv: new CLIHandler({
       fn: lazyVerb(async () => {
-        const [{ verb, indexLocked }, { mv }] = await Promise.all([
+        const [{ alone, verb, indexLocked }, { mv }] = await Promise.all([
           import('./session.ts'),
           import('./mv.ts'),
         ])
-        return verb(mv, indexLocked)
+        return verb(alone(mv), indexLocked)
       }),
       write: true,
     }),

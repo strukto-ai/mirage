@@ -58,6 +58,8 @@ export interface MountRow {
   /** Whether the mount pins a path to an older version (a restore's
    * revisions), whose length a stat does not give. */
   readonly pinned?: (path: string) => boolean
+  /** Mirrors `Mount.storage`: where the mount's bytes live. */
+  readonly storage?: string
 }
 
 export class ExecutionNode {

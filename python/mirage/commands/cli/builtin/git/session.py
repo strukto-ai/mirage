@@ -17,6 +17,7 @@ import errno
 from collections.abc import Awaitable, Callable
 from contextvars import ContextVar
 from dataclasses import replace
+from weakref import WeakValueDictionary
 
 from dulwich.refs import DictRefsContainer
 
@@ -56,7 +57,7 @@ from mirage.errors.fs import fs_strerror, posix_phrase
 from mirage.io.types import ByteSource, IOResult, Rows, RowT, materialize
 from mirage.shell.bytes import encode_text
 from mirage.types import FileType, PathSpec
-from mirage.workspace.files import Files
+from mirage.workspace.files import Files, reader_of
 
 # The ambiguity warnings the running invocation collects, None when
 # nothing collects them.
@@ -66,6 +67,12 @@ AMBIGUOUS: ContextVar[list[str] | None] = ContextVar("AMBIGUOUS", default=None)
 LOCATIONS: ContextVar[RepoLocation | None] = ContextVar(
     "LOCATIONS", default=None
 )
+# The lock of each repository that a verb is changing (``alone``), by the loop
+# it runs on, which an asyncio lock belongs to, and where its bytes live.
+# Nothing keeps one past the verbs that hold or await it.
+CHANGING: WeakValueDictionary[
+    tuple[asyncio.AbstractEventLoop, str], asyncio.Lock
+] = WeakValueDictionary()
 
 
 def index_locked(
@@ -310,6 +317,41 @@ def verb(
     return run
 
 
+def alone(
+    fn: Callable[
+        [BackendClient, list[PathSpec], list[str], Context],
+        Awaitable[tuple[ByteSource | None, IOResult]],
+    ],
+) -> Callable[
+    [BackendClient, list[PathSpec], list[str], Context],
+    Awaitable[tuple[ByteSource | None, IOResult]],
+]:
+    """A verb that changes the index or the commit HEAD is at, one at a
+    time in a repository: one run beside it waits, and starts from what it
+    left. git holds the index's lock for as long, and refuses the other.
+
+    Args:
+        fn: the verb, run inside ``verb``.
+    """
+
+    async def run(
+        client: BackendClient,
+        paths: list[PathSpec],
+        texts: list[str],
+        ctx: Context,
+    ) -> tuple[ByteSource | None, IOResult]:
+        location = await inside(ctx, FlagView(ctx.flags))
+        if location is None or ctx.vfs is None:
+            return await fn(client, paths, texts, ctx)
+        LOCATIONS.set(location)
+        at = reader_of(ctx.vfs).storage_key(location.commondir.virtual)
+        key = asyncio.get_running_loop(), at
+        async with CHANGING.setdefault(key, asyncio.Lock()):
+            return await fn(client, paths, texts, ctx)
+
+    return run
+
+
 async def opened(
     ctx: Context, fl: FlagView, work_tree: bool = False
 ) -> tuple[Repo, RepoLocation]:
@@ -350,7 +392,7 @@ async def prepared(
         fl (FlagView): repository-selection flags.
         work_tree (bool): whether this verb needs a work tree.
     """
-    location = await located(ctx, fl)
+    location = LOCATIONS.get() or await located(ctx, fl)
     vfs = ctx.vfs
     assert vfs is not None
     LOCATIONS.set(location)

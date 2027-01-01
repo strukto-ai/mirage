@@ -9660,6 +9660,139 @@
           }
         }
       ]
+    },
+    {
+      "id": "git_verbs_run_side_by_side_keep_each_others_changes",
+      "settings": {
+        "machines": {},
+        "mode": "write",
+        "mounts": {
+          "/repo": {
+            "vfs": "ram",
+            "mode": "write"
+          }
+        },
+        "tools": {
+          "git": {
+            "source": {
+              "cli": "git"
+            }
+          }
+        }
+      },
+      "steps": [
+        {
+          "op": "exec",
+          "command": "cd /repo; git init -q -b main; git commit -q --allow-empty -m base; touch a b c",
+          "expect": {
+            "value": {
+              "exit_code": 0,
+              "stdout": "",
+              "stderr": ""
+            }
+          }
+        },
+        {
+          "op": "concurrent",
+          "steps": [
+            {
+              "op": "exec",
+              "command": "git add a",
+              "cwd": "/repo"
+            },
+            {
+              "op": "exec",
+              "command": "git add b",
+              "cwd": "/repo"
+            },
+            {
+              "op": "exec",
+              "command": "git add c",
+              "cwd": "/repo"
+            }
+          ],
+          "expect": {
+            "value": [
+              {
+                "exit_code": 0,
+                "stdout": "",
+                "stderr": ""
+              },
+              {
+                "exit_code": 0,
+                "stdout": "",
+                "stderr": ""
+              },
+              {
+                "exit_code": 0,
+                "stdout": "",
+                "stderr": ""
+              }
+            ]
+          }
+        },
+        {
+          "op": "exec",
+          "command": "git status --short",
+          "expect": {
+            "value": {
+              "exit_code": 0,
+              "stdout": "A  a\nA  b\nA  c\n",
+              "stderr": ""
+            }
+          }
+        },
+        {
+          "op": "concurrent",
+          "steps": [
+            {
+              "op": "exec",
+              "command": "git commit -q --allow-empty -m A",
+              "cwd": "/repo"
+            },
+            {
+              "op": "exec",
+              "command": "git commit -q --allow-empty -m B",
+              "cwd": "/repo"
+            },
+            {
+              "op": "exec",
+              "command": "git commit -q --allow-empty -m C",
+              "cwd": "/repo"
+            }
+          ],
+          "expect": {
+            "value": [
+              {
+                "exit_code": 0,
+                "stdout": "",
+                "stderr": ""
+              },
+              {
+                "exit_code": 0,
+                "stdout": "",
+                "stderr": ""
+              },
+              {
+                "exit_code": 0,
+                "stdout": "",
+                "stderr": ""
+              }
+            ]
+          }
+        },
+        {
+          "op": "exec",
+          "command": "git log --format=%s | sort",
+          "expect": {
+            "value": {
+              "exit_code": 0,
+              "stdout": "A\nB\nC\nbase\n",
+              "stderr": ""
+            }
+          }
+        }
+      ]
     }
   ]
 }
