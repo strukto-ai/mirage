@@ -21,6 +21,7 @@ import type { Context } from '../../types.ts'
 import { FlagView } from '../../spec/flag_view.ts'
 import { flagObject, jsonObject } from '../operand.ts'
 import type { FlagInput } from '../types.ts'
+import type { MCPTool } from './types.ts'
 import { decodeBase64 } from '../../../stdlib/base64.ts'
 import { commandWord } from '../../../utils/naming.ts'
 import { getLogger } from '../../../utils/log.ts'
@@ -141,7 +142,7 @@ export async function failed(
  * Run one MCP tool with the JSON object given as its operand, or the object
  * its options describe.
  *
- * @param tool the tool's MCP name.
+ * @param tool the tool.
  * @param inputs the leaf's options; null when it takes one JSON object.
  * @param client the install's server.
  * @param _paths unused; a tool takes no path.
@@ -149,14 +150,14 @@ export async function failed(
  * @param ctx the command context; its signal abandons the call.
  */
 export async function callTool(
-  tool: string,
+  tool: MCPTool,
   inputs: readonly FlagInput[] | null,
   client: MCPClient,
   _paths: PathSpec[],
   texts: string[],
   ctx: Context,
 ): Promise<CommandOutput> {
-  const command = commandWord(tool)
+  const command = commandWord(tool.name)
   let args: Record<string, JsonValue>
   try {
     args =
@@ -168,7 +169,7 @@ export async function callTool(
   }
   let result: CallToolResult
   try {
-    result = await client.callTool(tool, args, ctx.signal)
+    result = await client.callTool(tool.name, args, ctx.signal, tool.definition?.outputSchema)
   } catch (error) {
     return failed(command, error, ctx)
   }

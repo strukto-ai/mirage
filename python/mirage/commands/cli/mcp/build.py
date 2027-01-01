@@ -113,7 +113,7 @@ def build_cli(source: MCPSource) -> CLI:
     leaves = [leaf(tool) for tool in source.tools]
     handlers = {
         command_word(tool.name): CLIHandler(
-            fn=functools.partial(call_tool, tool.name, inputs),
+            fn=functools.partial(call_tool, tool, inputs),
             write=not tool_read_only(tool),
         )
         for tool, (_, inputs) in zip(source.tools, leaves)
@@ -206,6 +206,7 @@ async def mcp_source(
         ),
         resources="resources" in offers,
         prompts="prompts" in offers,
+        discover=client.discover,
     )
 
 

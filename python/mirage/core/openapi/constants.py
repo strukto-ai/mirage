@@ -31,6 +31,7 @@ MAP_KEYS = frozenset(
         "properties",
         "patternProperties",
         "dependentSchemas",
+        "dependencies",
         "$defs",
         "definitions",
     }

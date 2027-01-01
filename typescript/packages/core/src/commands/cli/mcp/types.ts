@@ -39,4 +39,10 @@ export interface MCPSource {
   readonly resources?: boolean
   /** Whether it declares prompts, which `list-prompts` and `get-prompt` reach. */
   readonly prompts?: boolean
+  /**
+   * The protocol versions and capabilities it answered `server/discover` with,
+   * absent for a server that only speaks a protocol before 2026-07-28. A client
+   * that has them opens without a handshake.
+   */
+  readonly discover?: Readonly<Record<string, JsonValue>>
 }

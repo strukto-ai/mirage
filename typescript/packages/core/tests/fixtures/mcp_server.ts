@@ -17,6 +17,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import type { AddressInfo } from 'node:net'
 import { gzipSync } from 'node:zlib'
 import {
+  createMcpHandler,
   McpServer,
   ProtocolError,
   ProtocolErrorCode,
@@ -25,6 +26,7 @@ import {
 } from '@modelcontextprotocol/server'
 import * as z from 'zod'
 import { MAX_REPLY, SKILLS_EXTENSION } from '../../src/core/mcp/constants.ts'
+import type { JsonValue } from '../../src/types.ts'
 
 export const TOKEN = 'fixture-token'
 export const API_KEY = 'fixture-key'
@@ -52,12 +54,25 @@ export const TOOLS: Tool[] = [
   { name: 'echo_args', description: 'Echo the arguments back.', inputSchema: { type: 'object' } },
 ]
 
+/** A tool whose structured answer, the `value` it is given, need not be an object. */
+export const ECHO_VALUE = {
+  name: 'echo_value',
+  description: 'Echo one value back.',
+  inputSchema: { type: 'object' as const, properties: { value: {} } },
+  outputSchema: {
+    $schema: 'https://json-schema.org/draft/2020-12/schema',
+    anyOf: [{ type: 'array', items: { $ref: '#/$defs/item' } }, { type: 'object' }],
+    $defs: { item: { type: 'number' } },
+  },
+}
+
 /** A running fixture server and what it saw. */
 export interface FakeMCP {
   url: string
-  /** One entry per HTTP request: its method, JSON-RPC method, MCP session id and auth headers. */
+  /** One entry per HTTP request: its method, path, JSON-RPC method, MCP session id and auth headers. */
   requests: {
     method: string
+    path: string
     rpc: string
     session: string
     authorization: string
@@ -69,6 +84,30 @@ export interface FakeMCP {
   cancelled: string[]
   /** MCP session ids answered 404 from now on. */
   expired: Set<string>
+  /**
+   * What it speaks: the 2025 handshake with a session per client, that
+   * protocol with no sessions and no heed to the version a request names, or
+   * the 2026-07-28 protocol beside the handshake.
+   */
+  speaks: 'sessions' | 'stateless' | 'newest'
+  /** JSON-RPC methods answered in the newest protocol with just this result. */
+  results: Record<string, Record<string, JsonValue>>
+  /** It has a listing of resource templates where it serves resources. */
+  templates: boolean
+  /**
+   * JSON-RPC methods answered with a bare HTTP status, with a 400 that carries
+   * a JSON-RPC error under the request's id, for a negative code, or never, for 0.
+   */
+  refused: Record<string, number>
+  /** The status a server with sessions refuses a request with that is in none. */
+  outside: number
+  /**
+   * The sessions it opened for such requests and nobody ended, as the Python
+   * SDK's servers before 2026-07-28 open one for each; null opens none.
+   */
+  orphans: Set<string> | null
+  /** A header without which the newest protocol has it refuse a call, having run nothing. */
+  header: string | null
   /** List the tools over exactly this many pages, empty past the last tool. */
   pages: number | null
   /** Milliseconds each tool page waits before it answers. */
@@ -105,6 +144,11 @@ export function bearerConfig(fake: FakeMCP): {
 /** How many clients connected: each sends `initialize` once. */
 export function opens(fake: FakeMCP): number {
   return fake.requests.filter((r) => r.rpc === 'initialize').length
+}
+
+/** The JSON-RPC methods it was sent, in order. */
+export function methods(fake: FakeMCP): string[] {
+  return fake.requests.filter((r) => r.method === 'POST').map((r) => r.rpc)
 }
 
 /** Answer 404 to every MCP session seen so far, as a server that restarted or timed them out does. */
@@ -158,7 +202,7 @@ export const SKILLS = [
  * Serve two resources (one text, one a PNG blob), a template and one prompt
  * beside the tools. Mirrors Python's `served_mcp(catalog=True)`.
  */
-function catalog(server: McpServer): void {
+function catalog(fake: FakeMCP, server: McpServer): void {
   server.server.registerCapabilities({ resources: {}, prompts: {} })
   server.server.setRequestHandler('resources/list', () => ({
     resources: [
@@ -166,9 +210,11 @@ function catalog(server: McpServer): void {
       { uri: 'items://logo.png', name: 'logo', mimeType: 'image/png' },
     ],
   }))
-  server.server.setRequestHandler('resources/templates/list', () => ({
-    resourceTemplates: [{ uriTemplate: 'items://catalog/{name}.txt', name: 'item' }],
-  }))
+  if (fake.templates) {
+    server.server.setRequestHandler('resources/templates/list', () => ({
+      resourceTemplates: [{ uriTemplate: 'items://catalog/{name}.txt', name: 'item' }],
+    }))
+  }
   server.server.setRequestHandler('resources/read', (request) => {
     const uri = request.params.uri
     if (uri === 'items://logo.png') {
@@ -217,7 +263,7 @@ function catalog(server: McpServer): void {
 function mcpServer(fake: FakeMCP, tools: Tool[], served = false, skills = false): McpServer {
   const server = new McpServer({ name: 'fixture', title: TITLE, version: '1.0.0' })
   server.server.registerCapabilities({ tools: {} })
-  if (served || skills) catalog(server)
+  if (served || skills) catalog(fake, server)
   if (skills) {
     server.server.registerCapabilities({ extensions: { [SKILLS_EXTENSION]: {} } })
     // One skill a page, so a listing reads every page.
@@ -257,6 +303,10 @@ function mcpServer(fake: FakeMCP, tools: Tool[], served = false, skills = false)
     }
     fake.started.push(name)
     if (name === 'echo_structured') return { content: [], structuredContent: args }
+    if (name === 'echo_value') {
+      const answer = { content: [], structuredContent: args.value }
+      return server.server.projectCallToolResult(answer, ECHO_VALUE.outputSchema)
+    }
     if (name === 'list_items') return text('apple\nbanana')
     if (name === 'add_item') return text(`added ${String(args.name)}`)
     if (name === 'fail_always') {
@@ -342,13 +392,23 @@ function oauthRoute(
   return true
 }
 
+/** The request as a server of an older protocol reads it, which knows nothing of the version it names. */
+async function unversioned(request: Request): Promise<Request> {
+  const headers = new Headers(request.headers)
+  headers.delete('mcp-protocol-version')
+  const message = (await request.json()) as { params?: Record<string, unknown> }
+  delete message.params?._meta
+  const body = JSON.stringify(message)
+  return new Request(request.url, { method: 'POST', headers, body, signal: request.signal })
+}
+
 /**
  * Serve the fixture MCP server over streamable HTTP on a free port.
  *
  * It accepts `Authorization: Bearer fixture-token` or
  * `x-api-key: fixture-key` and answers 401 otherwise. It serves the
- * 2025 handshake with an MCP session per client, as hosted servers do.
- * Mirrors Python's `tests/fixtures/mcp_server.py` with `legacy=True`.
+ * 2025 handshake with an MCP session per client, as hosted servers do, until
+ * `speaks` says otherwise. Mirrors Python's `tests/fixtures/mcp_server.py`.
  */
 export async function servedMcp(
   tools: Tool[] = TOOLS,
@@ -361,6 +421,13 @@ export async function servedMcp(
     started: [],
     cancelled: [],
     expired: new Set(),
+    speaks: 'sessions',
+    results: {},
+    templates: true,
+    refused: {},
+    outside: 400,
+    orphans: null,
+    header: null,
     pages: null,
     pageDelay: 0,
     hungDelete: false,
@@ -375,7 +442,18 @@ export async function servedMcp(
     close: () => Promise.resolve(),
   }
   const sessions = new Map<string, WebStandardStreamableHTTPServerTransport>()
+  const handler = createMcpHandler(() => mcpServer(fake, tools, served, skills))
   const serve = async (request: Request, session: string): Promise<Response> => {
+    const version = request.headers.get('mcp-protocol-version') ?? ''
+    if (fake.speaks === 'newest' && version >= '2026') {
+      const result = fake.results[request.headers.get('mcp-method') ?? '']
+      if (result === undefined) return handler.fetch(request)
+      const { id } = (await request.json()) as { id: number }
+      return Response.json({ jsonrpc: '2.0', id, result })
+    }
+    if (fake.speaks === 'stateless') {
+      return handler.fetch(request.method === 'POST' ? await unversioned(request) : request)
+    }
     let transport = sessions.get(session)
     if (transport === undefined) {
       const opened: WebStandardStreamableHTTPServerTransport =
@@ -402,6 +480,7 @@ export async function servedMcp(
     const session = header('mcp-session-id')
     const entry = {
       method: req.method ?? '',
+      path: req.url ?? '',
       rpc: '',
       session,
       authorization: header('authorization'),
@@ -432,6 +511,29 @@ export async function servedMcp(
       }
       if (fake.expired.has(session)) {
         res.writeHead(404).end('expired')
+        return
+      }
+      const headless = fake.header !== null && header(fake.header) === ''
+      const refused = headless && entry.rpc === 'tools/call' ? -32020 : fake.refused[entry.rpc]
+      if (refused !== undefined) {
+        if (refused > 0) res.writeHead(refused).end('refused')
+        if (refused >= 0) return
+        const { id } = JSON.parse(Buffer.concat(chunks).toString()) as { id: number }
+        const error = { code: refused, message: 'refused' }
+        res.writeHead(400, { 'content-type': 'application/json' })
+        res.end(JSON.stringify({ jsonrpc: '2.0', id, error }))
+        return
+      }
+      if (req.method === 'DELETE' && fake.orphans?.delete(session) === true) {
+        res.writeHead(200).end()
+        return
+      }
+      const inNone = session === '' && !['', 'initialize'].includes(entry.rpc)
+      if (fake.speaks === 'sessions' && inNone && (fake.outside !== 400 || fake.orphans !== null)) {
+        const opened = randomUUID()
+        fake.orphans?.add(opened)
+        const headers = fake.orphans === null ? {} : { 'mcp-session-id': opened }
+        res.writeHead(fake.outside, headers).end('no session')
         return
       }
       const oversized = fake.oversized[entry.rpc]
@@ -492,6 +594,7 @@ export async function servedMcp(
       }),
     )
     await Promise.all([...sessions.values()].map((transport) => transport.close()))
+    await handler.close()
   }
   return fake
 }

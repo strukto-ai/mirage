@@ -208,7 +208,7 @@ export class ToolRegistry {
       name,
       cli: spec,
       config: validated,
-      client: this.onMachine(spec.client(validated)),
+      client: this.prepared(spec.client(validated), spec.source),
       shellEnabled,
       ...(sourceName !== undefined && sourceName !== name ? { sourceName } : {}),
       activity: new Activity(),
@@ -236,7 +236,7 @@ export class ToolRegistry {
     try {
       if ('tools' in source) {
         validated = parseMCPConfig(config ?? {})
-        client = new MCPClient(validated, this.machineFor(validated))
+        client = this.prepared(new MCPClient(validated), source)
       } else if ('document' in source) {
         refuseRepeatedFields(config ?? {})
         validated = parseConfigWithSchema(GraphQLConfig, config ?? {})
@@ -273,9 +273,15 @@ export class ToolRegistry {
     return this.machines.get(config.machine) ?? null
   }
 
-  /** `client`, given the machine its MCP server's command runs on. */
-  private onMachine(client: BackendClient): BackendClient {
-    if (client instanceof MCPClient) client.machine = this.machineFor(client.config)
+  /**
+   * `client`, given the machine its MCP server's command runs on and what the
+   * server said it speaks as its tools were listed.
+   */
+  private prepared(client: BackendClient, source: StructuredSource | null): BackendClient {
+    if (client instanceof MCPClient) {
+      client.machine = this.machineFor(client.config)
+      if (source !== null && 'tools' in source) client.discover = source.discover ?? null
+    }
     return client
   }
 

@@ -157,6 +157,25 @@ def _nested_result(schema: JsonValue, *, names: bool = False) -> JsonValue:
     return result
 
 
+def _object_schema(schema: Mapping[str, JsonValue]) -> dict[str, JsonValue]:
+    """``schema`` as every MCP protocol takes one, an object's: what is
+    none is under its ``result``.
+
+    Args:
+        schema (Mapping[str, JsonValue]): what a tool declares it answers.
+    """
+    declared = dict(schema)
+    if declared.get("type") == "object":
+        return declared
+    dialect = {key: declared[key] for key in ("$schema",) if key in declared}
+    return {
+        **dialect,
+        "type": "object",
+        "properties": {"result": _nested_result(declared)},
+        "required": ["result"],
+    }
+
+
 @dataclass(frozen=True)
 class ToolFunction:
     """One installed operation shared across tool interfaces.
@@ -238,16 +257,7 @@ class ToolFunction:
                 "annotations": {"readOnlyHint": self.read_only},
             }
             if self.output_schema is not None:
-                schema = dict(self.output_schema)
-                entry["outputSchema"] = (
-                    schema
-                    if schema.get("type") == "object"
-                    else {
-                        "type": "object",
-                        "properties": {"result": _nested_result(schema)},
-                        "required": ["result"],
-                    }
-                )
+                entry["outputSchema"] = _object_schema(self.output_schema)
             return entry
         native: dict[str, JsonValue] = {
             **(
@@ -260,6 +270,9 @@ class ToolFunction:
             ),
             "name": self.name,
         }
+        schema = native.get("outputSchema")
+        if isinstance(schema, dict):
+            native["outputSchema"] = _object_schema(schema)
         hints = native.get("annotations")
         if (
             not self.read_only
@@ -1519,7 +1532,8 @@ async def _invoke_structured(
             and tool is not None
             and any(item is tool for item in source.tools)
         ):
-            answer = await client.call_tool(tool.name, payload)
+            schema = (tool.definition or {}).get("outputSchema")
+            answer = await client.call_tool(tool.name, payload, schema)
             return answer.model_dump(
                 mode="json", by_alias=True, exclude_unset=True
             )

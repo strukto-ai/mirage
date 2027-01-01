@@ -136,6 +136,7 @@ export interface CLISnapshot {
     }[]
     resources?: boolean
     prompts?: boolean
+    discover?: Record<string, JsonValue>
   }
   graphql?: string
   schema_sdl?: string

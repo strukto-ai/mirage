@@ -339,6 +339,11 @@ def cli_snapshot(install: ToolInstall) -> dict[str, Any]:
             ],
             MCPKey.RESOURCES: source.resources,
             MCPKey.PROMPTS: source.prompts,
+            **(
+                {MCPKey.DISCOVER: dict(source.discover)}
+                if source.discover is not None
+                else {}
+            ),
         }
     elif isinstance(source, GraphQLSource):
         entry[ToolKey.GRAPHQL] = source.document
@@ -442,6 +447,7 @@ def cli_spec_from_entry(
             server=source.get(MCPKey.SERVER),
             resources=source.get(MCPKey.RESOURCES) is True,
             prompts=source.get(MCPKey.PROMPTS) is True,
+            discover=source.get(MCPKey.DISCOVER),
             tools=tuple(
                 MCPTool(
                     name=str(tool[MCPKey.NAME]),

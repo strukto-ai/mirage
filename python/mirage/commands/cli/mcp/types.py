@@ -53,6 +53,10 @@ class MCPSource:
             ``list-resources`` and ``read-resource`` reach.
         prompts (bool): whether it declares prompts, which
             ``list-prompts`` and ``get-prompt`` reach.
+        discover (Mapping[str, JsonValue] | None): the protocol versions
+            and capabilities it answered ``server/discover`` with, None
+            for a server that only speaks a protocol before 2026-07-28.
+            A client that has them opens without a handshake.
     """
 
     title: str
@@ -60,3 +64,4 @@ class MCPSource:
     server: str | None = None
     resources: bool = False
     prompts: bool = False
+    discover: Mapping[str, JsonValue] | None = None

@@ -1919,6 +1919,31 @@ async def test_local_refs_resolve_in_the_wrapped_schema_and_call() -> None:
     assert "structuredContent" not in bad
 
 
+@pytest.mark.parametrize(
+    "key",
+    ["properties", "patternProperties", "dependentSchemas", "dependencies"],
+)
+def test_local_refs_resolve_under_any_name_a_schema_gives_one(
+    key: str,
+) -> None:
+    def rows(ref: str) -> dict[str, JsonValue]:
+        return {
+            "type": "array",
+            "definitions": {"Id": {"type": "integer"}},
+            "items": {key: {"default": {"$ref": ref}}},
+        }
+
+    fn = replace(
+        functions_of(CLIInstall("pager", PAGER))[1],
+        output_schema=rows("#/definitions/Id"),
+    )
+    assert fn.definition is not None
+    schema = fn.definition["outputSchema"]
+    assert isinstance(schema, dict)
+    wrapped = rows("#/properties/result/definitions/Id")
+    assert schema["properties"] == {"result": wrapped}
+
+
 def test_declared_mcp_results_reject_remote_refs_without_fetching() -> None:
     remote = replace(
         functions_of(CLIInstall("pager", PAGER))[0],

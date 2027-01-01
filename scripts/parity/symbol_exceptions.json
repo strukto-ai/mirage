@@ -777,13 +777,23 @@
   },
   "core/mcp/client": {
    "python_only": {
+    "CUT_OFF": "The Python SDK has an older server shake hands on the connection it was asked on, so its client has to tell one that closed it; the JavaScript SDK raises either way, and connect opens anew.",
     "CappedStream": "An httpx2 response hook can replace response.stream only with an AsyncByteStream, so Python's reply cap is a class; TypeScript pipes the fetch body through a TransformStream built inline in replyCap.",
+    "CompletedReplies": "The Python SDK reads a transport's replies off a stream, so complete_results hands it a stream that fills each result in; the JavaScript SDK takes a callback for each reply, which completeResults wraps.",
     "GrantAuth": "httpx2 takes per-request auth only as an Auth class with an async flow, so Python carries a grant's token through GrantAuth; TypeScript wraps the transport's fetch in withGrant.",
     "_STOPS": "A task a stdio server's stop runs in needs a held reference, or the event loop may drop it mid-run, so Python keeps a stop that outlives its session's deadline here; a pending TypeScript promise needs no holder.",
-    "_every": "The Python SDK lists one page per call, so its client walks the pages under MAX_PAGES itself; the TypeScript SDK walks every page within listMaxPages."
+    "_every": "The Python SDK lists one page per call, so its client walks the pages under MAX_PAGES itself; the TypeScript SDK walks every page within listMaxPages.",
+    "_lists_tools": "Python's client also lists the tools as it opens on an earlier answer, which a server with none does not take; TypeScript's opens without a request, and only listTools asks for them.",
+    "_offers": "Python's client also lists the tools as it opens on an earlier answer, which a server with none does not take; TypeScript's opens without a request, and only listTools asks for them.",
+    "cut_off": "The Python SDK has an older server shake hands on the connection it was asked on, so its client has to tell one that closed it; the JavaScript SDK raises either way, and connect opens anew.",
+    "unreached": "Python's client lists the tools as it opens on an earlier answer, so it has to tell a server it could not reach from one that has gone back to an older protocol; TypeScript's opens without a request."
    },
    "typescript_only": {
     "closeCancelled": "The JavaScript SDK lets a transport end one request through its requestSignal, so TypeScript closes the POST of a cancelled call; Python's SDK offers no such option before the 2026 protocol.",
+    "TURNED_AWAY": "TypeScript's client sends a call as its first request, so it has to tell a server that turned it away from a tool that ran and failed; Python's lists the tools before a call, and finds a server that has gone back to an older protocol there.",
+    "endRefused": "The streamable-HTTP transport takes a fetch, so TypeScript ends a session that a refused request opened by wrapping it; Python does it in a response hook of the client it opens.",
+    "missing": "In the newest protocol a server answers 404 to a method it does not have; the JavaScript SDK reads the JSON-RPC error in a 400 alone, Python's in any refusal.",
+    "turnedAway": "TypeScript's client sends a call as its first request, so it has to tell a server that turned it away from a tool that ran and failed; Python's lists the tools before a call, and finds a server that has gone back to an older protocol there.",
     "withGrant": "The streamable-HTTP transport takes a fetch, so TypeScript carries a grant's token by wrapping it; Python passes httpx2 the GrantAuth class."
    }
   },
@@ -817,7 +827,8 @@
     "INFLATE_CHUNK": "Python's reply cap inflates a body in bounded steps with zlib; fetch inflates every body before TypeScript's replyCap reads it."
    },
    "typescript_only": {
-    "CANCEL_NOTICE_SECONDS": "Bounds how long the notice closeCancelled sends may itself stay open once the call's POST is closed; Python closes neither."
+    "CANCEL_NOTICE_SECONDS": "Bounds how long the notice closeCancelled sends may itself stay open once the call's POST is closed; Python closes neither.",
+    "DISCOVER_SECONDS": "The Python SDK gives a server these 10 seconds itself to say what it speaks; the JavaScript SDK would wait as long as for any other request."
    }
   },
   "commands/cli/builtin/git/describe": {

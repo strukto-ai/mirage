@@ -137,6 +137,7 @@ class MCPKey(StrEnum):
     DEFINITION = "definition"
     RESOURCES = "resources"
     PROMPTS = "prompts"
+    DISCOVER = "discover"
 
 
 class OpenAPIKey(StrEnum):

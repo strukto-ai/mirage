@@ -25,6 +25,12 @@ An [MCP client](/home/access/mcp) that launches `mirage mcp -w demo` can
 now call `read_wiki_structure`. To combine calls in one program, add a
 [Code Mode](/home/tools/code-mode#try-it) runtime.
 
+As it lists the tools, Mirage asks the server which protocol it speaks. A
+server on the 2026-07-28 protocol is then called without a handshake. Any
+other gets `initialize` first, and so does one that runs on a machine. A
+server may list different tools in each protocol. An answer that is a list or
+a plain value, which only the newest allows, is under `result` in all of them.
+
 ## Add it from code
 
 DeepWiki is public, so the URL is enough. `MCPTool` registers the

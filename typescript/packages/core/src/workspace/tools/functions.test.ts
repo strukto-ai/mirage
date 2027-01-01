@@ -1724,6 +1724,27 @@ describe('callFunction', () => {
     expect(bad).not.toHaveProperty('structuredContent')
   })
 
+  it('resolves local result refs under any name a schema gives one', () => {
+    if (list === undefined) throw new Error('no function')
+    const maps = ['properties', 'patternProperties', 'dependentSchemas', 'dependencies']
+    for (const key of maps) {
+      const rows = list.withRegistration({
+        outputSchema: {
+          type: 'array',
+          definitions: { Id: { type: 'integer' } },
+          items: { [key]: { default: { $ref: '#/definitions/Id' } } },
+        },
+      })
+      expect(rows.definition?.outputSchema).toMatchObject({
+        properties: {
+          result: {
+            items: { [key]: { default: { $ref: '#/properties/result/definitions/Id' } } },
+          },
+        },
+      })
+    }
+  })
+
   it('rejects remote refs in declared MCP results without fetching', async () => {
     if (ack === undefined) throw new Error('no function')
     const remote = ack.withRegistration({

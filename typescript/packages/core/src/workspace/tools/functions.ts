@@ -126,6 +126,20 @@ function nestedResult(schema: JsonValue, names = false): JsonValue {
 }
 
 /**
+ * `schema` as every MCP protocol takes one, an object's: what is none is
+ * under its `result`.
+ */
+function objectSchema(schema: Readonly<Record<string, JsonValue>>): Record<string, JsonValue> {
+  if (schema.type === 'object') return schema
+  return {
+    ...(schema.$schema === undefined ? {} : { $schema: schema.$schema }),
+    type: 'object',
+    properties: { result: nestedResult(schema) },
+    required: ['result'],
+  }
+}
+
+/**
  * One installed operation shared across tool interfaces.
  * Mirrors Python's `ToolFunction`.
  */
@@ -256,12 +270,7 @@ export class ToolFunction {
         inputSchema: this.inputSchema,
         annotations: { readOnlyHint: this.readOnly },
       }
-      if (schema !== null) {
-        entry.outputSchema =
-          schema.type === 'object'
-            ? schema
-            : { type: 'object', properties: { result: nestedResult(schema) }, required: ['result'] }
-      }
+      if (schema !== null) entry.outputSchema = objectSchema(schema)
       return entry
     }
     const native: Record<string, JsonValue> = {
@@ -272,6 +281,7 @@ export class ToolFunction {
       }),
       name: this.name,
     }
+    if (isRecord(native.outputSchema)) native.outputSchema = objectSchema(native.outputSchema)
     const hints = native.annotations
     if (!this.readOnly && isRecord(hints) && hints.readOnlyHint === true)
       native.annotations = { ...hints, readOnlyHint: false }
@@ -1270,7 +1280,9 @@ async function invokeStructured(
       tool &&
       source.tools.includes(tool)
     ) {
-      return (await client.callTool(tool.name, payload, signal)) as Record<string, JsonValue>
+      const schema = tool.definition?.outputSchema
+      const result = await client.callTool(tool.name, payload, signal, schema)
+      return result as Record<string, JsonValue>
     }
     if (
       source &&
