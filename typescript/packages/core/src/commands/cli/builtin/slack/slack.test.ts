@@ -273,12 +273,10 @@ describe('slack api', () => {
 
   it('links to a message and finds a user by email', async () => {
     const message = `channel=C1 message_ts=${LUNCH}`
-    const permalink = expect.stringContaining(`/archives/C1/p${LUNCH.replace('.', '')}`)
     for (const verb of ['', '-X GET ']) {
-      expect(await call(`chat.getPermalink ${verb}${message}`)).toMatchObject({
-        channel: 'C1',
-        permalink,
-      })
+      const linked = await call(`chat.getPermalink ${verb}${message}`)
+      expect(linked.channel).toBe('C1')
+      expect(linked.permalink).toContain(`/archives/C1/p${LUNCH.replace('.', '')}`)
       const found = await call(`users.lookupByEmail ${verb}email=ana@example.com`)
       expect(found.user).toMatchObject({ id: 'U1', name: 'ana' })
     }
