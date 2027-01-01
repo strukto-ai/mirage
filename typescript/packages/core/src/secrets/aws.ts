@@ -135,12 +135,14 @@ export async function sigv4(request: SigV4Request): Promise<Record<string, strin
  * credentials file can resolve, is refused. The China regions answer
  * under their own partition's domain. A redirect is not followed, so
  * no answer can carry the signed request to another host. A binary
- * secret is refused: v1 reads `SecretString` only.
+ * secret is refused: v1 reads `SecretString` only. `signal`, when
+ * given, aborts the request.
  */
 export async function fetchAwsSmSigned(
   config: AWSSMConfig,
   ref: string,
   now: Date = new Date(),
+  signal?: AbortSignal,
 ): Promise<ResolvedSecret> {
   if (ref === '') {
     throw new SecretsError("the 'aws-sm' source needs a ref: the SecretId (name or ARN)")
@@ -180,7 +182,13 @@ export async function fetchAwsSmSigned(
     secretAccessKey: awsSecretAccessKey,
     sessionToken: awsSessionToken,
   })
-  const response = await fetch(url, { method: 'POST', headers, body, redirect: 'manual' })
+  const response = await fetch(url, {
+    method: 'POST',
+    headers,
+    body,
+    redirect: 'manual',
+    ...(signal ? { signal } : {}),
+  })
   const text = await response.text()
   let answer: Record<string, unknown> = {}
   try {

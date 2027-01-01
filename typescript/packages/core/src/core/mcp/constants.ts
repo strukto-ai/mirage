@@ -14,6 +14,8 @@
 
 /** Seconds one MCP request may wait for its answer. */
 export const TIMEOUT = 300
+/** Seconds to wait for an MCP session to end or a command to stop. */
+export const CLOSE_TIMEOUT = 5
 /** Pages of tools read before the listing is refused. */
 export const MAX_PAGES = 64
 /** Bytes one MCP reply may carry, and a whole tool listing across its pages. */

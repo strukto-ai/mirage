@@ -31,6 +31,7 @@ import { GrantTokenManager } from '../../auth/oauth/grant.ts'
 import type { MCPConfig } from './config.ts'
 import {
   CANCEL_NOTICE_SECONDS,
+  CLOSE_TIMEOUT,
   MAX_PAGES,
   MAX_REPLY,
   REPLY_ENCODING,
@@ -425,6 +426,7 @@ async function skills(
  */
 export class MCPClient extends BackendClient {
   private opening: Promise<Client> | null = null
+  private openingAbort: AbortController | null = null
   private readonly calls = new Map<Promise<Client>, number>()
   private readonly dropped = new Set<Promise<Client>>()
   private readonly closing = new Set<Promise<void>>()
@@ -451,8 +453,12 @@ export class MCPClient extends BackendClient {
     return authHeaders(this.config.headers, this.config.auth)
   }
 
-  /** An initialized client, which the caller closes; `shared` holds every reply to one cap. */
-  async connect(signal?: AbortSignal, shared = false): Promise<Client> {
+  /**
+   * An initialized client, which the caller closes. `shared` holds every
+   * reply to one cap. `signal` stops the handshake. On failure, `ending`
+   * bounds the cleanup wait, which otherwise lasts up to `CLOSE_TIMEOUT`.
+   */
+  async connect(signal?: AbortSignal, shared = false, ending?: AbortSignal): Promise<Client> {
     const { Client, StreamableHTTPClientTransport } = await import('@modelcontextprotocol/client')
     const command = this.config.command
     let transport: Transport
@@ -461,7 +467,12 @@ export class MCPClient extends BackendClient {
       if (machine === null || !isPipeTransport(machine)) {
         throw new Error(`machine '${this.config.machine ?? ''}' cannot run an MCP server's command`)
       }
-      await machine.ensureConnected(signal)
+      try {
+        await machine.ensureConnected(signal)
+      } catch (error) {
+        signal?.throwIfAborted()
+        throw error
+      }
       const argv = [command, ...(this.config.args ?? [])] as const
       const env = { ...machine.config.env, ...this.config.env }
       transport = stdio(machine, argv, env, this.config.cwd ?? null, shared, signal)
@@ -478,9 +489,13 @@ export class MCPClient extends BackendClient {
     }
     const client = new Client({ name: 'mirage', version: VERSION }, { listMaxPages: MAX_PAGES })
     try {
-      await client.connect(transport, { timeout: TIMEOUT * 1000, ...(signal ? { signal } : {}) })
+      await abortable(
+        client.connect(transport, { timeout: TIMEOUT * 1000, ...(signal ? { signal } : {}) }),
+        signal,
+      )
     } catch (error) {
-      await client.close()
+      await this.shut(client, ending)
+      signal?.throwIfAborted()
       throw error
     }
     return client
@@ -489,32 +504,46 @@ export class MCPClient extends BackendClient {
   /**
    * End the server's MCP session, then close the client, which aborts a
    * session end still in flight; or close the client of a command, which
-   * stops it. Either waits at most the call timeout and never past `signal`.
+   * stops it. Wait at most `CLOSE_TIMEOUT` for the session end or command
+   * stop, and never past `signal`.
    */
   private async shut(client: Client, signal?: AbortSignal): Promise<void> {
     const command = typeof this.config.command === 'string'
-    const ending = command
-      ? client.close()
-      : (client.transport as StreamableHTTPClientTransport | undefined)?.terminateSession()
-    let timer: ReturnType<typeof setTimeout> | undefined
-    try {
-      await abortable(
-        Promise.race([
-          ending,
-          new Promise<never>((_, reject) => {
-            timer = setTimeout(() => {
-              reject(new Error('the server did not end the session in time'))
-            }, TIMEOUT * 1000)
-          }),
-        ]),
-        signal,
-      )
-    } catch (error) {
-      logger.debug?.(`MCP session end failed: ${String(error)}`)
-    } finally {
-      clearTimeout(timer)
+    let ending: Promise<void> | undefined
+    if (command) {
+      ending = client.close().catch((error: unknown) => {
+        logger.debug?.(`MCP client close failed: ${String(error)}`)
+      })
+    } else if (signal?.aborted !== true) {
+      ending = (client.transport as StreamableHTTPClientTransport | undefined)?.terminateSession()
     }
-    if (!command) await client.close()
+    if (ending !== undefined) {
+      let timer: ReturnType<typeof setTimeout> | undefined
+      try {
+        await abortable(
+          Promise.race([
+            ending,
+            new Promise<never>((_, reject) => {
+              timer = setTimeout(() => {
+                reject(new Error('the server did not end the session in time'))
+              }, CLOSE_TIMEOUT * 1000)
+            }),
+          ]),
+          signal,
+        )
+      } catch (error) {
+        logger.debug?.(`MCP session end failed: ${String(error)}`)
+      } finally {
+        clearTimeout(timer)
+      }
+    }
+    if (!command) {
+      try {
+        await client.close()
+      } catch (error) {
+        logger.debug?.(`MCP client close failed: ${String(error)}`)
+      }
+    }
   }
 
   /** Shut `opening` in the background, kept in `closing` so `close` joins it. */
@@ -542,7 +571,7 @@ export class MCPClient extends BackendClient {
     shared = false,
     ending: AbortSignal | undefined = signal,
   ): Promise<T> {
-    const client = await this.connect(signal, shared)
+    const client = await this.connect(signal, shared, ending)
     try {
       return await use(client)
     } finally {
@@ -553,7 +582,8 @@ export class MCPClient extends BackendClient {
   /** The kept client's opening, started when there is none. */
   private kept(): Promise<Client> {
     if (this.opening === null) {
-      const opening = this.connect()
+      this.openingAbort = new AbortController()
+      const opening = this.connect(this.openingAbort.signal)
       this.opening = opening
       opening.catch(() => {
         if (this.opening === opening) this.opening = null
@@ -586,9 +616,9 @@ export class MCPClient extends BackendClient {
    * The server's title, every tool it lists, and the capabilities it declares
    * among `tools`, `resources` and `prompts`; a server that declares resources
    * or prompts but no tools lists none. The SDK reads every page, all held to
-   * one reply cap and one `TIMEOUT`, and stops when `signal` aborts; ending
-   * the session, a command's stop included, is held to that `TIMEOUT` alone,
-   * as Python's `list_tools` holds it.
+   * one reply cap and one `TIMEOUT`, and stops when `signal` aborts.
+   * Even on caller abort, allow up to `CLOSE_TIMEOUT` to end the session
+   * or stop the command, within the original listing deadline.
    */
   async listTools(signal?: AbortSignal): Promise<[string, Tool[], ReadonlySet<string>]> {
     const timeout = AbortSignal.timeout(TIMEOUT * 1000)
@@ -705,6 +735,8 @@ export class MCPClient extends BackendClient {
   override async close(): Promise<void> {
     const openings = [...(this.opening === null ? [] : [this.opening]), ...this.dropped]
     this.opening = null
+    this.openingAbort?.abort(new Error('the MCP client closed'))
+    this.openingAbort = null
     this.dropped.clear()
     for (const opening of openings) void this.shutting(opening)
     while (this.closing.size > 0) await Promise.allSettled([...this.closing])

@@ -16,6 +16,7 @@ import { mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync } from 'no
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
+  Client,
   INVALID_PARAMS,
   INVALID_REQUEST,
   METHOD_NOT_FOUND,
@@ -36,10 +37,12 @@ import { buildCli, mcpSource } from '../../commands/cli/mcp/build.ts'
 import { mcpCli } from '../../commands/cli/mcp/index.ts'
 import { MCPConfig } from './config.ts'
 import { shellJoin } from '../../shell/join.ts'
+import { Future } from '../../stdlib/asyncio.ts'
+import { captureLogs } from '../../test-utils.ts'
 import { parseConfigWithSchema } from '../../vfs/secrets.ts'
 import { RAMVFS } from '../../vfs/ram/ram.ts'
 import { Workspace } from '../../workspace/workspace/workspace.ts'
-import { MAX_REPLY, REPLY_ENCODING, REPLY_TOO_LARGE, TIMEOUT } from './constants.ts'
+import { CLOSE_TIMEOUT, MAX_REPLY, REPLY_ENCODING, REPLY_TOO_LARGE } from './constants.ts'
 import { answered, MCPClient, refusal, replyCap } from './client.ts'
 
 async function kept(use: (ws: Workspace, fake: FakeMCP) => Promise<void>): Promise<FakeMCP> {
@@ -238,18 +241,103 @@ describe('MCPClient', () => {
     }
   })
 
-  it('cuts a session end the server never answers off after the call timeout', async () => {
+  it.each(['initialize', 'notifications/initialized'])('closes during a hung %s', async (rpc) => {
     const fake = await servedMcp()
     const client = new MCPClient(parseConfigWithSchema(MCPConfig, bearerConfig(fake)))
     try {
-      await client.callTool('list_items', {})
-      fake.stalling = true
+      fake.hungRpc = rpc
+      const call = client.callTool('list_items', {})
+      const arrived = await vi.waitFor(() => {
+        const match = fake.requests.find((request) => request.rpc === rpc)
+        expect(match).toBeDefined()
+        return match
+      })
+      await Promise.all([
+        expect(call).rejects.toMatchObject({ message: 'the MCP client closed' }),
+        client.close(),
+      ])
+      const deletes = fake.requests
+        .filter((request) => request.method === 'DELETE')
+        .map((request) => request.session)
+      expect(deletes).toEqual(rpc === 'notifications/initialized' ? [arrived?.session] : [])
+    } finally {
+      await fake.close()
+    }
+  })
+
+  it('bounds a hung DELETE when closed during notifications/initialized', async () => {
+    const fake = await servedMcp()
+    const client = new MCPClient(parseConfigWithSchema(MCPConfig, bearerConfig(fake)))
+    try {
+      fake.hungRpc = 'notifications/initialized'
+      fake.hungDelete = true
+      const call = client.callTool('list_items', {})
+      await vi.waitFor(() => {
+        expect(fake.requests.map((request) => request.rpc)).toContain('notifications/initialized')
+      })
       vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
-      const closing = client.close()
+      let closed = false
+      const failed = expect(call).rejects.toMatchObject({ message: 'the MCP client closed' })
+      const closing = client.close().then(() => {
+        closed = true
+      })
+      await vi.waitFor(() => {
+        expect(fake.requests.map((request) => request.method)).toContain('DELETE')
+      })
+      expect(closed).toBe(false)
+      await vi.advanceTimersByTimeAsync(CLOSE_TIMEOUT * 1000)
+      await Promise.all([closing, failed])
+    } finally {
+      vi.useRealTimers()
+      await fake.close()
+    }
+  })
+
+  it('logs a close failure at debug during a failed connect', async () => {
+    const fake = await servedMcp()
+    const client = new MCPClient(parseConfigWithSchema(MCPConfig, bearerConfig(fake)))
+    const closeSpy = vi.spyOn(Client.prototype, 'close').mockImplementation(async function (
+      this: Client,
+    ) {
+      closeSpy.mockRestore()
+      await this.close()
+      throw new Error('close boom')
+    })
+    const logs = captureLogs()
+    try {
+      fake.hungRpc = 'notifications/initialized'
+      const call = client.callTool('list_items', {})
+      await vi.waitFor(() => {
+        expect(fake.requests.map((request) => request.rpc)).toContain('notifications/initialized')
+      })
+      await Promise.all([
+        expect(call).rejects.toMatchObject({ message: 'the MCP client closed' }),
+        client.close(),
+      ])
+      expect(logs.records).toContainEqual({
+        name: 'mirage.core.mcp.client',
+        level: 'debug',
+        message: 'MCP client close failed: Error: close boom',
+      })
+    } finally {
+      logs.restore()
+      closeSpy.mockRestore()
+      await fake.close()
+    }
+  })
+
+  it.each(['listTools', 'close'])('bounds a hung DELETE in %s by the close timeout', async (op) => {
+    const fake = await servedMcp()
+    const client = new MCPClient(parseConfigWithSchema(MCPConfig, bearerConfig(fake)))
+    try {
+      if (op === 'close') await client.callTool('list_items', {})
+      fake.hungDelete = true
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      const closing = op === 'close' ? client.close() : client.listTools()
       await vi.waitFor(() => {
         expect(fake.requests.map((r) => r.method)).toContain('DELETE')
       })
-      await vi.advanceTimersByTimeAsync(TIMEOUT * 1000)
+      await vi.advanceTimersByTimeAsync(CLOSE_TIMEOUT * 1000)
       await closing
     } finally {
       vi.useRealTimers()
@@ -329,6 +417,28 @@ describe('MCPClient', () => {
 })
 
 describe('MCPClient listings', () => {
+  it('ends the session even when the caller aborts the listing', async () => {
+    const fake = await servedMcp()
+    const client = new MCPClient(parseConfigWithSchema(MCPConfig, bearerConfig(fake)))
+    const caller = new AbortController()
+    try {
+      fake.hungRpc = 'tools/list'
+      const listing = client.listTools(caller.signal)
+      const request = await vi.waitFor(() => {
+        const found = fake.requests.find((r) => r.rpc === 'tools/list')
+        expect(found?.session).toBeTruthy()
+        return found
+      })
+      caller.abort(new Error('caller stopped listing'))
+      await expect(listing).rejects.toThrow('caller stopped listing')
+      expect(fake.requests.filter((r) => r.method === 'DELETE').map((r) => r.session)).toEqual([
+        request?.session,
+      ])
+    } finally {
+      await fake.close()
+    }
+  })
+
   it('lists no resource templates from a server that serves none', async () => {
     const fake = await servedMcp()
     const client = new MCPClient(parseConfigWithSchema(MCPConfig, bearerConfig(fake)))
@@ -522,22 +632,144 @@ describe('a command a machine runs', () => {
     await expect(mcpSource(config, new LocalMachine())).rejects.toThrow(REPLY_TOO_LARGE)
   })
 
-  it('ends the command after a stop that outlives its deadline', async () => {
-    let release = (): void => undefined
-    const held = new Promise<void>((resolve) => {
-      release = resolve
+  it('closes while the machine is connecting', async () => {
+    const machine = new LocalMachine()
+    const connecting = new Future()
+    const connect = vi.spyOn(machine, 'connect').mockReturnValue(connecting.promise)
+    const config = parseConfigWithSchema(MCPConfig, { ...STDIO_SERVER, machine: 'box' })
+    const client = new MCPClient(config, machine)
+    try {
+      const call = client.callTool('shout', { text: 'hello' })
+      await vi.waitFor(() => {
+        expect(connect).toHaveBeenCalled()
+      })
+      await Promise.all([
+        expect(call).rejects.toMatchObject({ message: 'the MCP client closed' }),
+        client.close(),
+      ])
+      expect(machine.commands).toEqual([])
+    } finally {
+      connecting.resolve()
+    }
+  })
+
+  function silentServer(machine: LocalMachine): { config: MCPConfig; initializing: Promise<void> } {
+    const sent = new Future()
+    const open = machine.openPipe.bind(machine)
+    machine.openPipe = async (...args) => {
+      const pipe = await open(...args)
+      const write = pipe.writer.write.bind(pipe.writer)
+      pipe.writer.write = (data) => {
+        write(data)
+        sent.resolve()
+      }
+      return pipe
+    }
+    const config = parseConfigWithSchema(MCPConfig, {
+      command: '/bin/sh',
+      args: ['-c', 'exec cat >/dev/null'],
+      machine: 'box',
     })
-    const machine = new LocalMachine('box', held)
+    return { config, initializing: sent.promise }
+  }
+
+  it('waits for the command to stop when closed during initialize', async () => {
+    const held = new Future()
+    const machine = new LocalMachine('box', held.promise)
+    const { config, initializing } = silentServer(machine)
+    const client = new MCPClient(config, machine)
+    try {
+      const call = client.callTool('shout', {})
+      await initializing
+      const failed = expect(call).rejects.toMatchObject({ message: 'the MCP client closed' })
+      let closed = false
+      const closing = client.close().then(() => {
+        closed = true
+      })
+      await vi.waitFor(() => {
+        expect(machine.stopping).toBe(1)
+      })
+      expect(closed).toBe(false)
+      held.resolve()
+      await Promise.all([closing, failed])
+      expect(machine.stopped).toBe(1)
+    } finally {
+      held.resolve()
+    }
+  })
+
+  it('does not wait for a hung initialize stop past the listing deadline', async () => {
+    const held = new Future()
+    const machine = new LocalMachine('box', held.promise)
+    const { config, initializing } = silentServer(machine)
+    const deadline = new AbortController()
+    const timeout = vi.spyOn(AbortSignal, 'timeout').mockReturnValueOnce(deadline.signal)
+    try {
+      const listing = mcpSource(config, machine)
+      await initializing
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      deadline.abort(new DOMException('expired', 'TimeoutError'))
+      await expect(listing).rejects.toMatchObject({
+        message: "cannot list the server's tools: MCP server timed out",
+      })
+      expect(machine.stopping).toBe(1)
+      expect(machine.stopped).toBe(0)
+    } finally {
+      timeout.mockRestore()
+      vi.useRealTimers()
+      held.resolve()
+      await vi.waitFor(() => {
+        expect(machine.stopped).toBe(1)
+      })
+    }
+  })
+
+  it('waits one close timeout for a hung command stop', async () => {
+    const held = new Future()
+    const machine = new LocalMachine('box', held.promise)
+    const config = parseConfigWithSchema(MCPConfig, { ...STDIO_SERVER, machine: 'box' })
+    const client = new MCPClient(config, machine)
+    try {
+      await client.callTool('shout', { text: 'hello' })
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      let closed = false
+      const closing = client.close().then(() => {
+        closed = true
+      })
+      await vi.advanceTimersByTimeAsync(CLOSE_TIMEOUT * 1000 - 1)
+      expect(machine.stopping).toBe(1)
+      expect(closed).toBe(false)
+      await vi.advanceTimersByTimeAsync(1)
+      await closing
+      expect(machine.stopped).toBe(0)
+    } finally {
+      vi.useRealTimers()
+      held.resolve()
+      await vi.waitFor(() => {
+        expect(machine.stopped).toBe(1)
+      })
+    }
+  })
+
+  it('returns immediately when the signal has aborted before the command stop', async () => {
+    const held = new Future()
+    const machine = new LocalMachine('box', held.promise)
     const config = parseConfigWithSchema(MCPConfig, { ...STDIO_SERVER, machine: 'box' })
     const deadline = new AbortController()
-    const tools = await new MCPClient(config, machine).session(async (client) => {
-      const listed = await client.listTools()
-      deadline.abort()
-      return listed.tools
-    }, deadline.signal)
-    expect(tools.map((tool) => tool.name)).toEqual(['shout'])
-    expect(machine.stopped).toBe(0)
-    release()
+    try {
+      const tools = await new MCPClient(config, machine).session(async (client) => {
+        const listed = await client.listTools()
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+        deadline.abort()
+        return listed.tools
+      }, deadline.signal)
+      expect(tools.map((tool) => tool.name)).toEqual(['shout'])
+      expect(machine.stopping).toBe(1)
+      expect(machine.stopped).toBe(0)
+    } finally {
+      vi.useRealTimers()
+      held.resolve()
+    }
     await vi.waitFor(() => {
       expect(machine.stopped).toBe(1)
     })

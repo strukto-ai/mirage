@@ -94,6 +94,8 @@ class FakeMCP:
             answers.
         hung_delete (bool): a DELETE, which ends an MCP session, is not
             answered until this is cleared.
+        hung_rpc (str | None): a method whose POST is held until
+            disconnect, setting ``received`` on arrival.
         down (bool): every request is answered 503.
         oversized (dict[str, str]): MCP methods answered with a body
             past the reply cap, of the content type each maps to.
@@ -119,6 +121,8 @@ class FakeMCP:
     repeating: bool = False
     page_delay: float = 0.0
     hung_delete: bool = False
+    hung_rpc: str | None = None
+    received: asyncio.Event = field(default_factory=asyncio.Event)
     down: bool = False
     oversized: dict[str, str] = field(default_factory=dict)
     encoding: str | None = None
@@ -555,6 +559,11 @@ def _guard(
                 "accept-encoding": headers.get("accept-encoding", ""),
             }
         )
+        if mcp == fake.hung_rpc:
+            fake.received.set()
+            while (await receive())["type"] != "http.disconnect":
+                pass
+            return
         while fake.hung_delete and scope["method"] == "DELETE":
             await anyio.sleep(0.05)
         if scope["path"] == "/redirect":

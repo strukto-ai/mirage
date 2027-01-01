@@ -14,6 +14,7 @@
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
+import { Future } from '../stdlib/asyncio.ts'
 import { fetchAwsSmSigned, sigv4 } from './aws.ts'
 import { AWSSMConfig } from './config.ts'
 import { SecretsError } from './errors.ts'
@@ -95,6 +96,23 @@ describe('fetchAwsSmSigned', () => {
     expect(request?.headers.get('authorization')).toMatch(
       /^AWS4-HMAC-SHA256 Credential=AKIATEST\/\d{8}\/us-east-1\/secretsmanager\/aws4_request, SignedHeaders=content-type;host;x-amz-date;x-amz-target, Signature=[0-9a-f]{64}$/,
     )
+  })
+
+  it('aborts an in-flight signed GetSecretValue request', async () => {
+    const caller = new AbortController()
+    const started = new Future()
+    vi.stubGlobal('fetch', (_url: string, init: RequestInit) => {
+      started.resolve()
+      return new Promise<Response>((_resolve, reject) => {
+        init.signal?.addEventListener('abort', () => {
+          reject(new DOMException('request aborted', 'AbortError'))
+        })
+      })
+    })
+    const secret = fetchAwsSmSigned(config, 'prod/github', undefined, caller.signal)
+    await started.promise
+    caller.abort()
+    await expect(secret).rejects.toMatchObject({ name: 'AbortError' })
   })
 
   it('reads a China region under its own partition’s domain', async () => {

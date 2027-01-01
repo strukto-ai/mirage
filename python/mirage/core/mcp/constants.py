@@ -16,6 +16,8 @@
 CONNECT_TIMEOUT = 60.0
 # Seconds one MCP request may wait for its answer.
 TIMEOUT = 300.0
+# Seconds per HTTP session-end phase or to wait for a command to stop.
+CLOSE_TIMEOUT = 5.0
 # Pages of tools read before the listing is refused.
 MAX_PAGES = 64
 # Bytes one MCP reply may carry, and a whole tool listing across its pages.

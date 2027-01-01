@@ -294,6 +294,23 @@ describe('mcpCli', () => {
     }
   })
 
+  it.each(['initialize', 'notifications/initialized'])(
+    'reports a listing timeout when %s hangs',
+    async (rpc) => {
+      const fake = await servedMcp()
+      try {
+        limits.timeout = 1
+        fake.hungRpc = rpc
+        await expect(mcpCli(bearerConfig(fake))).rejects.toMatchObject({
+          message: "cannot list the server's tools: MCP server timed out",
+        })
+        expect(fake.requests.map((request) => request.rpc)).toContain(rpc)
+      } finally {
+        await fake.close()
+      }
+    },
+  )
+
   it('gives a tool listing one deadline across its pages', async () => {
     const fake = await servedMcp()
     try {
