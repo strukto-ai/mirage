@@ -1241,6 +1241,11 @@ impl Digests {
         }
     }
 
+    fn unbuilt_index(&self) -> Option<usize> {
+        // Prepending in reverse scan order keeps the scan order in each chain.
+        (self.left > 0).then(|| two_ended_index(self.next.len(), self.left))
+    }
+
     fn push(&mut self, at: usize, digest: u64) {
         let chain = self.chain(digest);
         self.next[at] = self.heads[chain];
@@ -1249,16 +1254,16 @@ impl Digests {
     }
 }
 
-impl Subtracting {
-    /// Index of a one-based comparison in the scan from both ends.
-    fn two_ended_index(len: usize, step: usize) -> usize {
-        if step % 2 == 0 {
-            len - step / 2
-        } else {
-            step / 2
-        }
+/// Index of a one-based comparison in the scan from both ends.
+fn two_ended_index(len: usize, step: usize) -> usize {
+    if step % 2 == 0 {
+        len - step / 2
+    } else {
+        step / 2
     }
+}
 
+impl Subtracting {
     /// The scan `_minus`'s operands ask for, when both are arrays and the
     /// first is not empty.
     pub(crate) fn begin(args: &[Value]) -> Option<Subtracting> {
@@ -1325,9 +1330,7 @@ impl Subtracting {
                 return None;
             }
             if let Some(digests) = &mut self.digests {
-                if digests.left > 0 {
-                    // Prepending in reverse scan order keeps the scan order in each chain.
-                    let at = Self::two_ended_index(self.without.len(), digests.left);
+                if let Some(at) = digests.unbuilt_index() {
                     let other = &self.without[at];
                     digests.push(at, other.digest(digests.reach, budget));
                     continue;
@@ -1344,7 +1347,7 @@ impl Subtracting {
             });
             if link > 0 {
                 let at = match &self.digests {
-                    None => Self::two_ended_index(self.without.len(), link),
+                    None => two_ended_index(self.without.len(), link),
                     Some(_) => link - 1,
                 };
                 self.compared = (self.at, at);
@@ -1914,8 +1917,7 @@ impl ListContainment {
         }
         if let Some(digests) = &mut self.digests {
             let shape = &self.wanted[self.shape];
-            if digests.left > 0 {
-                let at = self.items.len() - digests.left;
+            if let Some(at) = digests.unbuilt_index() {
                 let item = &self.items[at];
                 digests.push(at, item.digest_like(shape, Digests::DEPTH, budget));
                 return Contained::Searching;
@@ -3414,16 +3416,16 @@ mod tests {
     }
 
     #[test]
-    fn colliding_array_items_keep_alternating_late_matches_cheap() {
+    fn colliding_array_items_keep_alternating_end_matches_cheap() {
         let item = |last| {
             let mut items = vec![Value::number(0.0); 16];
             items.push(Value::number(f64::from(last)));
             Value::array(items)
         };
-        let candidates = Value::array((0..4000).map(item).collect());
-        let wanted = Value::array((0..1000).map(|i| item(3999 - i % 2)).collect());
+        let candidates = Value::array((1..=4000).map(item).collect());
+        let late = Value::array((0..1000).map(|i| item(4000 - i % 2)).collect());
 
-        let args = [Value::Null, wanted.clone(), candidates.clone()];
+        let args = [Value::Null, late.clone(), candidates.clone()];
         let mut subtracting = Subtracting::begin(&args).unwrap();
         let kept = (0..64)
             .find_map(|_| subtracting.run(&mut { meter::STEPS }))
@@ -3431,11 +3433,19 @@ mod tests {
         assert!(matches!(kept, Ok(Value::Array(items)) if items.is_empty()));
         assert!(subtracting.digests.is_some());
 
-        let mut containing = Containing::begin(&candidates, &wanted).unwrap();
-        let found = (0..64)
-            .find_map(|_| containing.run(&mut { meter::STEPS }))
-            .expect("too many drains for array containment");
-        assert!(matches!(found, Ok(Value::True)));
+        let early_after_build = Value::array(
+            [item(3999), item(4000)]
+                .into_iter()
+                .chain((0..1000).map(|i| item(1 + i % 2)))
+                .collect(),
+        );
+        for wanted in [late, early_after_build] {
+            let mut containing = Containing::begin(&candidates, &wanted).unwrap();
+            let found = (0..64)
+                .find_map(|_| containing.run(&mut { meter::STEPS }))
+                .expect("too many drains for array containment");
+            assert!(matches!(found, Ok(Value::True)));
+        }
     }
 
     /// The first digest is the same for all items of each kind.
