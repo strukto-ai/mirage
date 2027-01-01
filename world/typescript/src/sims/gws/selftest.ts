@@ -1294,6 +1294,25 @@ async function driveLinksHttp(at: string): Promise<void> {
     pdfText(pdfOf('東京 café')),
     '?? café',
   )
+  eq(
+    'drive links: an exported PDF keeps dashes, curly quotes, bullets and tabs',
+    pdfText(pdfOf('•\tMove-out – “August 7”…')),
+    '•    Move-out – “August 7”…',
+  )
+  const drawn = [
+    ...pdfOf(`${'word '.repeat(40)}\n${'x'.repeat(200)}\n\n  end`)
+      .toString('latin1')
+      .matchAll(/\(([^)]*)\) Tj/g),
+  ].map(([, line = '']) => line)
+  eq(
+    'drive links: an exported PDF wraps a line longer than its page',
+    [drawn.every((line) => line.length <= 80), drawn[0] ?? null, drawn.slice(3)],
+    [
+      true,
+      'word '.repeat(16).trim(),
+      ['x'.repeat(80), 'x'.repeat(80), 'x'.repeat(40), '', '  end'],
+    ],
+  )
   const plain = await uploaded('notes.csv', 'text/csv')
   eq(
     'drive links: a plain file opens in the preview',
