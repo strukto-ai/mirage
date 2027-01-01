@@ -198,6 +198,7 @@ READS = {
     "get_many",
     "list_dir",
     "read_dirs",
+    "read_ahead",
     "held_dirs",
     "serves_listing",
     "serves_row",

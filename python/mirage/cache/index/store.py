@@ -23,7 +23,6 @@ from mirage.cache.index.config import (
     ListResult,
     LookupResult,
 )
-from mirage.cache.index.constants import TREE_READ_PAGE
 from mirage.errors.fs import enoent
 from mirage.errors.types import WalkDeclinedError
 from mirage.types import FileStat, FileType
@@ -40,6 +39,8 @@ class IndexCacheStore:
         clock (Clock | None): the clock every expiry in this index is
             stamped and compared on; None means the system clock.
     """
+
+    read_ahead: int = 1
 
     def __init__(self, clock: Clock | None = None) -> None:
         super().__init__()
@@ -490,7 +491,8 @@ class IndexCacheStore:
         further than the last folder, and leaves its rows to ``get``.
 
         Args:
-            folders (Sequence[str]): the directory keys still to open.
+            folders (Sequence[str]): the directory keys still to open, a
+                walk handing the last ``read_ahead`` of them.
             excluded (tuple[str, ...]): nested mounts to stay out of.
         """
         return {folders[-1]: DirRead(await self.list_dir(folders[-1]))}
@@ -557,7 +559,7 @@ class IndexCacheStore:
             folder = pending[-1]
             read = ahead.pop(folder, None)
             if read is None or not self.serves_ahead(read):
-                ahead = await self.read_dirs(pending[-TREE_READ_PAGE:])
+                ahead = await self.read_dirs(pending[-self.read_ahead :])
                 read = ahead.pop(folder, None)
             if (
                 read is None
@@ -570,7 +572,7 @@ class IndexCacheStore:
                 # The gate answered for a version, so what is read again may
                 # be served where that has not moved.
                 version = read.listing.version
-                ahead = await self.read_dirs(pending[-TREE_READ_PAGE:])
+                ahead = await self.read_dirs(pending[-self.read_ahead :])
                 read = ahead.pop(folder, None)
                 if (
                     read is None

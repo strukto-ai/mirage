@@ -90,6 +90,7 @@ class IndexView(IndexCacheStore):
         super().__init__(store.clock)
         self._unverified = False
         self._store = store
+        self.read_ahead = store.read_ahead
         self._cache = cache
         self._prefix = prefix or "/"
         self._owns = owns

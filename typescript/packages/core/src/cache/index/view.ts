@@ -31,6 +31,7 @@ import { Stored, type Served, type StoredRow, type Terms } from '../../rs/ram_in
 
 /** A mount-owned index view; delayed backend writes retain their original owner. */
 export class IndexView extends IndexCacheStore {
+  override readonly readAhead: number
   private unverified = false
   private readonly locked: boolean
   private readonly readTtl: number | undefined
@@ -77,6 +78,7 @@ export class IndexView extends IndexCacheStore {
     } = {},
   ) {
     super(inner.clock)
+    this.readAhead = inner.readAhead
     this.locked = options.locked ?? false
     this.readTtl = options.readTtl
     this.onGone = options.onGone
