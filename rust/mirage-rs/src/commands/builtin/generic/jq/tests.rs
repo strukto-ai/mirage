@@ -1115,7 +1115,7 @@ fn cancel_retires_the_stack_in_bounded_slices() {
 /// same slices as its stack.
 #[test]
 fn cancel_frees_a_paused_subtraction_across_drains() {
-    let program = "[range(10000) | [range(8), .]] - [range(3000; 6000) | [range(8), .]] | length";
+    let program = "[range(10000) | [range(16), .]] - [range(3000; 6000) | [range(16), .]] | length";
     let mut stream = open(program, 1 << 10);
     let mut wire = Vec::new();
     stream.feed(b"null", &mut wire).unwrap();

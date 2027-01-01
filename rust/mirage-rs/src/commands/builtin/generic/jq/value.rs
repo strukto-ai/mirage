@@ -416,10 +416,9 @@ const BASE: usize = 16;
 const SCAN: usize = 8;
 /// The bytes a digest reads at each end of a string.
 const DIGESTED_BYTES: usize = 64;
-/// How many items of an array a digest reads. It looks inside the values of
-/// an object that has no more fields than this.
-const DIGESTED_ITEMS: usize = 8;
-/// An object with more fields than this is digested by their number alone.
+/// The usual `width` of a digest.
+pub(crate) const DIGESTED_ITEMS: usize = 8;
+/// How many fields of the wanted object a digest of an item reads.
 const DIGESTED_FIELDS: usize = 64;
 /// The most distinct keys a parse shares between the objects it builds.
 const SHARED_KEYS: usize = 4096;
@@ -1116,17 +1115,13 @@ impl Object {
     }
 
     /// Sums the digests of its fields, so their order does not matter.
-    fn digest(&self, depth: usize, budget: &mut u64) -> u64 {
-        let depth = if self.len() > DIGESTED_ITEMS {
-            0
-        } else {
-            depth
-        };
+    fn digest(&self, (depth, width): (usize, usize), budget: &mut u64) -> u64 {
+        let depth = if self.len() > width { 0 } else { depth };
         let mut sum = 0u64;
         for (key, value) in self.iter() {
             let mut hasher = FixedState::default().build_hasher();
             digest_text(key, &mut hasher);
-            value.digest(depth, budget).hash(&mut hasher);
+            value.digest((depth, width), budget).hash(&mut hasher);
             sum = sum.wrapping_add(hasher.finish());
         }
         sum
@@ -1400,9 +1395,11 @@ impl Value {
         }
     }
 
-    /// A hash that equal values share. It reads a bounded part of the value,
-    /// at most `depth` levels deep, and spends `budget` on it.
-    pub(crate) fn digest(&self, depth: usize, budget: &mut u64) -> u64 {
+    /// A hash that equal values share. It reads `depth` levels of the value, up
+    /// to `width` items of an array and the fields of an object that has no more
+    /// than 8 times as many, and spends `budget` on it. It does not look inside
+    /// the values of an object that has more fields than `width`.
+    pub(crate) fn digest(&self, (depth, width): (usize, usize), budget: &mut u64) -> u64 {
         *budget = budget.saturating_sub(1);
         let mut hasher = FixedState::default().build_hasher();
         self.rank().hash(&mut hasher);
@@ -1414,15 +1411,15 @@ impl Value {
             Self::Array(items) => {
                 items.len().hash(&mut hasher);
                 if depth > 0 {
-                    for item in items.iter().take(DIGESTED_ITEMS) {
-                        item.digest(depth - 1, budget).hash(&mut hasher);
+                    for item in items.iter().take(width) {
+                        item.digest((depth - 1, width), budget).hash(&mut hasher);
                     }
                 }
             }
             Self::Object(fields) => {
                 fields.len().hash(&mut hasher);
-                if depth > 0 && fields.len() <= DIGESTED_FIELDS {
-                    fields.digest(depth - 1, budget).hash(&mut hasher);
+                if depth > 0 && fields.len() <= 8 * width {
+                    fields.digest((depth - 1, width), budget).hash(&mut hasher);
                 }
             }
         }
@@ -1432,7 +1429,7 @@ impl Value {
     /// The digest of only the fields `shape` has too, between objects.
     pub(crate) fn digest_like(&self, shape: &Value, depth: usize, budget: &mut u64) -> u64 {
         let (Self::Object(fields), Self::Object(shape)) = (self, shape) else {
-            return self.digest(depth, budget);
+            return self.digest((depth, DIGESTED_ITEMS), budget);
         };
         *budget = budget.saturating_sub(1);
         let mut hasher = FixedState::default().build_hasher();
@@ -1477,9 +1474,21 @@ impl Value {
         self.try_equals(other).unwrap_or(false)
     }
 
+    /// Whether the two are equal, if that can be told at once.
+    pub(crate) fn quick_equals(&self, other: &Value) -> Option<bool> {
+        if let (Self::String(a), Self::String(b)) = (self, other)
+            && (a.len() != b.len() || a.len() <= 64)
+        {
+            return Some(a.as_str() == b.as_str());
+        }
+        same(self, other)
+            .or_else(|| scalar_order(self, other))
+            .map(|order| order == Ordering::Equal)
+    }
+
     pub(crate) fn try_equals(&self, other: &Value) -> Result<bool, TooDeep> {
-        if let Some(order) = same(self, other).or_else(|| scalar_order(self, other)) {
-            return Ok(order == Ordering::Equal);
+        if let Some(equal) = self.quick_equals(other) {
+            return Ok(equal);
         }
         let _recording = meter::record_only();
         let mut budget = u64::MAX;
