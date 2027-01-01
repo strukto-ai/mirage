@@ -2368,6 +2368,48 @@ GNU_TREE = [
         "\t[--version] [--help] [--] [directory ...]\n",
         0,
     ),
+    (
+        "touch v1.10 v1.9 v1.9~; tree -v -i --noreport",
+        ".\nv1.9\nv1.9~\nv1.10\n",
+        "",
+        0,
+    ),
+    (
+        "touch a; tree -J -i --noreport",
+        '[{"type":"directory","name":".","contents":[{"type":"fi'
+        'le","name":"a"}]}]\n',
+        "",
+        0,
+    ),
+    (
+        "mkdir -p d/e; touch a d/1 d/2 d/3; tree -i --filelimit 2; echo $?; "
+        "tree -i --filelimit 2 --prune; echo $?; tree -i --filelimit 2 "
+        "--matchdirs --noreport; echo $?; tree --filelimit 2 d; echo $?",
+        ".\na\nd  [4 entries exceeds filelimit, not opening dir]\n\n2 "
+        "directories, 1 file\n2\n.\na\n\n1 directory, 1 file\n0\n.\na\nd  [4 "
+        "entries exceeds filelimit, not opening dir]\n0\nd  [4 entries "
+        "exceeds filelimit, not opening dir]\n\n1 directory, 0 files\n0\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p x/y e; printf '%0300d' 1 > x/f; printf '%0200d' 1 > x/y/g; "
+        "printf '%0500d' 1 > z; tree -i -F -d --noreport; tree -i -F "
+        "--noreport x; tree -f -i --du --sort size --noreport | tr -d '0-9[] "
+        "'; tree -f -i --sort size -r --noreport",
+        ".\ne\nx\ny\nx/\nf\ny/\ng\n.\n./x\n./x/y\n./x/y/g\n./x/f\n./e\n./z\n"
+        ".\n./z\n./x\n./x/f\n./x/y\n./x/y/g\n./e\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p x e; touch x/f; ln -s x lx; ln -s e le; tree -i --prune; "
+        "tree -i -l --prune --noreport; tree -i --prune --matchdirs -P 'e|lx'",
+        ".\nx\nf\n\n2 directories, 1 file\n.\nlx -> x\nf\nx\nf\n.\ne\nlx -> "
+        "x\n\n3 directories, 0 files\n",
+        "",
+        0,
+    ),
 ]
 
 

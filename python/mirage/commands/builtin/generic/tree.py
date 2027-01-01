@@ -3,9 +3,9 @@ import logging
 import posixpath
 from collections.abc import AsyncIterator, Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
+from functools import cmp_to_key
 from typing import Literal
 
-from mirage.commands.builtin.generic.ls import sort_by_version
 from mirage.commands.builtin.utils.formatting import (
     ls_mode_string,
     styled_time,
@@ -53,6 +53,7 @@ from mirage.types import (
 from mirage.utils.dates import iso_timestamp
 from mirage.utils.fnmatch import fnmatch
 from mirage.utils.stat_view import content_size, posix_mode
+from mirage.utils.strverscmp import strverscmp
 from mirage.view.types import (
     LinkResolve,
     LinkTargetStat,
@@ -61,7 +62,12 @@ from mirage.view.types import (
     ReaddirPath,
     StatPath,
 )
-from mirage.workspace.planner.walk import SiblingReads, WalkBudget
+from mirage.workspace.planner.types import ReadTree
+from mirage.workspace.planner.walk import (
+    SiblingReads,
+    WalkBudget,
+    first_read,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -159,13 +165,16 @@ class TreeFlags:
     identity: Identity | None = None
 
 
-async def _not_crossed(path: PathSpec, limit: int | None = None) -> list[str]:
+async def _not_crossed(
+    path: PathSpec, limit: int | None = None, remaining_depth: int = 1
+) -> list[str]:
     """List a mount point ``-x`` keeps the walk out of: empty, the way
     GNU tree draws a directory on another filesystem.
 
     Args:
         path (PathSpec): the mount point.
         limit (int | None): the walk's limit, which an empty listing meets.
+        remaining_depth (int): the levels the walk takes from here on.
     """
     return []
 
@@ -481,6 +490,34 @@ def _hit(flags: TreeFlags, pattern: str, name: str) -> bool:
     return any(not part or _fits(name, part) for part in pattern.split("|"))
 
 
+def _reads_whole(flags: TreeFlags) -> bool:
+    """Whether tree reads the whole tree before it draws any of it: an
+    operand past ``--filelimit`` is then only said not to open, and a
+    directory below it that does not open leaves the status 0.
+
+    Args:
+        flags (TreeFlags): the options.
+    """
+    return (
+        flags.du or flags.match_dirs or (flags.prune and not flags.dirs_only)
+    )
+
+
+def _pruned(flags: TreeFlags, node: _TreeNode) -> bool:
+    """Whether ``--prune`` leaves an entry out: a directory, or a link to
+    one, with nothing drawn below it, but for one ``--matchdirs`` has
+    ``-P`` pick.
+
+    Args:
+        flags (TreeFlags): the options.
+        node (_TreeNode): the entry, its own entries drawn.
+    """
+    if not node.is_dir or node.children:
+        return False
+    picked = flags.match_pattern if flags.match_dirs else None
+    return not (picked and _hit(flags, picked, node.stat.name))
+
+
 def _lets_files_through(flags: TreeFlags, root: str, directory: str) -> bool:
     """Whether ``--matchdirs`` passes a directory's own files: its path
     under the operand fits the pattern, ``*`` stopping at each ``/``.
@@ -590,16 +627,15 @@ def _sorted(flags: TreeFlags, nodes: list[_TreeNode]) -> list[_TreeNode]:
     def key(node: _TreeNode) -> tuple[float | str, ...]:
         name = node.stat.name
         if flags.sort == "size":
-            return (-content_size(node.stat), name)
+            return (-_size(flags, node), name)
         if flags.sort in ("mtime", "ctime"):
             changed = node.stat.ctime if flags.sort == "ctime" else None
             return (iso_timestamp(changed or node.stat.modified) or 0, name)
         return (name,)
 
     if flags.sort == "version":
-        order = [
-            nodes[i] for i in sort_by_version([n.stat.name for n in nodes])
-        ]
+        by_version = cmp_to_key(strverscmp)
+        order = sorted(nodes, key=lambda node: by_version(node.stat.name))
     elif flags.sort == "none":
         order = list(nodes)
     else:
@@ -687,6 +723,7 @@ async def _open_dir(
     stat: StatFn,
     opts: _TreeOpts,
     rules: Sequence[_Ignore],
+    depth: int,
 ) -> _Listing:
     """One directory's own entries, in the order they are drawn.
 
@@ -706,6 +743,7 @@ async def _open_dir(
         stat (StatFn): the stat this subtree is read through.
         opts (_TreeOpts): the operand's walk.
         rules (Sequence[_Ignore]): the ignore rules read above it.
+        depth (int): how many levels below the operand it is.
     """
     # The mount table is read before the backend, not merged after it. A
     # directory that exists only because mounts sit under it (`/repos`
@@ -722,10 +760,11 @@ async def _open_dir(
         else []
     )
     limit = opts.budget.listing_limit(path.virtual)
+    asked = {} if limit is None else {"limit": limit}
+    if flags.max_depth is not None and flags.max_depth - depth > 1:
+        asked["remaining_depth"] = flags.max_depth - depth
     try:
-        entries = await (
-            readdir(path) if limit is None else readdir(path, limit=limit)
-        )
+        entries = await readdir(path, **asked)
     except WALK_ERRORS as exc:
         # An absence only. A directory the backend refused (EACCES,
         # ENOTSUP) is there and holds data, so it stays a warning and an
@@ -802,8 +841,12 @@ async def _open_dir(
             )
         )
     if flags.file_limit is not None and len(kept) > flags.file_limit:
+        if depth == 0 and _reads_whole(flags):
+            return _Listing(None, UNOPENABLE_MARK, 1)
         return _Listing(
-            None, f"  [{len(kept)} entries exceeds filelimit, not opening dir]"
+            None,
+            f"  [{len(kept)} entries exceeds filelimit, not opening dir]",
+            0 if depth == 0 else 1,
         )
     crossed = {id(node) for node, crossing in kept if crossing}
     return _Listing(
@@ -897,7 +940,7 @@ async def _walk_tree(
         depth (int): how far down it is.
         rules (Sequence[_Ignore]): the ignore rules read above it.
     """
-    listing = await _open_dir(node.spec, readdir, stat, opts, rules)
+    listing = await _open_dir(node.spec, readdir, stat, opts, rules, depth)
     node.note = listing.note
     yield listing.unopened
     if listing.nodes is None:
@@ -913,11 +956,10 @@ async def _walk_tree(
             child, sub_readdir, sub_stat, opts, depth + 1, listing.rules
         )
     if opts.flags.prune and not opts.flags.dirs_only:
-        nodes = [
-            n
-            for n in nodes
-            if n.stat.type != FileType.DIRECTORY or n.children or n.note
-        ]
+        nodes = [n for n in nodes if not _pruned(opts.flags, n)]
+    if opts.flags.du and opts.flags.sort == "size":
+        # A directory's size is its entries' too, so they are read first.
+        nodes = _sorted(opts.flags, nodes)
     node.children = nodes
     node.du += sum(child.du for child in nodes)
 
@@ -1133,7 +1175,7 @@ def _text_line(
 
 def _root_line(flags: TreeFlags, root: _TreeNode) -> str:
     shown = (
-        root.spec.raw_path
+        _label(flags, root.spec.raw_path)
         if root.missing
         else _meta(flags, root) + _shown(flags, root, True)
     )
@@ -1197,7 +1239,12 @@ async def _draw(
                 opts, listing, node, readdir, stat
             )
             below = await _open_dir(
-                node.spec, sub_readdir, sub_stat, opts, listing.rules
+                node.spec,
+                sub_readdir,
+                sub_stat,
+                opts,
+                listing.rules,
+                depth + 1,
             )
             node.note = below.note
             drawing.unopened += below.unopened
@@ -1478,7 +1525,7 @@ async def _rendered(
         if flags.follow and opts.resolve is not None:
             opts.seen.add(opts.resolve(path.virtual))
         if live:
-            listing = await _open_dir(spec, readdir, stat, opts, ())
+            listing = await _open_dir(spec, readdir, stat, opts, (), 0)
             root.children, root.note = listing.nodes, listing.note
             drawing = _Drawing(
                 [_root_line(flags, root)], unopened=listing.unopened
@@ -1517,7 +1564,7 @@ async def _rendered(
             total_files += counted[1]
         # A directory below the root it could not open is marked inline
         # and makes the run exit 2, as tree does, with nothing on stderr.
-        failed = failed or root.unopened > 0
+        failed = failed or (root.unopened > 0 and not _reads_whole(flags))
     # A walk past walk_limit, or one a store failed on, draws what it
     # listed and says where it stopped, exiting 2 as for a directory it
     # could not open.
@@ -1654,7 +1701,10 @@ __all__ = ["facts", "tree"]
 
 
 def listing_reads(
-    flags: TreeFlags, mounts: MountView | None, whole: bool
+    flags: TreeFlags,
+    mounts: MountView | None,
+    whole: bool,
+    read_tree: ReadTree,
 ) -> SiblingReads | None:
     """The listings a walk under ``flags`` reads ahead; None where it does
     not open every folder its line shows in name order: another sort, a
@@ -1665,11 +1715,13 @@ def listing_reads(
         flags (TreeFlags): the options.
         mounts (MountView | None): the mount boundaries.
         whole (bool): the walk reads each operand as one subtree.
+        read_tree (ReadTree): what the walk reads with.
     """
     if mounts is None:
         return None
+    first = first_read(read_tree, mounts, flags.max_depth)
     if whole:
-        return SiblingReads(mounts.concurrent_reads, whole=True)
+        return SiblingReads(mounts.concurrent_reads, whole=True, first=first)
     if (
         flags.sort != "name"
         or flags.reverse
@@ -1684,6 +1736,7 @@ def listing_reads(
         enters=lambda virtual, row: opens_name(
             flags, virtual.rpartition("/")[2]
         ),
+        first=first,
     )
 
 
@@ -1777,7 +1830,8 @@ def parse_flags(flags: Mapping[str, FlagValue]) -> TreeFlags | IOResult:
         sizes=fl.as_bool("s"),
         dates=fl.as_bool("D") or time_format is not None,
         perms=fl.as_bool("p"),
-        classify=fl.as_bool("F"),
+        # Where every name is a directory's, none is marked as one.
+        classify=fl.as_bool("F") and not fl.as_bool("d"),
         sort=sort,
         reverse=fl.as_bool("r"),
         dirs_first=grouped[-1:] == ["dirsfirst"],

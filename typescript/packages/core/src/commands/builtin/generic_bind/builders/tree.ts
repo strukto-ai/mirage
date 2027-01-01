@@ -51,7 +51,6 @@ const tree: CommandFn = async (_client, paths, _texts, ctx) => {
   const mounts = mountsOf(ctx)
   const whole = files.answers('read_tree') && parsed.maxDepth === null && !parsed.follow
   const local = resolved.some((path) => listsLocally(mounts, path))
-  const reads = local ? null : listingReads(parsed, mounts, whole, files.signal)
   let readTree = files.readTree
   if (whole && !local && files.answers('walk_tree') && readsTypesOnly(parsed)) {
     readTree = pagedSubtrees(
@@ -62,6 +61,7 @@ const tree: CommandFn = async (_client, paths, _texts, ctx) => {
       new Set(parsed.gitignore ? ['.gitignore'] : []),
     )
   }
+  const reads = local ? null : listingReads(parsed, mounts, whole, readTree, files.signal)
   const [readdir, stat] = treeWalk<string[], FileStat>(
     readTree,
     files.readdir,
