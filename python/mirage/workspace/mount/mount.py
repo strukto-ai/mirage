@@ -3221,18 +3221,13 @@ class MountEntry:
     ) -> list[FileEntry | MissingPathError] | None:
         """Collect only requested answers while the mount is held.
 
-        A request for no lines asks for each file's stat alone, so it
-        leaves out a path whose stat the stored listings answer, and is
-        not sent when they answer every one. A file this command listed
-        answers with its row. A whole read skips listed
-        folders and files sized past the remaining budget. Explicit reads
-        also skip names proved absent by a listing this command fetched.
-        An older listing cannot rule out a file another client created.
-        The VFS gets that budget as ``inline_bytes`` if its ``read_many``
-        accepts it.
+        A request for no lines asks for each file's stat alone. What the
+        kept listings already say is not asked for (``_take_known``), and
+        nothing is sent when they answer every path. The VFS gets the
+        budget as ``inline_bytes`` if its ``read_many`` accepts it.
         An explicit request for bytes names a command's own operands,
         which it opens one by one: each one the VFS was asked for and left
-        out is stat'ed (``_with_misses``). A request for stats alone
+        out is stat'ed (``_with_known``). A request for stats alone
         leaves them to the command, which may list a folder rather than
         stat it.
 
@@ -3251,11 +3246,6 @@ class MountEntry:
         room = memory_room()
         inline_bytes = limit if room is None else min(limit, room)
 
-        def fresh(scope: PathSpec) -> bool:
-            return self.index.listed_this_command(
-                folder_of(index_key(self.prefix, scope))
-            )
-
         async def collect() -> list[FileEntry | MissingPathError] | None:
             return await self._read_many(
                 scopes,
@@ -3270,36 +3260,70 @@ class MountEntry:
 
         async with self.use():
             if self._lists and (rows_only or whole):
-                left = inline_bytes
-                for path, scope in list(scopes.items()):
-                    try:
-                        row = await self._stored("stat", scope, self.index)
-                    except FileNotFoundError:
-                        if rows_only:
-                            del scopes[path]
-                        elif explicit and fresh(scope):
-                            known[path] = MissingPathError(scope)
-                        continue
-                    if row is None:
-                        continue
-                    size = row.size or 0
-                    if (
-                        rows_only
-                        and row.type == FileType.FILE
-                        and fresh(scope)
-                    ):
-                        known[path] = FileRead(scope, b"", stat=row)
-                    elif (
-                        rows_only
-                        or row.type == FileType.DIRECTORY
-                        or size > left
-                    ):
-                        del scopes[path]
-                    else:
-                        left -= size
+                known = await self._take_known(
+                    scopes, inline_bytes, explicit, rows_only
+                )
             if not scopes:
                 return None
             return await self._framed(collect)
+
+    async def _take_known(
+        self,
+        scopes: dict[str, PathSpec],
+        budget: int,
+        explicit: bool,
+        rows_only: bool,
+    ) -> dict[str, FileRead | MissingPathError]:
+        """What the kept listings say of ``scopes``, and out of ``scopes``
+        what need not be asked for.
+
+        Where only stats are wanted that is every path they answer, a file
+        this command listed answering with its row. A whole read leaves out
+        folders, and files sized past the remaining budget. An explicit one
+        also takes a name that a listing this command fetched proves absent;
+        an older listing cannot rule out a file another client created.
+
+        Args:
+            scopes (dict[str, PathSpec]): the files by virtual path, keyed
+                below the mount.
+            budget (int): the most bytes a whole read holds.
+            explicit (bool): whether the paths are a command's operands.
+            rows_only (bool): whether only stats are wanted.
+        """
+        known: dict[str, FileRead | MissingPathError] = {}
+        for path, scope in list(scopes.items()):
+            try:
+                row = await self._stored("stat", scope, self.index)
+            except FileNotFoundError:
+                if rows_only:
+                    del scopes[path]
+                elif explicit and self._listed_now(scope):
+                    known[path] = MissingPathError(scope)
+                continue
+            if row is None:
+                continue
+            size = row.size or 0
+            if (
+                rows_only
+                and row.type == FileType.FILE
+                and self._listed_now(scope)
+            ):
+                known[path] = FileRead(scope, b"", stat=row)
+            elif rows_only or row.type == FileType.DIRECTORY or size > budget:
+                del scopes[path]
+            else:
+                budget -= size
+        return known
+
+    def _listed_now(self, scope: PathSpec) -> bool:
+        """Whether this command listed the folder that holds a path.
+
+        Args:
+            scope (PathSpec): the path, keyed below the mount.
+        """
+        return self.index.listed_this_command(
+            folder_of(index_key(self.prefix, scope))
+        )
 
     async def _read_many(
         self,

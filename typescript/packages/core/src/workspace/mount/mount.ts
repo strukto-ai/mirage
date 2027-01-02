@@ -2880,15 +2880,11 @@ export class MountEntry {
 
   /**
    * Collect only requested answers while the mount is held. A request for no
-   * lines asks for each file's stat alone, so it leaves out a path whose stat
-   * the stored listings answer, and is not sent when they answer every one. A
-   * file this command listed answers with its row. A whole read skips listed
-   * folders and files sized past the remaining budget.
-   * Explicit reads also skip names proved absent by a listing this command
-   * fetched. An older listing cannot rule out a file another client created.
-   * The VFS gets that budget as `inlineBytes`. An explicit request for bytes
-   * names a command's own operands, which it opens one by one: each one the
-   * VFS was asked for and left out is stat'ed (`withMisses`). A request for
+   * lines asks for each file's stat alone. What the kept listings already say
+   * is not asked for (`takeKnown`), and nothing is sent when they answer every
+   * path. The VFS gets the budget as `inlineBytes`. An explicit request for
+   * bytes names a command's own operands, which it opens one by one: each one
+   * the VFS was asked for and left out is stat'ed (`withKnown`). A request for
    * stats alone leaves them to the command, which may list a folder rather
    * than stat it.
    */
@@ -2901,32 +2897,13 @@ export class MountEntry {
     const scopes = new Map(paths.map((p) => [p, this.scope(p)]))
     const whole = options.firstLines === undefined && options.lastLines === undefined
     const rowsOnly = options.firstLines === 0
-    const known = new Map<string, FileRead | MissingPathError>()
     const room = memoryRoom()
     const inlineBytes = room === null ? limit : Math.min(limit, room)
     return this.use(async () => {
-      if (this.lists && (rowsOnly || whole)) {
-        let left = inlineBytes
-        const fresh = (scope: PathSpec): boolean =>
-          this.index.listedThisCommand(folderOf(indexKey(this.prefix, scope)))
-        for (const [path, scope] of [...scopes]) {
-          let row: FileStat | null
-          try {
-            row = (await this.stored('stat', scope, this.index)) as FileStat | null
-          } catch (err) {
-            if (!isEnoent(err)) throw err
-            if (rowsOnly) scopes.delete(path)
-            else if (explicit && fresh(scope)) known.set(path, new MissingPathError(scope))
-            continue
-          }
-          if (row === null) continue
-          const size = row.size ?? 0
-          if (rowsOnly && row.type === FileType.FILE && fresh(scope))
-            known.set(path, { path: scope, data: new Uint8Array(), stat: row })
-          else if (rowsOnly || row.type === FileType.DIRECTORY || size > left) scopes.delete(path)
-          else left -= size
-        }
-      }
+      const known =
+        this.lists && (rowsOnly || whole)
+          ? await this.takeKnown(scopes, inlineBytes, explicit, rowsOnly)
+          : new Map<string, FileRead | MissingPathError>()
       const asked = [...scopes].flatMap(([path, scope]) =>
         !known.has(path) && this.spells(path) ? [scope] : [],
       )
@@ -2951,6 +2928,48 @@ export class MountEntry {
         )
       })
     })
+  }
+
+  /**
+   * What the kept listings say of `scopes`, and out of `scopes` what need not be
+   * asked for. Where only stats are wanted that is every path they answer, a
+   * file this command listed answering with its row. A whole read leaves out
+   * folders, and files sized past the remaining budget. An explicit one also
+   * takes a name that a listing this command fetched proves absent; an older
+   * listing cannot rule out a file another client created. Mirrors Python's
+   * `_take_known`.
+   */
+  private async takeKnown(
+    scopes: Map<string, PathSpec>,
+    budget: number,
+    explicit: boolean,
+    rowsOnly: boolean,
+  ): Promise<Map<string, FileRead | MissingPathError>> {
+    const known = new Map<string, FileRead | MissingPathError>()
+    let left = budget
+    for (const [path, scope] of [...scopes]) {
+      let row: FileStat | null
+      try {
+        row = (await this.stored('stat', scope, this.index)) as FileStat | null
+      } catch (err) {
+        if (!isEnoent(err)) throw err
+        if (rowsOnly) scopes.delete(path)
+        else if (explicit && this.listedNow(scope)) known.set(path, new MissingPathError(scope))
+        continue
+      }
+      if (row === null) continue
+      const size = row.size ?? 0
+      if (rowsOnly && row.type === FileType.FILE && this.listedNow(scope))
+        known.set(path, { path: scope, data: new Uint8Array(), stat: row })
+      else if (rowsOnly || row.type === FileType.DIRECTORY || size > left) scopes.delete(path)
+      else left -= size
+    }
+    return known
+  }
+
+  /** Whether this command listed the folder that holds `scope`. */
+  private listedNow(scope: PathSpec): boolean {
+    return this.index.listedThisCommand(folderOf(indexKey(this.prefix, scope)))
   }
 
   /**

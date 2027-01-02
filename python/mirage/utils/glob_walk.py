@@ -786,65 +786,65 @@ async def resolve_glob_with(
         stat_many = stat_many and _within(calls, stat_many)
 
     async def expand(p: PathSpec) -> list[PathSpec]:
-        if p.pattern and not p.resolved:
-            # A trailing slash asks for directories only, and every match
-            # keeps one (`*/` -> `sub/`), the same rule the shell tier
-            # applies in workspace/expand/globs.py. The slash is not part
-            # of the spelling to rebuild, so it comes off the word here
-            # and goes back on each match; the literal answer to a
-            # zero-match glob is still the word as typed (#1065).
-            dirs_only = p.raw_path.endswith("/") and p.raw_path != p.virtual
-            word = (
-                dataclasses.replace(p, raw_path=p.raw_path.rstrip("/"))
-                if dirs_only
-                else p
+        if p.resolved or not p.pattern:
+            return [p]
+        # A trailing slash asks for directories only, and every match
+        # keeps one (`*/` -> `sub/`), the same rule the shell tier
+        # applies in workspace/expand/globs.py. The slash is not part
+        # of the spelling to rebuild, so it comes off the word here
+        # and goes back on each match; the literal answer to a
+        # zero-match glob is still the word as typed (#1065).
+        dirs_only = p.raw_path.endswith("/") and p.raw_path != p.virtual
+        word = (
+            dataclasses.replace(p, raw_path=p.raw_path.rstrip("/"))
+            if dirs_only
+            else p
+        )
+        # The hidden filter sits here, in the one loop every backend's
+        # resolve_glob runs through, because per-backend glob modules
+        # bind raw readdirs that never pass the command guards.
+        # It runs before the empty-match test so an all-hidden match set
+        # reads as no matches and falls back to the literal word,
+        # exactly what bash prints when nothing matched.
+        matched = [
+            m
+            for m in await expand_pattern(
+                readdir,
+                word,
+                access,
+                exact_stat,
+                concurrent_reads,
+                stat_many,
+                below,
             )
-            # The hidden filter sits here, in the one loop every backend's
-            # resolve_glob runs through, because per-backend glob modules
-            # bind raw readdirs that never pass the command guards.
-            # It runs before the empty-match test so an all-hidden match set
-            # reads as no matches and falls back to the literal word,
-            # exactly what bash prints when nothing matched.
-            matched = [
-                m
-                for m in await expand_pattern(
-                    readdir,
-                    word,
-                    access,
-                    exact_stat,
-                    concurrent_reads,
-                    stat_many,
-                    below,
-                )
-                if path_visible(vis, m.virtual)
-            ]
-            if dirs_only:
-                kept: list[PathSpec] = []
-                for m in matched:
-                    if await _is_directory(stat, m, target_stat):
-                        kept.append(
-                            dataclasses.replace(m, raw_path=m.raw_path + "/")
-                        )
-                matched = kept
-            if not matched and is_word_shaped(p):
-                # bash with nullglob off: an unmatched glob word stays
-                # the literal; the command then errors on it like GNU
-                # (cat '*.nope' -> No such file or directory, exit 1).
-                # The literal is the word after quote removal, so the
-                # marks come off here. Dir-shaped specs (PathSpec.dir)
-                # keep the empty result, which is what a caller that has
-                # to merge these matches with another source asks for.
-                return [
-                    _unmark_spec(
-                        dataclasses.replace(p, pattern=None, resolved=True)
+            if path_visible(vis, m.virtual)
+        ]
+        if dirs_only:
+            kept: list[PathSpec] = []
+            for m in matched:
+                if await _is_directory(stat, m, target_stat):
+                    kept.append(
+                        dataclasses.replace(m, raw_path=m.raw_path + "/")
                     )
-                ]
-            if 0 <= limit < len(matched):
-                raise GlobLimitError(unmark_globs(p.raw_path), limit)
-            if follow is not None and is_word_shaped(p):
-                matched = await _follow_matches(follow, matched)
-            return matched
-        return [p]
+            matched = kept
+        if not matched and is_word_shaped(p):
+            # bash with nullglob off: an unmatched glob word stays
+            # the literal; the command then errors on it like GNU
+            # (cat '*.nope' -> No such file or directory, exit 1).
+            # The literal is the word after quote removal, so the
+            # marks come off here. Dir-shaped specs (PathSpec.dir)
+            # keep the empty result, which is what a caller that has
+            # to merge these matches with another source asks for.
+            return [
+                _unmark_spec(
+                    dataclasses.replace(p, pattern=None, resolved=True)
+                )
+            ]
+        if 0 <= limit < len(matched):
+            raise GlobLimitError(unmark_globs(p.raw_path), limit)
+        if follow is not None and is_word_shaped(p):
+            matched = await _follow_matches(follow, matched)
+        return matched
 
     result: list[PathSpec] = []
     async for found in glob_level(paths, expand, lambda _: width):

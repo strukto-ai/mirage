@@ -333,89 +333,87 @@ export async function resolveGlobWith<A, I>(
     statMany &&= within(calls, signal, statMany)
   }
   const expand = async (p: PathSpec): Promise<PathSpec[]> => {
-    if (isGlob(p)) {
-      // A trailing slash asks for directories only, and every match keeps
-      // one (`*/` -> `sub/`), the same rule the shell tier applies in
-      // workspace/expand/globs.ts. The slash is not part of the spelling
-      // to rebuild, so it comes off the word here and goes back on each
-      // match; the literal answer to a zero-match glob is still the word
-      // as typed (#1065).
-      const dirsOnly = p.rawPath.endsWith('/') && p.rawPath !== p.virtual
-      const word = dirsOnly
-        ? new PathSpec({
+    if (!isGlob(p)) return [p]
+    // A trailing slash asks for directories only, and every match keeps
+    // one (`*/` -> `sub/`), the same rule the shell tier applies in
+    // workspace/expand/globs.ts. The slash is not part of the spelling
+    // to rebuild, so it comes off the word here and goes back on each
+    // match; the literal answer to a zero-match glob is still the word
+    // as typed (#1065).
+    const dirsOnly = p.rawPath.endsWith('/') && p.rawPath !== p.virtual
+    const word = dirsOnly
+      ? new PathSpec({
+          virtual: p.virtual,
+          directory: p.directory,
+          vfsPath: p.vfsPath,
+          pattern: p.pattern,
+          resolved: p.resolved,
+          rawPath: rstripSlash(p.rawPath),
+        })
+      : p
+    // The hidden filter sits here, in the one loop every backend's
+    // resolveGlob runs through, because per-backend glob modules bind
+    // raw readdirs that never pass the command guards. It runs
+    // before the empty-match test so an all-hidden match set reads as
+    // no matches and falls back to the literal word, exactly what bash
+    // prints when nothing matched.
+    let matched = (
+      await expandPattern(
+        readdir,
+        client,
+        word,
+        index,
+        access,
+        signal,
+        exactStat,
+        concurrentReads,
+        statMany,
+        below,
+      )
+    ).filter((m) => pathVisible(vis, m.virtual))
+    if (dirsOnly) {
+      const kept: PathSpec[] = []
+      for (const m of matched) {
+        if (await isDirectory(stat, client, m, index, targetStat)) {
+          kept.push(
+            new PathSpec({
+              virtual: m.virtual,
+              directory: m.directory,
+              vfsPath: m.vfsPath,
+              pattern: m.pattern,
+              resolved: m.resolved,
+              rawPath: `${m.rawPath}/`,
+            }),
+          )
+        }
+      }
+      matched = kept
+    }
+    // Dir-shaped specs keep the empty result, which is what a caller
+    // that has to merge these matches with another source asks for.
+    if (matched.length === 0 && isWordShaped(p)) {
+      // The literal is the word after quote removal, so the marks come
+      // off here.
+      return [
+        unmarkSpec(
+          new PathSpec({
             virtual: p.virtual,
             directory: p.directory,
             vfsPath: p.vfsPath,
-            pattern: p.pattern,
-            resolved: p.resolved,
-            rawPath: rstripSlash(p.rawPath),
-          })
-        : p
-      // The hidden filter sits here, in the one loop every backend's
-      // resolveGlob runs through, because per-backend glob modules bind
-      // raw readdirs that never pass the command guards. It runs
-      // before the empty-match test so an all-hidden match set reads as
-      // no matches and falls back to the literal word, exactly what bash
-      // prints when nothing matched.
-      let matched = (
-        await expandPattern(
-          readdir,
-          client,
-          word,
-          index,
-          access,
-          signal,
-          exactStat,
-          concurrentReads,
-          statMany,
-          below,
-        )
-      ).filter((m) => pathVisible(vis, m.virtual))
-      if (dirsOnly) {
-        const kept: PathSpec[] = []
-        for (const m of matched) {
-          if (await isDirectory(stat, client, m, index, targetStat)) {
-            kept.push(
-              new PathSpec({
-                virtual: m.virtual,
-                directory: m.directory,
-                vfsPath: m.vfsPath,
-                pattern: m.pattern,
-                resolved: m.resolved,
-                rawPath: `${m.rawPath}/`,
-              }),
-            )
-          }
-        }
-        matched = kept
-      }
-      // Dir-shaped specs keep the empty result, which is what a caller
-      // that has to merge these matches with another source asks for.
-      if (matched.length === 0 && isWordShaped(p)) {
-        // The literal is the word after quote removal, so the marks come
-        // off here.
-        return [
-          unmarkSpec(
-            new PathSpec({
-              virtual: p.virtual,
-              directory: p.directory,
-              vfsPath: p.vfsPath,
-              pattern: null,
-              resolved: true,
-              rawPath: p.rawPath,
-            }),
-          ),
-        ]
-      }
-      if (limit >= 0 && matched.length > limit) {
-        throw new GlobLimitError(unmarkGlobs(p.rawPath), limit)
-      }
-      // A typed word's matches are the words bash would have put on the
-      // line, so a link one names resolves as the name typed would; an
-      // internal expansion's matches are left as listed.
-      return follow !== undefined && isWordShaped(p) ? followMatches(follow, matched) : matched
+            pattern: null,
+            resolved: true,
+            rawPath: p.rawPath,
+          }),
+        ),
+      ]
     }
-    return [p]
+    if (limit >= 0 && matched.length > limit) {
+      throw new GlobLimitError(unmarkGlobs(p.rawPath), limit)
+    }
+    // A typed word's matches are the words bash would have put on the
+    // line, so a link one names resolves as the name typed would; an
+    // internal expansion's matches are left as listed.
+    return follow !== undefined && isWordShaped(p) ? followMatches(follow, matched) : matched
   }
   const result: PathSpec[] = []
   for await (const found of globLevel(paths, expand, () => width)) {
