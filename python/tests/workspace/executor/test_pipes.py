@@ -214,9 +214,7 @@ async def test_a_segment_expands_the_pre_pipeline_status():
 # A pipeline's stage is a process of its own, which a signal stops whole: in
 # a job, whose shell ignores INT, an INT to the group stops the stage, so
 # what the stage runs learns the signal it was stopped with.
-@pytest.mark.asyncio
-async def test_a_stage_in_a_job_is_stopped_with_the_groups_signal():
-    ws = Workspace({"/m": (RAMVFS(), MountMode.WRITE)}, mode=MountMode.WRITE)
+def test_a_stage_in_a_job_is_stopped_with_the_groups_signal():
     seen: list[int | None] = []
 
     async def hang(client, paths, texts, ctx) -> tuple[None, IOResult]:
@@ -227,20 +225,29 @@ async def test_a_stage_in_a_job_is_stopped_with_the_groups_signal():
             raise
         return None, IOResult()
 
-    ws.register_cli(
-        "hang",
-        CLI(spec=CommandSpec(name="hang"), handlers={"": CLIHandler(fn=hang)}),
-    )
-    try:
-        io = await ws.shell(
-            "timeout -s INT 0.2 bash -c "
-            "'{ seq 1 | hang; echo ${PIPESTATUS[@]} > /m/p; } & wait'; "
-            "sleep 0.2; cat /m/p"
+    async def run() -> str:
+        ws = Workspace(
+            {"/m": (RAMVFS(), MountMode.WRITE)}, mode=MountMode.WRITE
         )
-        assert await io.stdout_str() == "0 130\n"
-        assert seen == [2]
-    finally:
-        await ws.close()
+        ws.register_cli(
+            "hang",
+            CLI(
+                spec=CommandSpec(name="hang"),
+                handlers={"": CLIHandler(fn=hang)},
+            ),
+        )
+        try:
+            io = await ws.shell(
+                "timeout -s INT 0.2 bash -c "
+                "'{ seq 1 | hang; echo ${PIPESTATUS[@]} > /m/p; } & wait'; "
+                "sleep 0.2; cat /m/p"
+            )
+            return await io.stdout_str()
+        finally:
+            await ws.close()
+
+    assert run_in_virtual_time(run())[0] == "0 130\n"
+    assert seen == [2]
 
 
 @pytest.mark.asyncio

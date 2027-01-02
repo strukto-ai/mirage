@@ -386,41 +386,41 @@ it.each(['abort', 'timeout'])('closes a pipeline source on %s through wrappers',
 // job, whose shell ignores INT, an INT to the group stops the stage, so what
 // the stage runs learns the signal it was stopped with.
 it("a stage in a job is stopped with the group's signal", async () => {
-  const ws = new Workspace({ '/m': [new RAMVFS(), MountMode.WRITE] }, { mode: MountMode.WRITE })
   const seen: (number | null)[] = []
-  ws.registerCli(
-    'hang',
-    new CLI({
-      spec: new CommandSpec({ name: 'hang' }),
-      handlers: {
-        '': new CLIHandler({
-          fn: (_client, _paths, _texts, ctx) => {
-            const runner = currentCaller().process
-            return new Promise((_resolve, reject) => {
-              ctx.signal?.addEventListener(
-                'abort',
-                () => {
-                  seen.push(stopSignal(runner))
-                  reject(makeAbortError(ctx.signal))
-                },
-                { once: true },
-              )
-            })
-          },
-        }),
-      },
-    }),
-  )
-  try {
+  const { outcome } = await simulate(1, async (_gate, afterwards) => {
+    const ws = new Workspace({ '/m': [new RAMVFS(), MountMode.WRITE] }, { mode: MountMode.WRITE })
+    afterwards(() => ws.close())
+    ws.registerCli(
+      'hang',
+      new CLI({
+        spec: new CommandSpec({ name: 'hang' }),
+        handlers: {
+          '': new CLIHandler({
+            fn: (_client, _paths, _texts, ctx) => {
+              const runner = currentCaller().process
+              return new Promise((_resolve, reject) => {
+                ctx.signal?.addEventListener(
+                  'abort',
+                  () => {
+                    seen.push(stopSignal(runner))
+                    reject(makeAbortError(ctx.signal))
+                  },
+                  { once: true },
+                )
+              })
+            },
+          }),
+        },
+      }),
+    )
     const io = await ws.shell(
       "timeout -s INT 0.2 bash -c '{ seq 1 | hang; echo ${PIPESTATUS[@]} > /m/p; } & wait'; " +
         'sleep 0.2; cat /m/p',
     )
-    expect(new TextDecoder().decode(io.stdout)).toBe('0 130\n')
-    expect(seen).toEqual([2])
-  } finally {
-    await ws.close()
-  }
+    return new TextDecoder().decode(io.stdout)
+  })
+  expect(outcome).toBe('0 130\n')
+  expect(seen).toEqual([2])
 })
 
 it("streams a stage's stderr as it is written", async () => {
