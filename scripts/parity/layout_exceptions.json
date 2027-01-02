@@ -159,6 +159,7 @@
   },
   "core/api": {
    "python_only": {
+    "opendal": "Listings and uploads that a cancel ends safely. Python's binding keeps an open request in the object it hands out and can cancel it, and panics when the host's own thread then frees that object. Node's binding answers a listing whole and has no cancel, so a call always ends before its object is freed.",
     "pool": "One open client per event loop, keyed by the loop object. Only python has the hazard: an aiobotocore client binds to the loop that opened it, and a process runs many loops over its lifetime (every asyncio.run makes one), so a cached client outlives the loop it belongs to and has to be released against a loop that is already closed. Node has one loop and an AWS SDK v3 client that is not bound to it, so S3StorageClient there holds config and opens nothing -- there is no lifetime to manage and nothing to mirror.",
     "session": "aiohttp binds a session to its event loop and needs one kept to reuse connections, so Python's clients share a SessionPool; fetch pools its own."
    },

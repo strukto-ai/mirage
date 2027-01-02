@@ -21,6 +21,7 @@ from opendal.exceptions import NotFound
 from opendal.types import EntryMode
 
 from mirage.cache.types import WriteCondition
+from mirage.core.api.opendal import Listing, Upload
 from mirage.core.hf_buckets.client import HfBucketsClient
 from mirage.core.hf_buckets.constants import SCOPE_ERROR
 from mirage.core.hf_buckets.hub import fetch_row
@@ -60,8 +61,6 @@ def _key_prefix_of(client: HfBucketsClient) -> str:
 
 @asynccontextmanager
 async def _connect(client: HfBucketsClient) -> AsyncIterator[HfConn]:
-    # One fresh AsyncOperator per op invocation, held for the op's whole
-    # body (the Hub client is stateless; the client builds it cheaply).
     yield HfConn(client=client, op=client.operator())
 
 
@@ -72,7 +71,7 @@ def _dir_path(pfx: str) -> str:
 async def _list_children(conn: HfConn, pfx: str) -> AsyncIterator[ChildEntry]:
     path = _dir_path(pfx)
     try:
-        async for entry in await conn.op.list(path):
+        async for entry in Listing(conn.op, path):
             rel = entry.path
             if not rel:
                 continue
@@ -111,7 +110,7 @@ async def _list_subtree(conn: HfConn, pfx: str) -> AsyncIterator[TreeEntry]:
             return
     base = pfx or "/"
     try:
-        async for entry in await conn.op.list(base, recursive=True):
+        async for entry in Listing(conn.op, base, recursive=True):
             rel = entry.path
             if not rel or rel.endswith("/"):
                 continue
@@ -181,13 +180,13 @@ async def _put_stream(
     # and commits the file on close, so a write that fails is never closed
     # and commits nothing. The meta confirms only the size, as _put's
     # absence of a token does.
-    file = await conn.op.open(key, "wb")
+    upload = Upload(await conn.op.open(key, "wb"))
     size = 0
     async with aclosing(chunks(data)) as source:
         async for chunk in source:
-            await file.write(chunk)
+            await upload.write(chunk)
             size += len(chunk)
-    await file.close()
+    await upload.close()
     return ObjectMeta(size=size)
 
 
@@ -204,7 +203,7 @@ async def _delete_prefix(conn: HfConn, pfx: str) -> None:
     try:
         keys = [
             entry.path
-            async for entry in await conn.op.list(path, recursive=True)
+            async for entry in Listing(conn.op, path, recursive=True)
             if not entry.path.endswith("/")
         ]
     except NotFound:
@@ -216,7 +215,7 @@ async def _delete_prefix(conn: HfConn, pfx: str) -> None:
 
 async def _probe_prefix(conn: HfConn, pfx: str) -> bool:
     try:
-        async for _ in await conn.op.list(_dir_path(pfx)):
+        async for _ in Listing(conn.op, _dir_path(pfx)):
             return True
     except NotFound:
         return False

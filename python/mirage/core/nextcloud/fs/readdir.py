@@ -4,6 +4,7 @@ from collections.abc import Awaitable, Callable
 from opendal.exceptions import NotFound
 from opendal.types import EntryMode
 
+from mirage.core.api.opendal import Listing
 from mirage.core.nextcloud.client import NextcloudClient
 from mirage.core.nextcloud.constants import SCOPE_ERROR
 from mirage.core.nextcloud.fs.stat import stat_of
@@ -68,7 +69,7 @@ async def readdir(client: NextcloudClient, path: PathSpec) -> list[FileStat]:
     times: dict[str, str] = {}
     saw_entry = False
     try:
-        async for entry in await op.list(list_path):
+        async for entry in Listing(op, list_path):
             saw_entry = True
             relative = entry.path
             if not relative or relative == list_path:
