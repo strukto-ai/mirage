@@ -99,7 +99,7 @@ import {
 } from '../../../workspace/planner/constants.ts'
 import {
   deferSubtrees,
-  firstRead,
+  FirstRead,
   listsLocally,
   pagedSubtrees,
   SiblingReads,
@@ -1356,7 +1356,7 @@ class SearchWalk {
     this.enabled = true
     this.reads = new SiblingReads(mounts.concurrentReads, {
       whole: true,
-      first: firstRead(readTree, mounts),
+      first: new FirstRead(readTree, mounts, { whole: true, signal }),
       signal,
     })
     return this.reads
@@ -1761,12 +1761,12 @@ async function searchInputs(
       readTree = pagedSubtrees(readTree, files.walkTree, skips, linksOf(ctx), ruleFiles(f))
     }
     const operand = paths.length === 1 ? paths[0] : undefined
-    const lists = whole && !early && !paged && rg?.listFiles === true && operand !== undefined
-    const ahead = lists
-      ? walk.firstListing(operand, readTree, mountsOf(ctx), files.signal)
-      : whole || early || listing !== undefined
-        ? undefined
-        : walk.siblings(paths, f, mountsOf(ctx), files.signal)
+    let ahead: SiblingReads | undefined
+    if (!early && listing === undefined) {
+      if (!whole) ahead = walk.siblings(paths, f, mountsOf(ctx), files.signal)
+      else if (rg?.listFiles === true && !paged && operand !== undefined)
+        ahead = walk.firstListing(operand, readTree, mountsOf(ctx), files.signal)
+    }
     let [readdir, stat] = treeWalk<string[], FileStat>(
       readTree,
       files.readdir,
@@ -1777,7 +1777,7 @@ async function searchInputs(
       listing,
       ahead,
     )
-    if (lists) stat = ahead?.stats(stat, [operand]) ?? stat
+    if (ahead !== undefined && ahead.first !== null) stat = ahead.stats(stat, paths)
     if (
       whole &&
       !early &&

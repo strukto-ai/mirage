@@ -69,9 +69,9 @@ from mirage.view.types import (
 )
 from mirage.workspace.planner.types import ReadTree
 from mirage.workspace.planner.walk import (
+    FirstRead,
     SiblingReads,
     WalkBudget,
-    first_read,
 )
 
 logger = logging.getLogger(__name__)
@@ -1730,7 +1730,9 @@ def listing_reads(
     """
     if mounts is None:
         return None
-    first = first_read(read_tree, mounts, flags.max_depth)
+    first = FirstRead(
+        read_tree, mounts, whole=whole, depth=flags.max_depth, budgeted=True
+    )
     if whole:
         return SiblingReads(mounts.concurrent_reads, whole=True, first=first)
     if (

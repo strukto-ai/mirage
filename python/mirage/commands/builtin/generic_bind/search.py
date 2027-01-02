@@ -115,9 +115,9 @@ from mirage.workspace.planner.constants import (
 )
 from mirage.workspace.planner.types import ReadTree
 from mirage.workspace.planner.walk import (
+    FirstRead,
     SiblingReads,
     defer_subtrees,
-    first_read,
     lists_locally,
     paged_subtrees,
     tree_walk,
@@ -1805,7 +1805,7 @@ class SearchWalk:
         self.reads = SiblingReads(
             mounts.concurrent_reads,
             whole=True,
-            first=first_read(read_tree, mounts),
+            first=FirstRead(read_tree, mounts, whole=True),
         )
         return self.reads
 
@@ -2252,8 +2252,10 @@ async def search_inputs(
     # A names-only walk can skip entire hidden folders. Keep those and
     # explicit directory exclusions out of the cursor's lookahead.
     paged = files.answers("walk_tree")
-    if isinstance(f, RgFlags) and f.list_files:
-        paged = paged and f.hidden
+    rg = f if isinstance(f, RgFlags) else None
+    lists_files = rg is not None and rg.list_files
+    if rg is not None and rg.list_files:
+        paged = paged and rg.hidden
     if grep is not None and grep.filters.exclude_dir:
         paged = False
     skips = (
@@ -2289,20 +2291,12 @@ async def search_inputs(
                 links_of(ctx),
                 _rule_files(f),
             )
-        lists = (
-            whole
-            and not early
-            and not paged
-            and isinstance(f, RgFlags)
-            and f.list_files
-            and len(paths) == 1
-        )
-        if lists:
-            ahead = walk.first_listing(paths[0], read_tree, mounts_of(ctx))
-        elif whole or early or listing is not None:
-            ahead = None
-        else:
-            ahead = walk.siblings(paths, f, mounts_of(ctx))
+        ahead = None
+        if not early and listing is None:
+            if not whole:
+                ahead = walk.siblings(paths, f, mounts_of(ctx))
+            elif lists_files and not paged and len(paths) == 1:
+                ahead = walk.first_listing(paths[0], read_tree, mounts_of(ctx))
         readdir, stat = tree_walk(
             read_tree,
             files.readdir,
@@ -2312,7 +2306,7 @@ async def search_inputs(
             listing_for=listing,
             reads=ahead,
         )
-        if lists and ahead is not None:
+        if ahead is not None and ahead.first is not None:
             stat = ahead.stats(stat, paths)
 
         if (
@@ -2369,7 +2363,7 @@ async def search_inputs(
             upcoming,
         )
 
-    if isinstance(f, RgFlags) and f.list_files:
+    if lists_files:
         return inputs(files.read)
     walked = grep is None or grep.recursive
     mounts = mounts_of(ctx)

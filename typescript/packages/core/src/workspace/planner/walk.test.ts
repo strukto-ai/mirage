@@ -31,7 +31,7 @@ import {
   deferSubtrees,
   dispatchedReadTree,
   dispatchedWalkTree,
-  firstRead,
+  FirstRead,
   listsLocally,
   pagedSubtrees,
   treeWalk,
@@ -1661,6 +1661,15 @@ describe('SiblingReads', () => {
     expect(reads.operands.map((spec) => spec.virtual)).toEqual(['/m/a', '/m/c'])
   })
 
+  const answering =
+    (row: FileStat | null) =>
+    async (path: PathSpec): Promise<FileStat> => {
+      await Promise.resolve()
+      if (row === null) throw enoent(path)
+      return row
+    }
+  const FOLDER = new FileStat({ name: 'm', type: DIR })
+
   it("asks for a lone operand's stat with the walk's first read", async () => {
     const levels = new Levels({ '/m': ['a/', 'f'], '/m/a': ['leaf'] })
     let proceed: () => void = () => undefined
@@ -1672,37 +1681,17 @@ describe('SiblingReads', () => {
     const stat = async (): Promise<FileStat> => {
       // Only the read below the operand lets its stat go on.
       await asked
-      return new FileStat({ name: 'm', type: DIR })
+      return FOLDER
     }
     const operand = at('/m')
-    const reads = new SiblingReads(() => 4, { first: firstRead(readTree, undefined, 2) })
-    expect((await reads.stats(stat, [operand])(operand)).type).toBe(DIR)
+    const first = new FirstRead(readTree, undefined, { whole: false })
+    const reads = new SiblingReads(() => 4, { first })
+    expect(await reads.stats(stat, [operand])(operand)).toBe(FOLDER)
+    expect(levels.asked).toEqual(['/m'])
     expect(await levels.walked(reads, '/m')).toEqual(['/m', '/m/a'])
     expect(levels.asked).toEqual(['/m', '/m/a'])
     await reads.close()
   })
-
-  it.each([true, false])(
-    "reads what a first read lists once the operand's stat is in (opens %s)",
-    async (opens) => {
-      const levels = new Levels({ '/m': ['a/'], '/m/a': ['leaf'] })
-      const settle = async (): Promise<void> => {
-        for (let turn = 0; turn < 9; turn++) await new Promise((done) => setTimeout(done))
-      }
-      const stat = async (): Promise<FileStat> => {
-        // The listing beside it is in long before.
-        await settle()
-        expect(levels.asked).toEqual(['/m'])
-        return new FileStat({ name: 'm', type: DIR })
-      }
-      const operand = at('/m')
-      const reads = new SiblingReads(() => 4, { first: firstRead(levels.readTree, undefined) })
-      await reads.stats(stat, [operand], () => opens)(operand)
-      await settle()
-      expect(levels.asked).toEqual(opens ? ['/m', '/m/a'] : ['/m'])
-      await reads.close()
-    },
-  )
 
   it('asks for no stat of a line that ended before it', async () => {
     const levels = new Levels({ '/m': ['f'] })
@@ -1713,47 +1702,95 @@ describe('SiblingReads', () => {
     }
     const stat = vi.fn(() => Promise.reject(new Error('unheard')))
     const operand = at('/m')
-    const reads = new SiblingReads(() => 4, {
-      first: firstRead(levels.readTree, { ...limits({ '/': -1 }), keepsStat }),
-      signal: ended.signal,
-    })
-    await expect(reads.stats(stat, [operand])(operand)).rejects.toThrow('aborted')
+    const mounts = { ...limits({ '/': -1 }), keepsStat }
+    const first = new FirstRead(levels.readTree, mounts, { whole: false, signal: ended.signal })
+    await expect(first.beside(stat, operand)(operand)).rejects.toThrow('aborted')
     expect(stat).not.toHaveBeenCalled()
     expect(levels.asked).toEqual([])
-    await reads.close()
+    await first.close()
   })
 
   it.each([
-    [DIR, false, undefined, true, 1],
-    // A read no walk comes for is dropped with the stat's answer.
-    [FILE, false, undefined, true, 1],
-    [null, false, undefined, true, 1],
-    [DIR, false, undefined, false, 1],
-    // A stat that costs no call tells first, and so does a walk that opens
-    // nothing.
-    [DIR, true, undefined, true, 0],
-    [DIR, false, 0, true, 0],
+    [DIR, true, 1],
+    [DIR, false, 2],
+    [FILE, true, 2],
+    [null, true, 2],
   ])(
-    'keeps a first read only for a folder the walk opens (%s, kept %s, maxDepth %s, opens %s)',
-    async (type, kept, maxDepth, opens, asked) => {
+    'keeps a first read only for a folder the walk opens (%s, opens %s)',
+    async (type, opens, asked) => {
       const levels = new Levels({ '/m': ['f'] })
-      const stat = async (path: PathSpec): Promise<FileStat> => {
-        await Promise.resolve()
-        if (type === null) throw enoent(path)
-        return new FileStat({ name: 'm', type })
-      }
+      const row = type === null ? null : new FileStat({ name: 'm', type })
       const operand = at('/m')
-      const mounts = { ...limits({ '/': -1 }), keepsStat: () => Promise.resolve(kept) }
-      const reads = new SiblingReads(() => 4, {
-        ...(maxDepth === undefined ? {} : { maxDepth }),
-        first: firstRead(levels.readTree, mounts),
-      })
-      const stated = reads.stats(stat, [operand], () => opens)(operand)
-      if (type === null) await expect(stated).rejects.toMatchObject({ code: 'ENOENT' })
-      else expect((await stated).type).toBe(type)
+      const first = new FirstRead(levels.readTree, undefined, { whole: false })
+      const stated = first.beside(answering(row), operand, () => opens)(operand)
+      if (row === null) await expect(stated).rejects.toMatchObject({ code: 'ENOENT' })
+      else expect(await stated).toBe(row)
+      expect(levels.asked).toEqual(['/m'])
+      // The walk's read of it, had it opened one that was dropped.
+      expect(await first.readTree(operand, undefined, true)).not.toBeNull()
       expect(levels.asked).toHaveLength(asked)
-      expect(reads.pending.size).toBe(asked === 1 && type === DIR && opens ? 1 : 0)
-      await reads.close()
+      await first.close()
+    },
+  )
+
+  it.each([
+    // A stat that costs no call tells first.
+    [{ ...limits({ '/': -1 }), keepsStat: () => Promise.resolve(true) }, false],
+    // So does a mount that may refuse the walk.
+    [undefined, true],
+    [{ ...limits({ '/': -1 }), answers: () => true }, true],
+  ])('reads nothing beside a stat that tells first (%#)', async (mounts, asksMount) => {
+    const levels = new Levels({ '/m': ['f'] })
+    const operand = at('/m')
+    const first = new FirstRead(levels.readTree, mounts, { whole: false, asksMount })
+    expect(await first.beside(answering(FOLDER), operand)(operand)).toBe(FOLDER)
+    expect(levels.asked).toEqual([])
+  })
+
+  it.each<
+    [
+      MountView,
+      ConstructorParameters<typeof FirstRead>[2],
+      [limit?: number | undefined, level?: boolean, remainingDepth?: number],
+    ]
+  >([
+    [limits({ '/': -1 }), { whole: true }, []],
+    [limits({ '/': -1 }), { whole: true, limit: -1 }, [-1]],
+    // A walk that counts nothing is not held to the mount's limit.
+    [limits({ '/': 9 }), { whole: true }, []],
+    [limits({ '/': 9 }), { whole: false, depth: 3, budgeted: true }, [10, true, 3]],
+    [
+      { ...limits({ '/': -1 }), answers: () => false },
+      { whole: false, depth: 1, asksMount: true },
+      [undefined, true],
+    ],
+  ])('answers the call the walk makes with its first read (%#)', async (mounts, options, call) => {
+    const calls: unknown[][] = []
+    const readTree: ReadTree = (_path, ...rest) => {
+      calls.push(rest)
+      return Promise.resolve(new Map())
+    }
+    const operand = at('/m')
+    const first = new FirstRead(readTree, mounts, options)
+    await first.beside(answering(FOLDER), operand)(operand)
+    expect(calls).toHaveLength(1)
+    // Another call is the mount's to answer, and so is a second one.
+    await first.readTree(operand, 1)
+    await first.readTree(operand, ...call)
+    expect(calls).toHaveLength(2)
+    await first.readTree(operand, ...call)
+    expect(calls).toHaveLength(3)
+  })
+
+  it.each([true, false])(
+    "fails the walk's read as its first read fails (opens %s)",
+    async (opens) => {
+      const operand = at('/m')
+      const refused = eacces(operand)
+      const first = new FirstRead(() => Promise.reject(refused), undefined, { whole: true })
+      await first.beside(answering(FOLDER), operand, () => opens)(operand)
+      if (opens) await expect(first.readTree(operand)).rejects.toBe(refused)
+      await first.close()
     },
   )
 

@@ -61,9 +61,9 @@ from mirage.utils.stat_view import block_count
 from mirage.view.types import LinkView, MountView
 from mirage.workspace.planner.types import WalkCall
 from mirage.workspace.planner.walk import (
+    FirstRead,
     SiblingReads,
     WalkBudget,
-    first_read,
     lists_locally,
     tree_walk,
 )
@@ -535,7 +535,7 @@ async def du(
         and not any(lists_locally(mounts, path) for path in paths)
         else None,
         whole=whole,
-        first=first_read(files.read_tree, mounts),
+        first=FirstRead(files.read_tree, mounts, whole=whole, budgeted=True),
     )
 
     async def compute_size(path: PathSpec) -> int:

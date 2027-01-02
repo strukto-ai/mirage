@@ -23,10 +23,10 @@ import { readdirOp, statOp } from '../generic/crossmount/utils.ts'
 import type { DirProbe, OperandWalk, WalkFn } from '../generic/archive/walk.ts'
 import type { CommandFiles } from './files.ts'
 import { beforeFullWalk } from '../utils/tree.ts'
-import { firstRead, SiblingReads, treeWalk } from '../../../workspace/planner/walk.ts'
+import { FirstRead, SiblingReads, treeWalk } from '../../../workspace/planner/walk.ts'
 import { callerSignal } from '../../../context/session_context.ts'
 import { getLogger } from '../../../utils/log.ts'
-import type { FirstRead, ReadTree, WalkCall } from '../../../workspace/planner/types.ts'
+import type { ReadTree, WalkCall } from '../../../workspace/planner/types.ts'
 
 const logger = getLogger('mirage.commands.builtin.generic_bind.archive_io')
 
@@ -67,13 +67,7 @@ function listings(
       : (virtual: string) => (mounts?.local?.(virtual) === true ? 1 : width(virtual))
   const levels = new SiblingReads(paced, { signal })
   if (readTree === undefined) return levels
-  const ahead = firstRead(readTree, mounts)
-  const first: FirstRead = {
-    ...ahead,
-    limit: () => -1,
-    known: async (path) =>
-      mounts?.answers(path.virtual, 'before_full_walk') !== false || (await ahead.known(path)),
-  }
+  const first = new FirstRead(readTree, mounts, { whole: true, limit: -1, asksMount: true, signal })
   return new SiblingReads(paced, { whole: true, levels, first, signal })
 }
 

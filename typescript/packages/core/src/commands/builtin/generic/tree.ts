@@ -41,7 +41,7 @@ import { linksOf, mountsOf } from '../utils/links.ts'
 import { absentDestError, entryKind, vfsReaddirPath, vfsStatPath } from '../utils/paths.ts'
 import { depthFirst } from '../utils/tree.ts'
 import type { ReadTree, WalkCall } from '../../../workspace/planner/types.ts'
-import { firstRead, SiblingReads, WalkBudget } from '../../../workspace/planner/walk.ts'
+import { FirstRead, SiblingReads, WalkBudget } from '../../../workspace/planner/walk.ts'
 import { StreamRefusal } from '../../../rs/errors.ts'
 import { AnyTailMatcher } from '../../../rs/glob.ts'
 import { refused, scan } from '../../../rs/scan.ts'
@@ -1535,7 +1535,8 @@ export function listingReads(
   signal?: AbortSignal,
 ): SiblingReads | null {
   if (mounts === undefined) return null
-  const first = firstRead(readTree, mounts, flags.maxDepth ?? undefined)
+  const depth = flags.maxDepth ?? undefined
+  const first = new FirstRead(readTree, mounts, { whole, depth, budgeted: true, signal })
   if (whole) return new SiblingReads(mounts.concurrentReads, { whole, first, signal })
   if (
     flags.sort !== 'name' ||

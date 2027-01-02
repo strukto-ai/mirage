@@ -42,7 +42,6 @@ from mirage.view.types import (
 )
 from mirage.workspace.planner.constants import LISTINGS_HELD, WALK_ROWS
 from mirage.workspace.planner.types import (
-    FirstRead,
     ReadTree,
     WalkCall,
     WalkFileCharge,
@@ -82,34 +81,6 @@ def _walk_landing(
             "following the links above %s failed: %s", path.virtual, exc
         )
         return None
-
-
-def first_read(
-    read_tree: ReadTree, mounts: MountView | None, depth: int | None = None
-) -> FirstRead:
-    """What a walk of one operand reads first: through ``read_tree``, under
-    the operand's walk limit, ``depth`` levels down.
-
-    Args:
-        read_tree (ReadTree): the walk's ``read_tree``.
-        mounts (MountView | None): the mount boundaries.
-        depth (int | None): the levels the walk takes; None for a walk that
-            gives no number.
-    """
-
-    async def known(path: PathSpec) -> bool:
-        return (
-            mounts is not None
-            and mounts.keeps_stat is not None
-            and await mounts.keeps_stat(path.virtual)
-        )
-
-    return FirstRead(
-        read_tree,
-        lambda path: WalkBudget(path, mounts).listing_limit(path.virtual),
-        known,
-        1 if depth is None else depth,
-    )
 
 
 def lists_locally(mounts: MountView | None, path: PathSpec) -> bool:
@@ -562,6 +533,10 @@ def _listings(found: dict[str, FileStat]) -> dict[str, list[str]]:
     return children
 
 
+def _folder(path: PathSpec) -> str:
+    return path.virtual.rstrip("/") or "/"
+
+
 def _answerable(path: PathSpec) -> bool:
     """Whether an earlier answer may stand for ``path``. A spelling with
     dots or a trailing slash (``dotted``) or one the walk refused
@@ -594,6 +569,159 @@ LevelOutcome = asyncio.Task[DirectoryLevel]
 # Where a walk is: which operand it is in, and the path's components, or the
 # positions of the folders on it in their listings.
 _Place = tuple[int, list[str] | list[int]]
+
+
+class FirstRead:
+    """What a walk reads first below its one operand, asked for together with
+    the operand's own stat (``beside``). The walk reads through ``read_tree``,
+    which answers that first read with the one under way.
+
+    Args:
+        read_tree (ReadTree): what the walk reads with.
+        mounts (MountView | None): the mount boundaries.
+        whole (bool): the walk reads the operand as one subtree, not its
+            own level alone.
+        depth (int | None): how many levels down the walk goes; None for a
+            walk that gives no number.
+        limit (int | None): the most entries the walk reads there; None for
+            no bound.
+        budgeted (bool): the walk counts what it reads (``WalkBudget``), so
+            the operand's own limit bounds the read instead.
+        asks_mount (bool): the walk lets a mount refuse it before it reads
+            anything (``before_full_walk``).
+    """
+
+    def __init__(
+        self,
+        read_tree: ReadTree,
+        mounts: MountView | None,
+        *,
+        whole: bool,
+        depth: int | None = None,
+        limit: int | None = None,
+        budgeted: bool = False,
+        asks_mount: bool = False,
+    ) -> None:
+        self._read = read_tree
+        self._mounts = mounts
+        self._whole = whole
+        self._depth = depth
+        self._limit = limit
+        self._budgeted = budgeted
+        self._asks_mount = asks_mount
+        self._begun = False
+        # The read under way, and the call of the walk's that it answers.
+        self._task: asyncio.Future[dict[str, FileStat] | None] | None = None
+        self._call: tuple[str, dict[str, Any]] | None = None
+
+    def beside(
+        self,
+        stat: _Stat,
+        operand: PathSpec,
+        opens: Callable[[str, FileStat], bool] | None = None,
+    ) -> _Stat:
+        """``stat``, which asks for the walk's first read along with the
+        operand's row, and drops the read where the walk does not open the
+        operand.
+
+        Args:
+            stat (Callable): the command's stat of an operand.
+            operand (PathSpec): the operand.
+            opens (Callable[[str, FileStat], bool] | None): whether the walk
+                opens the directory, by its virtual path and its row; None
+                for any.
+        """
+
+        async def answered(path: PathSpec) -> FileStat | None:
+            if (
+                self._begun
+                or path.virtual != operand.virtual
+                or path.pattern
+                or not (_answerable(path) and _answerable(operand))
+            ):
+                return await stat(path)
+            self._begun = True
+            if await self._waits_for_stat(path):
+                return await stat(path)
+            options = self._options(path)
+            self._call = _folder(path), options
+            self._task = asyncio.ensure_future(self._read(path, **options))
+            opened = False
+            try:
+                row = await stat(path)
+                opened = (
+                    row is not None
+                    and row.type is FileType.DIRECTORY
+                    and (opens is None or opens(path.virtual, row))
+                )
+            finally:
+                if not opened:
+                    self._call = None
+                    self._task.cancel()
+                    self._task.add_done_callback(_log_failure)
+            return row
+
+        return cast(_Stat, answered)
+
+    async def read_tree(
+        self, path: PathSpec, **options: Any
+    ) -> dict[str, FileStat] | None:
+        """The walk's ``read_tree``.
+
+        Args:
+            path (PathSpec): the directory to read.
+            options (Any): how it is read, which for another call than the
+                one under way asks the mount.
+        """
+        if self._task is None or self._call != (_folder(path), options):
+            return await self._read(path, **options)
+        self._call = None
+        return await self._task
+
+    async def aclose(self) -> None:
+        """End a read still under way."""
+        if self._task is not None:
+            self._task.cancel()
+            await asyncio.gather(self._task, return_exceptions=True)
+
+    def _options(self, path: PathSpec) -> dict[str, Any]:
+        """How the walk reads its operand.
+
+        Args:
+            path (PathSpec): the operand.
+        """
+        limit = (
+            WalkBudget(path, self._mounts).listing_limit(path.virtual)
+            if self._budgeted
+            else self._limit
+        )
+        options: dict[str, Any] = {} if limit is None else {"limit": limit}
+        if not self._whole:
+            options["level"] = True
+            if self._depth is not None and self._depth > 1:
+                options["remaining_depth"] = self._depth
+        return options
+
+    async def _waits_for_stat(self, path: PathSpec) -> bool:
+        """Whether nothing may be read before the operand's stat is in: the
+        stat costs no call, so it tells for free, or the mount may refuse the
+        walk.
+
+        Args:
+            path (PathSpec): the operand.
+        """
+        mounts = self._mounts
+        if self._asks_mount and (
+            mounts is None
+            or mounts.answers is None
+            or mounts.answers(path.virtual, "before_full_walk")
+        ):
+            return True
+        return (
+            mounts is not None
+            and mounts.keeps_stat is not None
+            and await mounts.keeps_stat(path.virtual)
+        )
 
 
 @dataclass
@@ -662,10 +790,6 @@ class SiblingReads:
     _depth: int = field(default=1, init=False, repr=False)
     # How many subtrees to hold: one until it answers, then twice as many.
     _room: int = field(default=1, init=False, repr=False)
-    # The walk's own first read, asked for beside its operand's stat, and
-    # whether that stat is still out: what the read lists waits for it.
-    _own: tuple[int, str] | None = field(default=None, init=False, repr=False)
-    _unsure: bool = field(default=False, init=False, repr=False)
 
     def __post_init__(self) -> None:
         named, self.operands = self.operands, []
@@ -698,7 +822,9 @@ class SiblingReads:
         if self.width is None:
             return stat
         if len(paths) < 2:
-            return self._beside_stat(stat, paths, opens)
+            if self.first is None or self.maxdepth == 0 or not paths:
+                return stat
+            return self.first.beside(stat, paths[0], opens)
         width = self.width
         # By identity: `a` and `a/` name one path and stat apart.
         places = {id(path): place for place, path in enumerate(paths)}
@@ -737,69 +863,6 @@ class SiblingReads:
             row = held.pop(id(path))
             if isinstance(row, BaseException):
                 raise row
-            return row
-
-        return cast(_Stat, answered)
-
-    def _beside_stat(
-        self,
-        stat: _Stat,
-        paths: list[PathSpec],
-        opens: Callable[[str, FileStat], bool] | None,
-    ) -> _Stat:
-        """``stat`` of a line's one operand, with the walk's first read
-        below it asked for at the same time: dropped when the operand turns
-        out to be none the walk opens, and never asked where the stat costs
-        no call, which tells first. What it lists is read once the stat is
-        in.
-
-        Args:
-            stat (Callable): the command's stat of an operand.
-            paths (list[PathSpec]): the operand, or none.
-            opens (Callable[[str, FileStat], bool] | None): whether the
-                walk opens the directory, by its virtual path and its row;
-                None for any.
-        """
-        first = self.first
-        if first is None or self.maxdepth == 0 or not paths:
-            return stat
-        operand = paths[0]
-        begun = False
-
-        async def answered(path: PathSpec) -> FileStat | None:
-            nonlocal begun
-            if (
-                begun
-                or path.virtual != operand.virtual
-                or not _answerable(path)
-                or not _answerable(operand)
-                or path.pattern
-            ):
-                return await stat(path)
-            begun = True
-            if await first.known(path):
-                return await stat(path)
-            key = self._own = self._enter(path)
-            self._limit = first.limit(path)
-            self._depth = first.depth
-            self.pending[key] = self._ask(
-                first.read_tree, key, path, first.depth
-            )
-            opened = False
-            self._unsure = True
-            try:
-                row = await stat(path)
-                opened = (
-                    row is not None
-                    and row.type is FileType.DIRECTORY
-                    and (opens is None or opens(path.virtual, row))
-                )
-            finally:
-                self._unsure = False
-                if opened:
-                    self._fill(first.read_tree)
-                elif key in self.pending:
-                    self._drop([key])
             return row
 
         return cast(_Stat, answered)
@@ -847,15 +910,11 @@ class SiblingReads:
             path (PathSpec): the directory the walk opens.
             limit (int | None): the most entries to read whole.
         """
-        key = self._enter(path)
-        own = key == self._own and key in self.pending
         ahead = await self.ahead(read_tree, path, limit)
         if ahead is not None:
-            del self.pending[key]
+            del self.pending[self._enter(path)]
             self._fill(read_tree)
             return ahead
-        if own:
-            return None
         return await (
             read_tree(path) if limit is None else read_tree(path, limit=limit)
         )
@@ -949,12 +1008,7 @@ class SiblingReads:
 
         async def asked() -> DirectoryLevel:
             if self.whole:
-                # The walk's own first read takes all the walk would.
-                found = await _bounded(
-                    read_tree,
-                    path,
-                    limit if key == self._own else _ahead_bound(limit),
-                )
+                found = await _bounded(read_tree, path, limit)
                 # One of more entries than that has to be read again, so
                 # none is read ahead after it.
                 self._room = 0 if found is None else 2 * self._room
@@ -1014,7 +1068,7 @@ class SiblingReads:
         """Ask for the next directories while the mount reads more at once,
         holding no more listings than the walk soon opens, nor than it may
         still list, and no more subtrees than the mount reads at once."""
-        if self.width is None or self._unsure:
+        if self.width is None:
             return
         passed = [key for key in self.pending if self._place(*key) < self._at]
         waiting = len(self.pending) - len(passed)
@@ -1072,6 +1126,8 @@ class SiblingReads:
             task.add_done_callback(_log_failure)
 
     async def aclose(self) -> None:
+        if self.first is not None:
+            await self.first.aclose()
         if self.levels is not None:
             await self.levels.aclose()
         self._met.clear()
@@ -1090,35 +1146,25 @@ def _within(virtual: str, root: str) -> bool:
     return virtual == (base or "/") or virtual.startswith(base + "/")
 
 
-def _ahead_bound(limit: int | None) -> int:
-    """The most entries a subtree is read ahead of the walk with.
-
-    Args:
-        limit (int | None): the walk's own limit.
-    """
-    return WALK_ROWS if limit is None or limit < 0 else min(limit, WALK_ROWS)
-
-
 async def _bounded(
     read_tree: ReadTree, path: PathSpec, limit: int | None
 ) -> dict[str, FileStat] | None:
-    """A subtree of at most ``limit`` entries read ahead of the walk, None
-    where the read gives way to the walk's own.
+    """A subtree read ahead of the walk, None past WALK_ROWS entries, or
+    the fewer the walk would read whole.
 
     Args:
         read_tree (ReadTree): the walk's ``read_tree``.
         path (PathSpec): the operand.
-        limit (int | None): the most entries; None leaves it to the mount.
+        limit (int | None): the walk's own limit.
     """
+    most = WALK_ROWS if limit is None or limit < 0 else min(limit, WALK_ROWS)
     try:
-        return await (
-            read_tree(path) if limit is None else read_tree(path, limit=limit)
-        )
+        return await read_tree(path, limit=most)
     except (WalkDeclinedError, NotADirectoryError):
         return None
 
 
-def _log_failure(task: LevelOutcome) -> None:
+def _log_failure(task: asyncio.Future[Any]) -> None:
     if not task.cancelled() and (failed := task.exception()) is not None:
         logger.debug("a listing the walk went past failed: %s", failed)
 
@@ -1236,6 +1282,8 @@ def tree_walk(
     """
     if read_tree is None and listing_for is None:
         return readdir, stat
+    if read_tree is not None and reads is not None and reads.first is not None:
+        read_tree = reads.first.read_tree
     most = (
         subtree_limit
         if subtree_limit is None or subtree_limit < 0

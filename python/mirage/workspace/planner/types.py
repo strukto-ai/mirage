@@ -40,24 +40,3 @@ class WalkFileCharge:
 
 ReadTree = Callable[..., Awaitable[dict[str, FileStat] | None]]
 WalkCall = Callable[..., Awaitable[Any]]
-
-
-@dataclass(frozen=True, slots=True)
-class FirstRead:
-    """What a walk reads first below its one operand, so that it can be
-    asked for beside the operand's own stat.
-
-    Args:
-        read_tree (ReadTree): what the walk reads with.
-        limit (Callable[[PathSpec], int | None]): the entry limit it reads
-            the operand under.
-        known (Callable[[PathSpec], Awaitable[bool]]): whether the
-            operand's stat costs no call; nothing is asked before it then.
-        depth (int): how many levels down the walk goes, 1 for a walk that
-            gives no number.
-    """
-
-    read_tree: ReadTree
-    limit: Callable[[PathSpec], int | None]
-    known: Callable[[PathSpec], Awaitable[bool]]
-    depth: int = 1

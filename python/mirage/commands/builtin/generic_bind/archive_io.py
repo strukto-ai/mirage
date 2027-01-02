@@ -16,10 +16,10 @@ from mirage.core.generic.types import FindArgs, Type
 from mirage.runtime.types import DispatchFn
 from mirage.types import FileType, PathSpec, ReaddirFn, StatFn
 from mirage.view.types import ChildMounts, MountView
-from mirage.workspace.planner.types import FirstRead, ReadTree, WalkCall
+from mirage.workspace.planner.types import ReadTree, WalkCall
 from mirage.workspace.planner.walk import (
+    FirstRead,
     SiblingReads,
-    first_read,
     tree_walk,
 )
 
@@ -124,21 +124,13 @@ def _listings(
     levels = SiblingReads(at_once)
     if read_tree is None:
         return levels
-    ahead = first_read(read_tree, mounts)
-
-    async def known(path: PathSpec) -> bool:
-        return (
-            mounts is None
-            or mounts.answers is None
-            or mounts.answers(path.virtual, "before_full_walk")
-            or await ahead.known(path)
-        )
-
     return SiblingReads(
         at_once,
         whole=True,
         levels=levels,
-        first=FirstRead(read_tree, lambda path: -1, known),
+        first=FirstRead(
+            read_tree, mounts, whole=True, limit=-1, asks_mount=True
+        ),
     )
 
 

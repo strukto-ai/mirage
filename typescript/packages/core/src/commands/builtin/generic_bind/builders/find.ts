@@ -19,7 +19,7 @@ import { treeHas, treeMetadataFields } from '../../../../core/generic/find_eval.
 import { facts, findGeneric, streams } from '../../generic/find.ts'
 import { landingRoot, linksOf, mountsOf } from '../../utils/links.ts'
 import {
-  firstRead,
+  FirstRead,
   listsLocally,
   SiblingReads,
   treeWalk,
@@ -220,11 +220,12 @@ export function findWalk(
           first:
             local || streamed
               ? null
-              : firstRead(
-                  files.readTree,
-                  mounts,
-                  prunes ? undefined : (options.maxDepth ?? undefined),
-                ),
+              : new FirstRead(files.readTree, mounts, {
+                  whole: subtrees,
+                  depth: prunes ? undefined : (options.maxDepth ?? undefined),
+                  budgeted: true,
+                  signal: files.signal,
+                }),
           signal: files.signal,
         },
       )

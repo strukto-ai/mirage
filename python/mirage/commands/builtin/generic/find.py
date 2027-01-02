@@ -57,9 +57,9 @@ from mirage.view.types import StatPath
 from mirage.workspace.planner.constants import WALK_ROWS
 from mirage.workspace.planner.types import ReadTree, WalkTree
 from mirage.workspace.planner.walk import (
+    FirstRead,
     SiblingReads,
     WalkBudget,
-    first_read,
     lists_locally,
     tree_walk,
 )
@@ -360,7 +360,13 @@ async def find_generic(
         # of.
         first=None
         if read_tree is None or local or streams
-        else first_read(read_tree, mounts, None if prunes else args.maxdepth),
+        else FirstRead(
+            read_tree,
+            mounts,
+            whole=subtrees,
+            depth=None if prunes else args.maxdepth,
+            budgeted=True,
+        ),
     )
     if stat_path is not None:
         stat_path = reads.stats(
