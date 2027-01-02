@@ -39,7 +39,12 @@ from mirage.io.types import ByteSource, CommandOutput, IOResult, materialize
 from mirage.rs.errors import StreamRefusal
 from mirage.rs.glob import AnyTailMatcher, any_tail_matcher
 from mirage.rs.scan import refused, scan
-from mirage.shell.bytes import decode_text, encode_text, utf8_locale
+from mirage.shell.bytes import (
+    byte_view,
+    decode_text,
+    encode_text,
+    utf8_locale,
+)
 from mirage.types import (
     LINK_TARGET_KEY,
     FileStat,
@@ -634,8 +639,11 @@ def _sorted(flags: TreeFlags, nodes: list[_TreeNode]) -> list[_TreeNode]:
         return (name,)
 
     if flags.sort == "version":
+        # By the names' bytes, one that is not UTF-8 among them.
         by_version = cmp_to_key(strverscmp)
-        order = sorted(nodes, key=lambda node: by_version(node.stat.name))
+        order = sorted(
+            nodes, key=lambda node: by_version(byte_view(node.stat.name))
+        )
     elif flags.sort == "none":
         order = list(nodes)
     else:
@@ -1398,16 +1406,19 @@ async def _rendered(
     if readdir_path is not None:
 
         async def listed(
-            path: PathSpec, limit: int | None = None
+            path: PathSpec, limit: int | None = None, remaining_depth: int = 1
         ) -> list[str]:
             """List a directory that belongs to another mount, which
             indexes its own listing inside the dispatched op; the listing
-            is whole, whatever the walk's ``limit``.
+            is whole, whatever the walk's ``limit``, and its own level
+            alone.
 
             Args:
                 path (PathSpec): the directory to list.
                 limit (int | None): the walk's limit, which a whole
                     listing meets.
+                remaining_depth (int): the levels the walk takes from here
+                    on.
             """
             return await readdir_path(path.virtual)
 

@@ -1246,6 +1246,26 @@
         "stdout": "/data/inner/nlw/a/out/d/f:hit\n/data/inner/nlw/a/out/g:hit\na/out/d/f:hit\na/out/g:hit\na\na/out\na/out/d\na/out/d/f\na/out/g\n",
         "stderr": ""
       }
+    },
+    {
+      "id": "nest_tree_depth_crosses_the_boundary",
+      "seq": 120000305,
+      "targets": [
+        "ram-nested"
+      ],
+      "command": "mkdir -p /data/inner/tdx/y; : > /data/inner/tdx/tdx.txt; : > /data/inner/tdx/y/tdx.txt; for o in '-L 3' '-L 4' '-l -L 3' '-L 3 -J'; do tree $o -P tdx.txt --prune /data; done; rm -r /data/inner/tdx",
+      "expect": {
+        "exit": 0,
+        "stdout": "/data\n`-- inner\n    `-- tdx\n        `-- tdx.txt\n\n3 directories, 1 file\n/data\n`-- inner\n    `-- tdx\n        |-- tdx.txt\n        `-- y\n            `-- tdx.txt\n\n4 directories, 2 files\n/data\n`-- inner\n    `-- tdx\n        `-- tdx.txt\n\n3 directories, 1 file\n[\n  {\"type\":\"directory\",\"name\":\"/data\",\"contents\":[\n    {\"type\":\"directory\",\"name\":\"inner\",\"contents\":[\n      {\"type\":\"directory\",\"name\":\"tdx\",\"contents\":[\n        {\"type\":\"file\",\"name\":\"tdx.txt\"}\n      ]}\n    ]}\n  ]}\n,\n  {\"type\":\"report\",\"directories\":3,\"files\":1}\n]\n",
+        "stderr": ""
+      },
+      "flags": [
+        "L",
+        "l",
+        "J",
+        "P",
+        "prune"
+      ]
     }
   ]
 }

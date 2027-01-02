@@ -627,6 +627,31 @@ it('tree -lx stays out of a mount below a link', async () => {
   )
 })
 
+it('tree goes as deep as asked through a mount', async () => {
+  const ws = new Workspace({ '/d': new RAMVFS(), '/d/m': new RAMVFS() }, { mode: MountMode.WRITE })
+  await ws.shell('mkdir -p /d/m/x/y; printf x > /d/m/x/y/f; ln -s m/x /d/to')
+  const plain = await ws.shell('tree -L 3 --noreport /d')
+  const linked = await ws.shell('tree -l -L 2 --noreport /d')
+  const apart = await ws.shell('tree -x -L 3 --noreport /d')
+  await ws.close()
+  for (const io of [plain, linked, apart]) expect([io.exitCode, io.stderrText]).toEqual([0, ''])
+  expect(plain.stdoutText).toBe('/d\n|-- m\n|   `-- x\n|       `-- y\n`-- to -> m/x\n')
+  expect(linked.stdoutText).toBe('/d\n|-- m\n|   `-- x\n`-- to -> m/x\n    `-- y\n')
+  expect(apart.stdoutText).toBe('/d\n|-- m\n`-- to -> m/x\n')
+})
+
+it('tree -v orders names by their bytes', async () => {
+  const ws = new Workspace({ '/d': new RAMVFS() }, { mode: MountMode.WRITE })
+  // 0x80 stands before the bytes of an e with an accent, 0xff after any.
+  const io = await ws.shell(
+    "cd /d; : > $'v\\xff'; : > v\u00e9; : > $'v\\x80'; tree -v -N -i --noreport . | od -An -tx1",
+  )
+  await ws.close()
+  expect(io.stdoutText.trim().split(/\s+/)).toEqual(
+    '2e 0a 76 80 0a 76 c3 a9 0a 76 ff 0a'.split(' '),
+  )
+})
+
 it('tree -l keeps a hidden mount below a link hidden', async () => {
   const ws = new Workspace(
     { '/d': new RAMVFS(), '/d/real/m': new RAMVFS() },

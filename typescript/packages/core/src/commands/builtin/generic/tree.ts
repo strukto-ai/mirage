@@ -31,7 +31,7 @@ import { eisdir, enoent, isFsError, isMissError, isWalkError } from '../../../er
 import { StoreError } from '../../../errors/types.ts'
 import type { Context } from '../../types.ts'
 import type { LinkResolve, MountView } from '../../../view/types.ts'
-import { decodeText, encodeText, utf8Locale } from '../../../shell/bytes.ts'
+import { byteView, decodeText, encodeText, utf8Locale } from '../../../shell/bytes.ts'
 import { charWidth } from '../../../io/async_line_iterator.ts'
 import { groupLabel, identityOf, ownerLabel, type Identity } from '../utils/identity.ts'
 import { fnmatch } from '../../../utils/fnmatch.ts'
@@ -587,7 +587,8 @@ function sorted(flags: TreeFlags, nodes: readonly TreeNode[]): TreeNode[] {
   }
   let order: TreeNode[]
   if (flags.sort === 'version') {
-    order = [...nodes].sort((a, b) => strverscmp(a.stat.name, b.stat.name))
+    // By the names' bytes, one that is not UTF-8 among them.
+    order = [...nodes].sort((a, b) => strverscmp(byteView(a.stat.name), byteView(b.stat.name)))
   } else if (flags.sort === 'none') {
     order = [...nodes]
   } else {

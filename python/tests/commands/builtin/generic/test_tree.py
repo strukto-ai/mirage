@@ -609,6 +609,37 @@ async def test_tree_lx_stays_out_of_a_mount_below_a_link():
 
 
 @pytest.mark.asyncio
+async def test_tree_goes_as_deep_as_asked_through_a_mount():
+    ws = Workspace({"/d": RAMVFS(), "/d/m": RAMVFS()}, mode=MountMode.WRITE)
+    await ws.shell("mkdir -p /d/m/x/y; printf x > /d/m/x/y/f; ln -s m/x /d/to")
+    plain = await ws.shell("tree -L 3 --noreport /d")
+    linked = await ws.shell("tree -l -L 2 --noreport /d")
+    apart = await ws.shell("tree -x -L 3 --noreport /d")
+    for io in (plain, linked, apart):
+        assert (io.exit_code, await io.stderr_str()) == (0, "")
+    assert await plain.stdout_str() == (
+        "/d\n|-- m\n|   `-- x\n|       `-- y\n`-- to -> m/x\n"
+    )
+    assert await linked.stdout_str() == (
+        "/d\n|-- m\n|   `-- x\n`-- to -> m/x\n    `-- y\n"
+    )
+    assert await apart.stdout_str() == "/d\n|-- m\n`-- to -> m/x\n"
+
+
+@pytest.mark.asyncio
+async def test_tree_v_orders_names_by_their_bytes():
+    ws = Workspace({"/d": RAMVFS()}, mode=MountMode.WRITE)
+    # 0x80 stands before the bytes of an e with an accent, 0xff after any.
+    io = await ws.shell(
+        "cd /d; : > $'v\\xff'; : > v\u00e9; : > $'v\\x80'; "
+        "tree -v -N -i --noreport . | od -An -tx1"
+    )
+    assert (await io.stdout_str()).split() == (
+        "2e 0a 76 80 0a 76 c3 a9 0a 76 ff 0a".split()
+    )
+
+
+@pytest.mark.asyncio
 async def test_tree_l_keeps_a_hidden_mount_below_a_link_hidden():
     ws = Workspace(
         {"/d": RAMVFS(), "/d/real/m": RAMVFS()}, mode=MountMode.WRITE
