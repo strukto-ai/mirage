@@ -1059,8 +1059,10 @@ async def rg_generic(
                 None,
                 originals,
                 pat.stream if pat and not fl.as_paths("ignore_file") else None,
-                walk.ignores,
-                partial(reader.list_above, f.ignore_sources, concurrent_reads)
+                ignores=walk.ignores,
+                beside=partial(
+                    reader.list_above, f.ignore_sources, concurrent_reads
+                )
                 if reader is not None and concurrent_reads is not None
                 else None,
             )

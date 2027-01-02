@@ -14,7 +14,7 @@
 
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
-from typing import Literal
+from typing import Literal, Protocol
 
 from pydantic import TypeAdapter
 
@@ -190,30 +190,30 @@ class SearchInputs:
     next: NextReads | None = None
 
 
+class BindSearch(Protocol):
+    """Binds one search of the operands (``search_inputs``). ``beside`` is
+    called with the folder operands as their mounts are asked, for what the
+    walk also needs of each, and waited for with the answers."""
+
+    def __call__(
+        self,
+        f: GrepFlags | RgFlags,
+        hints: CompiledHints | None,
+        fixed_pattern: str | None,
+        originals: SearchOriginals | None,
+        stream: OpenStream | None,
+        /,
+        ignores: IgnoreRules | None = None,
+        beside: BesideSearch | None = None,
+    ) -> Awaitable[SearchInputs]: ...
+
+
 @dataclass(frozen=True, slots=True)
 class SearchBinding:
-    """Select readers and lend the matcher while checking an ordered prefix.
-
-    Args:
-        lookup (SearchLookup): how the operands' mounts are searched.
-        inputs (Callable): binds the search. Its last argument is called with
-            the folder operands as their mounts are asked, for what the walk
-            also needs of each, and waited for with the answers.
-    """
+    """Select readers and lend the matcher while checking an ordered prefix."""
 
     lookup: SearchLookup
-    inputs: Callable[
-        [
-            GrepFlags | RgFlags,
-            CompiledHints | None,
-            str | None,
-            SearchOriginals | None,
-            OpenStream | None,
-            IgnoreRules | None,
-            BesideSearch | None,
-        ],
-        Awaitable[SearchInputs],
-    ]
+    inputs: BindSearch
 
 
 HINTS = TypeAdapter(CompiledHints)

@@ -165,7 +165,7 @@ export interface SearchBinding {
     fixedPattern: string | null,
     originals: SearchOriginals | null,
     stream: OpenStream | null,
-    ignores: IgnoreRules | null,
+    ignores?: IgnoreRules | null,
     beside?: BesideSearch,
   ) => Promise<SearchInputs>
 }

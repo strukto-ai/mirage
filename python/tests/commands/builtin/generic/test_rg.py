@@ -3068,7 +3068,7 @@ async def test_a_refused_folder_is_not_listed_to_word_the_empty_search():
     async def enter(folder):
         return refused
 
-    async def inputs(*_):
+    async def inputs(*_, **__):
         return SearchInputs(
             read=read,
             readdir=list_dir,
