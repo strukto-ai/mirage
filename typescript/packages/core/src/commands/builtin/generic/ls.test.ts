@@ -616,6 +616,46 @@ describe('structure-only directories', () => {
     },
   )
 
+  it('asks for no dot rows of an operand once another fails', async () => {
+    let release!: () => void
+    const held = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const asked: string[] = []
+    const failing = async (): Promise<string[]> => {
+      await new Promise((resolve) => setImmediate(resolve))
+      throw new Error('backend down')
+    }
+    const row = { prefix: '/', kind: 'ram', mode: MountMode.WRITE, concurrentReads: 8 }
+    const listing = setMountGate('/', MountMode.WRITE, () =>
+      lsGeneric(
+        ['/a', '/b'].map(spec),
+        {
+          flags: { all: true, args_l: true },
+          cwd: PathSpec.fromStrPath('/'),
+          vfs: new Files(nothing, readers([row])),
+        } as never,
+        failing,
+        nestedStat,
+        {
+          batchStat: async (p) => {
+            if (key(p) === '/b') await held
+            return null
+          },
+          statPath: (path) => {
+            const target = typeof path === 'string' ? spec(path) : path
+            asked.push(key(target))
+            return nestedStat(target)
+          },
+        },
+      ),
+    )
+    await expect(listing).rejects.toThrow('backend down')
+    release()
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(asked).toEqual(['/a', '/'])
+  })
+
   // A structure chain (a link's ancestors) continues below the first
   // level, so -R descends it: only a mount root stops the walk.
   it('-R descends structure that continues below', async () => {

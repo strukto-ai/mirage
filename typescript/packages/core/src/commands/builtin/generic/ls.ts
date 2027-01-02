@@ -1737,13 +1737,18 @@ async function ls(
     targets,
     async (p, stop) => {
       const budget = recursive ? new WalkBudget(p, walkOpts.mounts) : undefined
-      const { links: seen, statPath: mountStat } = walkOpts
+      const { links: seen, statPath: mountStat, askDots: dots } = walkOpts
       // Once another operand has failed, this one asks for nothing more: not
-      // its listing, an entry's stat, a link's target, nor a child mount's row.
+      // its listing or what it asks for beside it, an entry's stat, a link's
+      // target, nor a child mount's row.
       const stopping: WalkOpts = {
         ...walkOpts,
         links: seen === null ? null : { ...seen, targetStat: guarded(stop, seen.targetStat) },
         statPath: mountStat === null ? null : guarded(stop, mountStat),
+        askDots:
+          dots === null
+            ? null
+            : (directory, operand) => (stop.aborted ? undefined : dots(directory, operand)),
       }
       const opts = budget === undefined ? stopping : { ...stopping, budget }
       const said: LsWarning[] = []
