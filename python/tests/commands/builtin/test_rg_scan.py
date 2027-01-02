@@ -12,6 +12,7 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import asyncio
 import json
 import posixpath
 from functools import partial
@@ -49,6 +50,7 @@ from mirage.core.ram.fs.readdir import readdir
 from mirage.core.ram.fs.stat import stat
 from mirage.core.ram.fs.write import write
 from mirage.io.types import materialize
+from mirage.io.yield_budget import YIELD_CALLS
 from mirage.types import ContentType, FileStat, FileType, PathSpec
 
 
@@ -392,6 +394,19 @@ async def test_only_the_walk_that_starts_reports_a_bad_line_above(
         )
     ]
     assert (found, said) == (["/db/team/a.txt"], warnings)
+
+
+@pytest.mark.asyncio
+async def test_a_walk_over_many_rows_gives_the_loop_a_turn():
+    tree = _Tree({f"/db/{n}.txt": "" for n in range(2 * YIELD_CALLS)})
+    turns: list[int] = []
+    asyncio.get_running_loop().call_soon(turns.append, 1)
+    found = 0
+    async for _ in walk_haystacks(
+        tree.readdir, tree.stat, "/db", "/db", "/", _walk(), False, None
+    ):
+        found += 1
+    assert (found, turns) == (2 * YIELD_CALLS, [1])
 
 
 @pytest.mark.asyncio

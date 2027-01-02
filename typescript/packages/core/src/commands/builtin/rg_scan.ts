@@ -19,6 +19,7 @@ import { fsStrerror, isWalkError } from '../../errors/fs.ts'
 import { classify } from '../../errors/classify.ts'
 import { posixErrno } from '../../errors/posix.ts'
 import { StoreError } from '../../errors/types.ts'
+import { YieldBudget } from '../../io/yield_budget.ts'
 import { gnuBasename, respellOne } from '../../utils/path.ts'
 import type { FileTypes } from './rg_filetypes.ts'
 import {
@@ -466,6 +467,9 @@ export async function* walkHaystacks(
 // What one operand's walk reads with and keeps, for every level. Mirrors
 // Python's _Walker.
 class Walker {
+  // When a walk over many rows gives the loop a turn.
+  private readonly budget = new YieldBudget()
+
   constructor(
     readonly readdirFn: AsyncReaddirFn,
     readonly statFn: StatFn<[path: string]>,
@@ -570,6 +574,8 @@ class Walker {
     )
     const named = paged === null ? entries : paged.children(here)
     for await (const entry of named) {
+      const pause = this.budget.run()
+      if (pause !== undefined) await pause
       // box/dropbox readdir marks folders with a trailing slash.
       const child = rstripSlash(entry) || entry
       const shown = respellOne(child, base, shownBase)
