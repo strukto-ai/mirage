@@ -2477,6 +2477,58 @@
       ]
     },
     {
+      "id": "cli-graphql-endpoint",
+      "hosts": [
+        "python",
+        "typescript-node"
+      ],
+      "service": "openapi",
+      "facet": "cli",
+      "clis": [
+        "board"
+      ],
+      "mounts": [
+        {
+          "path": "/scratch",
+          "vfs": "ram",
+          "backend": "memory",
+          "mode": "exec"
+        }
+      ],
+      "sessions": {
+        "guarded": {
+          "commands": {
+            "board": {
+              "create-issue": {
+                "decision": "deny",
+                "reason": "creating is off"
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "cli-swagger",
+      "hosts": [
+        "python",
+        "typescript-node"
+      ],
+      "service": "openapi",
+      "facet": "cli",
+      "clis": [
+        "orders"
+      ],
+      "mounts": [
+        {
+          "path": "/scratch",
+          "vfs": "ram",
+          "backend": "memory",
+          "mode": "exec"
+        }
+      ]
+    },
+    {
       "id": "cli-hubspot",
       "hosts": [
         "python",

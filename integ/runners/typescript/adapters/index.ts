@@ -318,6 +318,21 @@ function integOauth(target: Target, name: string): typeof INTEG_OAUTH {
 }
 
 /**
+ * One of the APIs the shared fake serves: `board` by its GraphQL endpoint,
+ * `orders` by a Swagger 2.0 spec, any other by an OpenAPI one.
+ */
+function apiTool(name: string): GraphQLTool | OpenAPITool {
+  const url = process.env.OPENAPI_URL
+  if (!url) throw new Error('openapi target requires OPENAPI_URL')
+  if (name === 'board') return new GraphQLTool(`${url}/graphql`, { auth: INTEG_BEARER })
+  const [spec, base] = name === 'orders' ? ['swagger', '/v1'] : ['openapi', '']
+  return new OpenAPITool(`${url}/${spec}.json`, {
+    auth: INTEG_BEARER,
+    config: { base_url: `${url}${base}` },
+  })
+}
+
+/**
  * Prepare an `openapi` target's tools from the shared fake API, whose spec is
  * read once, when the target opens.
  */
@@ -512,16 +527,7 @@ async function openRam(target: Target, options?: OpenOptions): Promise<Open> {
   })
   installLocalClis(ws, target)
   if (!tools && target.service === 'openapi') {
-    const url = process.env.OPENAPI_URL
-    if (!url) throw new Error('openapi target requires OPENAPI_URL')
-    for (const name of target.clis ?? []) {
-      await ws.addTools({
-        [name]: new OpenAPITool(`${url}/openapi.json`, {
-          auth: INTEG_BEARER,
-          config: { base_url: url },
-        }),
-      })
-    }
+    for (const name of target.clis ?? []) await ws.addTools({ [name]: apiTool(name) })
   }
   const github = target.service === 'github' ? await installGitHub(ws, target) : undefined
   const linear = target.service === 'linear' ? await installLinear(ws, target) : undefined

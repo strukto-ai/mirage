@@ -1,0 +1,57 @@
+{
+  "targets": [
+    "cli-swagger"
+  ],
+  "cases": [
+    {
+      "id": "swagger_help_lists_the_operations",
+      "seq": 573200,
+      "command": "orders --help",
+      "expect": {
+        "exit": 0,
+        "stdout": "usage: orders [-h] {list-orders,create-order} ...\n\nInteg Orders API\n\ncommands:\n  list-orders   List the orders.\n  create-order  Create an order.\n\noptions:\n  -h, --help  Show this help and exit\n\nEach subcommand takes its arguments as flags; its --help lists them.\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "swagger_help_leaves_out_what_the_api_fills_in",
+      "seq": 573201,
+      "command": "orders create-order --help",
+      "expect": {
+        "exit": 0,
+        "stdout": "usage: orders create-order --total TOTAL [--note JSON] [--parent JSON] [-h]\n\nCreate an order.\n\noptions:\n  --total TOTAL  In cents. (required)\n  --note JSON\n  --parent JSON\n  -h, --help     Show this help and exit\n\nJSON options (schema):\n{\"--note\":{\"anyOf\":[{\"type\":\"string\"},{\"const\":null}]},\"--parent\":{\"$ref\":\"#/$defs/Order\"},\"$defs\":{\"Order\":{\"type\":\"object\",\"required\":[\"total\"],\"properties\":{\"total\":{\"type\":\"integer\",\"description\":\"In cents.\"},\"note\":{\"type\":[\"string\",\"null\"]},\"parent\":{\"$ref\":\"#/$defs/Order\"}}}}}\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "swagger_sends_a_parameter_under_its_own_name",
+      "seq": 573202,
+      "command": "orders list-orders --filter-state paid --ids a --ids b",
+      "expect": {
+        "exit": 0,
+        "stdout": "{\"method\":\"GET\",\"path\":\"/v1/orders\",\"query\":\"filter%5Bstate%5D=paid&ids=a&ids=b\",\"trace\":null,\"type\":\"\",\"body\":\"\"}\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "swagger_sends_a_body_with_a_null",
+      "seq": 573203,
+      "command": "orders create-order --total 5 --note null",
+      "expect": {
+        "exit": 0,
+        "stdout": "{\"method\":\"POST\",\"path\":\"/v1/orders\",\"query\":\"\",\"trace\":null,\"type\":\"application/json\",\"body\":\"{\\\"total\\\":5,\\\"note\\\":null}\"}\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "swagger_code_mode_names_inputs_every_tool_api_takes",
+      "seq": 573204,
+      "command": "python3 -c 'hits = (await tool_search(query=\"orders\"))[\"tools\"]\nhit = [t for t in hits if t[\"name\"] == \"mcp__orders__list_orders\"][0]\nprint(hit[\"inputSchema\"][\"properties\"][\"filter_state\"])\nr = await mcp__orders__list_orders(filter_state=\"open\")\nprint(r[\"structuredContent\"][\"query\"])'",
+      "expect": {
+        "exit": 0,
+        "stdout": "{'description': 'Keep these. Sent as `filter[state]`.', 'type': 'string', 'enum': ['open', 'paid']}\nfilter%5Bstate%5D=open\n",
+        "stderr": ""
+      }
+    }
+  ]
+}

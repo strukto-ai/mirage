@@ -2466,6 +2466,24 @@ def cli_install(
     return service.cli_installs()[cli_name]
 
 
+def api_tool(name: str) -> Tool:
+    """One of the APIs the shared fake serves: ``board`` by its GraphQL
+    endpoint, ``orders`` by a Swagger 2.0 spec, any other by an OpenAPI one.
+
+    Args:
+        name (str): the installed name.
+    """
+    url = os.environ["OPENAPI_URL"]
+    if name == "board":
+        return GraphQLTool(f"{url}/graphql", auth=INTEG_BEARER)
+    spec, base = ("swagger", "/v1") if name == "orders" else ("openapi", "")
+    return OpenAPITool(
+        f"{url}/{spec}.json",
+        auth=INTEG_BEARER,
+        config={"base_url": url + base},
+    )
+
+
 async def install_target_tools(
     target: dict, service: Service | None, *workspaces: Workspace
 ) -> None:
@@ -2484,12 +2502,7 @@ async def install_target_tools(
                 interfaces={"cli": True, "mcp": False},
             )
         elif isinstance(service, OpenAPIService):
-            url = os.environ["OPENAPI_URL"]
-            tool = OpenAPITool(
-                f"{url}/openapi.json",
-                auth=INTEG_BEARER,
-                config={"base_url": url},
-            )
+            tool = api_tool(name)
         elif isinstance(service, GitHubService) and name == "gh":
             tool = CLITool(
                 "gh",

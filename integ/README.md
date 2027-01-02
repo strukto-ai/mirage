@@ -77,7 +77,9 @@ conformance after.
   serves a spec and answers each call with what it received, plus paged lists, a
   multipart echo and a token endpoint, for `cli-openapi`, `cli-openapi-yaml` and
   `cli-openapi-oauth` the same way; `cli-openapi-oauth` also installs `denied`, a CLI
-  whose client secret the token endpoint refuses (`oauth_refused`).
+  whose client secret the token endpoint refuses (`oauth_refused`). It also serves a
+  Swagger 2.0 spec for `cli-swagger` and a GraphQL API that describes itself for
+  `cli-graphql-endpoint`.
 - `access/`: every way into a workspace (in-app, HTTP, the CLI, MCP over
   HTTP and `mirage mcp`, RPC over HTTP and `mirage rpc`, SSH) under every
   deployment (`dev`, the CLI's own daemon; `token` and `jwt`, the server as a

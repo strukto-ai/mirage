@@ -734,7 +734,7 @@
         }
       },
       "expect": {
-        "refused": "CLI 'reports': base"
+        "refused": "base_url must be an http(s) URL with a host"
       }
     },
     {
