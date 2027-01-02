@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { isUtf8 } from 'node:buffer'
-import { ensureParents } from '@struktoai/mirage-core/workspace/agent/operations'
+import { ensureParents } from '@struktoai/mirage-core/workspace/agent/parents'
 import { tool, type Plugin, type ToolContext, type ToolDefinition } from '@opencode-ai/plugin'
 import type { Workspace } from '@struktoai/mirage-node'
 import { encodeBase64 } from '@struktoai/mirage-core/stdlib/base64'
