@@ -468,7 +468,35 @@ describe('lsGeneric exit codes', () => {
   })
 })
 
+// /dir holds the folder a, which holds the file x.
+const nestedReaddir = (p: PathSpec): Promise<string[]> =>
+  Promise.resolve({ '/dir': ['/dir/a'], '/dir/a': ['/dir/a/x'] }[key(p)] ?? [])
+const nestedStat = (p: PathSpec): Promise<FileStat> =>
+  Promise.resolve(
+    new FileStat({
+      name: key(p).split('/').pop() ?? '',
+      type: key(p) === '/dir/a/x' ? FileType.FILE : FileType.DIRECTORY,
+    }),
+  )
+
 describe('lsGeneric -R', () => {
+  it('asks the batch for its operands alone', async () => {
+    // Each ask goes through the dispatcher, and a folder the walk opens is
+    // known to be one.
+    const asked: string[] = []
+    const [out] = await drained(
+      lsGeneric([spec('/dir')], ctx({ recursive: true }), nestedReaddir, nestedStat, {
+        statPath: null,
+        batchStat: (p) => {
+          asked.push(key(p))
+          return Promise.resolve(null)
+        },
+      }),
+    )
+    expect(DEC.decode(out)).toBe('/dir:\na\n\n/dir/a:\nx\n')
+    expect(asked).toEqual(['/dir'])
+  })
+
   // As ls does, an operand is checked before any is listed, so its failure is
   // named before what the walk meets below another, and each directory below
   // prints as the walk reaches it. Mirrors test_ls.py.
@@ -533,6 +561,60 @@ describe('structure-only directories', () => {
   // mount's own, through its table (`io`), so those roots are boundaries.
   const nothing: DispatchFn = () => Promise.resolve([null, new IOResult()])
   const owing = (...prefixes: string[]): Files => new Files(nothing, readers(prefixes))
+
+  it.each([
+    [true, ['/dir']],
+    [false, ['/dir', '/dir/a']],
+  ])(
+    'asks for dot rows beside a listing unless the walk has them (kept %s)',
+    async (keepsListings, beside) => {
+      const events: string[] = []
+      const slow = async (p: PathSpec): Promise<string[]> => {
+        await new Promise((resolve) => setImmediate(resolve))
+        events.push(`listed ${key(p)}`)
+        return nestedReaddir(p)
+      }
+      const row = {
+        prefix: '/',
+        kind: 'ram',
+        mode: MountMode.WRITE,
+        concurrentReads: 8,
+        keepsListings,
+      }
+      const [out, io] = await setMountGate('/', MountMode.WRITE, () =>
+        drained(
+          lsGeneric(
+            [spec('/dir')],
+            {
+              flags: { recursive: true, all: true, args_l: true },
+              cwd: PathSpec.fromStrPath('/'),
+              vfs: new Files(nothing, readers([row])),
+            } as never,
+            slow,
+            nestedStat,
+            {
+              statPath: (path) => {
+                const target = typeof path === 'string' ? spec(path) : path
+                events.push(`stat ${key(target)}`)
+                return nestedStat(target)
+              },
+            },
+          ),
+        ),
+      )
+      const rows = DEC.decode(out).split('\n')
+      expect(
+        rows.filter((line) => line.startsWith('d')).map((line) => line.split(' ').pop()),
+      ).toEqual(['.', '..', 'a', '.', '..'])
+      expect(io.exitCode).toBe(LS_OK)
+      expect(
+        ['/dir', '/dir/a'].filter(
+          (directory) =>
+            events.indexOf(`stat ${directory}`) < events.indexOf(`listed ${directory}`),
+        ),
+      ).toEqual(beside)
+    },
+  )
 
   // A structure chain (a link's ancestors) continues below the first
   // level, so -R descends it: only a mount root stops the walk.

@@ -1309,7 +1309,7 @@ async def probe_operand(
     ignore: Sequence[str] = (),
     stdin: ByteSource | None = None,
     batch_stat: Callable[[PathSpec], Awaitable[FileStat | None]] | None = None,
-    ask_dots: Callable[[PathSpec], Awaitable[None]] | None = None,
+    ask_dots: Callable[[PathSpec, bool], Awaitable[None] | None] | None = None,
     dot_row: Callable[[PathSpec], FileStat | None] | None = None,
 ) -> tuple[Operand, list[LsWarning]]:
     """List one directory and report whether it turned out to be one.
@@ -1348,13 +1348,14 @@ async def probe_operand(
         stdin (ByteSource | None): standard input, which the links
             naming it lead to.
         batch_stat (Callable | None): the stat the command's batch read
-            holds for a path, asked before its listing: a file there
+            holds for an operand, asked before its listing: a file there
             needs none, and a path the batch found missing fails as the
-            listing would.
-        ask_dots (Callable | None): asks for the ``.`` and ``..`` the
-            listing shows beside it, and answers once both are in, a
-            failure kept for where their rows print; None where the
-            listing shows neither.
+            listing would. A directory below an operand is not asked for.
+        ask_dots (Callable | None): what asks for the ``.`` and ``..`` the
+            listing shows beside it, by the directory and whether it is an
+            operand, and answers once both are in, a failure kept for where
+            their rows print; None, or an answer of None, where nothing is
+            asked beside it.
         dot_row (Callable | None): the ``.`` asked for so, which is the
             directory's own row, or its failure raised; None for none.
     """
@@ -1384,15 +1385,18 @@ async def probe_operand(
             return Operand(path, link_row, []), warnings
     limit = None if budget is None else budget.listing_limit(path.virtual)
     try:
-        held = None if batch_stat is None else await batch_stat(path)
+        held = (
+            await batch_stat(path)
+            if command_line_arg and batch_stat is not None
+            else None
+        )
         if held is not None:
             return Operand(path, _as_operand(held, path), []), warnings
         listing = (
             readdir(path) if limit is None else readdir(path, limit=limit)
         )
-        names = await (
-            listing if ask_dots is None else _beside(listing, ask_dots(path))
-        )
+        dots = None if ask_dots is None else ask_dots(path, command_line_arg)
+        names = await (listing if dots is None else _beside(listing, dots))
     except (OSError, ValueError) as exc:
         if isinstance(exc, DotWalkError):
             # The operand did not resolve, so neither the path it
@@ -2071,13 +2075,7 @@ async def ls(
             )
         )
 
-    async def ask_dots(directory: PathSpec) -> None:
-        if (
-            mounts is None
-            or mounts.concurrent_reads is None
-            or mounts.concurrent_reads(directory.virtual) < _DOTTED
-        ):
-            return
+    async def keep_dots(directory: PathSpec) -> None:
         names = [n for n in (".", "..") if not ignored(flags.ignore, n)]
         rows = await asyncio.gather(
             *(dot_stat(directory, name) for name in names),
@@ -2085,6 +2083,22 @@ async def ls(
         )
         for name, row in zip(names, rows, strict=True):
             dot_rows[directory.virtual, name] = row
+
+    def ask_dots(directory: PathSpec, operand: bool) -> Awaitable[None] | None:
+        if (
+            mounts is None
+            or mounts.concurrent_reads is None
+            or mounts.concurrent_reads(directory.virtual) < _DOTTED
+        ):
+            return None
+        # Below an operand, the listings the walk came through hold both.
+        if (
+            not operand
+            and mounts.keeps_listings is not None
+            and mounts.keeps_listings(directory.virtual)
+        ):
+            return None
+        return keep_dots(directory)
 
     def dot_row(directory: PathSpec) -> FileStat | None:
         asked = (directory.virtual, ".")

@@ -151,14 +151,15 @@ interface WalkOpts {
   budget?: WalkBudget
   // Standard input, which the links naming it lead to.
   stdin: ByteSource | null
-  // The stat the command's batch read holds for a path, asked before its
+  // The stat the command's batch read holds for an operand, asked before its
   // listing: a file there needs none, and a path the batch found missing
-  // fails as the listing would.
+  // fails as the listing would. A directory below an operand is not asked for.
   batchStat: ((path: PathSpec) => Promise<FileStat | null>) | null
-  // Asks for the `.` and `..` a listing shows beside it, and answers once both
-  // are in, a failure kept for where their rows print; null where the listing
-  // shows neither.
-  askDots: ((directory: PathSpec) => Promise<void>) | null
+  // Asks for the `.` and `..` a listing shows beside it, by the directory and
+  // whether it is an operand, and answers once both are in, a failure kept for
+  // where their rows print; null, or an answer of undefined, where nothing is
+  // asked beside it.
+  askDots: ((directory: PathSpec, operand: boolean) => Promise<void> | undefined) | null
   // The `.` asked for so, which is the directory's own row; null for none.
   dotRow: ((directory: PathSpec) => FileStat | null) | null
 }
@@ -950,9 +951,9 @@ async function probeOperand(
   let structureOnly = false
   let empty = false
   try {
-    const held = ctx.batchStat === null ? null : await ctx.batchStat(path)
+    const held = commandLineArg && ctx.batchStat !== null ? await ctx.batchStat(path) : null
     if (held !== null) return { path, row: asOperand(held, path), groups: [] }
-    const dots = ctx.askDots?.(path)
+    const dots = ctx.askDots?.(path, commandLineArg)
     const listed = await beside(statEntries(readdir, stat, path, ctx, warnings, spelled), dots)
     stats = listed.stats
     structureOnly = listed.structureOnly
@@ -1683,11 +1684,17 @@ async function ls(
     return statPath !== null ? statPath(target) : stat(childSpec(target, prefix))
   }
 
-  async function askDots(directory: PathSpec): Promise<void> {
-    if ((mounts?.concurrentReads?.(directory.virtual) ?? 1) < DOTTED) return
+  async function keepDots(directory: PathSpec): Promise<void> {
     const names = ['.', '..'].filter((name) => !ignored(flags.ignore, name))
     const rows = await Promise.allSettled(names.map((name) => dotStat(directory, name)))
     for (const [at, row] of rows.entries()) dotRows.set(dotKey(directory, names[at] ?? ''), row)
+  }
+
+  function askDots(directory: PathSpec, operand: boolean): Promise<void> | undefined {
+    if ((mounts?.concurrentReads?.(directory.virtual) ?? 1) < DOTTED) return undefined
+    // Below an operand, the listings the walk came through hold both.
+    if (!operand && mounts?.keepsListings?.(directory.virtual) === true) return undefined
+    return keepDots(directory)
   }
 
   // For names-only -a, let withDots sort all rows together. A recursive

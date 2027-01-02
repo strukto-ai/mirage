@@ -657,6 +657,29 @@ async def test_recursive_ls_lists_each_directory_as_the_walk_reaches_it():
 
 
 @pytest.mark.asyncio
+async def test_recursive_ls_asks_the_batch_for_its_operands_alone():
+    # Each ask goes through the dispatcher, and a folder the walk opens is
+    # known to be one.
+    tree = {"/dir": _dir("dir"), "/dir/a": _dir("a"), "/dir/a/x": _file("x")}
+    readdir, stat = _make_fs_backend(tree)
+    asked: list[str] = []
+
+    async def batch_stat(p: PathSpec) -> FileStat | None:
+        asked.append(p.virtual)
+        return None
+
+    out, _ = await ls(
+        [_spec("/dir")],
+        readdir=readdir,
+        stat=stat,
+        flags=LsFlags(recursive=True),
+        batch_stat=batch_stat,
+    )
+    assert await materialize(out) == b"/dir:\na\n\n/dir/a:\nx\n"
+    assert asked == ["/dir"]
+
+
+@pytest.mark.asyncio
 async def test_recursive_ls_closed_early_reports_an_operand_it_never_reached():
     tree = {
         "/a": _dir("a"),
@@ -705,6 +728,63 @@ def _mount_view(*roots: str) -> MountView:
         is_root=lambda p: p.rstrip("/") in roots,
         root_of=lambda p: "/",
     )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("kept", "beside"), [(True, ["/dir"]), (False, ["/dir", "/dir/a"])]
+)
+async def test_ls_asks_for_dot_rows_beside_a_listing_unless_the_walk_has_them(
+    kept, beside
+):
+    tree = {
+        "/": _dir("/"),
+        "/dir": _dir("dir"),
+        "/dir/a": _dir("a"),
+        "/dir/a/x": _file("x"),
+    }
+    readdir, stat = _make_fs_backend(tree)
+    events: list[tuple[str, str]] = []
+
+    async def slow(p: PathSpec, index=None) -> list[str]:
+        for _ in range(5):
+            await asyncio.sleep(0)
+        events.append(("listed", p.virtual))
+        return await readdir(p)
+
+    async def stat_path(virtual: str) -> FileStat:
+        events.append(("stat", virtual))
+        return await stat(_spec(virtual))
+
+    out, io = await ls(
+        [_spec("/dir")],
+        readdir=slow,
+        stat=stat,
+        flags=LsFlags(
+            recursive=True, show_dot_entries=True, layout=LsFormat.VERBOSE
+        ),
+        mounts=replace(
+            _mount_view(),
+            concurrent_reads=lambda _: 8,
+            keeps_listings=lambda _: kept,
+        ),
+        stat_path=stat_path,
+    )
+    rows = (await materialize(out)).decode().splitlines()
+    assert [row.rpartition(" ")[2] for row in rows if row.startswith("d")] == [
+        ".",
+        "..",
+        "a",
+        ".",
+        "..",
+    ]
+    assert io.exit_code == LS_OK
+    assert [
+        directory
+        for directory in ("/dir", "/dir/a")
+        if events.index(("stat", directory))
+        < events.index(("listed", directory))
+    ] == beside
 
 
 @pytest.mark.asyncio
