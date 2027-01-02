@@ -270,6 +270,7 @@ async def follow(
     ]
     | None = None,
     processes: SessionProcesses | None = None,
+    start: int = 0,
 ) -> AsyncGenerator[bytes, None]:
     """Print each operand's tail, then keep printing what it gains.
 
@@ -372,6 +373,8 @@ async def follow(
             ``--pid`` polls, since only a poll can look for the process.
         processes (SessionProcesses | None): the session's processes, which
             ``--pid`` is looked up in.
+        start (int): the byte a print from one (``-c +N``) starts at. To the
+            first poll a file that ends before it was truncated.
     """
     writer = flags.pid or None
     positions: dict[int, int] = {}
@@ -509,7 +512,7 @@ async def follow(
                     if await dropped(slot, p, exc):
                         return
                     continue
-            positions[slot] = box[0]
+            positions[slot] = max(box[0], start)
         if added is not None:
             async for chunk in added:
                 yield chunk

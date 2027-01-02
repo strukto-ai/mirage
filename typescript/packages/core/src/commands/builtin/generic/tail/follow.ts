@@ -218,6 +218,8 @@ export async function* polledRead(dispatch: DispatchFn, p: PathSpec): AsyncGener
 // hands over the last lines and then each new one as it lands, so the file is
 // not read again on each poll and the two meet at one point; a line with a
 // --pid polls, since only a poll can look for the process.
+// A print from a byte (`-c +N`) starts at `start`: to the first poll a file
+// that ends before it was truncated.
 export async function* follow(
   order: readonly (PathSpec | string)[],
   pending: readonly [PathSpec, string][],
@@ -240,6 +242,7 @@ export async function* follow(
     interval: number,
   ) => Promise<AsyncIterable<Uint8Array> | null>,
   processes?: SessionProcesses,
+  start = 0,
 ): AsyncGenerator<Uint8Array> {
   const writer = flags.pid === 0 ? null : flags.pid
   const positions = new Map<number, number>()
@@ -383,7 +386,7 @@ export async function* follow(
       } finally {
         await printed.return(undefined)
       }
-      positions.set(slot, box[0])
+      positions.set(slot, Math.max(box[0], start))
     }
     if (added !== null) {
       // A stream waits for the next line, so an abort ends the wait rather

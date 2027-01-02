@@ -30,7 +30,14 @@ const MATCHERS: Readonly<Record<string, RegexSyntax>> = {
   E: RegexSyntax.EXTENDED,
   P: RegexSyntax.PERL,
 }
-const CONFLICTING_MATCHERS = 'conflicting matchers specified'
+// The options that name a matcher, and the one each names.
+export const MATCHER_OPTIONS: Readonly<Record<string, string>> = {
+  basic_regexp: 'G',
+  extended_regexp: 'E',
+  fixed_strings: 'F',
+  perl_regexp: 'P',
+}
+export const CONFLICTING_MATCHERS = 'conflicting matchers specified'
 
 // Resolve the pattern-list argument from -e values (list[str] when
 // multiple) or the positional. Returns the POSIX newline-joined pattern
@@ -156,14 +163,10 @@ export async function resolvePattern(
  * part in the check.
  */
 export function matcherSyntax(fl: FlagView, prog = 'grep'): RegexSyntax {
-  const dests: Record<string, string> = {
-    basic_regexp: 'G',
-    extended_regexp: 'E',
-    fixed_strings: 'F',
-    perl_regexp: 'P',
-  }
   const chosen = new Set<string>()
-  for (const [dest, matcher] of Object.entries(dests)) if (fl.asBool(dest)) chosen.add(matcher)
+  for (const [dest, matcher] of Object.entries(MATCHER_OPTIONS)) {
+    if (fl.asBool(dest)) chosen.add(matcher)
+  }
   if (chosen.size > 1) throw new UsageError(`${prog}: ${CONFLICTING_MATCHERS}`)
   for (const matcher of chosen) {
     const syntax = MATCHERS[matcher]

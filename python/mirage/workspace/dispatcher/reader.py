@@ -492,9 +492,21 @@ class NamespaceReader:
             row = owner(virtual)
             return row is not None and row.local
 
+        def named_pipes(virtual: str) -> bool:
+            row = owner(landing(virtual))
+            return row is not None and row.named_pipes
+
         def keeps_listings(virtual: str) -> bool:
             row = owner(virtual)
             return row is not None and row.keeps_listings
+
+        async def keeps_stat(virtual: str) -> bool:
+            row = owner(virtual)
+            return (
+                row is not None
+                and row.keeps_stat is not None
+                and await row.keeps_stat(virtual)
+            )
 
         def keeps_bodies(virtual: str) -> bool:
             row = owner(virtual)
@@ -523,7 +535,9 @@ class NamespaceReader:
             exclude=exclude,
             concurrent_reads=concurrent_reads,
             local=local,
+            named_pipes=named_pipes,
             keeps_listings=keeps_listings,
+            keeps_stat=keeps_stat,
             keeps_bodies=keeps_bodies,
             pinned=pinned,
         )

@@ -69,7 +69,6 @@ import { depthFirst } from '../utils/tree.ts'
 import { contentSize } from '../../../utils/stat_view.ts'
 import { quoteName } from '../../../utils/quote.ts'
 import { fnmatch } from '../../../utils/fnmatch.ts'
-import { textWidth } from '../../../utils/width.ts'
 import { zoneFromEnv } from '../../../utils/timezone.ts'
 import { linksOf, mountsOf, owedNames, stdinLink } from '../utils/links.ts'
 import { vfsStatPath } from '../utils/paths.ts'
@@ -77,7 +76,7 @@ import { SiblingReads, WalkBudget } from '../../../workspace/planner/walk.ts'
 import { openStream } from '../../../rs/stream.ts'
 import { concat } from '../../../stdlib/bytes.ts'
 import { loopRefused, scan, scanned } from '../../../rs/scan.ts'
-import { decodeText, encodeText, textView } from '../../../shell/bytes.ts'
+import { decodeText, encodeText, textView, utf8Locale } from '../../../shell/bytes.ts'
 import { engineConfig } from './sort.ts'
 import { getLogger } from '../../../utils/log.ts'
 import { STAT_FAILED_KEY } from '../utils/constants.ts'
@@ -91,6 +90,10 @@ export const LS_FAILURE = 2
 
 // How a name prints under the line's quoting style.
 type Quote = (name: string) => string
+// The columns ls counts each name as, which --sort=width compares.
+type Widths = (names: readonly string[]) => Promise<number[]>
+// What a short row prints: what leads the name, the name and its mark.
+export type ShortRow = readonly [string, string, string]
 
 // One diagnostic plus how serious GNU ls considers it: `serious` marks a
 // failure on a command-line operand (exit 2); everything met while listing
@@ -101,8 +104,7 @@ interface LsWarning {
 }
 
 interface WalkOpts {
-  // How a name prints, whose width --sort=width compares; null for as it is.
-  quote: Quote | null
+  widths: Widths
   // The patterns of -I, -B and --hide; a name one matches is left out
   // unstatted.
   ignore: readonly string[]
@@ -147,10 +149,14 @@ interface WalkOpts {
   budget?: WalkBudget
   // Standard input, which the links naming it lead to.
   stdin: ByteSource | null
-  // The stat the command's batch read holds for a path, asked before its
+  // The stat the command's batch read holds for an operand, asked before its
   // listing: a file there needs none, and a path the batch found missing
-  // fails as the listing would.
+  // fails as the listing would. A directory below an operand is not asked for.
   batchStat: ((path: PathSpec) => Promise<FileStat | null>) | null
+  // The `.` and `..` the listing shows, null for none.
+  dots: DotRows | null
+  // Ends an operand's probe once another operand has failed.
+  stop?: AbortSignal
 }
 
 // One ls operand once its kind is known. `row` is set when the operand is not
@@ -221,19 +227,18 @@ export function typeIndicator(entry: FileStat | null, style: LsIndicator): strin
   return ''
 }
 
-// Short rows: the name, the indicator style's mark, and -i/-s/-Z's lead;
-// -h scales the -s column.
+// Short rows: -i/-s/-Z's lead, the name, and the indicator style's mark; -h
+// scales the -s column, which lines up where `aligned` asks.
 function formatSimple(
   stats: readonly FileStat[],
   indicator: LsIndicator,
   columns: LsColumns,
   names: readonly string[] | null | undefined,
   human: boolean,
-): string[] {
-  const leads = lsPrefixes(stats, columns, human, true)
-  return stats.map(
-    (s, i) => `${leads[i] ?? ''}${names?.[i] ?? s.name}${typeIndicator(s, indicator)}`,
-  )
+  aligned: boolean,
+): ShortRow[] {
+  const leads = lsPrefixes(stats, columns, human, true, aligned)
+  return stats.map((s, i) => [leads[i] ?? '', names?.[i] ?? s.name, typeIndicator(s, indicator)])
 }
 
 /**
@@ -314,6 +319,7 @@ interface RenderOpts {
   long: boolean
   width: number | null
   tabsize: number
+  utf8: boolean | null
   human: boolean
   indicator: LsIndicator
   identity: Identity
@@ -395,26 +401,50 @@ export function ignored(patterns: readonly string[], name: string): boolean {
   return patterns.some((pattern) => fnmatch(name, pattern, false, true))
 }
 
-/** Short rows as their format lays them out: in -C or -x columns or -m's
- * comma list by mirage-rs, else one to a line. `width` null is no limit and
- * `tabsize` 0 pads with spaces only. Mirrors Python's laid_out. */
-export async function laidOut(
-  rows: string[],
-  layout: LsFormat,
-  width: number | null,
-  tabsize: number,
+// mirage-rs's answer over short rows, a line each.
+async function columnLines(
+  rows: readonly ShortRow[],
+  config: Readonly<Record<string, JsonValue>>,
 ): Promise<string[]> {
-  if (layout === 'single-column' || layout === 'verbose' || rows.length === 0) return rows
-  const stream = await openStream('ls_columns', { format: layout, width, tabsize })
+  const stream = await openStream('ls_columns', config)
   const out: Uint8Array[] = []
   try {
-    out.push(stream.feed(concat(rows.map((row) => encodeText(`${row}\0`)))), stream.finish())
+    const parts = rows.flatMap((row) => row.map((part) => encodeText(`${part}\0`)))
+    out.push(stream.feed(concat(parts)), stream.finish())
   } finally {
     stream.close()
   }
   const lines = decodeText(concat(out)).split('\n')
   lines.pop()
   return lines
+}
+
+/** The columns ls counts each name as, which --sort=width compares; `quote`
+ * is how a name prints, null for as it is. Mirrors Python's name_widths. */
+export async function nameWidths(
+  names: readonly string[],
+  quote: Quote | null = null,
+  utf8: boolean | null = true,
+): Promise<number[]> {
+  const rows = names.map((name): ShortRow => ['', quote?.(name) ?? name, ''])
+  return (await columnLines(rows, { format: 'widths', utf8 })).map(Number)
+}
+
+/** Short rows as their format lays them out: in -C or -x columns or -m's
+ * comma list by mirage-rs, else one to a line. `width` null is no limit,
+ * `tabsize` 0 pads with spaces only, and `utf8` says whether the locale is a
+ * UTF-8 one, null where nothing names one. Mirrors Python's laid_out. */
+export async function laidOut(
+  rows: readonly ShortRow[],
+  layout: LsFormat,
+  width: number | null,
+  tabsize: number,
+  utf8: boolean | null = true,
+): Promise<string[]> {
+  if (layout === 'single-column' || layout === 'verbose' || rows.length === 0) {
+    return rows.map((row) => row.join(''))
+  }
+  return columnLines(rows, { format: layout, width, tabsize, utf8 })
 }
 
 /** How a listing's lines go out: as text, under --zero an entry ended by a
@@ -513,10 +543,9 @@ async function renderGroup(
     }
     return
   }
-  const rows = formatSimple(stats, render.indicator, render.columns, names, render.human)
-  for (const line of await laidOut(rows, render.layout, render.width, render.tabsize)) {
-    lines.push(line)
-  }
+  const { indicator, columns, human, layout, width, tabsize, utf8 } = render
+  const rows = formatSimple(stats, indicator, columns, names, human, layout !== 'commas')
+  for (const line of await laidOut(rows, layout, width, tabsize, utf8)) lines.push(line)
 }
 
 const ENC = new TextEncoder()
@@ -607,7 +636,7 @@ async function orderRows(
   reverse: boolean,
   timeKind: LsTimeKind = 'mtime',
   groupDirsFirst = false,
-  quote: Quote | null = null,
+  widthsOf: Widths = nameWidths,
 ): Promise<number[]> {
   if (sortBy === 'none') return rows.map((_, i) => i)
   let order: number[]
@@ -615,11 +644,9 @@ async function orderRows(
     order = await sortByVersion(rows.map((s) => s.name))
     if (reverse) order.reverse()
   } else {
-    const widths = new Map(
-      sortBy === 'width'
-        ? rows.map((s) => [s.name, textWidth(quote === null ? s.name : quote(s.name))] as const)
-        : [],
-    )
+    const names = sortBy === 'width' ? rows.map((s) => s.name) : []
+    const counted = names.length > 0 ? await widthsOf(names) : []
+    const widths = new Map(names.map((name, i) => [name, counted[i] ?? 0]))
     const compare = (a: FileStat, b: FileStat): number => {
       if (sortBy === 'extension') {
         const byExt = compareCodePoints(extensionOf(a.name), extensionOf(b.name))
@@ -652,10 +679,10 @@ export async function sortStats(
   reverse: boolean,
   timeKind: LsTimeKind = 'mtime',
   groupDirsFirst = false,
-  quote: Quote | null = null,
+  widths: Widths = nameWidths,
 ): Promise<FileStat[]> {
   if (sortBy === 'none') return [...stats]
-  const order = await orderRows(stats, sortBy, reverse, timeKind, groupDirsFirst, quote)
+  const order = await orderRows(stats, sortBy, reverse, timeKind, groupDirsFirst, widths)
   return order.flatMap((i) => stats[i] ?? [])
 }
 
@@ -875,6 +902,113 @@ async function operandRow(
   }
 }
 
+/**
+ * The rows of the `.` and `..` that top a listing under -a. Their stats go out
+ * beside the listing where its mount takes all three calls at once, else once
+ * the listing is in. Mirrors Python's `DotRows`.
+ */
+class DotRows {
+  /** How many calls a listing makes together, its rows' among them. */
+  readonly calls: number
+  private readonly names: readonly string[]
+  // The answers that came beside a listing, a failure kept for where its row
+  // prints.
+  private readonly asked = new Map<string, PromiseSettledResult<FileStat | null>>()
+
+  constructor(
+    flags: LsFlags,
+    private readonly stat: StatFn,
+    private readonly statPath: StatPath | null,
+    private readonly mounts: MountView | null,
+  ) {
+    this.calls = statNeeded(flags) ? 3 : 1
+    this.names = ['.', '..'].filter((name) => !ignored(flags.ignore, name))
+  }
+
+  /**
+   * `listing`, its rows' stats asked for beside it where they may be: all are
+   * in once it answers or fails. `operand` says whether the line names the
+   * directory.
+   */
+  async beside<T>(listing: Promise<T>, directory: PathSpec, operand: boolean): Promise<T> {
+    if (!this.goesBeside(directory.virtual, operand)) return listing
+    const asked = this.names.map((name) => this.look(directory, name))
+    const rows = Promise.allSettled(asked)
+    try {
+      return await listing
+    } finally {
+      for (const [at, row] of (await rows).entries())
+        this.asked.set(this.key(directory, this.names[at] ?? ''), row)
+    }
+  }
+
+  /**
+   * A directory's own row, which its `.` is, or that one's failure thrown; null
+   * where it was not asked for beside the listing.
+   */
+  own(directory: PathSpec): FileStat | null {
+    const row = this.asked.get(this.key(directory, '.'))
+    if (row === undefined) return null
+    if (row.status === 'rejected') throw row.reason
+    if (row.value === null) throw enoent(directory)
+    return row.value
+  }
+
+  /** The rows of a listing that is in; `found` takes what ls says of one whose stat failed. */
+  async rows(directory: PathSpec, found: LsWarning[]): Promise<FileStat[]> {
+    const rows: FileStat[] = []
+    for (const name of this.names) {
+      try {
+        const row = await this.answer(directory, name)
+        rows.push(row?.with({ name }) ?? new FileStat({ name, type: FileType.DIRECTORY }))
+      } catch (err) {
+        if (!isLsError(err)) throw err
+        rows.push(entryRow(name, { statFailed: true }))
+        found.push({ message: `ls: cannot access '${name}': ${errText(err)}`, serious: false })
+      }
+    }
+    return rows
+  }
+
+  private key(directory: PathSpec, name: string): string {
+    return `${directory.virtual}/${name}`
+  }
+
+  private goesBeside(virtual: string, operand: boolean): boolean {
+    if (this.calls === 1 || (this.mounts?.concurrentReads?.(virtual) ?? 1) < this.calls)
+      return false
+    // Below an operand, the listings the walk came through hold both.
+    return operand || this.mounts?.keepsListings?.(virtual) !== true
+  }
+
+  private async answer(directory: PathSpec, name: string): Promise<FileStat | null> {
+    if (this.calls === 1) return null
+    const key = this.key(directory, name)
+    const row = this.asked.get(key)
+    if (row === undefined) return this.look(directory, name)
+    this.asked.delete(key)
+    if (row.status === 'rejected') throw row.reason
+    return row.value
+  }
+
+  /**
+   * The stat of a directory's `.` or `..`, null for one another mount holds.
+   * GNU stats a parent across mounts. Here the synthetic row avoids contacting
+   * another backend to list this directory.
+   */
+  private async look(directory: PathSpec, name: string): Promise<FileStat | null> {
+    const { mounts, statPath } = this
+    const target = posixNormpath(`${directory.virtual}/${name}`)
+    const prefix = mountPrefixOf(directory.virtual, directory.vfsPath)
+    const held =
+      mounts !== null
+        ? mounts.rootOf(directory.virtual) === mounts.rootOf(target)
+        : statPath !== null || underPath(target, prefix)
+    if (!held) return null
+    return statPath !== null ? statPath(target) : this.stat(childSpec(target, prefix))
+  }
+}
+
 // List one operand and report whether it turned out to be a directory.
 // `chain` holds, under -RL, the directories open above this one, each as the
 // path it resolves to; `spell` gives a path below the operand as the operand
@@ -893,7 +1027,9 @@ async function probeOperand(
   // spelled it.
   const shown = spell === null ? path.rawPath : spell(path.virtual)
   const links = ctx.links
-  const ownStat: StatFn = (p: PathSpec) => followedStat(stat, ctx.deref ? links : null, p)
+  // The `.` asked for beside the listing is the same row.
+  const ownStat: StatFn = async (p: PathSpec) =>
+    (ctx.deref ? null : ctx.dots?.own(p)) ?? followedStat(stat, ctx.deref ? links : null, p)
   if (path.walkError === null && (commandLineArg || !ctx.deref)) {
     // The table's readdir opens what a link leads to, as opendir(3) does,
     // so a link the line left unresolved is asked first: the router
@@ -905,9 +1041,11 @@ async function probeOperand(
   let structureOnly = false
   let empty = false
   try {
-    const held = ctx.batchStat === null ? null : await ctx.batchStat(path)
+    const held = commandLineArg && ctx.batchStat !== null ? await ctx.batchStat(path) : null
     if (held !== null) return { path, row: asOperand(held, path), groups: [] }
-    const listed = await statEntries(readdir, stat, path, ctx, warnings, spelled)
+    const listing = statEntries(readdir, stat, path, ctx, warnings, spelled)
+    const dots = ctx.stop?.aborted === true ? null : ctx.dots
+    const listed = await (dots?.beside(listing, path, commandLineArg) ?? listing)
     stats = listed.stats
     structureOnly = listed.structureOnly
     empty = listed.empty
@@ -967,7 +1105,7 @@ async function probeOperand(
     ctx.reverse,
     ctx.timeKind,
     ctx.groupDirsFirst,
-    ctx.quote,
+    ctx.widths,
   )
   return { path, row: null, groups: [[path, entries]] }
 }
@@ -994,10 +1132,10 @@ async function sortOperands(
   reverse: boolean,
   stat: StatFn,
   timeKind: LsTimeKind,
-  quote: Quote | null,
+  widths: Widths,
 ): Promise<Operand[]> {
   const keys = await eachOperand(operands, (operand) => operandKey(operand, sortBy, stat))
-  const order = await orderRows(keys, sortBy, reverse, timeKind, false, quote)
+  const order = await orderRows(keys, sortBy, reverse, timeKind, false, widths)
   return order.flatMap((i) => operands[i] ?? [])
 }
 
@@ -1030,6 +1168,8 @@ export interface LsFlags {
   readonly notices: readonly string[]
   readonly zero: boolean
   readonly dired: boolean
+  // Whether the locale is a UTF-8 one.
+  readonly utf8: boolean | null
 }
 
 // The three spellings of a command-line link policy; the last one wins.
@@ -1091,6 +1231,7 @@ const SCANNED = [
   'quote_name',
   'hide_control_chars',
   'show_control_chars',
+  'zero',
   'width',
   'tabsize',
 ] as const
@@ -1385,6 +1526,7 @@ export function parseFlags(
     notices: values.warnings,
     zero: fl.asBool('zero'),
     dired: fl.asBool('dired'),
+    utf8: utf8Locale(env, null),
   })
 }
 
@@ -1506,6 +1648,19 @@ export function heading(
   return `${flags.hyperlink ? hyperlinked(shown, canonical(links, virtual)) : shown}:`
 }
 
+/** How many operands are probed at once, each with `calls` calls: as many as
+ * every mount that holds one takes. */
+function operandsAtOnce(
+  targets: readonly PathSpec[],
+  mounts: MountView | null,
+  calls: number,
+): number {
+  const reads = mounts?.concurrentReads
+  if (reads === undefined) return OPERAND_CONCURRENCY
+  const most = targets.reduce((least, p) => Math.min(least, reads(p.virtual)), Infinity)
+  return Math.max(1, Math.floor(most / calls))
+}
+
 /** Probe, order and render the targets using only the bound namespace views. */
 async function ls(
   targets: PathSpec[],
@@ -1543,6 +1698,7 @@ async function ls(
   const targetLinks = long && (indicator === 'file-type' || indicator === 'classify') ? links : null
   const { quoting, notices } = flags
   const quote = quoteOf(flags)
+  const widths: Widths = (names) => nameWidths(names, quote, flags.utf8)
   const render: RenderOpts = {
     quote,
     align: ALIGNED_STYLES.has(quoting) && ALIGNED_LAYOUTS.has(layout),
@@ -1550,6 +1706,7 @@ async function ls(
     long,
     width: flags.width,
     tabsize: flags.tabsize,
+    utf8: flags.utf8,
     human,
     indicator,
     identity,
@@ -1579,7 +1736,7 @@ async function ls(
         reverse,
         timeKind,
         groupDirsFirst,
-        quote,
+        widths,
       )
       sorted = order.flatMap((i) => collected[i] ?? [])
     }
@@ -1600,11 +1757,12 @@ async function ls(
     )
   }
 
-  // For names-only -a, let withDots sort all rows together. A recursive
-  // walk needs the original rows sorted for descent.
+  const dots = flags.showDotEntries ? new DotRows(flags, stat, statPath, mounts) : null
+  // For names-only -a, all rows are sorted together once `.` and `..` are among
+  // them. A recursive walk needs the original rows sorted for descent.
   const needed = statNeeded(flags)
   const walkOpts: WalkOpts = {
-    quote,
+    widths,
     ignore: flags.ignore,
     all,
     sortBy: flags.showDotEntries && !needed ? 'none' : sortBy,
@@ -1621,10 +1779,11 @@ async function ls(
     statNeeded: needed,
     stdin,
     batchStat,
+    dots,
   }
   const probed: Operand[] = []
   const budgets = new Map<Operand, WalkBudget>()
-  // The operands are probed together, OPERAND_CONCURRENCY at once, and
+  // The operands are probed together, as many as their mounts take at once, and
   // reported in operand order. Under -R a probe may read its operand's whole
   // subtree into the walk's cache, which keeps only the subtree a depth-first
   // walk is in, so there the operands go one at a time.
@@ -1634,9 +1793,11 @@ async function ls(
       const budget = recursive ? new WalkBudget(p, walkOpts.mounts) : undefined
       const { links: seen, statPath: mountStat } = walkOpts
       // Once another operand has failed, this one asks for nothing more: not
-      // its listing, an entry's stat, a link's target, nor a child mount's row.
+      // its listing or what it asks for beside it, an entry's stat, a link's
+      // target, nor a child mount's row.
       const stopping: WalkOpts = {
         ...walkOpts,
+        stop,
         links: seen === null ? null : { ...seen, targetStat: guarded(stop, seen.targetStat) },
         statPath: mountStat === null ? null : guarded(stop, mountStat),
       }
@@ -1652,7 +1813,7 @@ async function ls(
       )
       return { operand, said, budget }
     },
-    recursive ? 1 : OPERAND_CONCURRENCY,
+    recursive ? 1 : operandsAtOnce(targets, mounts, dots?.calls ?? 1),
   )
   for (const { operand, said, budget } of probes) {
     warnings.push(...said)
@@ -1661,7 +1822,7 @@ async function ls(
   }
   const operands =
     probed.length > 1 && sortBy !== 'none'
-      ? await sortOperands(probed, sortBy, reverse, stat, timeKind, quote)
+      ? await sortOperands(probed, sortBy, reverse, stat, timeKind, widths)
       : probed
 
   type Walked = [PathSpec, FileStat[]] | LsWarning
@@ -1737,41 +1898,6 @@ async function ls(
     finished.add(operand)
   }
 
-  /** Add dot rows, keeping `..` synthetic across mount boundaries.
-   * GNU stats a parent across mounts. Here the synthetic row avoids
-   * contacting another backend to list this directory. */
-  async function withDots(
-    dirSpec: PathSpec,
-    entries: FileStat[],
-    found: LsWarning[],
-  ): Promise<FileStat[]> {
-    const dots: FileStat[] = []
-    const prefix = mountPrefixOf(dirSpec.virtual, dirSpec.vfsPath)
-    for (const name of ['.', '..']) {
-      if (ignored(flags.ignore, name)) continue
-      const target = posixNormpath(`${dirSpec.virtual}/${name}`)
-      let row = new FileStat({ name, type: FileType.DIRECTORY })
-      if (
-        walkOpts.statNeeded &&
-        (walkOpts.mounts !== null
-          ? walkOpts.mounts.rootOf(dirSpec.virtual) === walkOpts.mounts.rootOf(target)
-          : statPath !== null || underPath(target, prefix))
-      ) {
-        try {
-          const stated =
-            statPath !== null ? await statPath(target) : await stat(childSpec(target, prefix))
-          if (stated !== null) row = stated.with({ name })
-        } catch (err) {
-          if (!isLsError(err)) throw err
-          row = entryRow(name, { statFailed: true })
-          found.push({ message: `ls: cannot access '${name}': ${errText(err)}`, serious: false })
-        }
-      }
-      dots.push(row)
-    }
-    return sortStats([...dots, ...entries], sortBy, reverse, timeKind, groupDirsFirst, quote)
-  }
-
   // The listing a block at a time, each warning the walk meets between the
   // blocks it falls between.
   async function* pieces(): AsyncGenerator<Uint8Array | LsWarning> {
@@ -1798,9 +1924,16 @@ async function ls(
         }
         const [dirSpec, group] = item
         let entries = group
-        if (flags.showDotEntries) {
+        if (dots !== null) {
           const found: LsWarning[] = []
-          entries = await withDots(dirSpec, group, found)
+          entries = await sortStats(
+            [...(await dots.rows(dirSpec, found)), ...group],
+            sortBy,
+            reverse,
+            timeKind,
+            groupDirsFirst,
+            widths,
+          )
           yield* found
         }
         if (headed) {

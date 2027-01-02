@@ -19,6 +19,7 @@ import { fsStrerror, isWalkError } from '../../errors/fs.ts'
 import { classify } from '../../errors/classify.ts'
 import { posixErrno } from '../../errors/posix.ts'
 import { StoreError } from '../../errors/types.ts'
+import { YieldBudget } from '../../io/yield_budget.ts'
 import { gnuBasename, respellOne } from '../../utils/path.ts'
 import type { FileTypes } from './rg_filetypes.ts'
 import {
@@ -279,6 +280,16 @@ function dirsAbove(dir: string, top: string): string[] {
 }
 
 /**
+ * The directories above the walk `root` is in whose listing its ignore stack
+ * reads (`rootStack`), from its mount root down. Mirrors Python's
+ * `root_parents`.
+ */
+export function rootParents(root: string, sources: IgnoreSources, reader: IgnoreReader): string[] {
+  const repos = sources.vcs && sources.requireGit
+  return sources.parents || repos ? dirsAbove(reader.walkRoot(root), reader.scopeRoot(root)) : []
+}
+
+/**
  * The ignore stack above `root`, up to its mount root. With
  * parents off a repository above still counts, so a `.gitignore` below it
  * applies, as the ignore crate keeps its parents' `.git` while it drops
@@ -298,8 +309,7 @@ export async function rootStack(
   held = new Map<string, Promise<DirRules | null>>(),
 ): Promise<IgnoreStack> {
   const start = reader.walkRoot(root)
-  const repos = sources.vcs && sources.requireGit
-  const above = sources.parents || repos ? dirsAbove(start, reader.scopeRoot(root)) : []
+  const above = rootParents(root, sources, reader)
   const walked = sources.vcs || sources.dot ? dirsAbove(root, start) : []
   const [parents, passed] = await Promise.all([
     Promise.all(
@@ -457,6 +467,9 @@ export async function* walkHaystacks(
 // What one operand's walk reads with and keeps, for every level. Mirrors
 // Python's _Walker.
 class Walker {
+  // When a walk over many rows gives the loop a turn.
+  private readonly budget = new YieldBudget()
+
   constructor(
     readonly readdirFn: AsyncReaddirFn,
     readonly statFn: StatFn<[path: string]>,
@@ -561,6 +574,8 @@ class Walker {
     )
     const named = paged === null ? entries : paged.children(here)
     for await (const entry of named) {
+      const pause = this.budget.run()
+      if (pause !== undefined) await pause
       // box/dropbox readdir marks folders with a trailing slash.
       const child = rstripSlash(entry) || entry
       const shown = respellOne(child, base, shownBase)

@@ -14,6 +14,7 @@
 
 import logging
 from collections.abc import AsyncGenerator, Iterable
+from typing import Any
 
 from mirage.commands.builtin.utils.types import Nested
 from mirage.commands.errors import UsageError
@@ -39,6 +40,7 @@ async def before_full_walk(
     path: PathSpec,
     command: str,
     exit_code: int = 1,
+    directory: bool = False,
 ) -> None:
     """Let the mount that owns ``path`` refuse a command about to read
     every file under it.
@@ -57,15 +59,18 @@ async def before_full_walk(
         command (str): the command that walks it.
         exit_code (int): the command's status for trouble: 1, or 2 for
             one whose 1 says its operands differ.
+        directory (bool): the command's own stat found a directory there,
+            which is then not asked again.
 
     Raises:
         UsageError: the mount refused the walk.
     """
     if dispatch is None:
         return
+    known: dict[str, Any] = {"directory": True} if directory else {}
     try:
         await dispatch(
-            "before_full_walk", PathSpec.from_str_path(path.virtual)
+            "before_full_walk", PathSpec.from_str_path(path.virtual), **known
         )
     except UsageError:
         raise

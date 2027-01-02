@@ -770,7 +770,7 @@ async function diffPair(
       ...result,
       output: [...result.output, encodeText(`Files ${name1} and ${name2} are identical\n`)],
     }
-  if (result.outcome === 'different' && options.brief && result.status === 1)
+  if (result.outcome === 'different' && options.brief)
     return {
       ...result,
       output: [encodeText(`Files ${name1} and ${name2} differ\n`)],
@@ -1116,10 +1116,12 @@ async function* diffDirs(
       if (pair.status === 2 && pair.stderr.length === 0)
         walk.trouble.push(ENC.encode('diff: comparison failed\n'))
       yield pair.outcome === 'different'
-      // Side by side shows an equal pair's common lines too, so its header
-      // comes with every pair the lines are not suppressed for.
+      // The header goes with the lines shown: side by side shows an equal
+      // pair's common ones too, unless they are suppressed, and a binary pair
+      // shows none.
       if (
         !options.brief &&
+        pair.binary !== true &&
         (pair.outcome === 'different' || (options.mode === 'sides' && !options.suppress_common))
       )
         parts.push(
@@ -1442,7 +1444,10 @@ async function compare(
     if (directories) {
       if (flags.recursive)
         await bothSides(walk, [a, b], (side) =>
-          beforeFullWalk(absent[side] ? undefined : dispatchOf(ctx), side === 0 ? a : b, 'diff', 2),
+          beforeFullWalk(absent[side] ? undefined : dispatchOf(ctx), side === 0 ? a : b, 'diff', {
+            exitCode: 2,
+            directory: true,
+          }),
         )
       const entries: ByteSource[] = []
       try {

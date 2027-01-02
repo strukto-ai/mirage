@@ -155,6 +155,25 @@ export const OPERAND = ''
 // --no-recursion d --recursion e` stores d alone and all of e).
 export const TAPED_OPERANDS: ReadonlySet<string> = new Set(['tar'])
 
+// The options that say what a run does, for a program where the last one typed
+// says it, so one that stands in for an operand (`providedBy`) does only while
+// it is the last: the first word after `--files --json` is ripgrep's pattern,
+// and after `--json --files` a path (14.1.1).
+export const MODE_OPTIONS: ReadonlyMap<string, readonly string[]> = new Map([
+  [
+    'rg',
+    [
+      '--files',
+      '--type-list',
+      '--json',
+      '--count',
+      '--count-matches',
+      '--files-with-matches',
+      '--files-without-match',
+    ],
+  ],
+])
+
 export const IN_ORDER_OPERANDS: ReadonlySet<string> = new Set([
   'find',
   'jq',

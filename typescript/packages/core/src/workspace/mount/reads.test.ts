@@ -13,14 +13,14 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { StubVFS, makeMount, ReadsMany } from '../../../tests/fixtures/mounted_reads.ts'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { materialize, type ByteSource } from '../../io/types.ts'
 import { RAMVFS } from '../../vfs/ram/ram.ts'
 import { commandRecords, recordStream, recordingScope } from '../../observe/context.ts'
 import { readVersioned } from '../../cache/context.ts'
 import type { Handed } from '../../vfs/types.ts'
-import { enoent } from '../../errors/fs.ts'
-import { MountMode, PathSpec } from '../../types.ts'
+import { MissingPathError, enoent } from '../../errors/fs.ts'
+import { FileStat, FileType, MountMode, PathSpec } from '../../types.ts'
 import { Workspace } from '../workspace/workspace.ts'
 import { MountEntry } from './mount.ts'
 import { MemoryExhausted } from '../../io/errors.ts'
@@ -542,4 +542,36 @@ describe('Mount.call', () => {
     ).rejects.toThrow(MemoryExhausted)
     expect(vfs.closed).toBe(2)
   })
+})
+
+it("counts the rows a listing answers toward the batch's memory", async () => {
+  const sizes = Array.from({ length: 8 }, (_, n) => n)
+  class Lists extends ReadsMany {
+    override readdir(): Promise<FileStat[]> {
+      return Promise.resolve(
+        sizes.map(
+          (size) => new FileStat({ name: `file-${String(size)}`, type: FileType.FILE, size }),
+        ),
+      )
+    }
+  }
+  const vfs = new Lists(
+    Object.fromEntries(sizes.map((n) => [`file-${String(n)}`, new Uint8Array(n)])),
+  )
+  const mount = new MountEntry({ prefix: '/m/', vfs })
+  await mount.call('readdir', '/m')
+  vi.spyOn(mount.index, 'listedThisCommand').mockReturnValue(true)
+  const paths = sizes.map((n) => `/m/file-${String(n)}`)
+  const rows = (room: number): ReturnType<MountEntry['readMany']> =>
+    runWithMemory(new MemoryBudget(room, () => 0), () =>
+      mount.readMany(paths, room, { firstLines: 0 }, true),
+    )
+  const found = await rows(1 << 20)
+  expect(
+    found?.map((row) =>
+      row instanceof MissingPathError ? null : [row.path.virtual, row.stat?.size],
+    ),
+  ).toEqual(paths.map((path, n) => [path, n]))
+  await expect(rows(64)).rejects.toThrow(MemoryExhausted)
+  expect(vfs.asked).toBe(0)
 })

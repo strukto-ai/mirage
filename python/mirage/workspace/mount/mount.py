@@ -51,10 +51,13 @@ from mirage.cache.types import (
     WriteContext,
 )
 from mirage.commands.builtin.generic.grep import (
+    may_shut_out,
+    search_target_admitted,
+)
+from mirage.commands.builtin.generic.grep import (
     parse_flags as parse_grep_flags,
 )
-from mirage.commands.builtin.generic.grep import search_target_admitted
-from mirage.commands.builtin.grep_select import file_admitted
+from mirage.commands.builtin.grep_select import dir_admitted, file_admitted
 from mirage.commands.builtin.utils.links import dispatch_of, link_view
 from mirage.commands.builtin.utils.paths import (
     dispatch_stat,
@@ -94,6 +97,7 @@ from mirage.core.generic.rewrite import (
     truncate_by_rewrite,
 )
 from mirage.core.ram.client import RAMState
+from mirage.errors.constants import FS_ERRORS
 from mirage.errors.fs import (
     MissingPathError,
     ebusy,
@@ -1171,7 +1175,12 @@ class MountEntry:
             and (
                 grep.skip_directories
                 or grep.skip_devices
-                or not file_admitted(paths[0].raw_path, grep.filters)
+                or not dir_admitted(
+                    paths[0].raw_path, grep.filters, typed=True
+                )
+                or not file_admitted(
+                    paths[0].raw_path, grep.filters, typed=True
+                )
             )
         )
         handlers = await self._pick_handlers(
@@ -1297,7 +1306,14 @@ class MountEntry:
             entry = await stat_path(paths[0] if probe else paths[0].virtual)
             if entry is not None:
                 if admit is not None and not admit(paths[0], entry):
-                    return None
+                    # grep opens what its options then pass over, and its
+                    # own handler says where that fails.
+                    general = self.general_command(cmd_name)
+                    return (
+                        [general]
+                        if general is not None and may_shut_out(entry)
+                        else None
+                    )
                 if entry.type == FileType.DIRECTORY:
                     extension = None
         return self._resolve_cascade(cmd_name, extension)
@@ -2491,6 +2507,23 @@ class MountEntry:
             found[child.rsplit("/", 1)[-1]] = stat
         return found
 
+    async def keeps_stat(self, path: str) -> bool:
+        """Whether the kept listings answer a stat of ``path``, an absence
+        one proves included, so that it asks the backend nothing.
+
+        Args:
+            path (str): the virtual path.
+        """
+        if not self._lists:
+            return False
+        async with self.use():
+            try:
+                row = await self._stored("stat", self._scope(path), self.index)
+            except FS_ERRORS as exc:
+                logger.debug("a kept listing answers %s: %s", path, exc)
+                return True
+            return row is not None
+
     async def _stat(self, index: IndexCacheStore, path: PathSpec) -> FileStat:
         """A stat of ``path`` on this mount, as ``call`` answers one.
 
@@ -3188,17 +3221,13 @@ class MountEntry:
     ) -> list[FileEntry | MissingPathError] | None:
         """Collect only requested answers while the mount is held.
 
-        A request for no lines asks for each file's stat alone, so it
-        leaves out a path whose stat the stored listings answer, and is
-        not sent when they answer every one. A whole read skips listed
-        folders and files sized past the remaining budget. Explicit reads
-        also skip names proved absent by a listing this command fetched.
-        An older listing cannot rule out a file another client created.
-        The VFS gets that budget as ``inline_bytes`` if its ``read_many``
-        accepts it.
+        A request for no lines asks for each file's stat alone. What the
+        kept listings already say is not asked for (``_take_known``), and
+        nothing is sent when they answer every path. The VFS gets the
+        budget as ``inline_bytes`` if its ``read_many`` accepts it.
         An explicit request for bytes names a command's own operands,
         which it opens one by one: each one the VFS was asked for and left
-        out is stat'ed (``_with_misses``). A request for stats alone
+        out is stat'ed (``_with_known``). A request for stats alone
         leaves them to the command, which may list a folder rather than
         stat it.
 
@@ -3213,7 +3242,7 @@ class MountEntry:
         scopes = {path: self._scope(path) for path in paths}
         whole = first_lines is None and last_lines is None
         rows_only = first_lines == 0
-        absent: dict[str, PathSpec] = {}
+        known: dict[str, FileRead | MissingPathError] = {}
         room = memory_room()
         inline_bytes = limit if room is None else min(limit, room)
 
@@ -3225,38 +3254,76 @@ class MountEntry:
                 last_lines,
                 inline_bytes,
                 explicit=explicit and not rows_only,
-                absent=absent,
+                known=known,
                 metadata_fields=metadata_fields,
             )
 
         async with self.use():
             if self._lists and (rows_only or whole):
-                left = inline_bytes
-                for path, scope in list(scopes.items()):
-                    try:
-                        row = await self._stored("stat", scope, self.index)
-                    except FileNotFoundError:
-                        if rows_only:
-                            del scopes[path]
-                        elif explicit and self.index.listed_this_command(
-                            folder_of(index_key(self.prefix, scope))
-                        ):
-                            absent[path] = scope
-                        continue
-                    if row is None:
-                        continue
-                    size = row.size or 0
-                    if (
-                        rows_only
-                        or row.type == FileType.DIRECTORY
-                        or size > left
-                    ):
-                        del scopes[path]
-                    else:
-                        left -= size
+                known = await self._take_known(
+                    scopes, inline_bytes, explicit, rows_only
+                )
             if not scopes:
                 return None
             return await self._framed(collect)
+
+    async def _take_known(
+        self,
+        scopes: dict[str, PathSpec],
+        budget: int,
+        explicit: bool,
+        rows_only: bool,
+    ) -> dict[str, FileRead | MissingPathError]:
+        """What the kept listings say of ``scopes``, and out of ``scopes``
+        what need not be asked for.
+
+        Where only stats are wanted that is every path they answer, a file
+        this command listed answering with its row. A whole read leaves out
+        folders, and files sized past the remaining budget. An explicit one
+        also takes a name that a listing this command fetched proves absent;
+        an older listing cannot rule out a file another client created.
+
+        Args:
+            scopes (dict[str, PathSpec]): the files by virtual path, keyed
+                below the mount.
+            budget (int): the most bytes a whole read holds.
+            explicit (bool): whether the paths are a command's operands.
+            rows_only (bool): whether only stats are wanted.
+        """
+        known: dict[str, FileRead | MissingPathError] = {}
+        for path, scope in list(scopes.items()):
+            try:
+                row = await self._stored("stat", scope, self.index)
+            except FileNotFoundError:
+                if rows_only:
+                    del scopes[path]
+                elif explicit and self._listed_now(scope):
+                    known[path] = MissingPathError(scope)
+                continue
+            if row is None:
+                continue
+            size = row.size or 0
+            if (
+                rows_only
+                and row.type == FileType.FILE
+                and self._listed_now(scope)
+            ):
+                known[path] = FileRead(scope, b"", stat=row)
+            elif rows_only or row.type == FileType.DIRECTORY or size > budget:
+                del scopes[path]
+            else:
+                budget -= size
+        return known
+
+    def _listed_now(self, scope: PathSpec) -> bool:
+        """Whether this command listed the folder that holds a path.
+
+        Args:
+            scope (PathSpec): the path, keyed below the mount.
+        """
+        return self.index.listed_this_command(
+            folder_of(index_key(self.prefix, scope))
+        )
 
     async def _read_many(
         self,
@@ -3267,7 +3334,7 @@ class MountEntry:
         inline_bytes: int,
         each: int | None = None,
         *,
-        absent: Mapping[str, PathSpec],
+        known: Mapping[str, FileRead | MissingPathError],
         explicit: bool = False,
         metadata_fields: MetadataFields = MetadataFields.ALL,
     ) -> list[FileEntry | MissingPathError] | None:
@@ -3286,16 +3353,17 @@ class MountEntry:
                 None for no bound; a longer one is left out before it
                 counts toward ``limit``.
             metadata_fields (MetadataFields): fields for metadata-only reads.
-            absent (Mapping[str, PathSpec]): names proven absent by the index.
+            known (Mapping[str, FileRead | MissingPathError]): what the index
+                says of some of ``scopes``, which the VFS is not asked for.
             explicit (bool): whether to add a row for each of ``scopes``
                 the VFS left out and a stat finds missing.
         """
         asked = [
             scope
             for path, scope in scopes.items()
-            if path not in absent and self.spells(path)
+            if path not in known and self.spells(path)
         ]
-        if not asked and not absent:
+        if not asked and not known:
             return None
         hook = self.vfs.read_many
         names, variadic = parameters(getattr(hook, "__func__", hook))
@@ -3318,8 +3386,8 @@ class MountEntry:
             else None
         )
         stream = await answer if inspect.isawaitable(answer) else answer
-        if explicit and (stream is not None or absent):
-            stream = self._with_misses(stream, scopes, absent)
+        if known or explicit and stream is not None:
+            stream = self._with_known(stream, scopes, known, explicit)
         if stream is None:
             return None
         return await BatchCollector().reads(
@@ -3332,29 +3400,32 @@ class MountEntry:
             oversize_stats=explicit and self.vfs.bounded_read_ahead,
         )
 
-    async def _with_misses(
+    async def _with_known(
         self,
         stream: AsyncIterator[FileRead | MissingPathError] | None,
         scopes: Mapping[str, PathSpec],
-        absent: Mapping[str, PathSpec],
+        known: Mapping[str, FileRead | MissingPathError],
+        explicit: bool,
     ) -> AsyncIterator[FileRead | MissingPathError]:
-        """``stream``'s rows, then a miss for each of ``scopes`` they left
-        out that a stat finds nothing at. The stats are asked as many at
-        once as the VFS reads, so the operands a batch did not answer
-        (missing ones) cost one round between them, and the misses count
-        toward the batch's memory like the VFS's own. A path a stat finds
-        stays out, for its own read, which takes the stat from the
-        running command's probe (``call``); so does a path whose stat
-        fails.
+        """``stream``'s rows and the ``known`` ones, which count toward the
+        batch's memory like the VFS's own. Under ``explicit`` then a miss
+        for each of ``scopes`` they left out that a stat finds nothing at.
+        The stats are asked as many at once as the VFS reads, so the
+        operands a batch did not answer (missing ones) cost one round
+        between them. A path a stat finds stays out, for its own read,
+        which takes the stat from the running command's probe (``call``);
+        so does a path whose stat fails.
 
         Args:
             stream (AsyncIterator[FileRead | MissingPathError] | None):
-                the VFS's rows, or None for only the index's misses.
-            absent (Mapping[str, PathSpec]): names proven absent by the index.
+                the VFS's rows, or None for only the index's.
             scopes (Mapping[str, PathSpec]): the requested files by
                 virtual path, keyed below the mount.
+            known (Mapping[str, FileRead | MissingPathError]): what the index
+                says of some of them.
+            explicit (bool): whether to look for the ones left out.
         """
-        seen = set(absent)
+        seen = set(known)
         if stream is not None:
             try:
                 async for row in stream:
@@ -3362,9 +3433,9 @@ class MountEntry:
                     yield row
             finally:
                 await close_quietly(stream)
-        for scope in absent.values():
-            yield MissingPathError(scope)
-        if stream is None:
+        for answer in known.values():
+            yield answer
+        if stream is None or not explicit:
             return
         left = [
             scope for virtual, scope in scopes.items() if virtual not in seen
@@ -3579,7 +3650,7 @@ class MountEntry:
             None,
             budget,
             limit,
-            absent={},
+            known={},
         )
         if rows is None:
             return None

@@ -5361,6 +5361,32 @@ GNU_DIFF = [
         "",
         1,
     ),
+    (
+        "printf 'x\\ny' > a; printf 'x\\nz\\n' > b; diff -q -e a b; echo $?; "
+        "diff -q -e -i a b; echo $?; diff -q -e -b a a; echo $?",
+        "Files a and b differ\n1\nFiles a and b differ\n2\n0\n",
+        "diff: a: No newline at end of file\n\n",
+        0,
+    ),
+    (
+        "printf 'one\\n\\ntwo\\nthree\\n' > a; printf "
+        "'one\\ntwo\\nx\\nthree\\n\\n' > b; diff -y -W 20 -B a b; diff -y -W "
+        "20 -B --left-column a b; diff -y -W 20 -B --suppress-common-lines a "
+        "b",
+        "one\tone\n\ttwo\ntwo   (\n      >\tx\nthree\tthree\n      )\none   "
+        "(\n      (\ntwo   (\n      >\tx\nthree (\n      >\tx\n",
+        "",
+        1,
+    ),
+    (
+        "seq 9 > a; seq 9 | sed s/5/five/ > b; diff -U 1 -u --label a "
+        "--label b a b; diff -C 1 -c --label a --label b a b",
+        "--- a\n+++ b\n@@ -2,7 +2,7 @@\n 2\n 3\n 4\n-5\n+five\n 6\n 7\n 8\n"
+        "*** a\n--- b\n***************\n*** 2,8 ****\n  2\n  3\n  4\n! 5\n  "
+        "6\n  7\n  8\n--- 2,8 ----\n  2\n  3\n  4\n! five\n  6\n  7\n  8\n",
+        "",
+        1,
+    ),
 ]
 
 

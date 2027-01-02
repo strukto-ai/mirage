@@ -1068,6 +1068,18 @@ it.each([
     "du: missing: No such file or directory\ndu: invalid maximum depth 'x'\ndu: m2: No such file or directory\ndu: invalid -t argument 'y'\n",
     1,
   ],
+  [
+    "mkdir -p d/s; printf '%0100d' 1 > d/f; printf '%0100d' 1 > d/s/g; du -b --apparent-size -a d/s d; du --inodes -s d/s d; du -s -b d d/s",
+    '100\td/s/g\n100\td/s\n100\td/f\n100\td\n2\td/s\n2\td\n200\td\n',
+    '',
+    0,
+  ],
+  [
+    'mkdir d; touch d/f; du --inodes --apparent-size -a d; du -d 0 --inodes -h d',
+    '1\td/f\n2\td\n2\td\n',
+    'du: warning: options --apparent-size and -b are ineffective with --inodes\n',
+    0,
+  ],
 ])('answers %s as GNU coreutils does', async (line, stdout, stderr, status) => {
   const ws = new Workspace({ '/data': new RAMVFS() }, { mode: MountMode.WRITE })
   try {

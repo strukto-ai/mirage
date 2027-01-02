@@ -376,6 +376,9 @@ class StreamHost:
         if op == "scratch":
             self.scratch.add(str(request["path"]))
             return Served({})
+        if op == "stat" and request.get("unread") is True:
+            if not self._may_be_pipe(str(request["path"])):
+                return Served({"kind": "file"})
         if op in ("unlink", "mkdir", "stat", "rmdir"):
             served = await self._path_op(op, str(request["path"]))
             # A scratch file stays named until it is gone, so a refused
@@ -659,6 +662,18 @@ class StreamHost:
             await run_landing(self.dispatch("unlink", path))
         except WALK_ERRORS as exc:
             logger.debug("scratch file %s not removed: %s", path.virtual, exc)
+
+    def _may_be_pipe(self, name: str) -> bool:
+        """Whether a file a stream would leave half read may be a pipe,
+        whose writer would meet a closed reader.
+
+        Args:
+            name (str): the file as the stream names it.
+        """
+        if self.mounts is None or self.mounts.named_pipes is None:
+            return True
+        path = PathSpec.from_str_path(text_view(name), cwd=self.cwd.virtual)
+        return self.mounts.named_pipes(path.virtual)
 
     async def _path_op(self, op: str, name: str) -> Served:
         """Unlink, make (one level) or stat a path; a stat answers what

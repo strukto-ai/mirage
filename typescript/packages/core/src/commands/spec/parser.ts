@@ -20,6 +20,7 @@ import {
   ARG_PLACEHOLDER,
   flagKwargName,
   IN_ORDER_OPERANDS,
+  MODE_OPTIONS,
   OBSOLETE_COUNTS,
   OPERAND,
   PARSE_KEPT_CHARS,
@@ -310,7 +311,7 @@ function parseLine(
   const typedDests = Object.keys(flags)
   const envDests = fillAbsent(flags, cs, env)
   checkFilled(scan, typedDests)
-  const slots = suppliedSlots(cs, flags, scan.rawArgs.length)
+  const slots = suppliedSlots(cs, flags, scan.rawArgs.length, scan.program)
   const args = classifyOperands(scan, slots, builtin && STDIN_SCRIPT_COMMANDS.has(cmdName))
   const rawPathFlags: Record<string, ParsedFlagValue> = {}
   for (const [name, kind] of cs.kindByDest) {
@@ -407,18 +408,28 @@ function checkFilled(scan: Scan, typedDests: readonly string[]): void {
 
 /**
  * The operand slots this line's operands go to, in order. A flag that stands
- * in for a slot (`providedBy`) leaves it out, and an optional slot takes only
- * a word no required slot needs. `count` is how many operands the line
+ * in for a slot (`providedBy`) leaves it out, one of a program's
+ * `MODE_OPTIONS` only as the last of them typed, and an optional slot takes
+ * only a word no required slot needs. `count` is how many operands the line
  * carries.
  */
 function suppliedSlots(
   cs: CompiledSpec,
   flags: Readonly<Record<string, ParsedFlagValue>>,
   count: number,
+  program: string,
 ): Argument[] {
-  const slots = cs.positional.filter(
-    (op) => !op.providedBy.some((name) => cs.destOf(name) in flags),
+  const modes = new Set((MODE_OPTIONS.get(program) ?? []).map((name) => cs.destOf(name)))
+  const overridden = new Set(
+    Object.keys(flags)
+      .filter((name) => modes.has(name))
+      .slice(0, -1),
   )
+  const standsIn = (name: string): boolean => {
+    const dest = cs.destOf(name)
+    return dest in flags && !overridden.has(dest)
+  }
+  const slots = cs.positional.filter((op) => !op.providedBy.some(standsIn))
   let required =
     slots.filter(positionalRequired).length +
     Number(cs.rest !== null && positionalRequired(cs.rest))

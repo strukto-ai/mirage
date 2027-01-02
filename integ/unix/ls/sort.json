@@ -449,6 +449,45 @@
         "1",
         "sort"
       ]
+    },
+    {
+      "id": "ls_counts_a_name_it_cannot_print_as_minus_one",
+      "seq": 120000174,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "export LC_ALL=C.UTF-8; mkdir -p /data/lw; : > /data/lw/a; cd /data/lw; : > $'tab\\tname'; : > größe; : > longer-name; ls --sort=width; echo --; LC_ALL=C ls --sort=width; echo --; ls -x -w 24; ls -C -w 24",
+      "expect": {
+        "exit": 0,
+        "stdout": "tab\tname\na\ngröße\nlonger-name\n--\na\ngröße\ntab\tname\nlonger-name\n--\na  größe  longer-name\ntab\tname\na      longer-name\ngröße  tab\tname\n",
+        "stderr": ""
+      },
+      "flags": [
+        "sort",
+        "x",
+        "C",
+        "w"
+      ]
     }
   ]
 }

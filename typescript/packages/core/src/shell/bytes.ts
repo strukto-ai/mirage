@@ -213,14 +213,22 @@ export function joinBytes(text: string): string {
  * reads as the C locale.
  *
  * With none of the three set, glibc runs in the C locale; `unset` is what a
- * command answers there instead. `cut`, `fold` and `wc` count UTF-8
+ * command answers there instead. `cut`, `fold`, `ls` and `wc` count UTF-8
  * characters with no locale set, as they always have here; every other
  * command counts bytes, as GNU does. Mirrors Python's `utf8_locale`.
  */
 export function utf8Locale(
   env: Readonly<Record<string, string>> | undefined,
-  unset = false,
-): boolean {
+  unset?: boolean,
+): boolean
+export function utf8Locale(
+  env: Readonly<Record<string, string>> | undefined,
+  unset: null,
+): boolean | null
+export function utf8Locale(
+  env: Readonly<Record<string, string>> | undefined,
+  unset: boolean | null = false,
+): boolean | null {
   for (const name of LOCALE_VARS) {
     const value = env?.[name] ?? ''
     if (value !== '') {

@@ -339,6 +339,46 @@
         "stdout": "rc=2\nrc=2\nrc=2\n",
         "stderr": "diff: /data/missing: No such file or directory\ndiff: conflicting output style options\ndiff: Try 'diff --help' for more information.\ndiff: invalid color 'bogus'\ndiff: Try 'diff --help' for more information.\n"
       }
+    },
+    {
+      "id": "diff_side_by_side_pairs_lines_across_a_change_set_aside",
+      "seq": 120000168,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "printf 'one\\n\\ntwo\\n#a\\nthree\\n' > /data/ds1; printf 'one\\ntwo\\n#b\\n#c\\nthree\\n\\nsix\\n' > /data/ds2; diff -y -W 40 -B /data/ds1 /data/ds2; diff -y -W 40 -I '^#' --left-column /data/ds1 /data/ds2",
+      "expect": {
+        "exit": 1,
+        "stdout": "one\t\t\tone\n\t\t\ttwo\ntwo\t\t   (\n#a\t\t   |\t#b\n\t\t   >\t#c\nthree\t\t\tthree\n\t\t   >\n\t\t   >\tsix\none\t\t   (\n\t\t   <\ntwo\t\t   (\n#a\t\t   (\nthree\t\t   (\n\t\t   >\n\t\t   >\tsix\n",
+        "stderr": ""
+      },
+      "flags": [
+        "y",
+        "W",
+        "B",
+        "I"
+      ]
     }
   ]
 }

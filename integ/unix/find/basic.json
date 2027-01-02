@@ -115,6 +115,44 @@
         "quit"
       ],
       "note": "A tree walk: a directory's contents follow it before its next sibling, so a/b comes before a-c even though '-' sorts before '/'. findutils 4.10 walks in readdir order; mirage visits siblings in name order."
+    },
+    {
+      "id": "find_quit_keeps_the_default_print",
+      "seq": 120000171,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "nextcloud",
+        "tidb-filesystem",
+        "box",
+        "hf",
+        "hf-prefix",
+        "gdrive",
+        "gdrive-folder"
+      ],
+      "command": "mkdir -p /data/fquit/s; : > /data/fquit/s/g; : > /data/fquit/f; cd /data/fquit; find . -quit; echo --; find . -name f -o -quit | sort; echo --; find . -maxdepth 1 -false -quit -o -true | sort; echo --; find s/ ./s// -maxdepth 0 -printf '%h|%f|%p\\n'",
+      "expect": {
+        "exit": 0,
+        "stdout": "--\n--\n.\n./f\n./s\n--\ns|s/|s/\n.|s/|./s//\n",
+        "stderr": ""
+      },
+      "flags": [
+        "quit",
+        "printf"
+      ]
     }
   ]
 }

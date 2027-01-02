@@ -30,36 +30,60 @@ export function parseFileGlobs(fl: FlagView): readonly FileGlob[] {
 }
 
 /**
+ * What a name glob is matched against: an entry's base name, and for an
+ * operand (`typed`) its name as typed and each part of that after a slash, so
+ * `--exclude-dir sub` passes over `d/sub` and `./sub` but not `sub/` (grep
+ * 3.11). The operand a bare `grep -r` implies has none. Mirrors Python's
+ * `_tested_names`.
+ */
+function testedNames(path: string, typed: boolean): string[] {
+  if (!typed) {
+    const trimmed = path.endsWith('/') ? path.slice(0, -1) : path
+    return [trimmed.slice(trimmed.lastIndexOf('/') + 1)]
+  }
+  if (path === '') return []
+  const names = [path]
+  for (let at = 1; at < path.length; at++) {
+    if (path[at - 1] === '/' && path[at] !== '/') names.push(path.slice(at))
+  }
+  return names
+}
+
+function namedBy(names: readonly string[], glob: string): boolean {
+  return names.some((name) => fnmatch(name, glob))
+}
+
+/**
  * GNU's --include/--exclude gate for one candidate file.
  *
- * Globs match the base name with fnmatch wildcards, case sensitively (a
- * glob carrying a slash therefore matches nothing, which is what GNU
- * 3.11 answers too). The rules resolve in command-line order: the last
- * matching rule decides, and a file matching none is admitted only when the
- * first rule is an exclude (both pinned against GNU 3.11, where
- * `--include='*.txt' --exclude='*.txt'` skips a .txt file and the reversed
- * order searches it). Applies to command-line files exactly as to walked
- * ones, which is pinned GNU behavior: an explicit operand --include passes
- * over is silently no match, not an error.
+ * Globs match with fnmatch wildcards, case sensitively, what `testedNames`
+ * gives. The rules resolve in command-line order: the last matching rule
+ * decides, and a file matching none is admitted only when the first rule is
+ * an exclude (both pinned against GNU 3.11, where `--include='*.txt'
+ * --exclude='*.txt'` skips a .txt file and the reversed order searches it).
+ * An operand --include passes over is silently no match, not an error.
+ * `typed` says the path is an operand, as typed.
  */
-export function fileAdmitted(path: string, filters: WalkFilters): boolean {
+export function fileAdmitted(path: string, filters: WalkFilters, typed = false): boolean {
   const rules = filters.fileGlobs
   const first = rules[0]
   if (first === undefined) return true
-  const trimmed = path.endsWith('/') ? path.slice(0, -1) : path
-  const base = trimmed.slice(trimmed.lastIndexOf('/') + 1)
+  const names = testedNames(path, typed)
   let verdict = !first.admit
   for (const rule of rules) {
-    if (fnmatch(base, rule.glob)) verdict = rule.admit
+    if (namedBy(names, rule.glob)) verdict = rule.admit
   }
   return verdict
 }
 
-/** Whether the -r walk may descend into this directory. */
-export function dirAdmitted(path: string, filters: WalkFilters): boolean {
-  const trimmed = path.endsWith('/') ? path.slice(0, -1) : path
-  const base = trimmed.slice(trimmed.lastIndexOf('/') + 1)
-  return !filters.excludeDir.some((glob) => fnmatch(base, glob))
+/**
+ * Whether grep opens this directory, as --exclude-dir says: one its walk
+ * meets, or one the line names (`typed`), walked or not.
+ */
+export function dirAdmitted(path: string, filters: WalkFilters, typed = false): boolean {
+  if (filters.excludeDir.length === 0) return true
+  const names = testedNames(path, typed)
+  return !filters.excludeDir.some((glob) => namedBy(names, glob))
 }
 
 /**

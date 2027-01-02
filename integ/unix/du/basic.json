@@ -169,6 +169,46 @@
         "stdout": "rc=1\nrc=1\nrc=1\nrc=1\nrc=1\n",
         "stderr": "du: /data/missing: No such file or directory\ndu: unrecognized option '--nope'\nTry 'du --help' for more information.\ndu: unrecognized option '--nope'\ndu: /data/missing: No such file or directory\nTry 'du --help' for more information.\ndu: /data/missing: No such file or directory\ndu: invalid maximum depth 'x'\nTry 'du --help' for more information.\ndu: invalid option -- 'y'\ndu: invalid maximum depth 'x'\nTry 'du --help' for more information.\ndu: invalid option -- 'y'\ndu: invalid option -- 'z'\nTry 'du --help' for more information.\n"
       }
+    },
+    {
+      "id": "du_counts_an_operand_below_a_later_one_once",
+      "seq": 120000175,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "mkdir -p /data/dd/sub; printf '%0100d' 1 > /data/dd/f; printf '%0100d' 1 > /data/dd/sub/g; cd /data/dd; du -b --apparent-size -a sub . | sort; echo --; du --inodes -s -h sub .",
+      "expect": {
+        "exit": 0,
+        "stdout": "100\t.\n100\t./f\n100\tsub\n100\tsub/g\n--\n2\tsub\n2\t.\n",
+        "stderr": ""
+      },
+      "flags": [
+        "b",
+        "a",
+        "inodes",
+        "s"
+      ]
     }
   ]
 }

@@ -15,7 +15,7 @@
 import { UsageError } from '../errors.ts'
 import { DEFAULT_TYPES } from '../../utils/generated/rg_types.ts'
 import { Verdict, compileGlob } from './rg_glob.ts'
-import type { TypeChange, TypeSelection } from './types.ts'
+import type { RgFlags, TypeChange } from './types.ts'
 import { compareCodePoints } from '../../stdlib/str.ts'
 
 // ripgrep's refusal of a --type-add it cannot read, whatever is wrong with it
@@ -74,25 +74,27 @@ export class FileTypes {
   private readonly selected: boolean
   private readonly globs: readonly (readonly [RegExp, boolean])[]
 
-  constructor(changes: readonly TypeChange[], selections: readonly TypeSelection[]) {
+  constructor(changes: readonly TypeChange[]) {
     const defs = new Map<string, string[]>(
       Object.entries(DEFAULT_TYPES).map(([name, globs]) => [name, [...globs]]),
     )
+    const selections: (readonly [string, boolean])[] = []
     for (const [kind, value] of changes) {
       if (kind === 'clear') defs.delete(value)
-      else addDefinition(defs, value)
+      else if (kind === 'add') addDefinition(defs, value)
+      else {
+        // `all` selects the types that stand where it is typed, so clearing
+        // one later leaves a name no type has.
+        const names = value === ALL_TYPES ? [...defs.keys()] : [value]
+        for (const name of names) selections.push([name, kind === 'negate'])
+      }
     }
     this.definitions = defs
     this.selected = selections.some(([, negated]) => !negated)
     const globs: (readonly [RegExp, boolean])[] = []
     for (const [name, negated] of selections) {
-      let chosen: readonly string[]
-      if (name === ALL_TYPES) chosen = [...defs.values()].flat()
-      else {
-        const found = defs.get(name)
-        if (found === undefined) throw new UsageError(`rg: unrecognized file type: ${name}`)
-        chosen = found
-      }
+      const chosen = defs.get(name)
+      if (chosen === undefined) throw new UsageError(`rg: unrecognized file type: ${name}`)
       for (const g of chosen) globs.push([compileGlob(g), negated])
     }
     this.globs = globs
@@ -108,6 +110,12 @@ export class FileTypes {
     if (last === null) return this.selected ? Verdict.IGNORE : Verdict.NONE
     return last ? Verdict.IGNORE : Verdict.WHITELIST
   }
+}
+
+/** Whether a -t or -T selects files by their type. Mirrors Python's
+ * `selects_types`. */
+export function selectsTypes(f: RgFlags): boolean {
+  return f.typeChanges.some(([kind]) => kind === 'select' || kind === 'negate')
 }
 
 /** --type-list: every type and its globs, both sorted, one per line. */

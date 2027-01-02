@@ -136,6 +136,45 @@
         "stderr": ""
       },
       "flags": []
+    },
+    {
+      "id": "tr_ignores_t_when_it_deletes",
+      "seq": 120000156,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "printf 'abcabc\\n' | tr -d -t ab; printf 'aabbcc\\n' | tr -d -s -t ab c; printf 'abc\\n' | tr -t abc x",
+      "expect": {
+        "exit": 0,
+        "stdout": "cc\nc\nxbc\n",
+        "stderr": ""
+      },
+      "flags": [
+        "d",
+        "s",
+        "t"
+      ]
     }
   ]
 }

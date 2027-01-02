@@ -23,7 +23,7 @@ import { readdirOp, statOp } from '../generic/crossmount/utils.ts'
 import type { DirProbe, OperandWalk, WalkFn } from '../generic/archive/walk.ts'
 import type { CommandFiles } from './files.ts'
 import { beforeFullWalk } from '../utils/tree.ts'
-import { SiblingReads, treeWalk } from '../../../workspace/planner/walk.ts'
+import { FirstRead, SiblingReads, treeWalk } from '../../../workspace/planner/walk.ts'
 import { callerSignal } from '../../../context/session_context.ts'
 import { getLogger } from '../../../utils/log.ts'
 import type { ReadTree, WalkCall } from '../../../workspace/planner/types.ts'
@@ -37,7 +37,7 @@ function walkWith(
   command: string,
 ): WalkFn {
   return async (p, findType) => {
-    if (findType === 'f') await beforeFullWalk(dispatch, p, command)
+    if (findType === 'f') await beforeFullWalk(dispatch, p, command, { directory: true })
     const unreadable: string[] = []
     const paths: string[] = []
     const tree: PredNode = { op: 'type', kind: findType }
@@ -50,13 +50,14 @@ function walkWith(
 
 /**
  * The listings an archiver's walk reads ahead: one after another on a mount
- * that lists from its own store. A `whole` walk asks for each operand as one
- * subtree, and lists a level at a time below one whose mount declines. Mirrors
- * Python's `_listings`.
+ * that lists from its own store. A walk with `readTree` asks for each operand
+ * as one subtree, and lists a level at a time below one whose mount declines; a
+ * lone operand's goes out beside its stat, unless its mount is asked before any
+ * walk. Mirrors Python's `_listings`.
  */
 function listings(
   mounts: MountView | undefined,
-  whole: boolean,
+  readTree: ReadTree | undefined,
   signal: AbortSignal | undefined,
 ): SiblingReads {
   const width = mounts?.concurrentReads
@@ -65,7 +66,9 @@ function listings(
       ? undefined
       : (virtual: string) => (mounts?.local?.(virtual) === true ? 1 : width(virtual))
   const levels = new SiblingReads(paced, { signal })
-  return whole ? new SiblingReads(paced, { whole, levels, signal }) : levels
+  if (readTree === undefined) return levels
+  const first = new FirstRead(readTree, mounts, { whole: true, limit: -1, asksMount: true, signal })
+  return new SiblingReads(paced, { whole: true, levels, first, signal })
 }
 
 /**
@@ -91,7 +94,7 @@ export function walkOf(
   mounts?: MountView,
 ): OperandWalk {
   const whole = files.answers('read_tree')
-  const reads = listings(mounts, whole, files.signal)
+  const reads = listings(mounts, whole ? files.readTree : undefined, files.signal)
   // tar and zip read their files once the walk has planned the archive, so
   // the walk keeps every subtree whole for the read-ahead to follow.
   const [readdir, stat] = treeWalk(
@@ -176,7 +179,7 @@ export function relayWalkOf(
   mounts?: MountView,
 ): OperandWalk {
   const signal = callerSignal()
-  const reads = listings(mounts, readTree !== undefined, signal)
+  const reads = listings(mounts, readTree, signal)
   const [readdir, stat] = treeWalk(
     readTree,
     readdirOp(dispatch),

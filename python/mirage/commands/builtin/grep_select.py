@@ -34,45 +34,72 @@ def parse_file_globs(fl: FlagView) -> tuple[FileGlob, ...]:
     )
 
 
-def file_admitted(path: str, filters: WalkFilters) -> bool:
+def _tested_names(path: str, typed: bool) -> list[str]:
+    """What a name glob is matched against: an entry's base name, and for an
+    operand its name as typed and each part of that after a slash, so
+    ``--exclude-dir sub`` passes over ``d/sub`` and ``./sub`` but not
+    ``sub/`` (grep 3.11). The operand a bare ``grep -r`` implies has none.
+
+    Args:
+        path (str): the entry's path, or the operand as typed.
+        typed (bool): whether the line names it.
+    """
+    if not typed:
+        return [path.rstrip("/").rsplit("/", 1)[-1]]
+    parts = [
+        path[at:]
+        for at in range(1, len(path))
+        if path[at - 1] == "/" and path[at] != "/"
+    ]
+    return [path, *parts] if path else []
+
+
+def _named_by(names: list[str], glob: str) -> bool:
+    return any(fnmatch.fnmatchcase(name, glob) for name in names)
+
+
+def file_admitted(
+    path: str, filters: WalkFilters, typed: bool = False
+) -> bool:
     """GNU's --include/--exclude gate for one candidate file.
 
-    Globs match the base name with fnmatch wildcards, case sensitively (a
-    glob carrying a slash therefore matches nothing, which is what GNU 3.11
-    answers too). The rules resolve in command-line order: the last matching
-    rule decides, and a file matching none is admitted only when the first
-    rule is an exclude (both pinned against GNU 3.11, where
+    Globs match with fnmatch wildcards, case sensitively, what
+    ``_tested_names`` gives. The rules resolve in command-line order: the
+    last matching rule decides, and a file matching none is admitted only
+    when the first rule is an exclude (both pinned against GNU 3.11, where
     ``--include='*.txt' --exclude='*.txt'`` skips a .txt file and the
-    reversed order searches it). Applies to command-line files exactly as to
-    walked ones, which is pinned GNU behavior: an explicit operand --include
-    passes over is silently no match, not an error.
+    reversed order searches it). An operand --include passes over is silently
+    no match, not an error.
 
     Args:
         path (str): candidate file path, any path space.
         filters (WalkFilters): the parsed selection flags.
+        typed (bool): whether the path is an operand, as typed.
     """
     rules = filters.file_globs
     if not rules:
         return True
-    base = path.rstrip("/").rsplit("/", 1)[-1]
+    names = _tested_names(path, typed)
     verdict = not rules[0].admit
     for rule in rules:
-        if fnmatch.fnmatchcase(base, rule.glob):
+        if _named_by(names, rule.glob):
             verdict = rule.admit
     return verdict
 
 
-def dir_admitted(path: str, filters: WalkFilters) -> bool:
-    """Whether the -r walk may descend into this directory.
+def dir_admitted(path: str, filters: WalkFilters, typed: bool = False) -> bool:
+    """Whether grep opens this directory, as --exclude-dir says: one its walk
+    meets, or one the line names, walked or not.
 
     Args:
         path (str): candidate directory path, any path space.
         filters (WalkFilters): the parsed selection flags.
+        typed (bool): whether the path is an operand, as typed.
     """
-    base = path.rstrip("/").rsplit("/", 1)[-1]
-    return not any(
-        fnmatch.fnmatchcase(base, glob) for glob in filters.exclude_dir
-    )
+    if not filters.exclude_dir:
+        return True
+    names = _tested_names(path, typed)
+    return not any(_named_by(names, glob) for glob in filters.exclude_dir)
 
 
 def excluded_by(mounts: MountView | None) -> Callable[[str], bool] | None:

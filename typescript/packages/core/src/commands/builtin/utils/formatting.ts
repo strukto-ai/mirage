@@ -287,14 +287,20 @@ export function lsTotal(stats: readonly FileStat[], columns: LsColumns, human: b
   return `total ${blockText(blocks, columns.blockSize, human)}`
 }
 
-/** The -s column of each row, right-aligned to the widest, `?` for a row
- * whose stat failed. */
-function blockCells(stats: readonly FileStat[], columns: LsColumns, human: boolean): string[] {
+/** The -s column of each row, `?` for a row whose stat failed; `aligned`
+ * right-aligns each to the widest. */
+function blockCells(
+  stats: readonly FileStat[],
+  columns: LsColumns,
+  human: boolean,
+  aligned: boolean,
+): string[] {
   const cells = stats.map((s) =>
     s.extra[STAT_FAILED_KEY] === true
       ? UNKNOWN_STAT_FIELD
       : blockText(blockCount(s), columns.blockSize, human),
   )
+  if (!aligned) return cells
   const width = cells.reduce((m, cell) => Math.max(m, cell.length), 1)
   return cells.map((cell) => cell.padStart(width))
 }
@@ -303,15 +309,17 @@ function blockCells(stats: readonly FileStat[], columns: LsColumns, human: boole
  * What -i, -s and (on a short row) -Z put in front of each row, in that
  * order: `?` for the inode and the security context, which a VFS has none
  * of, and the blocks the row takes. `context` says whether -Z leads the
- * row, as on a short one.
+ * row, as on a short one, and `aligned` whether the blocks line up, as they
+ * do but under -m.
  */
 export function lsPrefixes(
   stats: readonly FileStat[],
   columns: LsColumns,
   human: boolean,
   context: boolean,
+  aligned = true,
 ): string[] {
-  const blocks = columns.blocks ? blockCells(stats, columns, human) : stats.map(() => '')
+  const blocks = columns.blocks ? blockCells(stats, columns, human, aligned) : stats.map(() => '')
   const inode = columns.inode ? `${UNKNOWN_STAT_FIELD} ` : ''
   const tail = context && columns.context ? `${UNKNOWN_STAT_FIELD} ` : ''
   return blocks.map((cell) => inode + (columns.blocks ? `${cell} ` : '') + tail)

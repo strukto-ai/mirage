@@ -16,6 +16,7 @@ import { describe, expect, it } from 'vitest'
 import { MissingPathError } from '../errors/fs.ts'
 import type { ByteSource } from '../io/types.ts'
 import {
+  DirListing,
   type FileEntry,
   type FileRead,
   type FileSearchQuery,
@@ -24,11 +25,11 @@ import {
   MountMode,
   type PathSpec,
 } from '../types.ts'
-import { mountedPath } from '../utils/key_prefix.ts'
+import { childSpec, mountedPath } from '../utils/key_prefix.ts'
 import { rstripSlash, stripSlash, compareCodePoints } from '../stdlib/str.ts'
 import { VFS } from '../vfs/base.ts'
 import { RAMVFS } from '../vfs/ram/ram.ts'
-import type { FileSearchControls, Handed } from '../vfs/types.ts'
+import type { FileSearchControls, Handed, ReadDirOptions } from '../vfs/types.ts'
 import { captureLogs } from '../test-utils.ts'
 import { Workspace } from './workspace/workspace.ts'
 
@@ -126,6 +127,36 @@ class Listed extends Rounds {}
 // eslint-disable-next-line @typescript-eslint/unbound-method
 Object.defineProperty(Listed.prototype, 'readTree', { value: VFS.prototype.readTree })
 
+/** The same mount, listing as many levels below a folder as the line goes on to read. */
+class Leveled extends Listed {
+  async levels(path: PathSpec, options?: ReadDirOptions): Promise<DirListing> {
+    const depth = options?.remainingDepth ?? 1
+    await this.trip(`readdir:${String(depth)}`, path)
+    const entries = await this.rows(path)
+    const seeds = new Map<string, FileStat[]>()
+    let level: [string, FileStat[]][] = [['', entries]]
+    for (let below = 1; below < Math.min(depth, 9); below++) {
+      const next: typeof level = []
+      for (const [folder, rows] of level) {
+        for (const row of rows) {
+          if (row.type !== FileType.DIRECTORY) continue
+          const name = stripSlash(`${folder}/${row.name}`)
+          next.push([name, await this.rows(childSpec(path, name))])
+        }
+      }
+      for (const [name, rows] of next) seeds.set(name, rows)
+      level = next
+    }
+    return new DirListing({ entries, seeds })
+  }
+
+  private rows(path: PathSpec): Promise<FileStat[]> {
+    return RAMVFS.prototype.readdir.call(this, path)
+  }
+}
+// eslint-disable-next-line @typescript-eslint/unbound-method
+Object.defineProperty(Leveled.prototype, 'readdir', { value: Leveled.prototype.levels })
+
 class Trees extends Rounds {
   override async readTree(path: PathSpec, handed?: Handed): Promise<Map<string, FileStat> | null> {
     await this.trip('readTree', path)
@@ -189,26 +220,33 @@ const CONFIGS = AGENTS.slice(0, 6).map((agent) => `/m/${agent}/automations/x0/co
 const CONFIG_MD5 = 'ba602d74887c36a622c822d5021e50e2'
 
 const CASES: Case[] = [
-  ['find /m', '/', [9, 50], [2, 2], [2, 2]],
-  ['find /m -maxdepth 2', '/', [4, 14], [4, 14], [4, 14]],
-  ['tree /m', '/', [9, 50], [2, 2], [2, 2]],
-  ['tree -L 2 /m', '/', [4, 14], [4, 14], [4, 14]],
+  ['find /m', '/', [8, 50], [1, 2], [1, 2]],
+  ['find /m -maxdepth 2', '/', [3, 14], [3, 14], [3, 14]],
+  ['tree /m', '/', [8, 50], [1, 2], [1, 2]],
+  ['tree -L 2 /m', '/', [3, 14], [3, 14], [3, 14]],
   ['tree -L 2 -r /m', '/', [14, 14], [14, 14], [14, 14]],
-  ['du -s /m', '/', [9, 50], [2, 2], [2, 2]],
+  ['du -s /m', '/', [8, 50], [1, 2], [1, 2]],
   ['ls -R /m', '/', [8, 49], [1, 1], [1, 1]],
   ['ls -Rr /m', '/', [49, 49], [1, 1], [1, 1]],
   ['ls -R /m/a00 /m/a01', '/', [4, 8], [1, 2], [1, 2]],
   ['tree /m/a00 /m/a01', '/', [4, 10], [2, 4], [2, 4]],
   ['tree -L 1 /m/a00 /m/a01 /m/a02', '/', [2, 6], [2, 6], [2, 6]],
-  ['find /m -name x0 -prune -o -print', '/', [8, 38], [8, 38], [8, 38]],
-  ['find . -name x0 -prune -o -print', '/m', [9, 39], [9, 39], [9, 39]],
-  ['find /m -name prompt.md -print0', '/', [9, 50], [2, 2], [2, 2]],
+  ['find /m -name x0 -prune -o -print', '/', [7, 38], [7, 38], [7, 38]],
+  ['find . -name x0 -prune -o -print', '/m', [8, 39], [8, 39], [8, 39]],
+  ['find /m -name prompt.md -print0', '/', [8, 50], [1, 2], [1, 2]],
   ['find /m -name prompt.md -quit', '/', [5, 5], [3, 3], [3, 3]],
   ['find /m/* -name prompt.md', '/', [8, 49], [5, 13], [5, 13]],
   ['du -s /m/*', '/', [8, 49], [4, 13], [4, 13]],
   ['cat /m/*/automations/x0/config.json', '/', [6, 25], [6, 25], [6, 25]],
-  ['ls /m/*/automations/x0/config.json', '/', [6, 25], [6, 25], [6, 25]],
+  ['ls /m/*/automations/x0/config.json', '/', [5, 25], [5, 25], [5, 25]],
   ['sort /m/*/AGENT.md', '/', [5, 25], [5, 25], [5, 25]],
+  ['ls /m/a00/AGENT.md', '/', [2, 2], [2, 2], [2, 2]],
+  ['ls -l /m/a00/AGENT.md', '/', [2, 2], [2, 2], [2, 2]],
+  ['ls -la /m/a00/AGENT.md', '/', [1, 3], [1, 3], [1, 3]],
+  ['ls -la /m/a00/automations', '/', [1, 3], [1, 3], [1, 3]],
+  ['ls -la /m/nope', '/', [1, 3], [1, 3], [1, 3]],
+  ['ls -l /m/a00/*', '/', [2, 2], [2, 2], [2, 2]],
+  ['ls /m/a00/automations/x0/*', '/', [1, 1], [1, 1], [1, 1]],
   ['nl /m/a00/AGENT.md /m/a01/AGENT.md /m/a02/AGENT.md', '/', [4, 6], [4, 6], [4, 6]],
   ['cut -c1-3 /m/a00/AGENT.md /m/a01/AGENT.md /m/a02/AGENT.md', '/', [2, 6], [2, 6], [2, 6]],
   ['sed s/agent/x/ /m/a00/AGENT.md /m/a01/AGENT.md /m/a02/AGENT.md', '/', [1, 3], [1, 3], [1, 3]],
@@ -217,15 +255,15 @@ const CASES: Case[] = [
   ['diff /m/a00/AGENT.md /m/a01/AGENT.md', '/', [2, 4], [2, 4], [2, 4]],
   ['comm /m/a00/AGENT.md /m/a01/AGENT.md', '/', [1, 2], [1, 2], [1, 2]],
   ['grep -r needle /m', '/', [40, 110], [10, 62], [2, 2]],
-  ['rg -l needle /m/a00 /m/a01 /m/a02', '/', [20, 31], [8, 22], [3, 7]],
+  ['rg -l needle /m/a00 /m/a01 /m/a02', '/', [20, 31], [8, 22], [2, 7]],
   ['rg -l needle /m/*/automations', '/', [53, 109], [29, 85], [7, 37]],
-  ['rg -c needle /m/a00', '/', [8, 11], [4, 8], [3, 3]],
+  ['rg -c needle /m/a00', '/', [8, 11], [4, 8], [2, 3]],
   ['grep -rl agent /m', '/', [40, 110], [10, 62], [2, 2]],
   ['nl /m/a00/AGENT.md /m/a01/AGENT.md | head -n 1', '/', [4, 4], [4, 4], [4, 4]],
   ['ls -R /m | head -n 3', '/', [8, 49], [1, 1], [1, 1]],
   ['rg -l needle', '/m', [41, 111], [11, 63], [3, 3]],
   ['rg -l absent', '/m', [41, 111], [11, 63], [4, 4]],
-  ['rg needle', '/m/a03/automations', [7, 11], [5, 9], [4, 5]],
+  ['rg needle', '/m/a03/automations', [7, 11], [5, 9], [3, 5]],
   [
     `printf '${CONFIGS.map((name) => `${CONFIG_MD5}  ${name}\\n`).join('')}' | md5sum -c`,
     '/',
@@ -263,24 +301,44 @@ it.each(CASES)('%s in %s waits for its mount no more than it must', async (...ro
   expect(waited).toEqual([listed, trees, searched])
 })
 
+// A listing says how many levels the line reads from there, so a mount that
+// lists them together is asked once for a glob and for what the command lists
+// below its matches.
+it.each<[line: string, cwd: string, waited: Waited]>([
+  ['cat /m/*/automations/x0/config.json', '/', [4, 13]],
+  ['ls /m/*/automations/x0/config.json', '/', [1, 1]],
+  ['ls -d /m/*/*', '/', [1, 1]],
+  ['ls /m/*', '/', [1, 1]],
+  ['find /m/* -name prompt.md', '/', [8, 49]],
+  ['find /m -maxdepth 2', '/', [1, 2]],
+  ['du -s /m/*', '/', [8, 49]],
+  ['rg -l needle /m/*/automations', '/', [49, 85]],
+  ['sort /m/*/AGENT.md', '/', [3, 13]],
+  ['for f in */automations/*; do echo $f; done', '/m', [2, 2]],
+])('%s in %s asks once a mount that lists several levels', async (line, cwd, waited) => {
+  const vfs = new Leveled()
+  expect(await ran(vfs, line, cwd)).toEqual(await plain(line, cwd))
+  expect([vfs.rounds, vfs.calls.length]).toEqual(waited)
+})
+
 // A copy or an archive knows every file it reads once its walk is done, so they
 // are read together whatever folder each is in. `-n` may leave some at the
 // source, so it reads each as it comes to it.
 it.each<[line: string, listed: Waited, trees: Waited]>([
-  ['cp -r /m/a00 /out', [7, 11], [4, 8]],
-  ['cp -rn /m/a00 /out', [11, 11], [7, 8]],
+  ['cp -r /m/a00 /out', [6, 10], [3, 7]],
+  ['cp -rn /m/a00 /out', [10, 10], [6, 7]],
   [
     'cp /m/a00/AGENT.md /m/a00/automations/x0/prompt.md /m/a01/automations/x1/config.json /tmp',
     [2, 6],
     [2, 6],
   ],
-  ['mv /m/a00 /out', [7, 11], [4, 8]],
-  ['tar -cf /out.tar /m/a00', [6, 11], [4, 8]],
-  ['tar -cf /out.tar --exclude=prompt.md /m/a00', [6, 9], [4, 6]],
-  ['zip -qr /out.zip /m/a00', [6, 11], [4, 8]],
-  ['cp -r /m/a00 /m/a01 /m/a02 /m/a03 /tmp', [15, 44], [9, 32]],
-  ['tar -cf /out.tar /m/a00 /m/a01 /m/a02 /m/a03', [11, 44], [9, 32]],
-  ['zip -qr /out.zip /m/a00 /m/a01 /m/a02 /m/a03', [11, 44], [9, 32]],
+  ['mv /m/a00 /out', [6, 10], [3, 7]],
+  ['tar -cf /out.tar /m/a00', [5, 10], [2, 7]],
+  ['tar -cf /out.tar --exclude=prompt.md /m/a00', [5, 8], [2, 5]],
+  ['zip -qr /out.zip /m/a00', [5, 10], [2, 7]],
+  ['cp -r /m/a00 /m/a01 /m/a02 /m/a03 /tmp', [13, 40], [7, 28]],
+  ['tar -cf /out.tar /m/a00 /m/a01 /m/a02 /m/a03', [7, 40], [6, 28]],
+  ['zip -qr /out.zip /m/a00 /m/a01 /m/a02 /m/a03', [7, 40], [6, 28]],
 ])('%s reads its files together', async (line, listed, trees) => {
   const made: Map<string, string>[] = []
   const waited: Waited[] = []
@@ -403,6 +461,15 @@ class Limited extends Rounds {
   }
 }
 
+it('asks for a level at a time for a walk that prunes', async () => {
+  // What lies below a folder it passes over is none of its business.
+  const vfs = new Leveled()
+  await ran(vfs, 'find /m -maxdepth 3 -name x0 -prune -o -print')
+  const listed = vfs.calls.filter((call) => call.startsWith('readdir'))
+  expect(listed[0]).toBe('readdir:1 /m')
+  expect(listed.every((call) => call.startsWith('readdir:1 '))).toBe(true)
+})
+
 it.each(['du -s', 'ls -R', 'tree', 'find'])(
   '%s asks for no more ahead of itself than a limited walk reads',
   async (command) => {
@@ -444,6 +511,26 @@ it.each(['grep -rl needle /m', 'rg -l needle /m'])(
     expect([vfs.rounds, vfs.calls.length]).toEqual([123, 842])
   },
 )
+
+/** The same mount, where a file may be a pipe another program writes. */
+class Piped extends Rounds {
+  override readonly namedPipes = true
+}
+
+// A line that needs no more of a file ends its read, but for one that may be a
+// pipe, whose writer would meet a closed reader.
+it.each<[line: string, asks: boolean]>([
+  ['sed 1q /m/a00/AGENT.md /m/a01/AGENT.md', false],
+  ["awk '{print; exit}' /m/a00/AGENT.md /m/a01/AGENT.md", false],
+  ['sed -n 2p /m/a00/AGENT.md', true],
+])('%s reads no further once it can stop', async (line, asks) => {
+  for (const vfs of [new Rounds(), new Piped()]) {
+    vfs.store.files.set('/a00/AGENT.md', ENC.encode('agent a00\n'.repeat(300_000)))
+    expect(await ran(vfs, line)).toEqual([0, 'agent a00\n', ''])
+    const stated = asks && vfs.namedPipes ? ['stat /m/a00/AGENT.md'] : []
+    expect(vfs.calls).toEqual(['read /m/a00/AGENT.md', ...stated])
+  }
+})
 
 /** The same mount, whose own fault ends the listing of one folder. */
 class Broken extends Listed {
@@ -495,6 +582,18 @@ class Batched extends Rounds {
     }
   }
 }
+
+// The listing that matched a glob holds its files' rows, so none is asked for.
+it.each(['ls -l', 'wc -c', 'stat', 'du -ab'])(
+  '%s asks for no file the line listed',
+  async (command) => {
+    for (const vfs of [new Rounds(), new Batched()]) {
+      const [exitCode] = await ran(vfs, `${command} /m/a00/automations/x0/*`)
+      expect(exitCode).toBe(0)
+      expect(vfs.calls).toEqual(['readdir /m/a00/automations/x0'])
+    }
+  },
+)
 
 /** The same mount, whose batch says which operands are not there. */
 class Reported extends Trees {

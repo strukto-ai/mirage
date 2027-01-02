@@ -260,10 +260,12 @@ export class OpenStream {
     const active = this.active
     if (active !== undefined) {
       this.size = active.exports.memory.buffer.byteLength
+      active.module.entered = active.exports
       active.module.allow(active.exports, this.grown)
     }
     try {
       const result = call()
+      if (active !== undefined) active.module.entered = undefined
       this.charge()
       return result
     } catch (err) {
@@ -271,6 +273,7 @@ export class OpenStream {
         this.drop(false)
         active.module.retire(active.exports, true)
       }
+      if (active !== undefined) active.module.entered = undefined
       throw err
     }
   }

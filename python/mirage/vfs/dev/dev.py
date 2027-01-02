@@ -44,6 +44,7 @@ class DevVFS(RAMVFS):
     prompt: str = ""
     # Device metadata is synthetic and needs no content fetch.
     sizes_always_known: bool = True
+    named_pipes: bool = True
 
     def __init__(self, store: DevStore | None = None) -> None:
         super().__init__()

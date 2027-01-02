@@ -1506,8 +1506,10 @@ class MountRegistry:
                 workspace_limits=self.command_limits,
                 calls=m.calls,
                 local=m.vfs.local,
+                named_pipes=m.vfs.named_pipes,
                 concurrent_reads=max(1, m.vfs.concurrent_reads),
                 keeps_listings=m.index_store.ttl > 0,
+                keeps_stat=m.keeps_stat,
                 keeps_bodies=m.caches_reads
                 and m.read.policy is ReadPolicy.BOUNDED,
                 pinned=m.revisions.__contains__,

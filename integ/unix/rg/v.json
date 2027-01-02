@@ -98,6 +98,43 @@
         "v",
         "c"
       ]
+    },
+    {
+      "id": "rg_inverted_context_lines_show_their_columns",
+      "seq": 120000186,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "nextcloud",
+        "tidb-filesystem",
+        "box"
+      ],
+      "command": "mkdir -p /data/rgo; cd /data/rgo; printf 'a NEEDLE b NEEDLE\\nfoo\\nbar NEEDLE\\nbaz\\n' > two.txt; printf 'x NEEDLE\\ny NEEDLE\\nno\\nz NEEDLE\\n' > run.txt; rg --column -v -C1 NEEDLE two.txt; echo --; rg --vimgrep -v -C1 NEEDLE two.txt; echo --; rg -o -b --column -v -C1 NEEDLE two.txt; echo --; rg -v --stop-on-nonmatch -P NEEDLE --sort path two.txt run.txt",
+      "expect": {
+        "exit": 0,
+        "stdout": "1-3-a NEEDLE b NEEDLE\n2:foo\n3-5-bar NEEDLE\n4:baz\n--\ntwo.txt-1-3-a NEEDLE b NEEDLE\ntwo.txt-1-12-a NEEDLE b NEEDLE\ntwo.txt:2:foo\ntwo.txt-3-5-bar NEEDLE\ntwo.txt:4:baz\n--\n1-3-2-NEEDLE\n1-12-11-NEEDLE\n2:18:foo\n3-5-26-NEEDLE\n4:33:baz\n--\ntwo.txt:foo\nrun.txt:no\n",
+        "stderr": ""
+      },
+      "flags": [
+        "v",
+        "column",
+        "vimgrep",
+        "C",
+        "o"
+      ]
     }
   ]
 }

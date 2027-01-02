@@ -881,16 +881,13 @@ describe('file search query', () => {
     expect(Object.isFrozen(root.texts)).toBe(true)
   })
 
-  it('keeps directory checks at max count zero for rg', async () => {
-    const db = new AdmittingSQLiteVFS()
-    expect(await shell(db, 'rg -l -m0 --max-filesize 1 transcript /db')).toEqual(['', '', 1])
-    expect(db.queries).toHaveLength(1)
-    const [query] = db.queries
-    if (query === undefined) throw new Error('missing file search query')
-    expect(query.maxFilesize).toBeUndefined()
-    expect(query.shouldEnterDirectory('child')).toBe(true)
-    expect(query.shouldSearchFile('a')).toBe(false)
-    expect(query.shouldSearchFile('child/b')).toBe(false)
+  it('looks at nothing at max count zero for rg', async () => {
+    // ripgrep 14.1.1: not even at a pattern that does not parse.
+    for (const command of ['rg -l -m0 transcript /db', "rg --json -m0 '(' /db"]) {
+      const db = new AdmittingSQLiteVFS()
+      expect(await shell(db, command)).toEqual(['', '', 1])
+      expect(db.queries).toHaveLength(0)
+    }
   })
 
   it('lists files without matches for grep -rL -m0', async () => {

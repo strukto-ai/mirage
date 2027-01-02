@@ -94,6 +94,12 @@ export class HfBucketsClient extends BackendClient {
     return this.operatorPromise
   }
 
+  /** Let go of the operator, and with it of its connections. */
+  override close(): Promise<void> {
+    this.operatorPromise = null
+    return Promise.resolve()
+  }
+
   private async createOperator(): Promise<Operator> {
     const mod = await loadOptionalPeer(
       () => import('opendal') as Promise<{ Operator: typeof Operator }>,

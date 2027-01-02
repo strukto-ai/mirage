@@ -366,7 +366,6 @@ export class Admission {
       call.fresh ||
       mount.index.ttl <= 0 ||
       call.view.explaining() !== null ||
-      scope.pattern !== null ||
       call.typed.virtual !== path ||
       hiddenUnder(call.vis, path) ||
       gate?.scopes(path) === true

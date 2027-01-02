@@ -472,7 +472,7 @@ async def ask_before_walks(
         return
     for path in paths:
         if path.raw_path != "-" and await _is_directory(stat, path):
-            await before_full_walk(dispatch, path, "gzip")
+            await before_full_walk(dispatch, path, "gzip", directory=True)
 
 
 def _named(path: PathSpec, stored: str | None) -> tuple[str, PathSpec] | None:

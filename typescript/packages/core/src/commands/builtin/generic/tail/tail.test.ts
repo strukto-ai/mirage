@@ -224,7 +224,7 @@ describe('tail parseFlags', () => {
     ],
     [
       { bytes: '+2', lines: '4' },
-      { lines: 4, fromLine: null, byteCount: null, fromByte: null, terminator: 10 },
+      { lines: null, fromLine: 4, byteCount: null, fromByte: null, terminator: 10 },
     ],
   ])('counts %j', (flags, counts) => {
     const parsed = parseFlags(flags)
@@ -1123,6 +1123,13 @@ it.each([
   ['tail -s x --pid=y', '', "tail: invalid number of seconds: 'x'\n", 1],
   ["printf 'a\\n' | tail --follow=name -f", 'a\n', '', 0],
   ["printf 'a\\n' | tail -f --follow=name", '', "tail: cannot follow '-' by name\n", 1],
+  [
+    'seq 9 > a; tail -n +3 -c 4 a; echo --; tail -c 4 -n +8 a; echo --; tail -c +90 -f --pid 2147483647 a',
+    '\n3\n4\n5\n6\n7\n8\n9\n--\n8\n9\n--\n1\n2\n3\n4\n5\n6\n7\n8\n9\n',
+    'tail: a: file truncated\n',
+    0,
+  ],
+  [': > e; tail -c +5 -F --pid 2147483647 e; echo $?', '0\n', 'tail: e: file truncated\n', 0],
 ])('answers %s as GNU coreutils does', async (line, stdout, stderr, status) => {
   const ws = new Workspace({ '/data': new RAMVFS() }, { mode: MountMode.WRITE })
   try {

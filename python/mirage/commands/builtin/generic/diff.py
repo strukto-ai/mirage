@@ -530,7 +530,7 @@ async def _diff_pair(
             partial(_side, walk, path1, absent[0]),
             partial(_side, walk, path2, absent[1]),
         )
-    if result.outcome == "different" and options.brief and result.status == 1:
+    if result.outcome == "different" and options.brief:
         return PairResult(
             result.outcome,
             (encode_text(f"Files {name1} and {name2} differ\n"),),
@@ -989,13 +989,18 @@ async def _diff_dirs(
             if result.stderr:
                 walk.trouble.extend(result.stderr)
             yield result.outcome == "different"
-            # Side by side shows an equal pair's common lines too, so its
-            # header comes with every pair the lines are not suppressed for.
-            if not flags.options.brief and (
-                result.outcome == "different"
-                or (
-                    flags.options.mode == "sides"
-                    and not flags.options.suppress_common
+            # The header goes with the lines shown: side by side shows an
+            # equal pair's common ones too, unless they are suppressed, and a
+            # binary pair shows none.
+            if (
+                not flags.options.brief
+                and not result.binary
+                and (
+                    result.outcome == "different"
+                    or (
+                        flags.options.mode == "sides"
+                        and not flags.options.suppress_common
+                    )
                 )
             ):
                 header = (
@@ -1356,6 +1361,7 @@ async def _compare(
                         paths[side],
                         "diff",
                         exit_code=2,
+                        directory=True,
                     ),
                 )
             output: list[ByteSource] = []

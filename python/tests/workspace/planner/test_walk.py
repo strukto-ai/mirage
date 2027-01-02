@@ -13,7 +13,10 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import asyncio
+import gc
 import logging
+import weakref
+from collections.abc import Awaitable, Callable
 from contextlib import aclosing
 from dataclasses import replace
 from types import SimpleNamespace
@@ -32,6 +35,7 @@ from mirage.view.types import LinkView, MountView, _DirectoryReadDepth
 from mirage.workspace.planner import walk
 from mirage.workspace.planner.constants import LISTINGS_HELD, WALK_ROWS
 from mirage.workspace.planner.walk import (
+    FirstRead,
     SiblingReads,
     WalkBudget,
     defer_subtrees,
@@ -1617,6 +1621,13 @@ async def test_an_abandoned_walk_holds_a_few_listings_and_ends_them():
     assert levels.open == 0
 
 
+def _says(answer: bool) -> Callable[[str], Awaitable[bool]]:
+    async def says(_virtual: str) -> bool:
+        return answer
+
+    return says
+
+
 def _specs(*paths: str) -> list[PathSpec]:
     return [PathSpec.from_str_path(path) for path in paths]
 
@@ -1708,6 +1719,170 @@ async def test_an_operand_the_walk_leaves_closed_is_not_read_ahead():
     for path in paths:
         assert (await stated(path)).type is DIR
     assert [spec.virtual for spec in reads.operands] == ["/m/a", "/m/c"]
+
+
+def _answers(
+    row: FileStat | None,
+) -> Callable[[PathSpec], Awaitable[FileStat]]:
+    async def stat(path: PathSpec) -> FileStat:
+        await asyncio.sleep(0)
+        if row is None:
+            raise enoent(path)
+        return row
+
+    return stat
+
+
+@pytest.mark.asyncio
+async def test_a_lone_operands_stat_goes_out_with_the_walks_first_read():
+    levels = _Levels({"/m": ["a/", "f"], "/m/a": ["leaf"]})
+    asked = asyncio.Event()
+
+    async def read_tree(path, **options):
+        asked.set()
+        return await levels.read_tree(path, **options)
+
+    async def stat(_path):
+        # Only the read below the operand lets its stat go on.
+        await asked.wait()
+        return FileStat(name="m", type=DIR)
+
+    operand = PathSpec.from_str_path("/m")
+    first = FirstRead(read_tree, _VIEW, whole=False)
+    async with aclosing(SiblingReads(lambda _: 4, first=first)) as reads:
+        row = await reads.stats(stat, [operand])(operand)
+        assert row is not None and row.type is DIR
+        assert levels.asked == ["/m"]
+        assert await levels.walked(reads, "/m") == ["/m", "/m/a"]
+    assert levels.asked == ["/m", "/m/a"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("kind", "opens", "asked"),
+    [(DIR, True, 1), (DIR, False, 2), (FILE, True, 2), (None, True, 2)],
+)
+async def test_a_first_read_is_kept_only_for_a_folder_the_walk_opens(
+    kind, opens, asked
+):
+    levels = _Levels({"/m": ["f"]})
+    row = None if kind is None else FileStat(name="m", type=kind)
+    operand = PathSpec.from_str_path("/m")
+    first = FirstRead(levels.read_tree, _VIEW, whole=False)
+    stated = first.beside(_answers(row), operand, lambda _virtual, _row: opens)
+    if kind is None:
+        with pytest.raises(FileNotFoundError):
+            await stated(operand)
+    else:
+        assert await stated(operand) is row
+    assert levels.asked == ["/m"]
+    # The walk's read of it, had it opened one that was dropped.
+    assert await first.read_tree(operand, level=True) is not None
+    assert len(levels.asked) == asked
+    await first.aclose()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("view", "options"),
+    [
+        # A stat that costs no call tells first.
+        (replace(_VIEW, keeps_stat=_says(True)), {}),
+        # So does a mount that may refuse the walk.
+        (None, {"asks_mount": True}),
+        (_VIEW, {"asks_mount": True}),
+        (replace(_VIEW, answers=lambda *_: True), {"asks_mount": True}),
+    ],
+)
+async def test_nothing_is_read_beside_a_stat_that_tells_first(view, options):
+    levels = _Levels({"/m": ["f"]})
+    operand = PathSpec.from_str_path("/m")
+    first = FirstRead(levels.read_tree, view, whole=False, **options)
+    row = FileStat(name="m", type=DIR)
+    assert await first.beside(_answers(row), operand)(operand) is row
+    assert levels.asked == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("view", "options", "call"),
+    [
+        (_VIEW, {"whole": True}, {}),
+        (_VIEW, {"whole": True, "limit": -1}, {"limit": -1}),
+        # A walk that counts nothing is not held to the mount's limit.
+        (replace(_VIEW, walk_limit=lambda _: 9), {"whole": True}, {}),
+        (
+            replace(_VIEW, walk_limit=lambda _: 9),
+            {"whole": False, "depth": 3, "budgeted": True},
+            {"limit": 10, "level": True, "remaining_depth": 3},
+        ),
+        (
+            replace(_VIEW, answers=lambda *_: False, keeps_stat=_says(False)),
+            {"whole": False, "depth": 1, "asks_mount": True},
+            {"level": True},
+        ),
+    ],
+)
+async def test_a_first_read_answers_the_call_the_walk_makes(
+    view, options, call
+):
+    calls: list[dict] = []
+
+    async def read_tree(path, **given):
+        calls.append(given)
+        return {}
+
+    operand = PathSpec.from_str_path("/m")
+    first = FirstRead(read_tree, view, **options)
+    row = FileStat(name="m", type=DIR)
+    await first.beside(_answers(row), operand)(operand)
+    assert calls == [call]
+    # Another call is the mount's to answer, and so is a second one.
+    await first.read_tree(operand, limit=1)
+    await first.read_tree(operand, **call)
+    assert calls == [call, {"limit": 1}]
+    await first.read_tree(operand, **call)
+    assert calls == [call, {"limit": 1}, call]
+
+
+@pytest.mark.asyncio
+async def test_a_first_read_is_let_go_of_once_the_walk_has_it():
+    class Rows(dict):
+        pass
+
+    async def read_tree(path, **options):
+        return Rows()
+
+    operand = PathSpec.from_str_path("/m")
+    first = FirstRead(read_tree, _VIEW, whole=True)
+    row = FileStat(name="m", type=DIR)
+    await first.beside(_answers(row), operand)(operand)
+    held = weakref.ref(await first.read_tree(operand))
+    gc.collect()
+    assert held() is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("opens", [True, False])
+async def test_a_first_read_that_fails_fails_the_walks(opens):
+    unread: list[dict] = []
+    loop = asyncio.get_running_loop()
+    loop.set_exception_handler(lambda _, context: unread.append(context))
+
+    async def read_tree(path, **options):
+        raise eacces(path)
+
+    operand = PathSpec.from_str_path("/m")
+    first = FirstRead(read_tree, _VIEW, whole=True)
+    row = FileStat(name="m", type=DIR)
+    await first.beside(_answers(row), operand, lambda *_: opens)(operand)
+    if opens:
+        with pytest.raises(PermissionError):
+            await first.read_tree(operand)
+    await first.aclose()
+    del first
+    gc.collect()
+    assert unread == []
 
 
 class _Subtrees:

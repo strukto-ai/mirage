@@ -163,9 +163,14 @@ export interface MountView {
   // Whether the mount serving a path lists from its own store, so a walk that
   // asks for a folder at a time costs no request.
   local?(path: string): boolean
+  // Whether what a path leads to may be a pipe another process writes, so a
+  // command about to leave it half read asks what it is first.
+  namedPipes?(path: string): boolean
   // Whether the mount serving a path keeps listings past the command that
   // fetched them, so a stat it answers may be as old as one.
   keepsListings?(path: string): boolean
+  // Whether those listings answer a stat of a path, so that it costs no call.
+  keepsStat?(path: string): Promise<boolean>
   // Whether the mount serving a path answers a read from cached bytes without
   // asking the backend first, so the bytes may be older than a stat taken
   // beside the read.

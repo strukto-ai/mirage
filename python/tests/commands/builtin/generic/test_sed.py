@@ -379,6 +379,19 @@ GNU_SED = [
         "",
         0,
     ),
+    (
+        "printf 'a\\nb\\nc\\n' > a; printf 'e\\nf\\n' > b; sed --posix -s N "
+        "a b; echo --; sed --posix N a b; echo --; sed --posix -s 'N;P;D' a b",
+        "a\nb\ne\nf\n--\na\nb\nc\ne\n--\na\nb\ne\n",
+        "",
+        0,
+    ),
+    (
+        "seq 9 | sed 3q; seq 9 > a; sed -n '2{p;q}' a; sed 1Q5 a; echo $?",
+        "1\n2\n3\n2\n5\n",
+        "",
+        0,
+    ),
 ]
 
 

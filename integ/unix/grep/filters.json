@@ -431,6 +431,45 @@
         "stdout": "exit=1\n",
         "stderr": ""
       }
+    },
+    {
+      "id": "grep_filters_the_operands_it_is_given",
+      "seq": 120000177,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "mkdir -p /data/gf/sub; echo needle > /data/gf/sub/a.txt; cd /data/gf; echo needle > b.txt; grep --exclude-dir sub needle sub; echo rc=$?; grep --exclude-dir sub/ -r needle sub . | sort; grep --exclude 'sub/a.txt' needle sub/a.txt b.txt; grep --exclude '*' needle - < b.txt; grep -r --exclude-dir '*' needle; grep -r --exclude-dir '*' needle .; echo rc=$?",
+      "expect": {
+        "exit": 0,
+        "stdout": "rc=1\n./b.txt:needle\nb.txt:needle\nneedle\nb.txt:needle\nrc=1\n",
+        "stderr": ""
+      },
+      "flags": [
+        "exclude-dir",
+        "exclude",
+        "r"
+      ]
     }
   ]
 }

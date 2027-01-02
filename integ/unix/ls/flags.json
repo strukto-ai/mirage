@@ -2308,6 +2308,47 @@
         "block-size",
         "time-style"
       ]
+    },
+    {
+      "id": "ls_classify_never_keeps_the_mark_before_it",
+      "seq": 120000173,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "mkdir -p /data/lc/sub; : > /data/lc/sub/x; cd /data/lc; : > f; ls -p --classify=never; ls --file-type --classify=auto; ls -F --classify=never; ls -p -F; : > g; ls -m -s f g",
+      "expect": {
+        "exit": 0,
+        "stdout": "f\nsub/\nf\nsub/\nf\nsub/\nf\nsub/\n0 f, 0 g\n",
+        "stderr": ""
+      },
+      "flags": [
+        "p",
+        "F",
+        "file-type",
+        "m",
+        "s"
+      ]
     }
   ]
 }

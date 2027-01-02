@@ -214,8 +214,8 @@ class SourceTrees:
         walker (Callable[[], tuple[ReaddirFn, StatFn]]): the listing and the
             stat of one walk, a pair for each.
         look (StatFn): stats a source, following it.
-        guard (Callable[[PathSpec], Awaitable[None]]): lets a source's mount
-            refuse its tree.
+        guard (Callable[[PathSpec, bool], Awaitable[None]]): lets a source's
+            mount refuse its tree, told whether its stat found a directory.
         links (LinkView | None): the namespace's links, which a walk skips.
         ahead (list[PathSpec]): the sources that may be walked ahead, in
             line order.
@@ -227,7 +227,7 @@ class SourceTrees:
 
     walker: Callable[[], tuple[ReaddirFn, StatFn]]
     look: StatFn
-    guard: Callable[[PathSpec], Awaitable[None]]
+    guard: Callable[[PathSpec, bool], Awaitable[None]]
     links: LinkView | None
     ahead: list[PathSpec]
     concurrent_reads: Callable[[str], int] | None
@@ -269,7 +269,7 @@ class SourceTrees:
             return
         batch = self._after(src)
         if not batch:
-            await self.guard(src)
+            await self.guard(src, kind is FileType.DIRECTORY)
             return
         limiter = ConcurrencyLimiter(
             1
@@ -387,7 +387,7 @@ class SourceTrees:
             kind (FileType | None): what it was found to be.
             limiter (ConcurrencyLimiter): what the walks list under.
         """
-        await self.guard(src)
+        await self.guard(src, kind is FileType.DIRECTORY)
         errors: list[str] = []
         tree = await self._walk(src, kind, errors, limiter)
         self._walked[id(src)] = tree, errors

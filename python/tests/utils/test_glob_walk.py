@@ -12,6 +12,7 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import asyncio
 import dataclasses
 import errno
 from datetime import date
@@ -63,7 +64,7 @@ TREE = {
 CALLS: list[str] = []
 
 
-async def fake_readdir(path):
+async def fake_readdir(path, remaining_depth=1):
     CALLS.append(path.virtual)
     key = path.virtual.rstrip("/") or "/"
     if key not in TREE:
@@ -515,7 +516,7 @@ def typed_spec(virtual: str, raw: str) -> PathSpec:
 @pytest.mark.asyncio
 async def test_a_directory_that_refuses_its_listing_leaves_the_word():
     # bash skips a directory it cannot open: the word stays as typed.
-    async def refusing(path):
+    async def refusing(path, remaining_depth=1):
         if path.virtual.rstrip("/") == "/alpha":
             raise PermissionError(path.virtual)
         return await fake_readdir(path)
@@ -574,7 +575,7 @@ async def test_trailing_slash_zero_match_keeps_the_typed_word():
 LINKED = {"/": ["/alpha", "/beta.txt", "/broken", "/flink", "/lnk"]}
 
 
-async def linked_readdir(path):
+async def linked_readdir(path, remaining_depth=1):
     return LINKED[path.virtual.rstrip("/") or "/"]
 
 
@@ -644,7 +645,7 @@ async def test_denied_exact_stat_keeps_a_listable_name(refusal):
     async def denied(path):
         raise refusal(path)
 
-    async def listing(path):
+    async def listing(path, remaining_depth=1):
         if path.virtual.endswith("/Roadmap__uuid2"):
             raise refusal(path)
         return await fake_readdir(path)
@@ -683,3 +684,95 @@ async def test_a_fixed_last_name_is_checked_under_every_folder_together():
     assert asked == [[found, "/notion/pages/Roadmap__uuid2/page.md"]]
     # The file the batch answered takes no stat; one it left out takes its own.
     assert stated == ["/notion/pages/Roadmap__uuid2/page.md"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("pattern", "below", "levels"),
+    [
+        ("/notion/pages/*", 0, [1]),
+        ("/notion/pages/*", 2, [3]),
+        ("/notion/pages/*/*.md", 0, [2, 1, 1]),
+        ("/notion/pages/*/*.md", 1, [3, 2, 2]),
+        ("/notion/*/Demo_page__uuid1/*.md", 0, [3, 2, 2, 1]),
+    ],
+)
+async def test_a_listing_is_told_how_many_levels_follow(
+    pattern, below, levels
+):
+    told: list[int] = []
+
+    async def readdir(path, remaining_depth=1):
+        told.append(remaining_depth)
+        return await fake_readdir(path)
+
+    resolve = make_resolve_glob(readdir)
+    await resolve([glob_spec(pattern, "/notion")], below=below)
+    assert told == levels
+
+
+@pytest.mark.asyncio
+async def test_several_words_expand_side_by_side():
+    started: list[str] = []
+    both = asyncio.Event()
+
+    async def readdir(path, remaining_depth=1):
+        started.append(path.virtual)
+        if len(started) == 2:
+            both.set()
+        # Only a second word's listing lets the first one go on.
+        await both.wait()
+        return await fake_readdir(path)
+
+    words = ["/notion/pages/*", "/notion/*", "/notion/pages/R*"]
+    out = await resolve_glob_with(
+        readdir,
+        [glob_spec(word, "/notion") for word in words],
+        concurrent_reads=lambda _: 2,
+    )
+    assert [p.virtual for p in out] == [
+        "/notion/pages/Demo_page__uuid1",
+        "/notion/pages/Roadmap__uuid2",
+        "/notion/databases",
+        "/notion/pages",
+        "/notion/pages/Roadmap__uuid2",
+    ]
+    assert len(started) == 3
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("width", [1, 2, 3])
+async def test_words_take_no_more_calls_at_once_than_the_mount(width):
+    under_way, most = 0, 0
+
+    async def readdir(path, remaining_depth=1):
+        nonlocal under_way, most
+        under_way += 1
+        most = max(most, under_way)
+        for _ in range(5):
+            await asyncio.sleep(0)
+        under_way -= 1
+        return await fake_readdir(path)
+
+    async def stat(path):
+        await readdir(PathSpec.from_str_path("/notion/pages"))
+        return FileStat(name=path.virtual, type=FileType.DIRECTORY)
+
+    # A word that ends in a slash looks at each match too.
+    for words in (
+        ["/notion/pages/*/*.json"],
+        ["/notion/pages/*/", "/notion/*/*"],
+    ):
+        most = 0
+        await resolve_glob_with(
+            readdir,
+            [
+                dataclasses.replace(
+                    glob_spec(word.rstrip("/"), "/notion"), raw_path=word
+                )
+                for word in words * 3
+            ],
+            stat=stat,
+            concurrent_reads=lambda _: width,
+        )
+        assert most == width

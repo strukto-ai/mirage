@@ -33,6 +33,45 @@
         "stdout": "",
         "stderr": ""
       }
+    },
+    {
+      "id": "iconv_ignore_leaves_out_what_it_cannot_read",
+      "seq": 120000162,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "printf 'ab\\377cd\\n' > /data/icv; iconv -f UTF-8 -t UTF-8//IGNORE /data/icv; echo rc=$?; iconv -c -f UTF-8 -t UTF-16LE//IGNORE /data/icv | od -c; iconv -f UTF-8 -t UTF-8//NOSUCH /data/icv; echo rc=$?",
+      "expect": {
+        "exit": 0,
+        "stdout": "abcd\nrc=1\n0000000   a  \\0   b  \\0   c  \\0   d  \\0  \\n  \\0\n0000012\nabrc=1\n",
+        "stderr": "iconv: illegal input sequence at position 6\niconv: illegal input sequence at position 2\n"
+      },
+      "flags": [
+        "f",
+        "t",
+        "c"
+      ]
     }
   ]
 }

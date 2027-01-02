@@ -1214,7 +1214,9 @@ async def execute(
         roots.append(root)
         if stat.type == FileType.DIRECTORY:
             directory = True
-            await before_full_walk(dispatch_of(ctx), root, "ast-grep")
+            await before_full_walk(
+                dispatch_of(ctx), root, "ast-grep", directory=True
+            )
             continue
         lone.add(root.virtual)
         ext = _extension(root.virtual)

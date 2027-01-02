@@ -190,14 +190,23 @@ const CHECK_ONLY: readonly (readonly [string, string])[] = [
   ['quiet', '--quiet'],
   ['strict', '--strict'],
 ]
+const VERBOSITIES: readonly string[] = ['status', 'warn', 'quiet']
 
 function refusal(name: string, message: string): UsageError {
   return new UsageError(`${name}: ${message}\n${usageHint(name)}`, usageExitCode(name))
 }
 
+// How much --check says: the last of --status, --warn and --quiet, each of
+// which takes back the others.
+function verbosity(fl: FlagView): string | undefined {
+  return fl.typedOrder(...VERBOSITIES).at(-1)
+}
+
 function refuseCheckOnly(fl: FlagView, name: string, check: boolean): void {
+  const said = verbosity(fl)
   for (const [flag, word] of CHECK_ONLY) {
-    if (!check && fl.asBool(flag)) {
+    const overruled = VERBOSITIES.includes(flag) && flag !== said
+    if (!check && !overruled && fl.asBool(flag)) {
       throw refusal(name, `the ${word} option is meaningful only when verifying checksums`)
     }
   }
@@ -263,6 +272,7 @@ export function parseFlags(bag: Record<string, FlagValue>, name: string): Checks
   if (algorithm instanceof IOResult) return algorithm
   refuseConflicts(fl, name)
   const mode = readMode(fl)
+  const said = verbosity(fl)
   return {
     algorithm,
     prog: name,
@@ -274,9 +284,9 @@ export function parseFlags(bag: Record<string, FlagValue>, name: string): Checks
     cksum: false,
     strict: fl.asBool('strict'),
     ignoreMissing: fl.asBool('ignore_missing'),
-    status: fl.asBool('status'),
-    quiet: fl.asBool('quiet'),
-    warn: fl.asBool('warn'),
+    status: said === 'status',
+    quiet: said === 'quiet',
+    warn: said === 'warn',
   }
 }
 
@@ -352,6 +362,7 @@ export function parseCksum(bag: Record<string, FlagValue>): ChecksumFlags | IORe
     )
   }
   refuseCheckOnly(fl, 'cksum', check)
+  const said = verbosity(fl)
   return {
     algorithm: digest ?? (check ? '' : 'crc'),
     prog: 'cksum',
@@ -363,9 +374,9 @@ export function parseCksum(bag: Record<string, FlagValue>): ChecksumFlags | IORe
     cksum: true,
     strict: fl.asBool('strict'),
     ignoreMissing: fl.asBool('ignore_missing'),
-    status: fl.asBool('status'),
-    quiet: fl.asBool('quiet'),
-    warn: fl.asBool('warn'),
+    status: said === 'status',
+    quiet: said === 'quiet',
+    warn: said === 'warn',
   }
 }
 

@@ -208,18 +208,16 @@ export interface NextReads {
   readonly ended: () => void
 }
 
-/** The --type-clear and --type-add values in line order. */
-export type TypeChange = readonly ['clear' | 'add', string]
-/** The -t and -T names in line order, each with whether it negates (-T). */
-export type TypeSelection = readonly [string, boolean]
+/** The --type-clear, --type-add, -t and -T values in line order. */
+export type TypeChange = readonly ['clear' | 'add' | 'select' | 'negate', string]
 
 /**
  * Normalized rg options, mirrored by Python's RgFlags.
  *
  * parseFlags resolves mutually overriding options in command-line order.
  * maxDepth counts children at depth 1. null terminates filenames;
- * nullData selects NUL-delimited records. typeChanges preserves add/clear
- * order; typeSelections pairs each type name with an exclusion bit.
+ * nullData selects NUL-delimited records. typeChanges keeps --type-add,
+ * --type-clear, -t and -T in the order typed.
  */
 export interface RgFlags {
   ignoreCase: boolean
@@ -271,7 +269,6 @@ export interface RgFlags {
   iglobs: readonly string[]
   globCaseInsensitive: boolean
   typeChanges: readonly TypeChange[]
-  typeSelections: readonly TypeSelection[]
   hidden: boolean
   // The ignore files the walk reads, after --no-ignore and its kin.
   ignoreSources: IgnoreSources

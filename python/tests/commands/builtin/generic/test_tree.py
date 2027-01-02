@@ -609,6 +609,37 @@ async def test_tree_lx_stays_out_of_a_mount_below_a_link():
 
 
 @pytest.mark.asyncio
+async def test_tree_goes_as_deep_as_asked_through_a_mount():
+    ws = Workspace({"/d": RAMVFS(), "/d/m": RAMVFS()}, mode=MountMode.WRITE)
+    await ws.shell("mkdir -p /d/m/x/y; printf x > /d/m/x/y/f; ln -s m/x /d/to")
+    plain = await ws.shell("tree -L 3 --noreport /d")
+    linked = await ws.shell("tree -l -L 2 --noreport /d")
+    apart = await ws.shell("tree -x -L 3 --noreport /d")
+    for io in (plain, linked, apart):
+        assert (io.exit_code, await io.stderr_str()) == (0, "")
+    assert await plain.stdout_str() == (
+        "/d\n|-- m\n|   `-- x\n|       `-- y\n`-- to -> m/x\n"
+    )
+    assert await linked.stdout_str() == (
+        "/d\n|-- m\n|   `-- x\n`-- to -> m/x\n    `-- y\n"
+    )
+    assert await apart.stdout_str() == "/d\n|-- m\n`-- to -> m/x\n"
+
+
+@pytest.mark.asyncio
+async def test_tree_v_orders_names_by_their_bytes():
+    ws = Workspace({"/d": RAMVFS()}, mode=MountMode.WRITE)
+    # 0x80 stands before the bytes of an e with an accent, 0xff after any.
+    io = await ws.shell(
+        "cd /d; : > $'v\\xff'; : > v\u00e9; : > $'v\\x80'; "
+        "tree -v -N -i --noreport . | od -An -tx1"
+    )
+    assert (await io.stdout_str()).split() == (
+        "2e 0a 76 80 0a 76 c3 a9 0a 76 ff 0a".split()
+    )
+
+
+@pytest.mark.asyncio
 async def test_tree_l_keeps_a_hidden_mount_below_a_link_hidden():
     ws = Workspace(
         {"/d": RAMVFS(), "/d/real/m": RAMVFS()}, mode=MountMode.WRITE
@@ -2366,6 +2397,48 @@ GNU_TREE = [
         "\t[--fromtabfile] [--fflinks] [--info] [--infofile[=]file] [--noreport]\n"
         "\t[--hyperlink] [--scheme[=]schema] [--authority[=]host] [--opt-toggle]\n"
         "\t[--version] [--help] [--] [directory ...]\n",
+        0,
+    ),
+    (
+        "touch v1.10 v1.9 v1.9~; tree -v -i --noreport",
+        ".\nv1.9\nv1.9~\nv1.10\n",
+        "",
+        0,
+    ),
+    (
+        "touch a; tree -J -i --noreport",
+        '[{"type":"directory","name":".","contents":[{"type":"fi'
+        'le","name":"a"}]}]\n',
+        "",
+        0,
+    ),
+    (
+        "mkdir -p d/e; touch a d/1 d/2 d/3; tree -i --filelimit 2; echo $?; "
+        "tree -i --filelimit 2 --prune; echo $?; tree -i --filelimit 2 "
+        "--matchdirs --noreport; echo $?; tree --filelimit 2 d; echo $?",
+        ".\na\nd  [4 entries exceeds filelimit, not opening dir]\n\n2 "
+        "directories, 1 file\n2\n.\na\n\n1 directory, 1 file\n0\n.\na\nd  [4 "
+        "entries exceeds filelimit, not opening dir]\n0\nd  [4 entries "
+        "exceeds filelimit, not opening dir]\n\n1 directory, 0 files\n0\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p x/y e; printf '%0300d' 1 > x/f; printf '%0200d' 1 > x/y/g; "
+        "printf '%0500d' 1 > z; tree -i -F -d --noreport; tree -i -F "
+        "--noreport x; tree -f -i --du --sort size --noreport | tr -d '0-9[] "
+        "'; tree -f -i --sort size -r --noreport",
+        ".\ne\nx\ny\nx/\nf\ny/\ng\n.\n./x\n./x/y\n./x/y/g\n./x/f\n./e\n./z\n"
+        ".\n./z\n./x\n./x/f\n./x/y\n./x/y/g\n./e\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p x e; touch x/f; ln -s x lx; ln -s e le; tree -i --prune; "
+        "tree -i -l --prune --noreport; tree -i --prune --matchdirs -P 'e|lx'",
+        ".\nx\nf\n\n2 directories, 1 file\n.\nlx -> x\nf\nx\nf\n.\ne\nlx -> "
+        "x\n\n3 directories, 0 files\n",
+        "",
         0,
     ),
 ]

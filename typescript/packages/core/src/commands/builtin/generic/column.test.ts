@@ -2,7 +2,9 @@ import { expect, it } from 'vitest'
 import { columnGeneric } from './column.ts'
 import { MemoryBudget, runWithMemory } from '../../../io/memory.ts'
 import { materialize } from '../../../io/types.ts'
-import { PathSpec } from '../../../types.ts'
+import { MountMode, PathSpec } from '../../../types.ts'
+import { RAMVFS } from '../../../vfs/ram/ram.ts'
+import { Workspace } from '../../../workspace/workspace/workspace.ts'
 import type { Context } from '../../types.ts'
 import { specOf } from '../../spec/builtins.ts'
 import { parseCommand, parseToKwargs } from '../../spec/parser.ts'
@@ -91,4 +93,47 @@ it.each([
   [['-t', '-R', '9'], "column: undefined column name '9'\n"],
 ])('column refuses as the real one does: %j', async (words, stderr) => {
   expect(await ranColumn(words)).toEqual(['', stderr, 1])
+})
+
+// Outputs from util-linux 2.41 (debian:stable-slim), each line in a fresh directory.
+it.each([
+  [
+    'for i in 1 2 3 4 5; do echo "r$i v"; done | LINES=3 column -t -e -N a,b',
+    'a   b\nr1  v\nr2  v\nr3  v\na   b\nr4  v\nr5  v\n',
+    '',
+    0,
+  ],
+  ['seq 26 | column -t -e -N a | grep -n a', '1:a\n26:a\n', '', 0],
+  [
+    'column -t -x </dev/null; column -J -t -x </dev/null; column -x -J -N a </dev/null; column -t -N a -C name=b </dev/null; column -c x -t -x </dev/null',
+    '',
+    "column: mutually exclusive arguments: --table --fillrows\ncolumn: mutually exclusive arguments: --json --fillrows\ncolumn: mutually exclusive arguments: --json --fillrows\ncolumn: mutually exclusive arguments: --table-column --table-columns\ncolumn: invalid columns argument: 'x'\n",
+    1,
+  ],
+  [
+    "printf 'a b\\n' | column -t -W x -E y; printf 'a b\\n' | column -t -R x -H y; echo $?",
+    '1\n',
+    "column: undefined column name 'y'\ncolumn: undefined column name 'y'\n",
+    0,
+  ],
+  [
+    "printf 'apple pie\\nbanana\\nfig bell xyz\\n' | column -t -R 0; printf 'a b c dddd\\n' | column -t -m -c 30 -N one,two,three,four",
+    ' apple   pie  \nbanana        \n   fig  bell  xyz\none    two    three    four   \na      b      c        dddd   \n',
+    '',
+    0,
+  ],
+])('answers %s as column does', async (line, stdout, stderr, status) => {
+  const ws = new Workspace({ '/data': new RAMVFS() }, { mode: MountMode.WRITE })
+  try {
+    await ws.shell('cd /data')
+    const io = await ws.shell(line)
+    const dec = new TextDecoder()
+    expect([dec.decode(io.stdout), dec.decode(io.stderr), io.exitCode]).toEqual([
+      stdout,
+      stderr,
+      status,
+    ])
+  } finally {
+    await ws.close()
+  }
 })

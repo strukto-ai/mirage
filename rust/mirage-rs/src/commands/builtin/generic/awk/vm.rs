@@ -2535,7 +2535,7 @@ impl Machine {
     /// out. The host is asked once a file.
     fn leaves_unread(&mut self) -> Option<bool> {
         if self.io.unread.asks(&self.main_name) {
-            self.io.push(Request::Stat {
+            self.io.push(Request::StatUnread {
                 path: self.main_name.clone(),
             });
         }

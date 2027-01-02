@@ -208,6 +208,30 @@ it.each([
     '',
     0,
   ],
+  [
+    "for o in '-m x -u' '-u -m x -u' '-m x -A y' '-A y -m x' '-m x -E -P' '-E -P -m x' '-m x --binary-files=y'; do echo x | grep $o x 2>&1; done",
+    'grep: invalid max count\ngrep: warning: --unix-byte-offsets (-u) is obsolete\ngrep: invalid max count\ngrep: invalid max count\ngrep: y: invalid context length argument\ngrep: invalid max count\ngrep: conflicting matchers specified\ngrep: invalid max count\n',
+    '',
+    2,
+  ],
+  [
+    'echo x | grep -u -u x; echo x | grep -E -P -u x; echo $?; echo x | grep -E -u -P x; echo $?',
+    'x\n2\n2\n',
+    'grep: warning: --unix-byte-offsets (-u) is obsolete\ngrep: warning: --unix-byte-offsets (-u) is obsolete\ngrep: conflicting matchers specified\ngrep: warning: --unix-byte-offsets (-u) is obsolete\ngrep: conflicting matchers specified\n',
+    0,
+  ],
+  [
+    "mkdir s; echo x > s/a; echo x > b; grep --exclude-dir s x s; echo $?; grep --exclude 's/a' x s/a b; grep --exclude '*' x - < b; grep -r --exclude-dir '*' x .; echo $?",
+    '1\nb:x\nx\n1\n',
+    '',
+    0,
+  ],
+  [
+    'mkdir s; echo x > b; grep -q -L -m 0 x s b; echo $?; grep -L -m 0 x b; echo $?; grep -q -L y s b; echo $?',
+    '1\nb\n1\n2\n',
+    'grep: s: Is a directory\n',
+    0,
+  ],
 ])('answers %s as GNU grep does', async (line, stdout, stderr, status) => {
   const ws = new Workspace({ '/data': new RAMVFS() }, { mode: MountMode.WRITE })
   try {
@@ -486,4 +510,34 @@ it.each([
   } finally {
     await ws.close()
   }
+})
+
+it.each(
+  ['', ' /r/f'].flatMap((other) => [
+    ['--exclude-dir=d', 'd', true, other] as const,
+    ['-r --exclude-dir=d', 'd', true, other] as const,
+    ['-d skip', 'd', true, other] as const,
+    ['--exclude=f', 'f', true, other] as const,
+    // One that anyone may read costs no look.
+    ['--exclude-dir=open', 'open', false, other] as const,
+  ]),
+)('opens what its options pass over: %s %s (%s)%s', async (options, name, said, other) => {
+  const shut = (['read', 'readdir'] as const).flatMap((op) =>
+    ['/d', '/f', '/open'].map((path) => [op, path, 'EACCES'] as const),
+  )
+  const ws = new Workspace(
+    { '/w': new FaultRAM(shut), '/r': new RAMVFS() },
+    { mode: MountMode.WRITE },
+  )
+  await ws.shell(
+    'mkdir /w/d /w/open; echo x > /w/f; echo x > /r/f; chmod 311 /w/d; chmod 0 /w/f; chmod 755 /w/open',
+  )
+  const io = await ws.shell(`grep ${options} x /w/${name}${other}`)
+  await ws.close()
+  const found = other !== '' && options !== '--exclude=f' ? '/r/f:x\n' : ''
+  expect([io.stdoutText, io.stderrText]).toEqual([
+    found,
+    said ? `grep: /w/${name}: Permission denied\n` : '',
+  ])
+  expect(io.exitCode).toBe(said ? 2 : found === '' ? 1 : 0)
 })

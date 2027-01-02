@@ -434,15 +434,15 @@ def ls_total(stats: list[FileStat], columns: LsColumns, human: bool) -> str:
 
 
 def _block_cells(
-    stats: list[FileStat], columns: LsColumns, human: bool
+    stats: list[FileStat], columns: LsColumns, human: bool, aligned: bool
 ) -> list[str]:
-    """The ``-s`` column of each row, right-aligned to the widest, ``?``
-    for a row whose stat failed.
+    """The ``-s`` column of each row, ``?`` for a row whose stat failed.
 
     Args:
         stats (list[FileStat]): the rows.
         columns (LsColumns): the ``--block-size`` scale.
         human (bool): ``-h``.
+        aligned (bool): whether each is right-aligned to the widest.
     """
     cells = [
         UNKNOWN_STAT_FIELD
@@ -450,12 +450,18 @@ def _block_cells(
         else block_text(block_count(s), columns.block_size, human)
         for s in stats
     ]
+    if not aligned:
+        return cells
     width = max((len(cell) for cell in cells), default=1)
     return [cell.rjust(width) for cell in cells]
 
 
 def ls_prefixes(
-    stats: list[FileStat], columns: LsColumns, human: bool, context: bool
+    stats: list[FileStat],
+    columns: LsColumns,
+    human: bool,
+    context: bool,
+    aligned: bool = True,
 ) -> list[str]:
     """What ``-i``, ``-s`` and (on a short row) ``-Z`` put in front of
     each row, in that order: ``?`` for the inode and the security
@@ -466,9 +472,11 @@ def ls_prefixes(
         columns (LsColumns): the requested columns.
         human (bool): ``-h``, which scales the blocks.
         context (bool): whether ``-Z`` leads the row, as on a short one.
+        aligned (bool): whether the blocks line up, as they do but under
+            ``-m``.
     """
     blocks = (
-        _block_cells(stats, columns, human)
+        _block_cells(stats, columns, human, aligned)
         if columns.blocks
         else [""] * len(stats)
     )

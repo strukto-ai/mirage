@@ -179,7 +179,7 @@ export class SourceTrees {
   constructor(
     private readonly walker: () => readonly [ReaddirFn, StatFn],
     private readonly look: StatFn,
-    private readonly guard: (src: PathSpec) => Promise<void>,
+    private readonly guard: (src: PathSpec, directory: boolean) => Promise<void>,
     private readonly links: LinkView | undefined,
     private readonly ahead: readonly PathSpec[],
     private readonly concurrentReads: ((path: string) => number) | undefined,
@@ -203,7 +203,7 @@ export class SourceTrees {
   async admit(src: PathSpec, kind: FileType | null): Promise<void> {
     if (this.walked.has(src)) return
     const batch = this.after(src)
-    if (batch.length === 0) return this.guard(src)
+    if (batch.length === 0) return this.guard(src, kind === FileType.DIRECTORY)
     const limiter = new ConcurrencyLimiter(Math.floor(this.concurrentReads?.(src.virtual) ?? 1))
     const stop = new AbortController()
     const early = batch.map((each) => this.early(each, limiter, stop.signal))
@@ -301,7 +301,7 @@ export class SourceTrees {
     limiter: ConcurrencyLimiter,
     stop?: AbortSignal,
   ): Promise<void> {
-    await this.guard(src)
+    await this.guard(src, kind === FileType.DIRECTORY)
     stop?.throwIfAborted()
     const errors: string[] = []
     const tree = await this.walk(src, kind, errors, limiter, stop)

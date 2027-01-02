@@ -251,6 +251,21 @@ GNU_ZGREP = [
         "gzip: nope.gz: No such file or directory\n",
         0,
     ),
+    (
+        "echo x | gzip > a.gz; echo y > b; zgrep -H -h x a.gz b; zgrep -l -L "
+        "x a.gz b; zgrep -L -q x a.gz b; echo $?",
+        "x\na.gz\nb\n0\n",
+        "",
+        0,
+    ),
+    (
+        "echo x | gzip > a.gz; echo y > b; zgrep -L nosuch a.gz b; echo $?; "
+        "zgrep -P -G x a.gz b; echo $?",
+        "a.gz\nb\n1\n2\n",
+        "grep: conflicting matchers specified\ngrep: conflicting matchers "
+        "specified\n",
+        0,
+    ),
 ]
 
 

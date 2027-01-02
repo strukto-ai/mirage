@@ -572,6 +572,7 @@ export async function tailGeneric(
       fromEnd ? n : null,
       followOp,
       ctx.processes,
+      (counts.fromByte ?? 1) - 1,
     )
     return [new OutputStream(polls, () => closeQuietly(polls), false, true), io]
   }

@@ -17,7 +17,7 @@ import logging
 import posixpath
 from collections.abc import AsyncIterator, Callable
 from contextlib import aclosing
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Protocol
 
 from mirage.commands.builtin.rg_filetypes import FileTypes
@@ -40,6 +40,7 @@ from mirage.errors.constants import WALK_ERRORS
 from mirage.errors.fs import fs_strerror
 from mirage.errors.posix import LINUX_ERRNO
 from mirage.errors.types import StoreError
+from mirage.io.yield_budget import YieldBudget
 from mirage.types import FileStat, FileType, PathSpec, StatFn
 from mirage.utils.path import respell_one
 from mirage.view.types import MountIsRoot, MountRoot
@@ -447,6 +448,23 @@ def _dirs_above(dir_: str, top: str) -> list[str]:
     return above
 
 
+def root_parents(
+    root: str, sources: IgnoreSources, reader: IgnoreReader
+) -> list[str]:
+    """The directories above the walk ``root`` is in whose listing its
+    ignore stack reads (``root_stack``), from its mount root down.
+
+    Args:
+        root (str): the walk's root.
+        sources (IgnoreSources): which files the walk reads.
+        reader (IgnoreReader): how they are read.
+    """
+    repos = sources.vcs and sources.require_git
+    if not (sources.parents or repos):
+        return []
+    return _dirs_above(reader.walk_root(root), reader.scope_root(root))
+
+
 async def root_stack(
     root: str,
     sources: IgnoreSources,
@@ -473,12 +491,7 @@ async def root_stack(
             several of them is read once.
     """
     start = reader.walk_root(root)
-    repos = sources.vcs and sources.require_git
-    above = (
-        _dirs_above(start, reader.scope_root(root))
-        if sources.parents or repos
-        else []
-    )
+    above = root_parents(root, sources, reader)
     walked = _dirs_above(root, start) if sources.vcs or sources.dot else []
     held = {} if held is None else held
     for dir_ in above:
@@ -687,6 +700,8 @@ class _Walker:
         whole (Callable | None): whether a kept directory is one entry.
         paged (FolderListing | None): the operand's folders as a search
             index's pages list them.
+        budget (YieldBudget): when a walk over many rows gives the loop a
+            turn.
     """
 
     readdir_fn: AsyncReaddirFn
@@ -706,6 +721,7 @@ class _Walker:
     visit: Callable[[str], bool] | None = None
     whole: Callable[[str], bool] | None = None
     paged: FolderListing | None = None
+    budget: YieldBudget = field(default_factory=YieldBudget)
 
     async def rules(
         self,
@@ -834,6 +850,7 @@ class _Walker:
             each_entry(entries) if paged is None else paged.children(here)
         ) as named:
             async for entry in named:
+                await self.budget.run()
                 # box/dropbox readdir marks folders with a trailing slash.
                 child = entry.rstrip("/") or entry
                 shown = respell_one(child, base, shown_base)

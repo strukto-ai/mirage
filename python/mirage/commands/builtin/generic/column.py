@@ -13,6 +13,17 @@ from mirage.rs.stream import OpenStream, chain_output, open_stream
 from mirage.shell.bytes import byte_view
 from mirage.types import JsonValue, PathSpec, ReadStreamFn
 
+# The options column checks as it reads them.
+CHECKED = (
+    "table",
+    "json",
+    "fillrows",
+    "table_column",
+    "table_columns",
+    "output_width",
+    "table_columns_limit",
+)
+
 
 @dataclass(frozen=True, slots=True)
 class ColumnFlags:
@@ -34,6 +45,8 @@ class ColumnFlags:
     noextreme: str | None = None
     no_headings: bool = False
     maxout: bool = False
+    header_repeat: bool = False
+    typed: tuple[str, ...] = ()
 
 
 def parse_flags(flags: Mapping[str, FlagValue]) -> ColumnFlags:
@@ -57,6 +70,8 @@ def parse_flags(flags: Mapping[str, FlagValue]) -> ColumnFlags:
         noextreme=fl.as_str("table_noextreme"),
         no_headings=fl.as_bool("table_noheadings"),
         maxout=fl.as_bool("table_maxout"),
+        header_repeat=fl.as_bool("table_header_repeat"),
+        typed=tuple(fl.typed_order(*CHECKED)),
     )
 
 
@@ -65,7 +80,10 @@ def _bytes_of(text: str | None) -> str | None:
 
 
 def stream_config(
-    parsed: ColumnFlags, columns: str | None, inputs: int
+    parsed: ColumnFlags,
+    columns: str | None,
+    inputs: int,
+    lines: str | None = None,
 ) -> dict[str, JsonValue]:
     """What mirage-rs's column takes for one invocation.
 
@@ -73,6 +91,7 @@ def stream_config(
         parsed (ColumnFlags): the options.
         columns (str | None): the session's ``COLUMNS``.
         inputs (int): how many inputs it reads.
+        lines (str | None): the session's ``LINES``.
     """
     return {
         "table": parsed.table,
@@ -95,6 +114,9 @@ def stream_config(
         "noextreme": _bytes_of(parsed.noextreme),
         "no_headings": parsed.no_headings,
         "maxout": parsed.maxout,
+        "header_repeat": parsed.header_repeat,
+        "lines": lines,
+        "typed": list(parsed.typed),
     }
 
 
@@ -129,16 +151,21 @@ async def column_generic(
 
     Args:
         paths (list[PathSpec]): Glob-resolved operands, empty for stdin.
-        ctx (Context): Flags, stdin and ``COLUMNS`` from the dispatcher.
+        ctx (Context): Flags, stdin, ``COLUMNS`` and ``LINES`` from the
+            dispatcher.
         stream (ReadStreamFn): Bound reader called as ``stream(path)``.
     """
     parsed = parse_flags(ctx.flags)
+    env = ctx.env or {}
     sources: list[ByteSource] = [stream(p) for p in paths]
     try:
         engine = open_stream(
             "column",
             stream_config(
-                parsed, (ctx.env or {}).get("COLUMNS"), max(1, len(sources))
+                parsed,
+                env.get("COLUMNS"),
+                max(1, len(sources)),
+                env.get("LINES"),
             ),
         )
     except StreamRefusal as refusal:

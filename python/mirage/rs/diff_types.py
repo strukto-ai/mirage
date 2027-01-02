@@ -54,7 +54,18 @@ class DiffOptions:
 
 @dataclass(frozen=True, slots=True)
 class PairResult:
+    """What comparing two inputs found.
+
+    Args:
+        outcome (PairOutcome): whether they differ.
+        output (tuple[ByteSource, ...]): what the comparison prints.
+        status (Literal[0, 1, 2]): diff's exit status for them.
+        stderr (tuple[bytes, ...]): what it says on standard error.
+        binary (bool): either is binary, and no line of them is shown.
+    """
+
     outcome: PairOutcome
     output: tuple[ByteSource, ...]
     status: Literal[0, 1, 2]
     stderr: tuple[bytes, ...]
+    binary: bool = False

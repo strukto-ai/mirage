@@ -230,6 +230,8 @@ export interface Call {
    * as a `fresh` mount does.
    */
   reuseListing?: boolean
+  // A walk guard whose caller's stat found a directory at the path.
+  directory?: boolean
   /**
    * The path before a link at its final name was followed, the one a
    * listing's names are spelled under; null when nothing was followed.

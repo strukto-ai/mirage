@@ -202,8 +202,16 @@ pub(super) fn settle(
             "ed" => style(&mut mode, Mode::Ed)?,
             "rcs" => style(&mut mode, Mode::Rcs)?,
             "side_by_side" => style(&mut mode, Mode::Sides)?,
-            "c" => style(&mut mode, Mode::Context)?,
-            "u" => style(&mut mode, Mode::Unified)?,
+            // -c and -u ask for the usual context at least.
+            "c" | "u" => {
+                context = context.max(Some(3));
+                let asked = if name == "c" {
+                    Mode::Context
+                } else {
+                    Mode::Unified
+                };
+                style(&mut mode, asked)?;
+            }
             "C" | "context" | "U" | "unified" => {
                 context = context.max(Some(length(bare)?));
                 let asked = if matches!(name.as_str(), "C" | "context") {

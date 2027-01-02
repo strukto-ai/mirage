@@ -39,8 +39,10 @@ class HfBucketsClient(BackendClient):
         """
         self.config = config
         self.account = account_of(config)
+        self._operator: opendal.AsyncOperator | None = None
 
     async def close(self) -> None:
+        self._operator = None
         await self.account.close()
 
     @property
@@ -74,11 +76,16 @@ class HfBucketsClient(BackendClient):
         return "/".join(parts)
 
     def operator(self) -> opendal.AsyncOperator:
-        """A fresh opendal operator over the bucket, rooted at key_prefix.
+        """The opendal operator over the bucket, rooted at key_prefix.
 
-        Returns:
-            opendal.AsyncOperator: the operator listing and writes use.
+        One per mount: each has connections of its own, which its calls
+        reuse.
         """
+        if self._operator is None:
+            self._operator = self._create_operator()
+        return self._operator
+
+    def _create_operator(self) -> opendal.AsyncOperator:
         kwargs = {"repo_type": self.REPO_TYPE, "repo_id": self.config.bucket}
         token = reveal_secret(self.config.token)
         if token:

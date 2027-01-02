@@ -75,8 +75,10 @@ export function streamConfig(patterns: string[], f: RgFlags): Record<string, Jso
     heading: f.heading,
     passthru: f.passthru,
     stop_on_nonmatch: f.stopOnNonmatch,
-    stats: f.stats === true,
-    json: f.json === true,
+    // Under -q --json prints no records, and its summary counts a file as
+    // --stats does.
+    stats: f.stats === true || (f.json === true && f.quiet),
+    json: f.json === true && !f.quiet,
     max_columns: f.maxColumns,
     max_count: f.maxCount,
     context_after: f.contextAfter,

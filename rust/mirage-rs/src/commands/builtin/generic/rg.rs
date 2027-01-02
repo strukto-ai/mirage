@@ -232,6 +232,12 @@ impl Config {
     fn granular(&self) -> bool {
         self.column || self.vimgrep || self.replace.is_some() || self.only_matching
     }
+    /// Whether a printed line goes with the matches on it: for what is
+    /// printed of each, and under --stats, which finds them all, for the
+    /// count that stands in for a line past --max-columns.
+    fn marks(&self) -> bool {
+        self.granular() || self.stats && self.max_columns.is_some()
+    }
     /// Whether the output reads every match of a selected line rather than
     /// whether it has one, which decides how far a -P search goes on it:
     /// -q and the file listings stop at a match unless a count needs more.
@@ -243,6 +249,19 @@ impl Config {
         } else {
             self.granular() || self.counts() || self.count_matches
         }
+    }
+
+    /// Whether ripgrep searches each line alone, and not for the next match
+    /// across lines.
+    fn looks_at_each_line(&self) -> bool {
+        self.passthru || self.null_data || self.pcre
+    }
+
+    /// Whether the first line not selected after one that is ends the
+    /// search. Where the lines up to the next match are selected together,
+    /// it is the second.
+    fn stops_at_once(&self) -> bool {
+        self.stop_on_nonmatch && (!self.invert || self.looks_at_each_line())
     }
 
     /// Only a line count can consume a whole run of confirmed lines
@@ -1160,13 +1179,13 @@ impl Printed {
             pieces.push_back(Piece::bytes(head));
         }
         if exceeded {
-            let granular = config.granular() && self.selected && !self.spans.is_empty();
+            let marked = config.marks() && !self.spans.is_empty();
             if config.max_columns_preview {
                 pieces.push_back(Piece::slice(
                     self.data.clone(),
                     self.range.start..self.preview_at,
                 ));
-                if granular {
+                if marked {
                     let remaining = self.spans.remaining(self.preview_at, self.range.end);
                     pieces.push_back(Piece::bytes(
                         format!(
@@ -1179,7 +1198,7 @@ impl Printed {
                     pieces.push_back(Piece::Literal(b" [... omitted end of long line]"));
                 }
             } else {
-                let notice = if granular && !config.only_matching {
+                let notice = if marked && !config.only_matching {
                     Piece::bytes(
                         format!("[Omitted long line with {} matches]", self.count).into_bytes(),
                     )
@@ -1319,7 +1338,7 @@ impl LineJob {
             self.context_matches = if config.multiline
                 && config.invert
                 && !self.selected
-                && (config.granular() || config.json)
+                && (config.marks() || config.json)
             {
                 ContextMatches::Copy(Vec::with_capacity(
                     self.record.full_end - self.record.content.start,
@@ -1401,10 +1420,9 @@ impl LineJob {
             self.spans = Arc::new(result.spans.take());
             self.stage = 2;
         }
-        if config.only_matching
-            && (!self.selected || !config.invert)
-            && !self.record.found.is_empty()
-        {
+        // A line's matches print as they are found, on a line of context too,
+        // which holds them where the search is inverted.
+        if config.only_matching && has_matches {
             if self.index >= self.record.found.end {
                 return true;
             }
@@ -1429,7 +1447,7 @@ impl LineJob {
             printed.terminated = false;
             printed.cr = false;
             printed.offset = self.record.offset + relative as u64;
-            if config.column && self.selected {
+            if config.column {
                 printed.column = Some(relative as u64 + 1);
             }
             printed.spans = Spans::One(start, end);
@@ -1448,7 +1466,7 @@ impl LineJob {
         }
         if self.stage == 2 {
             let mut printed = Printed::plain(&self.record, self.selected, None);
-            printed.count = if has_matches && config.granular() {
+            printed.count = if has_matches && config.marks() {
                 self.record.found.len()
             } else {
                 0
@@ -1460,7 +1478,7 @@ impl LineJob {
                 printed.terminated = false;
                 printed.cr = false;
                 printed.spans = Spans::Replaced(self.spans.clone());
-            } else if has_matches && config.granular() {
+            } else if has_matches && config.marks() {
                 printed.spans =
                     Spans::Matches(self.record.matches.clone(), self.record.found.clone());
             }
@@ -1480,13 +1498,11 @@ impl LineJob {
             } else {
                 0
             };
-            if config.column && self.selected && has_matches {
+            if config.column && has_matches {
                 printed.column = Some(column_at as u64 + 1);
             }
-            if config.vimgrep && self.selected && has_matches {
+            if config.vimgrep && has_matches {
                 printed.offset += column_at as u64;
-            }
-            if config.vimgrep && self.selected && has_matches {
                 self.index += 1;
                 self.stage = if self.index >= self.record.found.end {
                     3
@@ -1978,7 +1994,7 @@ impl RegionJob {
             return true;
         }
         let record = self.record(self.line_at);
-        self.printed = Some(Printed::plain(
+        let mut printed = Printed::plain(
             &record,
             true,
             if config.column {
@@ -1986,7 +2002,12 @@ impl RegionJob {
             } else {
                 None
             },
-        ));
+        );
+        if config.marks() {
+            printed.spans = Spans::Matches(self.matches.clone(), self.region.from..self.region.to);
+            printed.count = self.region.to - self.region.from;
+        }
+        self.printed = Some(printed);
         self.line_at += 1;
         false
     }
@@ -2305,6 +2326,9 @@ struct Input {
     /// `Program::selects_with_terminator` asks of a matched line, rather
     /// than its CRLF, as `Program::cr_selects` asks of an unmatched one.
     selecting_with_terminator: bool,
+    /// Whether the search is a selected line's second, with the byte before
+    /// it in view.
+    looking_back: bool,
     searching_number: u64,
     searching_offset: u64,
     searching_cr: bool,
@@ -2327,6 +2351,9 @@ struct Input {
     matched: u64,
     stop_seen: bool,
     stop_armed: bool,
+    /// The line an inverted --stop-on-nonmatch search passes over before it
+    /// stops, context only where the input ends with it.
+    passed: Option<Record>,
     finishing: bool,
     finalized: bool,
     done: bool,
@@ -2451,6 +2478,7 @@ impl Input {
             scratch: None,
             selecting: None,
             selecting_with_terminator: false,
+            looking_back: false,
             searching_number: 0,
             searching_offset: 0,
             searching_cr: false,
@@ -2470,6 +2498,7 @@ impl Input {
             matched: 0,
             stop_seen: false,
             stop_armed: false,
+            passed: None,
             finishing: false,
             finalized: false,
             done: config.max_count == Some(0),
@@ -3094,15 +3123,23 @@ impl Input {
 
     fn hold(&mut self, record: OwnedRecord, config: &Config) -> Option<OwnedRecord> {
         if config.context() && config.context_before > 0 {
-            if self.before.len() == config.context_before {
-                self.before.pop_front();
-            }
-            self.before.push_back(record.share());
+            self.keep(record.share(), config);
             None
         } else {
             Some(record)
         }
     }
+
+    /// Keep a line for the group of the next one selected.
+    fn keep(&mut self, record: Record, config: &Config) {
+        if config.context_before > 0 {
+            if self.before.len() == config.context_before {
+                self.before.pop_front();
+            }
+            self.before.push_back(record);
+        }
+    }
+
     /// The separator between two groups, where lines lie between the last
     /// one printed and the group of the line `number` selects.
     fn separate(&mut self, number: u64, config: &Config) {
@@ -3175,6 +3212,16 @@ impl Input {
         Some(counted)
     }
 
+    /// Whether ripgrep's buffer holds text before the line being searched. A
+    /// read fills it on from the last line that had ended, so the next one
+    /// starts the buffer.
+    fn follows(&self) -> bool {
+        if self.slice {
+            return self.searching_offset > 0;
+        }
+        self.searching_terminated && self.searching_offset > self.start
+    }
+
     /// How far ripgrep says it searched where the search ended early: a
     /// slice to the end of its last match, or of the line it was at where
     /// each is searched alone, and none of the read of a file it reads.
@@ -3185,10 +3232,7 @@ impl Input {
             return self.start;
         }
         let searched = self.tally.searched;
-        let alone = config.passthru
-            || config.stop_on_nonmatch && self.stop_seen
-            || config.null_data
-            || config.pcre;
+        let alone = config.looks_at_each_line() || config.stop_on_nonmatch && self.stop_seen;
         if config.invert && !alone && searched > 0 {
             self.tally.nul.unwrap_or(searched)
         } else if config.multiline || alone {
@@ -3217,9 +3261,15 @@ impl Input {
 
     /// Count a selected line that holds `found` matches.
     fn select(&mut self, found: usize, config: &Config) {
-        self.matched = self.offset;
         self.selected += 1;
         self.tally.selected = true;
+        self.total(found, config);
+    }
+
+    /// Add a line that holds `found` matches to the totals, one past the
+    /// limit that prints as context too.
+    fn total(&mut self, found: usize, config: &Config) {
+        self.matched = self.offset;
         if config.counts() {
             self.tally.matched_lines += 1;
             if !config.invert {
@@ -3247,6 +3297,7 @@ impl Input {
         budget: &mut usize,
     ) -> Option<OwnedRecord> {
         let hit = record.hit(config.invert);
+        self.passed = None;
         if hit
             && config.summary()
             && self.slice
@@ -3257,20 +3308,18 @@ impl Input {
         }
         if config.quiet || config.files_only || config.files_without_match {
             if hit {
-                self.matched = self.offset;
-                self.tally.selected = true;
-                if config.counts() {
-                    self.tally.matched_lines += 1;
-                    if !config.invert {
-                        self.tally.matches += record.found.len() as u64;
-                    }
-                    self.selected += 1;
-                    if config.max_count.is_some_and(|n| self.selected >= n) {
-                        self.done = true;
-                    }
-                } else if config.quiet || !(config.pcre && config.files_without_match) {
-                    self.done = true;
-                }
+                self.select(record.found.len(), config);
+                self.stop_seen = true;
+                self.stop_armed |= config.stops_at_once();
+                self.done = if config.counts() {
+                    config.max_count.is_some_and(|n| self.selected >= n)
+                } else {
+                    config.quiet || !(config.pcre && config.files_without_match)
+                };
+            } else if self.stop_armed {
+                self.done = true;
+            } else {
+                self.stop_armed = config.stop_on_nonmatch && self.stop_seen;
             }
             return Some(record);
         }
@@ -3305,21 +3354,19 @@ impl Input {
             self.done = true;
             return unused;
         }
-        if !hit
-            && config.stop_on_nonmatch
-            && config.invert
-            && !config.passthru
-            && self.stop_seen
-            && !self.stop_armed
-        {
+        if !hit && config.stop_on_nonmatch && self.stop_seen && !self.stop_armed {
             self.stop_armed = true;
+            if config.invert && self.after > 0 {
+                let record = record.share();
+                self.passed = Some(record.clone());
+                self.keep(record, config);
+                return None;
+            }
             return self.hold(record, config);
         }
         let unused = if hit && selecting {
             self.stop_seen = true;
-            if config.stop_on_nonmatch && (!config.invert || config.passthru) {
-                self.stop_armed = true;
-            }
+            self.stop_armed |= config.stops_at_once();
             self.select(record.found.len(), config);
             if config.count_only || config.count_matches {
                 self.count += if !config.invert && (config.count_matches || config.only_matching) {
@@ -3389,7 +3436,7 @@ impl Input {
         } else if self.after > 0 {
             self.after -= 1;
             if hit {
-                self.matched = self.offset;
+                self.total(record.found.len(), config);
             }
             self.schedule(record.share(), hit);
             None
@@ -3713,7 +3760,24 @@ impl Rg {
                 let mut matches = search.take_matches();
                 let mut data = search.take_haystack();
                 let mut selected = false;
-                if input.searching_lone_lf(program) {
+                if std::mem::take(&mut input.looking_back) {
+                    data.remove(0);
+                    matches.skip(1);
+                    selected = true;
+                } else if program.looks_back()
+                    && !config.invert
+                    && !matches.is_empty()
+                    && input.follows()
+                    && config.needs_every_match()
+                    && !(input.searching_lone_lf(program) && data.last() == Some(&b'\n'))
+                {
+                    input.looking_back = true;
+                    data.insert(0, config.terminator());
+                    search.recycle_matches(matches, INPUT_LIMIT);
+                    search.reset_behind(data);
+                    input.search = Some(search);
+                    continue;
+                } else if input.searching_lone_lf(program) {
                     // The line without its LF is searched only once the line
                     // is selected, for the matches it prints.
                     let selecting = data.last() == Some(&b'\n');
@@ -3997,6 +4061,10 @@ impl Rg {
                     && !input.pending.is_empty())
             {
                 if input.finishing && input.pending.is_empty() {
+                    if let Some(record) = input.passed.take() {
+                        input.schedule(record, false);
+                        continue;
+                    }
                     input.done = true;
                     input.finalize(config);
                 }
@@ -4068,6 +4136,8 @@ impl Stream for Rg {
             begin.origin,
             self.config.multiline,
             self.config.widest_context(),
+            self.config.terminator(),
+            self.program.looks_back(),
         )?);
         self.ending = false;
         // The last input's finished search carries its automata's states
@@ -5585,8 +5655,8 @@ mod tests {
             (
                 json!({"context_after":2,"max_count":1}),
                 b"aa\nz\na\n".as_slice(),
-                1,
                 2,
+                3,
             ),
             (
                 json!({"count_only":true,"max_count":1}),
@@ -5597,6 +5667,18 @@ mod tests {
             (json!({"max_count":1}), b"aa\n".as_slice(), 1, 2),
             (json!({"quiet":true,"max_count":1}), b"".as_slice(), 1, 2),
             (json!({"stop_on_nonmatch":true}), b"aa\n".as_slice(), 1, 2),
+            (
+                json!({"stop_on_nonmatch":true,"quiet":true}),
+                b"".as_slice(),
+                1,
+                2,
+            ),
+            (
+                json!({"stop_on_nonmatch":true,"files_only":true}),
+                b"<stdin>\n".as_slice(),
+                1,
+                2,
+            ),
             (
                 json!({"stop_on_nonmatch":true,"passthru":true}),
                 b"z\naa\nz\n".as_slice(),
@@ -5617,6 +5699,124 @@ mod tests {
             assert_eq!(tally["selected"], true, "{config}");
             assert_eq!(tally["matched_lines"], lines, "{config}");
             assert_eq!(tally["matches"], matches, "{config}");
+        }
+    }
+
+    // ripgrep 14.1.1.
+    // Each from ripgrep 14.1.1.
+    #[test]
+    fn a_selected_line_is_matched_with_the_byte_before_it_in_view() {
+        let (lines, nuls) = ("foo one\nfoo two\n,foo\n", "foo one\0foo two\0x\nfoo\0");
+        for (data, config, want) in [
+            (nuls, json!({"patterns": ["^foo"]}), "foo\0foo two\0foo\0"),
+            (
+                nuls,
+                json!({"patterns": ["foo.*"], "line_regexp": true, "engine": "pcre2"}),
+                "foo one\0foo two\0foo\0",
+            ),
+            (nuls, json!({"patterns": [r"\bfoo"]}), "foo\0foo\0foo\0"),
+            (lines, json!({"patterns": ["^foo"]}), "foo\nfoo\n"),
+            (lines, json!({"patterns": [r"\Afoo"]}), "foo\nfoo two\n"),
+            (
+                lines,
+                json!({"patterns": [r"(?<!\n)foo"], "engine": "pcre2"}),
+                "foo\nfoo two\nfoo\n",
+            ),
+            (
+                lines,
+                json!({"patterns": ["(?<=,)foo|^foo"], "engine": "pcre2"}),
+                "foo\nfoo\nfoo\n",
+            ),
+        ] {
+            let null_data = data.contains('\0');
+            let with = |more: serde_json::Value| {
+                let mut config = config.clone();
+                config["null_data"] = null_data.into();
+                config["ban_nul"] = (!null_data).into();
+                config
+                    .as_object_mut()
+                    .unwrap()
+                    .extend(more.as_object().unwrap().clone());
+                config
+            };
+            let (out, _, _) = run(data.as_bytes(), with(json!({"only_matching": true})));
+            assert_eq!(String::from_utf8_lossy(&out), want, "{config}");
+            // Every line is still selected, and -v shows a context line alone.
+            let (out, _, _) = run(data.as_bytes(), with(json!({"count_only": true})));
+            let count = want.matches(if null_data { '\0' } else { '\n' }).count();
+            let end = if null_data { '\0' } else { '\n' };
+            assert_eq!(String::from_utf8_lossy(&out), format!("{count}{end}"));
+        }
+        let config = json!({"patterns": ["^foo"], "null_data": true, "ban_nul": false,
+            "invert": true, "context_before": 1, "replace": "X"});
+        let (out, _, _) = run(b"foo one\0foo two\0bar\0", config);
+        assert_eq!(String::from_utf8_lossy(&out), "X two\0bar\0");
+    }
+
+    #[test]
+    fn a_line_that_starts_ripgreps_buffer_has_nothing_before_it() {
+        let nul = json!({"patterns": ["^foo"], "null_data": true, "ban_nul": false});
+        let line = json!({"patterns": [r"\Afo"]});
+        let behind = json!({"patterns": [r"(?<=\n)a|b"], "engine": "pcre2"});
+        let long = |size: usize| [vec![b'x'; size - 1], b"\nfoo\nfoo\n".to_vec()].concat();
+        let (stdin, block) = (long(8 * 1024), long(64 * 1024));
+        for (data, config, read, mapped) in [
+            // The last record, without its end.
+            (
+                &b"foo one\0foo two"[..],
+                &nul,
+                "foo\0foo\0",
+                "foo\0foo two\0",
+            ),
+            // A line that ends in the three bytes read for a byte-order mark
+            // is a read of its own, a longer one is not.
+            (b"fo\nfoo\nfoo\n", &line, "fo\nfo\nfoo\n", "fo\nfoo\nfoo\n"),
+            (b"f\n\nfoo\n", &line, "fo\n", "foo\n"),
+            (b"foo\nfoo\n", &line, "fo\nfoo\n", "fo\nfoo\n"),
+            (b"x\nab\n", &behind, "b\n", "a\nb\n"),
+            (b"xyz\nab\n", &behind, "a\nb\n", "a\nb\n"),
+            (b"fo\0foo\0", &nul, "foo\0", "foo\0"),
+            (b"\xef\xbb\xbffo\nfoo\n", &line, "fo\nfoo\n", "fo\nfoo\n"),
+            (&block, &line, "fo\nfoo\n", "foo\nfoo\n"),
+        ] {
+            let mut config = config.clone();
+            config["only_matching"] = true.into();
+            for binary in ["text", "convert"] {
+                if binary == "convert" && data.contains(&0) {
+                    continue;
+                }
+                for (origin, want) in [("file", read), ("stdin", read), ("mapped", mapped)] {
+                    let (out, _) = print_binary(data, &config, binary, origin);
+                    let shown = String::from_utf8_lossy(&data[..data.len().min(20)]);
+                    assert_eq!(out, want, "{shown:?} {origin} {binary}");
+                }
+            }
+        }
+        // Standard input is handed over 8 KiB first, a file is not.
+        let config = json!({"patterns": [r"\Afo"], "only_matching": true});
+        for (origin, want) in [("stdin", "fo\nfoo\n"), ("file", "foo\nfoo\n")] {
+            let (out, _) = print_binary(&stdin, &config, "text", origin);
+            assert_eq!(out, want, "{origin}");
+        }
+    }
+
+    #[test]
+    fn an_inverted_stop_prints_the_line_it_passes_over_where_the_input_ends_there() {
+        for (data, context, want) in [
+            ("bbb\nccc\na N\n", 1, "bbb\nccc\na N\n"),
+            ("bbb\nccc\na N", 2, "bbb\nccc\na N\n"),
+            ("bbb\nccc\na N\nd N\n", 1, "bbb\nccc\nd N\n"),
+            ("bbb\nccc\na N\nd N\ne N\n", 2, "bbb\nccc\nd N\n"),
+            ("bbb\nccc\na N\n", 0, "bbb\nccc\n"),
+        ] {
+            let config = json!({
+                "patterns": ["N"],
+                "invert": true,
+                "stop_on_nonmatch": true,
+                "context_after": context,
+            });
+            let (out, _, _) = run(data.as_bytes(), config);
+            assert_eq!(String::from_utf8_lossy(&out), want, "{data:?} {context}");
         }
     }
 

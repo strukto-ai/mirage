@@ -339,6 +339,12 @@ it.each([
   ['mkdir d; xxd -r -s 3 d out; echo rc=$?; wc -c < out', 'rc=0\n0\n', '', 0],
   ['mkdir d; xxd -r d; echo rc=$?', 'rc=0\n', '', 0],
   ['mkdir d; xxd -r d -; echo rc=$?', 'rc=0\n', '', 0],
+  [
+    'printf abcdefgh > a; xxd -b -i a; xxd -u -s 2 a; xxd -b -c 4 a',
+    'unsigned char a[] = {\n  0b01100001, 0b01100010, 0b01100011, 0b01100100, 0b01100101, 0b01100110,\n  0b01100111, 0b01101000\n};\nunsigned int a_len = 8;\n00000002: 6364 6566 6768                           cdefgh\n00000000: 01100001 01100010 01100011 01100100  abcd\n00000004: 01100101 01100110 01100111 01101000  efgh\n',
+    '',
+    0,
+  ],
 ])('answers %s as xxd does', async (line, stdout, stderr, status) => {
   const ws = new Workspace({ '/data': new RAMVFS() }, { mode: MountMode.WRITE })
   try {

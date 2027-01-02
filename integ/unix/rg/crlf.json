@@ -230,6 +230,116 @@
         "o",
         "passthru"
       ]
+    },
+    {
+      "id": "rg_no_crlf_keeps_null_data",
+      "seq": 120000189,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "nextcloud",
+        "tidb-filesystem",
+        "box"
+      ],
+      "command": "mkdir -p /data/rgo; cd /data/rgo; printf 'a NEEDLE b NEEDLE\\nfoo\\nbar NEEDLE\\nbaz\\n' > two.txt; printf 'x NEEDLE\\ny NEEDLE\\nno\\nz NEEDLE\\n' > run.txt; rg --null-data --no-crlf -c NEEDLE two.txt | tr '\\0' '@'; echo; rg --null-data --crlf -c NEEDLE two.txt | od -c | head -n 1; rg --null-data --crlf --no-crlf -c NEEDLE two.txt",
+      "expect": {
+        "exit": 0,
+        "stdout": "1@\n0000000   2  \\r  \\n\n2\n",
+        "stderr": ""
+      },
+      "flags": [
+        "null-data",
+        "crlf"
+      ]
+    },
+    {
+      "id": "rg_finds_matches_with_the_record_before_in_view",
+      "seq": 120000192,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "nextcloud",
+        "tidb-filesystem",
+        "box"
+      ],
+      "command": "printf 'PATH=/bin:/usr/bin\\0HOME=/root\\0' > /data/rgenv; rg --null-data -o '^[A-Z]+=' /data/rgenv | tr '\\0' '\\n'; rg --null-data --count-matches '^[A-Z]+=' /data/rgenv | tr '\\0' '\\n'; rg --null-data -c '^[A-Z]+=' /data/rgenv | tr '\\0' '\\n'; printf 'foo one\\nfoo two\\n' | rg -P -o '\\Afoo'; printf 'foo one\\0foo two\\0' | rg --null-data -v -r X -B1 '^foo|three' | wc -c; printf 'foo one\\0foo two\\0bar\\0' | rg --null-data -v -r X -B1 '^foo' | tr '\\0' '\\n'",
+      "expect": {
+        "exit": 0,
+        "stdout": "PATH=\nHOME=/root\n1\n2\nfoo\nfoo two\n0\nX two\nbar\n",
+        "stderr": ""
+      },
+      "flags": [
+        "null-data",
+        "P",
+        "o",
+        "count-matches",
+        "c",
+        "v",
+        "r",
+        "B"
+      ]
+    },
+    {
+      "id": "rg_reads_the_first_three_bytes_on_their_own",
+      "seq": 120000300,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "nextcloud",
+        "tidb-filesystem",
+        "box"
+      ],
+      "command": "printf 'ab\\naby\\nabz\\n' | rg -o '\\Aab'; echo --; printf 'abx\\naby\\n' | rg -o '\\Aab'; echo --; printf 'x\\nab\\n' | rg -a -P -o '(?<=\\n)a|b'; echo --; printf 'xyz\\nab\\n' | rg -a -P -o '(?<=\\n)a|b'; echo --; printf 'ab\\naby\\n' > /data/rg3; rg -o '\\Aab' /data/rg3; rg -o --no-mmap '\\Aab' /data/rg3; rg --no-mmap --count-matches '\\Aab' /data/rg3",
+      "expect": {
+        "exit": 0,
+        "stdout": "ab\nab\nabz\n--\nab\naby\n--\nb\n--\na\nb\n--\nab\naby\nab\nab\n2\n",
+        "stderr": ""
+      },
+      "flags": [
+        "o",
+        "P",
+        "a",
+        "count-matches"
+      ]
     }
   ]
 }

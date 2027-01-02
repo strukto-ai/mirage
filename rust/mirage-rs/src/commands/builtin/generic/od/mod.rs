@@ -225,11 +225,9 @@ impl Place {
 }
 
 /// `-S`: the printable run since the last NUL or unprintable byte, which
-/// a NUL ends. GNU 9.7 also prints one the `-N` limit cuts that is longer
-/// than the least, at an address a byte early (or -1 wrapped), though it
-/// prints none the input's end cuts; the manual's strings end in a NUL,
-/// and so do all mirage prints. A run past `SPILL` goes to a host spool,
-/// which the NUL sends or anything else drops.
+/// a NUL ends, or the `-N` limit where the run is longer than the least
+/// (`cut`). One the input's end cuts is none. A run past `SPILL` goes to a
+/// host spool, which its end sends or anything else drops.
 struct Strings {
     least: u64,
     start: u64,
@@ -270,20 +268,10 @@ impl Strings {
                     continue;
                 }
                 0 if self.length >= self.least => {
-                    let before = out.len();
-                    place.prefix(if self.length == 0 { at } else { self.start }, out);
-                    if out.len() > before {
-                        out.push(b' ');
-                    }
-                    self.length = 0;
-                    if let Some(fd) = self.held.take() {
-                        let data = std::mem::take(&mut self.text);
-                        io.push(Request::Spool { fd, data });
-                        io.push(Request::Emit { fd, window: None });
+                    let address = if self.length == 0 { at } else { self.start };
+                    if self.send(address, place, out, io) {
                         return index + 1;
                     }
-                    out.append(&mut self.text);
-                    out.push(b'\n');
                 }
                 _ => {
                     if let Some(fd) = self.held.take() {
@@ -295,6 +283,33 @@ impl Strings {
             }
         }
         data.len()
+    }
+
+    /// Print the run at `address`; whether the host is to send it.
+    fn send(&mut self, address: u64, place: &Place, out: &mut Vec<u8>, io: &mut Io) -> bool {
+        let before = out.len();
+        place.prefix(address, out);
+        if out.len() > before {
+            out.push(b' ');
+        }
+        self.length = 0;
+        if let Some(fd) = self.held.take() {
+            let data = std::mem::take(&mut self.text);
+            io.push(Request::Spool { fd, data });
+            io.push(Request::Emit { fd, window: None });
+            return true;
+        }
+        out.append(&mut self.text);
+        out.push(b'\n');
+        false
+    }
+
+    /// The run the `-N` limit cuts, at an address a byte early (coreutils
+    /// 9.7; -1 wraps).
+    fn cut(&mut self, place: &Place, out: &mut Vec<u8>, io: &mut Io) {
+        if self.length > self.least {
+            self.send(self.start.wrapping_sub(1), place, out, io);
+        }
     }
 }
 
@@ -700,6 +715,9 @@ impl Stream for Od {
             *left -= read as u64;
             if *left == 0 {
                 self.at = self.chunk.len();
+                if let Some(strings) = &mut self.dump.strings {
+                    strings.cut(&self.dump.place, out, &mut self.io);
+                }
             }
         }
         Ok(())

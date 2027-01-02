@@ -135,6 +135,46 @@
         "stdout": "/data/qsha1sum/sh.txt: OK\n",
         "stderr": ""
       }
+    },
+    {
+      "id": "sha1sum_the_last_of_status_warn_and_quiet_wins",
+      "seq": 120000181,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "mkdir -p /data/sm; echo a > /data/sm/a; cd /data/sm; sha1sum a > l; echo bad >> l; for o in '--status --warn' '--warn --status' '--status --quiet' '--quiet --warn' '--warn --quiet'; do sha1sum -c $o l 2>&1; echo \"rc=$?\"; done",
+      "expect": {
+        "exit": 0,
+        "stdout": "a: OK\nsha1sum: l: 2: improperly formatted SHA1 checksum line\nsha1sum: WARNING: 1 line is improperly formatted\nrc=0\nrc=0\nsha1sum: WARNING: 1 line is improperly formatted\nrc=0\na: OK\nsha1sum: l: 2: improperly formatted SHA1 checksum line\nsha1sum: WARNING: 1 line is improperly formatted\nrc=0\nsha1sum: WARNING: 1 line is improperly formatted\nrc=0\n",
+        "stderr": ""
+      },
+      "flags": [
+        "status",
+        "warn",
+        "quiet",
+        "c"
+      ]
     }
   ]
 }

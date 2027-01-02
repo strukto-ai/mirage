@@ -14,6 +14,15 @@ const OUTPUT: usize = 16384;
 const OUT_OF_MEMORY: &[u8] = b"column: read failed: Cannot allocate memory";
 /// The column a `-` or a 0 in a column list stands for: every one.
 const ALL_COLUMNS: &[u8] = b"-";
+/// The options that stand against each other, a pair in the order its
+/// refusal names them.
+const EXCLUSIVE: [[&str; 2]; 3] = [
+    ["json", "fillrows"],
+    ["table", "fillrows"],
+    ["table_column", "table_columns"],
+];
+/// The lines between two headers under `-e` where `LINES` counts none.
+const PAGE: u64 = 24;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -25,6 +34,14 @@ struct Config {
     output_separator: Vec<u8>,
     columns: Option<String>,
     inputs: usize,
+    /// The options that are checked as they are read, in the order typed.
+    #[serde(default)]
+    typed: Vec<String>,
+    /// `-e`, and the session's `LINES`.
+    #[serde(default)]
+    header_repeat: bool,
+    #[serde(default)]
+    lines: Option<String>,
     #[serde(default)]
     fillrows: bool,
     #[serde(default)]
@@ -51,11 +68,11 @@ struct Config {
     truncate: Option<Vec<u8>>,
     #[serde(default, deserialize_with = "crate::latin1_opt")]
     wrap: Option<Vec<u8>>,
-    /// Each `--table-column` as typed, in order.
     /// Named only so an undefined column in it is refused: it changes
     /// nothing for a table that fits.
     #[serde(default, deserialize_with = "crate::latin1_opt")]
     noextreme: Option<Vec<u8>>,
+    /// Each `--table-column` as typed, in order.
     #[serde(default, deserialize_with = "crate::latin1_list")]
     column_specs: Vec<Vec<u8>>,
 }
@@ -114,33 +131,45 @@ struct Checked {
     specs: Vec<Spec>,
 }
 
-fn validated(config: &Config) -> Result<Checked, StreamError> {
-    if config.fillrows && config.table {
-        return Err(refusal("mutually exclusive arguments: --table --fillrows"));
-    }
-    if config.fillrows && config.json {
-        return Err(refusal("mutually exclusive arguments: --json --fillrows"));
-    }
-    if !config.column_specs.is_empty() && config.names.is_some() {
-        return Err(refusal(
-            "mutually exclusive arguments: --table-column --table-columns",
-        ));
-    }
-    let width = match &config.output_width {
+fn output_width(config: &Config) -> Result<Option<u64>, StreamError> {
+    Ok(match &config.output_width {
         None => None,
         Some(raw) if raw == b"unlimited" => Some(0),
         Some(raw) => Some(digits(raw).ok_or_else(|| not_a_number("columns", raw))?),
+    })
+}
+
+fn columns_limit(config: &Config) -> Result<Option<usize>, StreamError> {
+    let Some(raw) = &config.limit else {
+        return Ok(None);
     };
-    let limit = match &config.limit {
-        None => None,
-        Some(raw) => {
-            let limit = digits(raw).ok_or_else(|| not_a_number("columns limit", raw))?;
-            if limit == 0 {
-                return Err(refusal("columns limit must be greater than zero"));
-            }
-            Some(usize::try_from(limit).unwrap_or(usize::MAX))
+    match digits(raw).ok_or_else(|| not_a_number("columns limit", raw))? {
+        0 => Err(refusal("columns limit must be greater than zero")),
+        limit => Ok(Some(usize::try_from(limit).unwrap_or(usize::MAX))),
+    }
+}
+
+fn validated(config: &Config) -> Result<Checked, StreamError> {
+    let mut read: Vec<&str> = Vec::new();
+    for name in config.typed.iter().map(String::as_str) {
+        let against = |pair: &&[&str; 2]| {
+            pair.contains(&name)
+                && pair
+                    .iter()
+                    .any(|other| *other != name && read.contains(other))
+        };
+        if let Some([one, other]) = EXCLUSIVE.iter().find(against) {
+            let named = format!("--{one} --{other}").replace('_', "-");
+            return Err(refusal(&format!("mutually exclusive arguments: {named}")));
         }
-    };
+        match name {
+            "output_width" => drop(output_width(config)?),
+            "table_columns_limit" => drop(columns_limit(config)?),
+            _ => read.push(name),
+        }
+    }
+    let width = output_width(config)?;
+    let limit = columns_limit(config)?;
     let needs_table = [
         &config.names,
         &config.table_name,
@@ -628,7 +657,6 @@ impl Lines {
 struct Slot {
     name: Option<Vec<u8>>,
     width: u64,
-    cells: u64,
     total: u64,
     squares: u128,
     right: bool,
@@ -639,14 +667,13 @@ struct Slot {
 }
 
 impl Slot {
-    /// How far a column's widths stray from their mean, scaled to compare
-    /// exactly: which of two equally wide columns takes the spare width.
-    fn deviation(&self) -> f64 {
-        if self.cells == 0 {
-            return 0.0;
-        }
-        let cells = self.cells as f64;
-        (self.squares as f64 / cells - (self.total as f64 / cells).powi(2)).max(0.0)
+    /// The mean width of the column's cells over a table of `rows`, where one
+    /// it has none in counts as empty, and their standard deviation.
+    fn spread(&self, rows: u64) -> (f64, f64) {
+        let (count, total) = (rows as f64, u128::from(self.total));
+        let strayed = u128::from(rows) * self.squares - total * total;
+        let deviation = (strayed as f64 / (count * (count - 1.0).max(1.0))).sqrt();
+        (self.total as f64 / count, deviation)
     }
 }
 
@@ -698,63 +725,130 @@ fn range(word: &[u8]) -> Option<(usize, usize)> {
     Some((low, high))
 }
 
-/// Take `excess` columns from `picks`, the widest first, none below one.
-fn shrink(slots: &mut [Slot], picks: &[usize], excess: u64) {
-    let room: u64 = picks
-        .iter()
-        .map(|at| slots[*at].width.saturating_sub(1))
-        .sum();
-    let need = excess.min(room);
-    let taken = |slots: &[Slot], level: u64| -> u64 {
-        picks
-            .iter()
-            .map(|at| slots[*at].width.saturating_sub(level))
-            .sum()
-    };
-    let (mut low, mut high) = (
-        1,
-        picks.iter().map(|at| slots[*at].width).max().unwrap_or(1),
-    );
-    while low < high {
-        let level = low + (high - low) / 2;
-        if taken(slots, level) <= need {
-            high = level;
-        } else {
-            low = level + 1;
-        }
+/// A shown column while the widths are fitted to the page.
+struct Fitted {
+    at: usize,
+    mean: f64,
+    deviation: f64,
+    width: u64,
+    /// The width before any was given up, and the least it may come to.
+    full: u64,
+    least: u64,
+    /// `-T`, `-W` or `loose`: it gives width up.
+    gives: bool,
+    /// `-E`, or the last column without it: its longer cells may stick out.
+    loose: bool,
+}
+
+impl Fitted {
+    /// Whether the column's cells vary in width: a deviation of at least one
+    /// in `part` of the mean.
+    fn varies(&self, part: f64) -> bool {
+        self.deviation * part >= self.mean
     }
-    let mut left = need - taken(slots, low);
-    for at in picks {
-        slots[*at].width = slots[*at].width.min(low);
-        if left > 0 && slots[*at].width == low && low > 1 {
-            slots[*at].width -= 1;
-            left -= 1;
-        }
+
+    /// Give up `most` columns, or what there is down to the least.
+    fn give(&mut self, most: u64) -> u64 {
+        let given = most.min(self.width.saturating_sub(self.least));
+        self.width -= given;
+        given
     }
 }
 
-/// Give the shown columns the spare width: an equal share each, then one
-/// more to the widest, the most uneven first and the later before the
-/// earlier.
-fn enlarge(slots: &mut [Slot], shown: &[usize], spare: u64) {
-    let count = shown.len() as u64;
-    let share = spare / count;
-    let mut order = shown.to_vec();
-    order.sort_by(|a, b| {
-        slots[*b]
-            .width
-            .cmp(&slots[*a].width)
-            .then_with(|| slots[*b].deviation().total_cmp(&slots[*a].deviation()))
-            .then_with(|| b.cmp(a))
-    });
-    for at in shown {
-        slots[*at].width += share;
+/// How many columns the one in `place` gives up a round.
+fn step(place: usize) -> u64 {
+    if place == 0 { 3 } else { 1 }
+}
+
+/// Order the columns as they give width up and take it back: by how wide
+/// their cells get, three deviations past the mean, and of two as wide the
+/// later first.
+fn rank(fitted: &mut [Fitted]) {
+    fitted.reverse();
+    let reach = |column: &Fitted| 3.0f64.mul_add(column.deviation, column.mean);
+    fitted.sort_by(|a, b| reach(b).total_cmp(&reach(a)));
+}
+
+/// Take `excess` columns from the ranked ones that give, and say how many
+/// more than that were taken and not given back.
+///
+/// Unusually long cells go first, those past a deviation from the mean: of the
+/// first column, then of the loose ones, uneven ones before the others. Then
+/// the columns give way round by round, the first three columns of width and
+/// each other one, those whose cells vary before all of them. What a round
+/// takes too much goes back to the loose columns. Each step is measured from
+/// the output of util-linux 2.41.5.
+fn narrow(fitted: &mut [Fitted], excess: u64) -> u64 {
+    let (mut need, mut spare) = (excess, 0);
+    for pass in 0..3 {
+        for (place, column) in fitted.iter_mut().enumerate() {
+            let turn = match place {
+                0 => 0,
+                _ if column.varies(2.0) => 1,
+                _ => 2,
+            };
+            let long = column.gives && (place == 0 || column.loose) && column.deviation >= 1.0;
+            if long && turn == pass {
+                let usual = (column.mean + column.deviation) as u64;
+                need -= column.give(need.min(column.width.saturating_sub(usual)));
+            }
+        }
     }
-    for at in order
-        .iter()
-        .take(usize::try_from(spare % count).unwrap_or(0))
-    {
-        slots[*at].width += 1;
+    for all in [false, true] {
+        if need == 0 {
+            break;
+        }
+        let mut giving: Vec<(u64, &mut Fitted)> = fitted
+            .iter_mut()
+            .enumerate()
+            .filter(|(_, column)| column.gives && (all || column.varies(2.2)))
+            .map(|(place, column)| (step(place), column))
+            .collect();
+        let taken = |giving: &[(u64, &mut Fitted)], rounds: u64| -> u64 {
+            giving
+                .iter()
+                .map(|(step, column)| {
+                    (rounds.saturating_mul(*step)).min(column.width.saturating_sub(column.least))
+                })
+                .sum()
+        };
+        // The rounds that leave something to take, and one that may stop
+        // before its end.
+        let (mut low, mut high) = (0, excess);
+        while low < high {
+            let rounds = high - (high - low) / 2;
+            if taken(&giving, rounds) < need {
+                low = rounds;
+            } else {
+                high = rounds - 1;
+            }
+        }
+        for (step, column) in &mut giving {
+            need -= column.give(low.saturating_mul(*step));
+        }
+        for (step, column) in giving {
+            if need == 0 {
+                break;
+            }
+            let given = column.give(step);
+            spare = given.saturating_sub(need);
+            need = need.saturating_sub(given);
+        }
+    }
+    for column in fitted.iter_mut().filter(|column| column.loose) {
+        let back = spare.min(column.full - column.width);
+        column.width += back;
+        spare -= back;
+    }
+    spare
+}
+
+/// Give the ranked columns `spare` more: an equal share each, and one more to
+/// the first ones.
+fn enlarge(fitted: &mut [Fitted], spare: u64) {
+    let count = fitted.len() as u64;
+    for (place, column) in fitted.iter_mut().enumerate() {
+        column.width += spare / count + u64::from((place as u64) < spare % count);
     }
 }
 
@@ -801,18 +895,23 @@ const EMPTY: Cell = Cell {
     width: 0,
 };
 
-/// One row, a physical line per turn while a wrapped cell has more.
-#[allow(clippy::too_many_arguments)]
+/// One row, a physical line per turn while a wrapped cell has more, and how
+/// many lines it took. Past the first, every column is aligned to the left.
+/// After a cell that sticks out of its column the row goes on below it, unless
+/// the column is aligned to the right (util-linux 2.41.5). Without `maxout`
+/// nothing pads the last column but for what aligns its text.
 async fn write_row(
     writer: &mut Writer,
     meter: &mut Meter,
+    config: &Config,
     text: &[u8],
     slots: &[Slot],
     shown: &[usize],
     cells: &mut [Cell],
-    separator: &[u8],
-    maxout: bool,
-) {
+) -> u64 {
+    let separator = &config.output_separator;
+    let mut lines = 0;
+    let mut first = true;
     loop {
         let mut more = false;
         for (position, at) in shown.iter().enumerate() {
@@ -826,58 +925,60 @@ async fn write_row(
             } else {
                 (cell, None)
             };
-            let kept = rest.filter(|_| slot.wrap);
+            let kept = rest.filter(|_| slot.wrap && !slot.trunc);
             more = more || kept.is_some();
             cells[*at] = kept.unwrap_or(EMPTY);
             let last = position + 1 == shown.len();
-            let pad = if last && !maxout && !slot.right {
+            let right = slot.right && first;
+            let pad = if last && !config.maxout && (!right || part.start == part.end) {
                 0
             } else {
                 slot.width.saturating_sub(part.width)
             };
-            if slot.right {
+            if right {
                 writer.repeat(b' ', pad).await;
             }
             writer.text(text, part, meter).await;
-            if !slot.right {
+            if !right {
                 writer.repeat(b' ', pad).await;
+            }
+            if part.width > slot.width && !right && !last {
+                writer.raw(b"\n").await;
+                lines += 1;
+                for (index, above) in shown[..=position].iter().enumerate() {
+                    if index > 0 {
+                        writer.raw(separator).await;
+                    }
+                    writer.repeat(b' ', slots[*above].width).await;
+                }
+                meter.spend(position).await;
             }
             meter.spend(1).await;
         }
         writer.raw(b"\n").await;
+        lines += 1;
+        first = false;
         if !more {
-            return;
+            return lines;
         }
     }
 }
 
-/// Lay a table out, or print it as JSON. What it refuses is the message.
-#[allow(clippy::too_many_arguments)]
-async fn table(
+/// The columns of a text, as wide as their cells, and how many lines it has.
+/// `names` columns have one, which every column of a JSON table needs.
+async fn measured_slots(
     config: &Config,
-    width: u64,
+    names: usize,
     limit: Option<usize>,
-    specs: Vec<Spec>,
     text: &[u8],
     separator: Option<&Separator>,
     meter: &mut Meter,
-    writer: &mut Writer,
-) -> Result<(), Vec<u8>> {
-    let mut named: Vec<Option<Vec<u8>>> = match &config.names {
-        Some(names) => names
-            .split(|b| *b == b',')
-            .filter(|name| !name.is_empty())
-            .map(|name| Some(name.to_vec()))
-            .collect(),
-        None => specs.iter().map(|spec| spec.name.clone()).collect(),
-    };
-    let header = config.names.is_some() || !specs.is_empty();
-    let names = named.iter().filter(|name| name.is_some()).count();
+) -> Result<(Vec<Slot>, u64), Vec<u8>> {
     let mut slots: Vec<Slot> = Vec::new();
     let mut reader = Cells::default();
-    let mut rows = Lines::default();
-    let mut row = 0;
-    while let Some(line) = rows.next(text, true, meter).await {
+    let mut lines = Lines::default();
+    let mut rows = 0;
+    while let Some(line) = lines.next(text, true, meter).await {
         reader.reset(line);
         let mut index = 0;
         loop {
@@ -892,7 +993,7 @@ async fn table(
             if config.json && index >= names {
                 return Err(format!(
                     "column: line {}: for JSON the name of the column {} is required",
-                    row + 2,
+                    rows + 2,
                     index + 1
                 )
                 .into_bytes());
@@ -905,65 +1006,183 @@ async fn table(
             }
             let slot = &mut slots[index];
             slot.width = slot.width.max(cell.width);
-            slot.cells += 1;
             slot.total += cell.width;
             slot.squares += u128::from(cell.width) * u128::from(cell.width);
             index += 1;
             meter.spend(1).await;
         }
-        row += 1;
+        rows += 1;
     }
-    if row == 0 {
-        return Ok(());
-    }
+    Ok((slots, rows))
+}
+
+/// Give the columns their names, which count toward the widths where they head
+/// the table, and what `--table-column` says of each.
+fn name_slots(
+    slots: &mut Vec<Slot>,
+    mut named: Vec<Option<Vec<u8>>>,
+    specs: Vec<Spec>,
+    headed: bool,
+) {
     while slots.len() < named.len() {
         slots.push(Slot::default());
     }
     named.resize(slots.len(), None);
-    for ((slot, name), spec) in slots
-        .iter_mut()
-        .zip(named)
-        .zip(specs.iter().map(Some).chain(std::iter::repeat(None)))
-    {
-        if let Some(name) = &name {
-            if header && !config.no_headings {
-                slot.width = slot.width.max(self::width(name));
-            }
+    for (slot, name) in slots.iter_mut().zip(named) {
+        if let Some(name) = name.as_ref().filter(|_| headed) {
+            slot.width = slot.width.max(width(name));
         }
         slot.name = name;
-        if let Some(spec) = spec {
-            slot.right = spec.right;
-            slot.hidden = spec.hidden;
-            slot.trunc = spec.trunc;
-            slot.wrap = spec.wrap;
-            slot.raw_json = spec.raw_json;
-        }
     }
+    for (slot, spec) in slots.iter_mut().zip(specs) {
+        slot.right = spec.right;
+        slot.hidden = spec.hidden;
+        slot.trunc = spec.trunc;
+        slot.wrap = spec.wrap;
+        slot.raw_json = spec.raw_json;
+    }
+}
+
+/// Mark the columns the lists of columns name, and answer `--table-noextreme`'s.
+/// The first list with a name no column has is the one refused.
+fn mark_slots(config: &Config, slots: &mut [Slot]) -> Result<Vec<usize>, Vec<u8>> {
     let picks = |list: &Option<Vec<u8>>, slots: &[Slot]| match list {
         Some(list) => listed(list, slots, true),
         None => Ok(Vec::new()),
     };
-    for at in picks(&config.right, &slots)? {
-        slots[at].right = true;
-    }
-    for at in picks(&config.hide, &slots)? {
+    for at in picks(&config.hide, slots)? {
         slots[at].hidden = true;
     }
-    for at in picks(&config.truncate, &slots)? {
+    for at in picks(&config.right, slots)? {
+        slots[at].right = true;
+    }
+    for at in picks(&config.truncate, slots)? {
         slots[at].trunc = true;
     }
-    for at in picks(&config.wrap, &slots)? {
+    let noextreme = picks(&config.noextreme, slots)?;
+    for at in picks(&config.wrap, slots)? {
         slots[at].wrap = true;
     }
-    picks(&config.noextreme, &slots)?;
+    Ok(noextreme)
+}
+
+/// The columns that print, those `--table-order` names first.
+fn shown_slots(config: &Config, slots: &[Slot]) -> Result<Vec<usize>, Vec<u8>> {
     let mut order = match &config.order {
-        Some(list) => listed(list, &slots, false)?,
+        Some(list) => listed(list, slots, false)?,
         None => Vec::new(),
     };
     let mut seen = vec![false; slots.len()];
     order.retain(|at| !std::mem::replace(&mut seen[*at], true));
     order.extend((0..slots.len()).filter(|at| !seen[*at]));
-    let shown: Vec<usize> = order.into_iter().filter(|at| !slots[*at].hidden).collect();
+    order.retain(|at| !slots[*at].hidden);
+    Ok(order)
+}
+
+/// Fit the columns to a page `width` wide: a table too wide takes from those
+/// that give, and under `maxout` one too narrow spreads what is spare.
+fn fit(
+    config: &Config,
+    slots: &mut [Slot],
+    shown: &[usize],
+    noextreme: &[usize],
+    rows: u64,
+    width: u64,
+    headed: bool,
+) {
+    let gaps = self::width(&config.output_separator) * (shown.len() as u64).saturating_sub(1);
+    let used = shown.iter().map(|at| slots[*at].width).sum::<u64>() + gaps;
+    if shown.is_empty() || (used <= width && !config.maxout) {
+        return;
+    }
+    let last = shown.iter().max();
+    let mut fitted: Vec<Fitted> = shown
+        .iter()
+        .map(|at| {
+            let slot = &slots[*at];
+            let (mean, deviation) = slot.spread(rows);
+            let heading = slot.name.as_ref().filter(|_| headed);
+            let loose = match config.noextreme {
+                Some(_) => noextreme.contains(at),
+                None => Some(at) == last,
+            };
+            Fitted {
+                at: *at,
+                mean,
+                deviation,
+                width: slot.width,
+                full: slot.width,
+                least: heading.map_or(0, |name| self::width(name)).max(1),
+                gives: slot.trunc || slot.wrap || loose,
+                loose,
+            }
+        })
+        .collect();
+    rank(&mut fitted);
+    let spare = if used > width {
+        narrow(&mut fitted, used - width)
+    } else {
+        width - used
+    };
+    if config.maxout {
+        enlarge(&mut fitted, spare);
+    }
+    for column in fitted {
+        let slot = &mut slots[column.at];
+        slot.width = column.width;
+        // The text at the end of a line may take the room left there.
+        if Some(&column.at) == shown.last() && !slot.right && !config.maxout {
+            slot.width = column.full.min(column.width + spare);
+        }
+    }
+}
+
+/// The header's text, every name in a row, and the cell of each column in it.
+fn header(slots: &[Slot]) -> (Vec<u8>, Vec<Cell>) {
+    let mut joined = Vec::new();
+    let mut cells = vec![EMPTY; slots.len()];
+    for (cell, slot) in cells.iter_mut().zip(slots) {
+        if let Some(name) = &slot.name {
+            *cell = Cell {
+                start: joined.len(),
+                end: joined.len() + name.len(),
+                width: width(name),
+            };
+            joined.extend_from_slice(name);
+        }
+    }
+    (joined, cells)
+}
+
+/// Lay a table out, or print it as JSON. What it refuses is the message.
+#[allow(clippy::too_many_arguments)]
+async fn table(
+    config: &Config,
+    width: u64,
+    limit: Option<usize>,
+    specs: Vec<Spec>,
+    text: &[u8],
+    separator: Option<&Separator>,
+    meter: &mut Meter,
+    writer: &mut Writer,
+) -> Result<(), Vec<u8>> {
+    let named: Vec<Option<Vec<u8>>> = match &config.names {
+        Some(names) => names
+            .split(|b| *b == b',')
+            .filter(|name| !name.is_empty())
+            .map(|name| Some(name.to_vec()))
+            .collect(),
+        None => specs.iter().map(|spec| spec.name.clone()).collect(),
+    };
+    let headed = (config.names.is_some() || !specs.is_empty()) && !config.no_headings;
+    let names = named.iter().flatten().count();
+    let (mut slots, rows) = measured_slots(config, names, limit, text, separator, meter).await?;
+    if rows == 0 {
+        return Ok(());
+    }
+    name_slots(&mut slots, named, specs, headed);
+    let noextreme = mark_slots(config, &mut slots)?;
+    let shown = shown_slots(config, &slots)?;
     let mut cells = vec![EMPTY; slots.len()];
     if config.json {
         return json_table(
@@ -971,61 +1190,29 @@ async fn table(
         )
         .await;
     }
-    let gap = self::width(&config.output_separator);
-    if !shown.is_empty() && width > 0 {
-        let used =
-            shown.iter().map(|at| slots[*at].width).sum::<u64>() + gap * (shown.len() as u64 - 1);
-        if used > width {
-            let picks: Vec<usize> = shown
-                .iter()
-                .copied()
-                .filter(|at| slots[*at].trunc || slots[*at].wrap)
-                .collect();
-            shrink(&mut slots, &picks, used - width);
-        } else if config.maxout && used < width {
-            enlarge(&mut slots, &shown, width - used);
-        }
+    if width > 0 {
+        fit(config, &mut slots, &shown, &noextreme, rows, width, headed);
     }
-    if header && !config.no_headings {
-        let names: Vec<Option<Vec<u8>>> = slots.iter().map(|slot| slot.name.clone()).collect();
-        let mut joined = Vec::new();
-        let mut spans = vec![EMPTY; slots.len()];
-        for (at, name) in names.iter().enumerate() {
-            if let Some(name) = name {
-                spans[at] = Cell {
-                    start: joined.len(),
-                    end: joined.len() + name.len(),
-                    width: self::width(name),
-                };
-                joined.extend_from_slice(name);
-            }
+    let page = config
+        .lines
+        .as_deref()
+        .and_then(|lines| digits(lines.as_bytes()))
+        .filter(|lines| *lines > 0)
+        .unwrap_or(PAGE);
+    let (joined, heads) = header(&slots);
+    let mut due = headed;
+    let mut printed = 0;
+    let mut reader = Cells::default();
+    let mut lines = Lines::default();
+    while let Some(line) = lines.next(text, true, meter).await {
+        if due {
+            let mut heads = heads.clone();
+            write_row(writer, meter, config, &joined, &slots, &shown, &mut heads).await;
+            printed = 0;
         }
-        write_row(
-            writer,
-            meter,
-            &joined,
-            &slots,
-            &shown,
-            &mut spans,
-            &config.output_separator,
-            config.maxout,
-        )
-        .await;
-    }
-    let mut rows = Lines::default();
-    while let Some(line) = rows.next(text, true, meter).await {
         read_row(&mut reader, line, limit, text, separator, meter, &mut cells).await;
-        write_row(
-            writer,
-            meter,
-            text,
-            &slots,
-            &shown,
-            &mut cells,
-            &config.output_separator,
-            config.maxout,
-        )
-        .await;
+        printed += write_row(writer, meter, config, text, &slots, &shown, &mut cells).await;
+        due = headed && config.header_repeat && printed >= page;
     }
     Ok(())
 }
@@ -1524,6 +1711,34 @@ mod tests {
         }
     }
 
+    // Each from util-linux 2.41.5.
+    #[test]
+    fn a_table_too_wide_narrows_its_last_column_or_those_named() {
+        for (width, options, want) in [
+            (18, "", "aaaaaa  bbbb  cccc\n     d     e     f\n"),
+            (17, "", "aaaaaa  bbbb  cccc\n     d     e    f\n"),
+            (4, "", "aaaaaa  bbbb  cccc\n     d     e  f\n"),
+            (
+                16,
+                r#","noextreme":"1""#,
+                "aaaaaa  bbbb  cccc\n   d     e     f\n",
+            ),
+            (
+                16,
+                r#","noextreme":"2""#,
+                "aaaaaa  bbbb  cccc\n     d   e     f\n",
+            ),
+            (11, r#","hide":"3""#, "aaaaaa  bbbb\n     d    e\n"),
+            (13, r#","truncate":"1""#, "a  bbbb  cccc\nd     e     f\n"),
+            (11, r#","truncate":"1""#, "a  bbbb  cccc\nd     e   f\n"),
+        ] {
+            let options =
+                format!(r#"{{"table":true,"right":"0","output_width":"{width}"{options}}}"#);
+            let out = column(&options, &[b"aaaaaa bbbb cccc\nd e f\n"]);
+            assert_eq!(String::from_utf8_lossy(&out), want, "{options}");
+        }
+    }
+
     #[test]
     fn maxout_spreads_the_spare_width_and_pads_the_last_column() {
         let wide = |width: u32| {
@@ -1551,6 +1766,251 @@ mod tests {
         );
     }
 
+    // The widths of each, from util-linux 2.41.5: rows of cells as wide as
+    // said and one of single letters, every column aligned to the right, so
+    // that the last line shows them.
+    #[test]
+    fn columns_give_up_width_in_the_order_measured() {
+        let long = [&[20, 15, 1][..], &[10, 8, 1], &[10, 8, 1], &[10, 8, 1]];
+        let loose = [&[30, 20, 1][..], &[20, 2, 1], &[20, 2, 1], &[20, 2, 1]];
+        let even = [
+            &[12, 40, 1][..],
+            &[12, 2, 1],
+            &[12, 2, 1],
+            &[12, 2, 1],
+            &[12, 2, 1],
+            &[12, 2, 1],
+        ];
+        let both = r#""truncate":"1,2""#;
+        type Case<'a> = (&'a [&'a [usize]], &'a str, u64, &'a [usize]);
+        let cases: [Case; 20] = [
+            (&[&[20, 8]], both, 24, &[14, 8]),
+            (&[&[20, 8]], both, 22, &[14, 7]),
+            (&[&[20, 8]], both, 20, &[11, 8]),
+            (&[&[10, 10, 10]], both, 28, &[10, 9, 7]),
+            (&[&[10, 10, 10]], both, 27, &[9, 9, 7]),
+            (
+                &[&[20, 8]],
+                r#""truncate":"1","names":"abcdefgh,b""#,
+                10,
+                &[8, 1],
+            ),
+            (
+                &[&[20, 8]],
+                r#""truncate":"1","names":"abcdefgh,b","no_headings":true"#,
+                10,
+                &[5, 4],
+            ),
+            (&long, both, 36, &[18, 15, 1]),
+            (&long, both, 33, &[13, 15, 1]),
+            (&long, both, 30, &[13, 14, 1]),
+            (
+                &loose,
+                r#""truncate":"1","noextreme":"2""#,
+                47,
+                &[28, 16, 1],
+            ),
+            (
+                &loose,
+                r#""truncate":"1","noextreme":"2""#,
+                43,
+                &[25, 15, 1],
+            ),
+            (&even, both, 36, &[12, 21, 1]),
+            (&even, both, 17, &[12, 1, 1]),
+            (&even, both, 15, &[11, 1, 1]),
+            // One with no cell in a row has an empty one there.
+            (&[&[2, 5, 2], &[2]], r#""truncate":"2,3""#, 10, &[2, 4, 2]),
+            // Without -E the loose column is the last of the input.
+            (&[&[2, 19]], r#""order":"2""#, 9, &[6, 2]),
+            (
+                &[&[30, 30, 30]],
+                r#""truncate":"1,2,3","order":"3,1""#,
+                83,
+                &[29, 28, 24],
+            ),
+            (
+                &[&[1, 2], &[2, 2], &[2, 2]],
+                r#""truncate":"1","maxout":true"#,
+                16,
+                &[7, 8],
+            ),
+            (&[&[20, 8]], r#""truncate":"1","maxout":true"#, 27, &[18, 8]),
+        ];
+        for (rows, options, width, want) in cases {
+            let mut input = String::new();
+            for row in rows {
+                let cells: Vec<String> = row.iter().map(|wide| "a".repeat(*wide)).collect();
+                input += &format!("{}\n", cells.join(" "));
+            }
+            input += &format!("{}\n", vec!["x"; want.len()].join(" "));
+            let options = format!(
+                r#"{{"table":true,"right":"0","output_separator":"|","output_width":"{width}",{options}}}"#
+            );
+            let out = String::from_utf8(column(&options, &[input.as_bytes()])).unwrap();
+            let widths: Vec<usize> = out
+                .lines()
+                .last()
+                .unwrap()
+                .split('|')
+                .map(str::len)
+                .collect();
+            assert_eq!(widths, want, "{options} over {rows:?}");
+        }
+    }
+
+    // Each from util-linux 2.41.5.
+    #[test]
+    fn a_row_goes_on_below_a_cell_that_sticks_out() {
+        let input = b"xx aaaaaaaaaaaaaaaaaaaa bbbb cc\nx aa bb cc\n";
+        for (options, want) in [
+            (
+                r#""noextreme":"2""#,
+                "xx|aaaaaaaaaaaaaaaaaaaa\n  |         |bbbb|cc\nx |aa       |bb  |cc\n",
+            ),
+            (
+                r#""noextreme":"2","right":"2""#,
+                "xx|aaaaaaaaaaaaaaaaaaaa|bbbb|cc\nx |       aa|bb  |cc\n",
+            ),
+            (
+                r#""noextreme":"2","right":"3""#,
+                "xx|aaaaaaaaaaaaaaaaaaaa\n  |         |bbbb|cc\nx |aa       |  bb|cc\n",
+            ),
+        ] {
+            let options =
+                format!(r#"{{"table":true,"output_separator":"|","output_width":"20",{options}}}"#);
+            let out = column(&options, &[input]);
+            assert_eq!(String::from_utf8_lossy(&out), want, "{options}");
+        }
+        // The last column takes the room that narrowing left at the end.
+        let rows = b"aaaaaaaaaaaaaaaaaaaa bbb\n";
+        for (width, options, want) in [
+            (19, r#""truncate":"1,2""#, "bbb|aaaaaaaaaaaaaaa\n"),
+            (
+                19,
+                r#""truncate":"1,2","right":"0""#,
+                "bbb|aaaaaaaaaaaaaa\n",
+            ),
+            (22, r#""wrap":"1""#, "bbb|aaaaaaaaaaaaaaaaaa\n   |aa\n"),
+        ] {
+            let options = format!(
+                r#"{{"table":true,"output_separator":"|","output_width":"{width}","order":"2",{options}}}"#
+            );
+            let out = column(&options, &[rows]);
+            assert_eq!(String::from_utf8_lossy(&out), want, "{options}");
+        }
+        // The line below counts for the page of a repeated header.
+        let rows = b"aaaaaaaaaaaa b1\naaaaaaaaaaaa b2\naaaaaaaaaaaa b3\n";
+        let options = r#"{"table":true,"output_separator":"|","output_width":"8","noextreme":"1","names":"h,i","header_repeat":true,"lines":"3"}"#;
+        assert_eq!(
+            String::from_utf8_lossy(&column(options, &[rows])),
+            "h    |i\naaaaaaaaaaaa\n     |b1\naaaaaaaaaaaa\n     |b2\nh    |i\naaaaaaaaaaaa\n     |b3\n"
+        );
+    }
+
+    // Each from util-linux 2.41.5.
+    #[test]
+    fn a_heading_takes_no_part_in_who_gets_the_spare_width() {
+        assert_eq!(
+            column(
+                r#"{"table":true,"maxout":true,"output_width":"30","names":"one,two,three,four"}"#,
+                &[b"a b c dddd\n"]
+            ),
+            b"one    two    three    four   \na      b      c        dddd   \n"
+        );
+    }
+
+    #[test]
+    fn a_header_repeats_once_a_page_of_lines_is_full() {
+        let heads = |options: &str, rows: usize| -> Vec<usize> {
+            let input: String = (1..=rows).map(|row| format!("r{row} v\n")).collect();
+            let options =
+                format!(r#"{{"table":true,"names":"x,y","header_repeat":true{options}}}"#);
+            let out = String::from_utf8(column(&options, &[input.as_bytes()])).unwrap();
+            let lines = out.lines().enumerate();
+            lines
+                .filter(|(_, line)| line.starts_with('x'))
+                .map(|(at, _)| at + 1)
+                .collect()
+        };
+        assert_eq!(heads("", 24), [1]);
+        assert_eq!(heads("", 60), [1, 26, 51]);
+        assert_eq!(heads(r#","lines":"10""#, 25), [1, 12, 23]);
+        for lines in ["0", "x", "-3"] {
+            assert_eq!(heads(&format!(r#","lines":"{lines}""#), 25), [1, 26]);
+        }
+        assert!(heads(r#","no_headings":true"#, 60).is_empty());
+        assert_eq!(heads(r#","output_width":"2","wrap":"1""#, 13), [1, 26]);
+    }
+
+    #[test]
+    fn a_wrapped_line_goes_on_at_the_left() {
+        let input = b"aaaaaaaaaaaaaaaaaaaa bb cccc\nx y z\n";
+        let options =
+            r#"{"table":true,"output_width":"20","wrap":"1","right":"0","output_separator":":""#;
+        assert_eq!(
+            column(&format!("{options}}}"), &[input]),
+            b"aaaaaaaaaaaaaa:bb:cccc\naaaaaa        :  :\n             x: y: z\n"
+        );
+        assert_eq!(
+            column(&format!(r#"{options},"maxout":true}}"#), &[input]),
+            b"aaaaaaaaaaaaaa:bb:cccc\naaaaaa        :  :  \n             x: y: z\n"
+        );
+    }
+
+    #[test]
+    fn an_empty_last_cell_prints_nothing_even_aligned_to_the_right() {
+        let input = b"apple pie\nbanana\nfig bell xyz\n";
+        assert_eq!(
+            column(r#"{"table":true,"right":"2,3"}"#, &[input]),
+            b"apple    pie  \nbanana        \nfig     bell  xyz\n"
+        );
+        assert_eq!(
+            column(r#"{"table":true,"right":"0","hide":"3"}"#, &[input]),
+            b" apple   pie\nbanana  \n   fig  bell\n"
+        );
+    }
+
+    #[test]
+    fn lists_of_columns_are_read_in_their_own_order() {
+        let lists = ["hide", "right", "truncate", "noextreme", "wrap"];
+        for (at, first) in lists.iter().enumerate() {
+            for later in &lists[at + 1..] {
+                let options = format!(r#"{{"table":true,"{later}":"x","{first}":"y"}}"#);
+                let mut stream = open(config(DEFAULTS, &options).as_bytes()).unwrap();
+                let mut out = Vec::new();
+                let fed = stream.feed_input(0, b"a b\n", &mut out);
+                let refused = fed
+                    .and_then(|()| stream.end_input(0, &mut out))
+                    .and_then(|()| stream.finish(&mut out))
+                    .unwrap_err();
+                let want = "column: undefined column name 'y'";
+                assert_eq!(refused.to_string(), want, "{first} {later}");
+            }
+        }
+    }
+
+    #[test]
+    fn two_options_that_exclude_each_other_are_refused_at_the_second() {
+        for (typed, refused) in [
+            (&["table", "json", "fillrows"][..], "--json --fillrows"),
+            (&["table", "fillrows", "json"], "--table --fillrows"),
+            (&["fillrows", "json", "table"], "--json --fillrows"),
+            (
+                &["table_columns", "table_column"],
+                "--table-column --table-columns",
+            ),
+        ] {
+            let typed = serde_json::to_string(typed).unwrap();
+            assert_eq!(
+                self::refused(&format!(r#"{{"typed":{typed}}}"#)),
+                format!("column: mutually exclusive arguments: {refused}")
+            );
+        }
+        let typed = r#"{"output_width":"x","typed":["output_width","table","fillrows"]}"#;
+        assert_eq!(refused(typed), "column: invalid columns argument: 'x'");
+    }
+
     #[test]
     fn a_table_too_wide_shrinks_only_the_columns_marked_to() {
         let input = b"id wwwwwwwwwwwwwwwwwwww end\n1 s ok\n";
@@ -1563,11 +2023,11 @@ mod tests {
                 r#"{"table":true,"output_width":"15","truncate":"2"}"#,
                 &[input]
             ),
-            b"id  wwwwww  end\n1   s       ok\n"
+            b"id  wwwww  end\n1   s      ok\n"
         );
         assert_eq!(
             column(r#"{"table":true,"output_width":"15","wrap":"2"}"#, &[input]),
-            b"id  wwwwww  end\n    wwwwww  \n    wwwwww  \n    ww      \n1   s       ok\n"
+            b"id  wwwww  end\n    wwwww  \n    wwwww  \n    wwwww  \n1   s      ok\n"
         );
         let no_truncation = r#"{"table":true,"output_width":"0","truncate":"2"}"#;
         assert_eq!(
@@ -1648,18 +2108,6 @@ mod tests {
             (
                 r#"{"table":true,"limit":"0"}"#,
                 "column: columns limit must be greater than zero",
-            ),
-            (
-                r#"{"table":true,"fillrows":true}"#,
-                "column: mutually exclusive arguments: --table --fillrows",
-            ),
-            (
-                r#"{"json":true,"fillrows":true,"names":"A"}"#,
-                "column: mutually exclusive arguments: --json --fillrows",
-            ),
-            (
-                r#"{"table":true,"names":"A","column_specs":["name=B"]}"#,
-                "column: mutually exclusive arguments: --table-column --table-columns",
             ),
             (
                 r#"{"json":true}"#,

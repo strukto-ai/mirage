@@ -151,6 +151,8 @@ class Call:
             fingerprinted stat under the same writer hold.
         reuse_listing (bool): a size check may take the size from a
             listing this command fetched itself, as a ``fresh`` mount does.
+        directory (bool): a walk guard whose caller's stat found a
+            directory at the path.
         walked (PathSpec | None): the path before a link at its final
             name was followed, the one a listing's names are spelled
             under; None when nothing was followed.
@@ -195,6 +197,7 @@ class Call:
     fresh: bool = False
     reuse_probe: bool = False
     reuse_listing: bool = False
+    directory: bool = False
     walked: PathSpec | None = None
     read_records: list[OpRecord] = dataclasses.field(default_factory=list)
     seat: WriteSeat | None = None

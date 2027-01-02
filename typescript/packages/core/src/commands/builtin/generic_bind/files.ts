@@ -1350,14 +1350,15 @@ export function dirAwareStream(
  * Expand glob operands, or [] when there is nothing to resolve: no operand
  * resolves to no paths, which the generics read as stdin mode. Operand
  * semantics (report-and-continue, directory refusal) live in the generics
- * via `splitReadable`; this is wiring only. Mirrors Python's
- * `resolve_or_empty`.
+ * via `splitReadable`; this is wiring only. `below` is how many levels under
+ * each operand the command lists. Mirrors Python's `resolve_or_empty`.
  */
 export async function resolveOrEmpty(
   files: CommandFiles,
   paths: readonly PathSpec[],
+  below = 0,
 ): Promise<PathSpec[]> {
-  return paths.length > 0 ? files.resolveGlob(paths) : []
+  return paths.length > 0 ? files.resolveGlob(paths, below) : []
 }
 
 /** Refuse a relocation that would surface a hidden path.
@@ -1802,7 +1803,7 @@ export function commandFiles(
       },
     ),
     resolveGlob: makeResolveGlob(
-      readdir,
+      (path, remainingDepth) => readdir(path, undefined, undefined, remainingDepth),
       mounts?.walkLimit?.(anchor) ?? -1,
       stat,
       links === undefined ? undefined : (virtual: string) => links.targetStat(virtual),

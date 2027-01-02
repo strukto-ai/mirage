@@ -24,6 +24,7 @@ from mirage.commands.spec.flag_view import spread_operands
 from mirage.commands.types import Context
 from mirage.core.api.base import BackendClient
 from mirage.io.types import ByteSource, IOResult
+from mirage.shell.bytes import utf8_locale
 from mirage.types import PathSpec
 
 
@@ -49,6 +50,7 @@ async def uniq(
         write_bytes=(files.write if files.answers("write") else None),
         stdin=ctx.stdin,
         stat=dir_aware_stat(files, ctx),
+        utf8=utf8_locale(ctx.env),
     )
 
 

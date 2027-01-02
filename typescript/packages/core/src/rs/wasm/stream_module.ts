@@ -139,6 +139,11 @@ export class StreamModule {
   private next: StreamExports | undefined
   private making: Promise<void> | undefined
   private retiring: StreamExports | undefined
+  /**
+   * The instance a call is on, still set after one that ran out of stack so
+   * far down that what retires the instance ran out of it too.
+   */
+  entered: StreamExports | undefined
 
   /**
    * `recycle`: the size past which an instance a stream grew is dropped
@@ -248,6 +253,11 @@ export class StreamModule {
   // The live instance. One made here, when none was made ahead, is one a
   // browser allows only up to 8 MB.
   private get instance(): StreamExports {
+    if (this.entered !== undefined) {
+      // Forgotten only once retired, which may run out of stack again.
+      this.retire(this.entered, true)
+      this.entered = undefined
+    }
     this.exports ??= new WebAssembly.Instance(this.compiledModule(), unbound(this.compiledModule()))
       .exports as unknown as StreamExports
     return this.exports
@@ -272,6 +282,7 @@ export class StreamModule {
       const source = JSON.stringify(config[compiled] ?? null)
       if (source.length * COMPILED_BYTES > room) throw new MemoryExhausted()
     }
+    this.entered = exports
     try {
       this.allow(exports)
       // The call may grow the memory, which detaches the buffer it had.
@@ -280,7 +291,10 @@ export class StreamModule {
       view.set(kindBytes)
       view.set(configBytes, kindBytes.byteLength)
       const handle = exports.mirage_rs_open(kindBytes.byteLength, configBytes.byteLength)
-      if (handle !== 0) return [exports, handle, exports.memory.buffer.byteLength - before]
+      if (handle !== 0) {
+        this.entered = undefined
+        return [exports, handle, exports.memory.buffer.byteLength - before]
+      }
       const message = decoder.decode(
         bytesAt(exports, exports.mirage_rs_error(0), exports.mirage_rs_error_len(0)),
       )
@@ -290,6 +304,7 @@ export class StreamModule {
       // no other, and what a refused one grew goes as a closed one's does.
       if (stopped(err)) this.retire(exports, true)
       else this.retireIfIdle(exports)
+      this.entered = undefined
       throw err
     }
   }

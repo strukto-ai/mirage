@@ -9,8 +9,6 @@ import { byteView, encodeText } from '../../../shell/bytes.ts'
 import { concat } from '../../../stdlib/bytes.ts'
 import type { JsonValue } from '../../../types.ts'
 
-const ENC = new TextEncoder()
-
 // A refusal stops the conversion after the records before it, with its status.
 async function* converted(
   stream: OpenStream,
@@ -48,32 +46,10 @@ export async function numfmtGeneric(
   ctx: Context,
 ): Promise<CommandFnResult> {
   const fl = new FlagView(ctx.flags, specOf('numfmt'))
-  const to = fl.asStr('to') ?? 'none'
-  // mirage's one locale is C, whose thousands separator is empty, so
-  // --grouping groups nothing; GNU still refuses it beside a --to scale.
-  if (fl.asBool('grouping') && to !== 'none') {
-    return [
-      null,
-      new IOResult({
-        exitCode: 1,
-        stderr: ENC.encode('numfmt: grouping cannot be combined with --to\n'),
-      }),
-    ]
-  }
-  const layout = fl.asStr('format')
-  if (fl.asBool('grouping') && layout !== undefined) {
-    return [
-      null,
-      new IOResult({
-        exitCode: 1,
-        stderr: ENC.encode('numfmt: --grouping cannot be combined with --format\n'),
-      }),
-    ]
-  }
   const typedText = (text: string | undefined): string | null =>
     text === undefined ? null : byteView(text)
   const config: Readonly<Record<string, JsonValue>> = {
-    to,
+    to: fl.asStr('to') ?? 'none',
     from: fl.asStr('from') ?? 'none',
     suffix: byteView(fl.asStr('suffix') ?? ''),
     operands: texts.map((text) => byteView(text)),
@@ -81,11 +57,12 @@ export async function numfmtGeneric(
     delimiters: typed(fl, 'delimiter'),
     headers: typed(fl, 'header'),
     zero_terminated: fl.asBool('zero_terminated'),
+    grouping: fl.asBool('grouping'),
     from_unit: typedText(fl.asStr('from_unit')),
     to_unit: typedText(fl.asStr('to_unit')),
     round: fl.asStr('round') ?? 'from-zero',
     padding: typedText(fl.asStr('padding')),
-    format: typedText(layout),
+    format: typedText(fl.asStr('format')),
     invalid: fl.asStr('invalid') ?? 'abort',
   }
   let stream: OpenStream

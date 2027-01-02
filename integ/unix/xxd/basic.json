@@ -181,6 +181,46 @@
         "i",
         "e"
       ]
+    },
+    {
+      "id": "xxd_bits_as_c_and_lower_case_offsets",
+      "seq": 120000157,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "printf 'abcdefgh' | xxd -b -i; printf 'abcdefghijklmnopqrstuvwxyz' > /data/xxl; xxd -u -s 10 /data/xxl",
+      "expect": {
+        "exit": 0,
+        "stdout": "  0b01100001, 0b01100010, 0b01100011, 0b01100100, 0b01100101, 0b01100110,\n  0b01100111, 0b01101000\n0000000a: 6B6C 6D6E 6F70 7172 7374 7576 7778 797A  klmnopqrstuvwxyz\n",
+        "stderr": ""
+      },
+      "flags": [
+        "b",
+        "i",
+        "u",
+        "s"
+      ]
     }
   ]
 }

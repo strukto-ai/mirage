@@ -62,10 +62,12 @@ import { readerOf } from '../../../workspace/files.ts'
 import { OPERAND_CONCURRENCY } from '../constants.ts'
 import { UsageError } from '../../errors.ts'
 import { walkFilter } from '../generic/rg.ts'
+import { selectsTypes } from '../rg_filetypes.ts'
 import { dirAdmitted, excludedBy, fileAdmitted } from '../grep_select.ts'
 import { IgnoreRules, walkCandidate } from '../rg_glob.ts'
 import { lastRuleName } from '../rg_scan.ts'
 import type {
+  BesideSearch,
   CompiledHints,
   SearchOriginals,
   SearchHints,
@@ -97,11 +99,13 @@ import {
 } from '../../../workspace/planner/constants.ts'
 import {
   deferSubtrees,
+  FirstRead,
   listsLocally,
   pagedSubtrees,
   SiblingReads,
   treeWalk,
 } from '../../../workspace/planner/walk.ts'
+import type { ReadTree } from '../../../workspace/planner/types.ts'
 import { isStdin } from '../utils/stream.ts'
 import { dispatchedCall, feedsPipe, type CommandFiles } from './files.ts'
 import { getLogger } from '../../../utils/log.ts'
@@ -1337,6 +1341,27 @@ class SearchWalk {
     return this.reads
   }
 
+  /**
+   * What a listing of every file below one folder reads, asked for beside the
+   * folder's own stat; undefined where the mount lists from its own store.
+   */
+  firstListing(
+    operand: PathSpec,
+    readTree: ReadTree,
+    mounts: MountView | undefined,
+    signal: AbortSignal | undefined,
+  ): SiblingReads | undefined {
+    if (this.reads !== undefined) return this.reads
+    if (mounts === undefined || listsLocally(mounts, operand)) return undefined
+    this.enabled = true
+    this.reads = new SiblingReads(mounts.concurrentReads, {
+      whole: true,
+      first: new FirstRead(readTree, mounts, { whole: true, signal }),
+      signal,
+    })
+    return this.reads
+  }
+
   readers(
     files: CommandFiles,
     root: string,
@@ -1395,7 +1420,7 @@ export async function searchBinding(
   try {
     const binding: SearchBinding = {
       lookup,
-      inputs: (flags, hints, fixedPattern, originals, matcher, ignores) =>
+      inputs: (flags, hints, fixedPattern, originals, matcher, ignores, beside) =>
         searchInputs(
           files,
           paths,
@@ -1408,6 +1433,7 @@ export async function searchBinding(
           originals,
           matcher,
           ignores,
+          beside,
         ),
     }
     result = await run(binding)
@@ -1478,7 +1504,7 @@ function admitted(
     ignores.empty &&
     f.globs.length === 0 &&
     f.iglobs.length === 0 &&
-    f.typeSelections.length === 0
+    !selectsTypes(f)
   )
     return null
   const walk = walkFilter(f, undefined, ignores)
@@ -1669,6 +1695,7 @@ async function searchInputs(
   originals: SearchOriginals | null = null,
   matcher: OpenStream | null = null,
   ignores: IgnoreRules | null = null,
+  beside?: BesideSearch,
 ): Promise<SearchInputs> {
   const grep = 'recursive' in f ? f : null
   const rg = 'listFiles' in f ? f : null
@@ -1689,10 +1716,7 @@ async function searchInputs(
     readsAhead &&
     ('recursive' in f
       ? f.filters.fileGlobs.length === 0 && f.filters.excludeDir.length === 0
-      : f.globs.length === 0 &&
-        f.iglobs.length === 0 &&
-        f.typeSelections.length === 0 &&
-        rules.empty)
+      : f.globs.length === 0 && f.iglobs.length === 0 && !selectsTypes(f) && rules.empty)
   const admits = readsAhead ? admitted(f, paths, ctx.cwd.virtual, rules) : null
   const reads = admits === null ? null : readsListed(admits, paths)
   const room = grep === null ? null : memoryRoom()
@@ -1736,6 +1760,13 @@ async function searchInputs(
     } else if (whole && skips !== null) {
       readTree = pagedSubtrees(readTree, files.walkTree, skips, linksOf(ctx), ruleFiles(f))
     }
+    const operand = paths.length === 1 ? paths[0] : undefined
+    let ahead: SiblingReads | undefined
+    if (!early && listing === undefined) {
+      if (!whole) ahead = walk.siblings(paths, f, mountsOf(ctx), files.signal)
+      else if (rg?.listFiles === true && !paged && operand !== undefined)
+        ahead = walk.firstListing(operand, readTree, mountsOf(ctx), files.signal)
+    }
     let [readdir, stat] = treeWalk<string[], FileStat>(
       readTree,
       files.readdir,
@@ -1744,11 +1775,9 @@ async function searchInputs(
       files.signal,
       subtreeLimit,
       listing,
-      whole || early || listing !== undefined
-        ? undefined
-        : walk.siblings(paths, f, mountsOf(ctx), files.signal),
+      ahead,
     )
-    const operand = paths.length === 1 ? paths[0] : undefined
+    if (ahead !== undefined && ahead.first !== null) stat = ahead.stats(stat, paths)
     if (
       whole &&
       !early &&
@@ -2247,5 +2276,12 @@ async function searchInputs(
     })
     return folderByFolder(around, dirs, walk, waiting, (dir) => answered([dir], dir))
   }
-  return answered(dirs, paths.length === 1 ? dirs[0] : undefined)
+  // A folder only its index may search is not listed before that answers.
+  const walkable = dirs.filter((dir) => !indexOnly.has(dir.virtual))
+  const also = walkable.length === 0 ? undefined : beside?.(walkable)
+  try {
+    return await answered(dirs, paths.length === 1 ? dirs[0] : undefined)
+  } finally {
+    await also
+  }
 }

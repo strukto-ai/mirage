@@ -1078,7 +1078,7 @@ async def _du_one(
     compute_entries: ComputeEntries,
     flags: DuFlags,
     mounts: MountView | None = None,
-    directories: Callable[[], Sequence[str]] | None = None,
+    directories: Callable[[PathSpec], Sequence[str]] | None = None,
     times: Callable[[], Mapping[str, str]] | None = None,
 ) -> tuple[list[str], int, list[PathRecord] | None, Newest | None]:
     label = path.raw_path
@@ -1118,17 +1118,16 @@ async def _du_one(
     raw = times() if times is not None and timed else {}
     stamps = newest_under(raw, path.virtual) if raw else {}
     newest = stamps.get(root_key)
+    seen = [] if directories is None else directories(path)
     met = drop_shadowed(
         [
             PathRecord(PathSpec.from_str_path(d), run, modified=raw.get(d))
-            for d in (directories() if directories is not None else ())
+            for d in seen
             if _norm(d).startswith(under)
         ],
         roots,
     )
-    walked = directories is not None and any(
-        _norm(d) == root_key for d in directories()
-    )
+    walked = any(_norm(d) == root_key for d in seen)
     own_record = PathRecord(path, run, modified=raw.get(path.virtual))
     if not entries and not met and not walked:
         # A backend that can only produce a size degrades to one total;
@@ -1219,7 +1218,7 @@ async def du(
     stopped: Callable[[], Sequence[str]] | None = None,
     mounts: MountView | None = None,
     unreadable: Callable[[], Sequence[str]] | None = None,
-    directories: Callable[[], Sequence[str]] | None = None,
+    directories: Callable[[PathSpec], Sequence[str]] | None = None,
     inaccessible: Callable[[], Sequence[tuple[str, str | None]]] | None = None,
     repeated: Callable[[PathSpec], bool] | None = None,
     times: Callable[[], Mapping[str, str]] | None = None,
@@ -1250,8 +1249,8 @@ async def du(
             counts what it could, and exits 1; the line is spelled as
             the operand was typed, and follows the unreadable-operand
             lines since those are known before any walk.
-        directories (Callable[[], Sequence[str]] | None): read after each
-            operand's walk for every directory it met, so one no file
+        directories (Callable[[PathSpec], Sequence[str]] | None): asked
+            after an operand's walk for every directory it met, so one no file
             points at (empty, or refused) still gets GNU's row.
         inaccessible (Callable[[], Sequence[tuple[str, str | None]]] |
             None): read after the walks for each link ``-L`` could not
@@ -1382,7 +1381,7 @@ async def du_generic(
     compute_entries: ComputeEntries,
     stopped: Callable[[], Sequence[str]] | None = None,
     unreadable: Callable[[], Sequence[str]] | None = None,
-    directories: Callable[[], Sequence[str]] | None = None,
+    directories: Callable[[PathSpec], Sequence[str]] | None = None,
     inaccessible: Callable[[], Sequence[tuple[str, str | None]]] | None = None,
     repeated: Callable[[PathSpec], bool] | None = None,
     times: Callable[[], Mapping[str, str]] | None = None,
@@ -1420,8 +1419,8 @@ async def du_generic(
             past ``walk_limit``.
         unreadable (Callable[[], Sequence[str]] | None): The directories
             the walk could not open, read after the walks.
-        directories (Callable[[], Sequence[str]] | None): Every directory
-            the walk met, read after each operand's walk.
+        directories (Callable[[PathSpec], Sequence[str]] | None): Every
+            directory an operand's walk met, asked after it.
         inaccessible (Callable[[], Sequence[tuple[str, str | None]]] |
             None): The links -L could not follow, read after the walks.
         repeated (Callable[[PathSpec], bool] | None): Whether an earlier

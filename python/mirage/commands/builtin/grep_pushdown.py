@@ -12,9 +12,9 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
-from typing import Literal
+from typing import Literal, Protocol
 
 from pydantic import TypeAdapter
 
@@ -155,6 +155,10 @@ async def list_folder(folder: str) -> FolderSearch:
     return FolderWalk(None)
 
 
+# What a walk also needs of the folder operands.
+BesideSearch = Callable[[Sequence[PathSpec]], Awaitable[None]]
+
+
 @dataclass(frozen=True, slots=True)
 class SearchInputs:
     """What a grep or rg walk reads through once its search is bound.
@@ -186,22 +190,30 @@ class SearchInputs:
     next: NextReads | None = None
 
 
+class BindSearch(Protocol):
+    """Binds one search of the operands (``search_inputs``). ``beside`` is
+    called with the folder operands as their mounts are asked, for what the
+    walk also needs of each, and waited for with the answers."""
+
+    def __call__(
+        self,
+        f: GrepFlags | RgFlags,
+        hints: CompiledHints | None,
+        fixed_pattern: str | None,
+        originals: SearchOriginals | None,
+        stream: OpenStream | None,
+        /,
+        ignores: IgnoreRules | None = None,
+        beside: BesideSearch | None = None,
+    ) -> Awaitable[SearchInputs]: ...
+
+
 @dataclass(frozen=True, slots=True)
 class SearchBinding:
     """Select readers and lend the matcher while checking an ordered prefix."""
 
     lookup: SearchLookup
-    inputs: Callable[
-        [
-            GrepFlags | RgFlags,
-            CompiledHints | None,
-            str | None,
-            SearchOriginals | None,
-            OpenStream | None,
-            IgnoreRules | None,
-        ],
-        Awaitable[SearchInputs],
-    ]
+    inputs: BindSearch
 
 
 HINTS = TypeAdapter(CompiledHints)

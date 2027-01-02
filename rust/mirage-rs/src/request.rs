@@ -114,6 +114,12 @@ pub(crate) enum Request {
     Stat {
         path: Vec<u8>,
     },
+    /// What stands at the path of a file the run would leave unread past
+    /// here (`leaves_unread`), as `Stat` asks it: a host that serves no
+    /// named pipe there answers a file without looking.
+    StatUnread {
+        path: Vec<u8>,
+    },
     /// Make one directory, its parent standing.
     Mkdir {
         path: Vec<u8>,
@@ -375,6 +381,11 @@ impl Request {
             Request::Stat { path } => {
                 header.serialize_entry("op", "stat")?;
                 header.serialize_entry("path", &latin1(path))?;
+            }
+            Request::StatUnread { path } => {
+                header.serialize_entry("op", "stat")?;
+                header.serialize_entry("path", &latin1(path))?;
+                header.serialize_entry("unread", &true)?;
             }
             Request::Mkdir { path } => {
                 header.serialize_entry("op", "mkdir")?;

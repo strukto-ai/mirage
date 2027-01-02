@@ -70,7 +70,7 @@ const QUOTING: &[Choice] = &[
 /// The width a listing in columns fills when nothing names one.
 const LINE_WIDTH: u64 = 80;
 /// The fewest columns a column of `-C` or `-x` takes, its gap included.
-const NARROWEST: u64 = 3;
+const NARROWEST: i64 = 3;
 /// Past this a width is wider than any listing, and stays exact in JSON.
 const WIDEST: u64 = 1 << 53;
 
@@ -134,6 +134,14 @@ pub(crate) fn scan(options: &[Typed]) -> Result<Values, StreamError> {
             }
             "hide_control_chars" => hide_control = true,
             "show_control_chars" => hide_control = false,
+            // Takes back every format but a long one, and how a name prints.
+            "zero" => {
+                if format != "verbose" {
+                    format = "single-column";
+                }
+                quoting = Some("literal");
+                hide_control = false;
+            }
             "width" => {
                 let wide = line_width(raw).ok_or_else(|| {
                     StreamError::refusal(
@@ -168,9 +176,11 @@ pub(crate) fn scan(options: &[Typed]) -> Result<Values, StreamError> {
             "color" => {
                 word::choose("ls", "--color", raw, WHEN, 1)?;
             }
+            // `never` and `auto` leave the indicator as it stands.
             "classify" => {
-                let when = word::choose("ls", "--classify", raw, WHEN, 1)?;
-                indicator = if when == "always" { "classify" } else { "none" };
+                if word::choose("ls", "--classify", raw, WHEN, 1)? == "always" {
+                    indicator = "classify";
+                }
             }
             "indicator_style" => {
                 indicator = word::choose("ls", "--indicator-style", raw, INDICATOR, 1)?;
@@ -256,6 +266,8 @@ enum Layout {
     Vertical,
     Horizontal,
     Commas,
+    /// Each row's width, one to a line, which `--sort=width` compares.
+    Widths,
 }
 
 #[derive(Deserialize)]
@@ -263,22 +275,31 @@ enum Layout {
 struct LayoutConfig {
     format: Layout,
     /// The line width, None for no limit.
+    #[serde(default)]
     width: Option<u64>,
+    #[serde(default)]
     tabsize: u64,
+    /// Whether the locale is a UTF-8 one, None where nothing names one.
+    utf8: Option<bool>,
 }
 
-/// `-C`, `-x` and `-m` over the rows the host rendered, each one ended by
-/// a NUL: the lines, each ended by a newline.
+/// What ls prints for an entry: what leads the name, the name and its mark.
+type Row<'a> = [&'a [u8]; 3];
+
+/// `-C`, `-x` and `-m` over the rows the host rendered, each of a row's
+/// three parts ended by a NUL: the lines, each ended by a newline.
 pub(crate) fn open_columns(config: &[u8]) -> Result<Box<dyn Stream>, StreamError> {
     let LayoutConfig {
         format,
         width,
         tabsize,
+        utf8,
     } = parse_config(config)?;
     Ok(Box::new(Columns {
         format,
         width,
         tabsize,
+        utf8,
         held: Vec::new(),
         finished: false,
     }))
@@ -288,6 +309,7 @@ struct Columns {
     format: Layout,
     width: Option<u64>,
     tabsize: u64,
+    utf8: Option<bool>,
     held: Vec<u8>,
     finished: bool,
 }
@@ -305,15 +327,21 @@ impl Stream for Columns {
             return Ok(());
         }
         let held = std::mem::take(&mut self.held);
-        let rows: Vec<&[u8]> = held
-            .split(|&b| b == 0)
-            .take(held.iter().filter(|&&b| b == 0).count())
+        let parts: Vec<&[u8]> = held.split(|&b| b == 0).collect();
+        let (rows, _) = parts.as_chunks::<3>();
+        let widths: Vec<i64> = rows
+            .iter()
+            .map(|parts| parts.iter().map(|text| text_width(text, self.utf8)).sum())
             .collect();
-        let widths: Vec<u64> = rows.iter().map(|row| text_width(row)).collect();
         match self.format {
-            Layout::Commas => commas(&rows, &widths, self.width, out),
+            Layout::Widths => {
+                for wide in widths {
+                    out.extend_from_slice(format!("{wide}\n").as_bytes());
+                }
+            }
+            Layout::Commas => commas(rows, &widths, self.width, out),
             Layout::Vertical | Layout::Horizontal => grid(
-                &rows,
+                rows,
                 &widths,
                 matches!(self.format, Layout::Vertical),
                 self.width,
@@ -325,39 +353,59 @@ impl Stream for Columns {
     }
 }
 
-/// The columns a rendered row takes: each character its display width, a
-/// character the escape style escapes, a byte that is no UTF-8 and a
-/// `--hyperlink` escape none, as the C locale counts what it cannot print.
-fn text_width(text: &[u8]) -> u64 {
+/// The columns ls counts a text as: in UTF-8 each character's display
+/// width, and -1 for a text with one it cannot print or a byte that is no
+/// UTF-8; elsewhere one for each printable ASCII byte (coreutils 9.7). Where
+/// nothing names a locale, UTF-8's widths, with none for what it cannot
+/// print. A `--hyperlink` escape takes none.
+fn text_width(text: &[u8], utf8: Option<bool>) -> i64 {
     const LINK: &[u8] = b"\x1b]8;;";
     let mut wide = 0;
     let mut rest = text;
-    while let Some(at) = rest.windows(LINK.len()).position(|w| w == LINK) {
-        wide += shown_width(&rest[..at]);
+    loop {
+        let link = rest.windows(LINK.len()).position(|w| w == LINK);
+        let Some(shown) = shown_width(&rest[..link.unwrap_or(rest.len())], utf8) else {
+            return -1;
+        };
+        wide += shown;
+        let Some(at) = link else {
+            return wide;
+        };
         let after = &rest[at + LINK.len()..];
         rest = after
             .iter()
             .position(|&b| b == 0x07)
             .map_or(&[][..], |end| &after[end + 1..]);
     }
-    wide + shown_width(rest)
 }
 
-fn shown_width(text: &[u8]) -> u64 {
-    text.utf8_chunks()
-        .flat_map(|chunk| chunk.valid().chars())
-        .filter(|&c| !escaped(Some(c)))
-        .map(|c| char_width(u32::from(c)))
-        .sum()
+fn shown_width(text: &[u8], utf8: Option<bool>) -> Option<i64> {
+    if utf8 == Some(false) {
+        return Some(text.iter().filter(|b| (b' '..=b'~').contains(b)).count() as i64);
+    }
+    let mut wide = 0;
+    for chunk in text.utf8_chunks() {
+        let (shown, hidden): (Vec<char>, Vec<char>) =
+            chunk.valid().chars().partition(|&c| !escaped(Some(c)));
+        if utf8.is_some() && !(hidden.is_empty() && chunk.invalid().is_empty()) {
+            return None;
+        }
+        wide += shown
+            .iter()
+            .map(|&c| char_width(u32::from(c)) as i64)
+            .sum::<i64>();
+    }
+    Some(wide)
 }
 
 /// `-m`: the rows on a line, `, ` between them, a line ending after a
-/// comma where the next row and two columns more reach the width.
-fn commas(rows: &[&[u8]], widths: &[u64], width: Option<u64>, out: &mut Vec<u8>) {
-    let mut at = 0u64;
+/// comma where the next row and two columns more reach the width, or where
+/// the row before counts as -1 and is alone on it.
+fn commas(rows: &[Row], widths: &[i64], width: Option<u64>, out: &mut Vec<u8>) {
+    let mut at = 0i64;
     for (i, (row, wide)) in rows.iter().zip(widths).enumerate() {
         if i > 0 {
-            if width.is_some_and(|limit| at + wide + 2 >= limit) {
+            if width.is_some_and(|limit| at < 0 || at + wide + 2 >= limit as i64) {
                 out.extend_from_slice(b",\n");
                 at = 0;
             } else {
@@ -365,7 +413,7 @@ fn commas(rows: &[&[u8]], widths: &[u64], width: Option<u64>, out: &mut Vec<u8>)
                 at += 2;
             }
         }
-        out.extend_from_slice(row);
+        out.extend_from_slice(&row.concat());
         at += wide;
     }
     if !rows.is_empty() {
@@ -383,10 +431,12 @@ fn commas(rows: &[&[u8]], widths: &[u64], width: Option<u64>, out: &mut Vec<u8>)
 /// rows. A count whose line cannot fit by a bound read from the widths
 /// alone is passed over unmeasured, and so is a count down the columns
 /// that leaves one empty, which lays out as the count it fills; so a wide
-/// line over many rows measures only the counts near the one it takes.
+/// line over many rows measures only the counts near the one it takes. A
+/// row of -1 columns makes the last column one of -1, whatever else is in it,
+/// but for a count whose line the rows before it have made too wide already.
 fn grid(
-    rows: &[&[u8]],
-    widths: &[u64],
+    rows: &[Row],
+    widths: &[i64],
     down: bool,
     width: Option<u64>,
     tabsize: u64,
@@ -397,16 +447,20 @@ fn grid(
         return;
     }
     let Some(limit) = width else {
+        let rows: Vec<Vec<u8>> = rows.iter().map(|row| row.concat()).collect();
         out.extend_from_slice(&rows.join(&b"  "[..]));
         out.push(b'\n');
         return;
     };
-    let most = usize::try_from(limit.div_ceil(NARROWEST))
+    let most = usize::try_from(limit.div_ceil(NARROWEST as u64))
         .unwrap_or(usize::MAX)
         .clamp(1, count);
-    let total: u64 = widths.iter().sum();
+    let limit = limit as i64;
+    let total: i64 = widths.iter().sum();
     let widest = widths.iter().copied().max().unwrap_or(0);
     let narrowest = widths.iter().copied().min().unwrap_or(0);
+    // What the last column may hide.
+    let hidden = if narrowest < 0 { widest } else { 0 };
     let place = |at: usize, columns: usize, lines: usize| {
         if down { at / lines } else { at % columns }
     };
@@ -427,20 +481,27 @@ fn grid(
             chosen = (columns, lines, vec![NARROWEST; columns]);
             break;
         }
-        let gaps = 2 * (columns as u64 - 1);
-        let floor = total
-            .div_ceil(lines as u64)
-            .max(widest + (columns as u64 - 1) * narrowest);
-        if floor + gaps >= limit {
+        let gaps = 2 * (columns as i64 - 1);
+        let floor = (total / lines as i64).max(widest + (columns as i64 - 1) * narrowest);
+        if floor - hidden + gaps >= limit {
             continue;
         }
         let mut spans = vec![NARROWEST; columns];
+        let mut line = NARROWEST * columns as i64;
         for (at, wide) in widths.iter().enumerate() {
+            if line >= limit {
+                break;
+            }
             let column = place(at, columns, lines);
-            let gap = if column + 1 < columns { 2 } else { 0 };
-            spans[column] = spans[column].max(wide + gap);
+            let last = column + 1 == columns;
+            let span = if last && (*wide < 0 || spans[column] < 0) {
+                -1
+            } else {
+                spans[column].max(wide + if last { 0 } else { 2 })
+            };
+            line += span - spans[column];
+            spans[column] = span;
         }
-        let line: u64 = spans.iter().sum();
         if line < limit {
             chosen = (columns, lines, spans);
             break;
@@ -448,8 +509,8 @@ fn grid(
     }
     let (columns, lines, spans) = chosen;
     for line in 0..lines {
-        let mut at = 0u64;
-        let mut start = 0u64;
+        let mut at = 0i64;
+        let mut start = 0i64;
         let members: Vec<usize> = if down {
             (0..columns)
                 .map(|column| column * lines + line)
@@ -463,7 +524,7 @@ fn grid(
                 pad(at, start, tabsize, out);
                 at = start;
             }
-            out.extend_from_slice(rows[i]);
+            out.extend_from_slice(&rows[i].concat());
             at += widths[i];
             start += spans[place(i, columns, lines)];
         }
@@ -472,8 +533,12 @@ fn grid(
 }
 
 /// Move from column `from` to `to`: a tab wherever one does not pass `to`,
-/// spaces for the rest, spaces only when `tabsize` is 0.
-fn pad(mut from: u64, to: u64, tabsize: u64, out: &mut Vec<u8>) {
+/// spaces for the rest, spaces only when `tabsize` is 0. Nothing moves from
+/// column -1, where a line's first row of that width leaves it.
+fn pad(from: i64, to: i64, tabsize: u64, out: &mut Vec<u8>) {
+    let (Ok(mut from), to) = (u64::try_from(from), to.max(0) as u64) else {
+        return;
+    };
     while from < to {
         if tabsize != 0 && to / tabsize > (from + 1) / tabsize {
             out.push(b'\t');
@@ -716,15 +781,75 @@ mod tests {
     }
 
     fn laid_out(format: &str, width: Option<u64>, tabsize: u64, rows: &[&str]) -> String {
-        let config = json!({"format": format, "width": width, "tabsize": tabsize}).to_string();
+        let rows: Vec<[&str; 3]> = rows.iter().map(|name| ["", name, ""]).collect();
+        in_locale(Some(false), format, width, tabsize, &rows)
+    }
+
+    fn in_locale(
+        utf8: Option<bool>,
+        format: &str,
+        width: Option<u64>,
+        tabsize: u64,
+        rows: &[[&str; 3]],
+    ) -> String {
+        let config =
+            json!({"format": format, "width": width, "tabsize": tabsize, "utf8": utf8}).to_string();
         let mut stream = crate::open("ls_columns", config.as_bytes()).expect("layout");
         let mut out = Vec::new();
-        for row in rows {
-            stream.feed(row.as_bytes(), &mut out).unwrap();
+        for part in rows.iter().flatten() {
+            stream.feed(part.as_bytes(), &mut out).unwrap();
             stream.feed(b"\0", &mut out).unwrap();
         }
         stream.finish(&mut out).unwrap();
         String::from_utf8(out).expect("utf-8")
+    }
+
+    // Each pinned on debian:stable-slim (coreutils 9.7), under C.UTF-8 and C.
+    #[test]
+    fn a_name_utf8_cannot_print_counts_as_minus_one_and_c_counts_what_it_can() {
+        let names = [
+            "a.txt",
+            "bel\u{1}x",
+            "c.log",
+            "data-10.json",
+            "größe λ",
+            "nl\nname",
+            "notes.md",
+            "quote'd",
+            "tab\tname",
+        ];
+        let rows: Vec<[&str; 3]> = names.iter().map(|name| ["", name, ""]).collect();
+        assert_eq!(
+            in_locale(Some(true), "widths", None, 0, &rows),
+            "5\n-1\n5\n12\n7\n-1\n8\n7\n-1\n"
+        );
+        assert_eq!(
+            in_locale(Some(false), "widths", None, 0, &rows),
+            "5\n4\n5\n12\n4\n6\n8\n7\n7\n"
+        );
+        assert_eq!(
+            in_locale(None, "widths", None, 0, &rows),
+            "5\n4\n5\n12\n7\n6\n8\n7\n7\n"
+        );
+        let few = ["\t", "aaaa", "bbbb", "cccc", "zz\u{1}"];
+        let bare: Vec<[&str; 3]> = few.iter().map(|name| ["", name, ""]).collect();
+        assert_eq!(
+            in_locale(Some(true), "horizontal", Some(20), 0, &bare),
+            "\taaaa  bbbb  cccc\nzz\u{1}\n"
+        );
+        assert_eq!(
+            in_locale(Some(true), "commas", Some(10), 0, &bare),
+            "\t,\naaaa,\nbbbb,\ncccc, zz\u{1}\n"
+        );
+        let sized: Vec<[&str; 3]> = few.iter().map(|name| ["4 ", name, ""]).collect();
+        assert_eq!(
+            in_locale(Some(true), "commas", Some(20), 0, &sized),
+            "4 \t, 4 aaaa, 4 bbbb,\n4 cccc, 4 zz\u{1}\n"
+        );
+        assert_eq!(
+            in_locale(Some(true), "horizontal", Some(30), 0, &sized),
+            "4 \t  4 aaaa  4 bbbb  4 cccc\n4 zz\u{1}\n"
+        );
     }
 
     // Each layout pinned on debian:stable-slim (coreutils 9.7).
@@ -873,13 +998,42 @@ mod tests {
         let typed: &[(&str, &[u8])] = &[("classify", b"always"), ("p", b"")];
         assert_eq!(values(typed)["indicator"], json!("slash"));
         let typed: &[(&str, &[u8])] = &[("file_type", b""), ("classify", b"never")];
-        assert_eq!(values(typed)["indicator"], json!("none"));
+        assert_eq!(values(typed)["indicator"], json!("file-type"));
         let typed: &[(&str, &[u8])] = &[("p", b""), ("indicator_style", b"c")];
         assert_eq!(values(typed)["indicator"], json!("classify"));
         let typed: &[(&str, &[u8])] = &[("hyperlink", b"always"), ("hyperlink", b"auto")];
         assert_eq!(values(typed)["hyperlink"], json!(false));
         let typed: &[(&str, &[u8])] = &[("hyperlink", b"yes")];
         assert_eq!(values(typed)["hyperlink"], json!(true));
+    }
+
+    #[test]
+    fn zero_takes_back_the_format_and_the_quoting_typed_before_it() {
+        for (typed, format, quoting, hides) in [
+            (["C", "zero"], "single-column", "literal", false),
+            (["m", "zero"], "single-column", "literal", false),
+            (["zero", "C"], "vertical", "literal", false),
+            (["args_l", "zero"], "verbose", "literal", false),
+            (["quote_name", "zero"], "single-column", "literal", false),
+            (["zero", "escape"], "single-column", "escape", false),
+            (
+                ["hide_control_chars", "zero"],
+                "single-column",
+                "literal",
+                false,
+            ),
+            (
+                ["zero", "hide_control_chars"],
+                "single-column",
+                "literal",
+                true,
+            ),
+        ] {
+            let found = values(&typed.map(|name| (name, b"".as_slice())));
+            assert_eq!(found["format"], json!(format), "{typed:?}");
+            assert_eq!(found["quoting"], json!(quoting), "{typed:?}");
+            assert_eq!(found["hide_control"], json!(hides), "{typed:?}");
+        }
     }
 
     #[test]

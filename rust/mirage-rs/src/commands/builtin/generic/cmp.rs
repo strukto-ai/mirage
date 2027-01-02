@@ -29,6 +29,8 @@ struct Config {
     verbose: bool,
     #[serde(default)]
     print_bytes: bool,
+    #[serde(default)]
+    utf8: bool,
 }
 
 /// cmp's options as diffutils 3.10 reads them, in the order typed: `bytes`
@@ -227,7 +229,8 @@ impl Cmp {
     }
 
     fn differ(&mut self, at: u64, line: u64, first: u8, second: u8) {
-        let unit = if self.config.print_bytes {
+        // The C locale's message says `char`, as POSIX does.
+        let unit = if self.config.print_bytes || self.config.utf8 {
             "byte"
         } else {
             "char"

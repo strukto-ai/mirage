@@ -287,9 +287,15 @@ class MountView:
     # The name patterns a recursive grep or rg leaves unread under a path:
     # its mount's ``exclude`` for the command running.
     exclude: Callable[[str], tuple[str, ...]] | None = None
+    # Whether what a path leads to may be a pipe another process writes, so
+    # a command about to leave it half read asks what it is first.
+    named_pipes: Callable[[str], bool] | None = None
     # Whether the mount serving a path keeps listings past the command
     # that fetched them, so a stat it answers may be as old as one.
     keeps_listings: Callable[[str], bool] | None = None
+    # Whether those listings answer a stat of a path, so that it costs no
+    # call.
+    keeps_stat: Callable[[str], Awaitable[bool]] | None = None
     # Whether the mount serving a path answers a read from cached bytes
     # without asking the backend first, so the bytes may be older than a
     # stat taken beside the read.

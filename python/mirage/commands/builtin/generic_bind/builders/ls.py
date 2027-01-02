@@ -15,6 +15,7 @@
 
 import logging
 from functools import partial
+from typing import Any
 
 from mirage.commands.builtin.generic.ls import (
     facts,
@@ -26,14 +27,19 @@ from mirage.commands.builtin.generic.ls import (
     stat_needed,
 )
 from mirage.commands.builtin.generic_bind.adapter import GenericCommand
-from mirage.commands.builtin.generic_bind.files import command_files
+from mirage.commands.builtin.generic_bind.files import (
+    CommandFiles,
+    command_files,
+)
 from mirage.commands.builtin.utils.links import links_of, mounts_of
 from mirage.commands.types import CommandFn, Context
 from mirage.core.api.base import BackendClient
 from mirage.errors.constants import FS_ERRORS
 from mirage.io.stream import OutputStream
 from mirage.io.types import ByteSource, IOResult
-from mirage.types import MetadataFields, PathSpec
+from mirage.types import FileStat, FileType, MetadataFields, PathSpec
+from mirage.view.types import LinkView, MountView
+from mirage.workspace.planner.types import ReadTree, WalkCall
 from mirage.workspace.planner.walk import (
     SiblingReads,
     lists_locally,
@@ -42,6 +48,68 @@ from mirage.workspace.planner.walk import (
 )
 
 logger = logging.getLogger(__name__)
+
+
+async def _file_row(
+    files: CommandFiles, mounts: MountView | None, path: PathSpec
+) -> FileStat | None:
+    """The row of a file operand that needs no listing to tell it from a
+    directory: the command's batch holds it, or a listing its mount keeps.
+    None for a link, whose listing says where it leads.
+
+    Args:
+        files (CommandFiles): the command's files.
+        mounts (MountView | None): the mount boundaries.
+        path (PathSpec): the operand.
+    """
+    row = await files.batch_stat(path)
+    if (
+        row is not None
+        or mounts is None
+        or mounts.keeps_stat is None
+        or path.dotted is not None
+        or path.walk_error is not None
+        or not await mounts.keeps_stat(path.virtual)
+    ):
+        return row
+    row = await files.stat(path)
+    return None if row.type in (FileType.DIRECTORY, FileType.SYMLINK) else row
+
+
+def _listed_once(
+    read_tree: ReadTree | None, readdir: WalkCall, links: LinkView | None
+) -> tuple[WalkCall, ReadTree | None]:
+    """``readdir`` and ``read_tree`` of operands not stat'ed first: a file
+    that is no directory to one is not asked of the other. A link gives way
+    to ``readdir``, which follows it.
+
+    Args:
+        read_tree (ReadTree | None): the walk's ``read_tree``.
+        readdir (WalkCall): the walk's ``readdir``.
+        links (LinkView | None): the namespace's symlink facts.
+    """
+    if read_tree is None:
+        return readdir, None
+    refused: dict[str, NotADirectoryError] = {}
+
+    async def level(
+        path: PathSpec, **options: Any
+    ) -> dict[str, FileStat] | None:
+        try:
+            return await read_tree(path, **options)
+        except NotADirectoryError as exc:
+            if links is None or links.stat_at(path.virtual) is None:
+                refused[path.virtual] = exc
+            raise
+
+    async def listing(path: PathSpec, **options: Any) -> list[str]:
+        refusal = refused.pop(path.virtual, None)
+        if refusal is not None:
+            raise refusal
+        names: list[str] = await readdir(path, **options)
+        return names
+
+    return listing, level
 
 
 def _listing(program: str) -> CommandFn:
@@ -69,7 +137,11 @@ def _listing(program: str) -> CommandFn:
                     vfs_path=ctx.cwd.vfs_path,
                 )
             ]
-        resolved = await files.resolve_glob(paths)
+        # ls lists what its words match, so their listings can come with
+        # theirs.
+        resolved = await files.resolve_glob(
+            paths, below=0 if flags.list_dir or flags.recursive else 1
+        )
         metadata = stat_needed(flags)
         # -d already stats every operand. Directory filters suggest a
         # listing, where a separate probe per file buys nothing. Keep
@@ -115,9 +187,10 @@ def _listing(program: str) -> CommandFn:
                 ),
                 links_of(ctx),
             )
+        listed, levels = _listed_once(read_tree, files.readdir, links_of(ctx))
         readdir, stat = tree_walk(
-            read_tree,
-            files.readdir,
+            levels,
+            listed,
             files.stat,
             whole,
             reads=reads,
@@ -130,7 +203,7 @@ def _listing(program: str) -> CommandFn:
                 stat,
                 flags=flags,
                 program=program,
-                batch_stat=files.batch_stat,
+                batch_stat=partial(_file_row, files, mounts),
             )
         except BaseException:
             if reads is not None:

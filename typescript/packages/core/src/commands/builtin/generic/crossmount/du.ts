@@ -36,6 +36,43 @@ import { mountView } from '../../utils/links.ts'
 // The flags that shape only the rendering: every mount measures without them,
 // and the line renders once.
 export const RENDERING: ReadonlySet<string> = new Set(['summarize', 'max_depth'])
+// What --inodes takes back, which each mount's du would warn of again.
+export const INEFFECTIVE: ReadonlySet<string> = new Set(['apparent_size', 'bytes'])
+
+/** What one operand's walks met. Mirrors Python's `_Measured`. */
+class Measured {
+  // The files and directories below it.
+  rows: PathRecord[] = []
+  // Whether the operand has a row.
+  shown = false
+  // Whether it is a folder, whose own blocks count with nothing left below it.
+  folder = false
+
+  constructor(readonly path: PathSpec) {}
+
+  /** Each directory among them, the operand's own first. */
+  directories(): string[] {
+    const below = this.rows.flatMap((r) => (r.size === undefined ? [r.path.virtual] : []))
+    return this.folder ? [this.path.virtual, ...below] : below
+  }
+}
+
+/**
+ * Leave out what an earlier operand counted: what it found below a later one,
+ * or that operand whole, which then has no row. Mirrors Python's
+ * `_count_once`.
+ */
+function countOnce(operands: readonly Measured[]): void {
+  const counted = new Set<string>()
+  for (const operand of operands) {
+    if (!operand.shown) continue
+    const name = stripSlash(operand.path.virtual)
+    operand.shown = !counted.has(name)
+    operand.rows = operand.rows.filter((r) => !counted.has(stripSlash(r.path.virtual)))
+    counted.add(name)
+    for (const row of operand.rows) counted.add(stripSlash(row.path.virtual))
+  }
+}
 
 /**
  * Render du over operands spanning mounts from each mount's own du.
@@ -80,14 +117,17 @@ export async function runDu(
     stdinStream(fileStreamOp(dispatch), stdin),
   )
   if (rendering instanceof IOResult) return [null, rendering]
-  const bounded = new FlagView(bag, specOf('du')).asBool('one_file_system')
+  const view = new FlagView(bag, specOf('du'))
+  const bounded = view.asBool('one_file_system')
   const excludes = rendering.excludes ?? []
   const resolved: Record<string, FlagValue> = Object.fromEntries(
     Object.entries(bag).filter(([k]) => k !== 'exclude_from'),
   )
   if (excludes.length > 0) resolved.exclude = [...excludes]
   const measuring: Record<string, FlagValue> = Object.fromEntries(
-    Object.entries(resolved).filter(([k]) => !RENDERING.has(k)),
+    Object.entries(resolved).filter(
+      ([k]) => !RENDERING.has(k) && !(rendering.inodes === true && INEFFECTIVE.has(k)),
+    ),
   )
   // Each start is then one mount's own part, and keeps only what that mount
   // owns: a part walked through the dispatcher reaches the mounts below it
@@ -145,25 +185,29 @@ export async function runDu(
     const io = ios[i]
     return kept[i] === true && io !== undefined ? [{ step, io }] : []
   })
-  const found: PathRecord[][] = paths.map(() => [])
-  const present = paths.map(() => false)
+  const operands = paths.map((path) => new Measured(path))
   let merged = new IOResult()
   for (const { step, io } of done) {
     const [index, start] = step
+    const operand = operands[index]
+    if (operand === undefined) continue
     const owner = mounts?.rootOf(start.virtual)
     const owned = (io.records ?? []).filter(
       (r) => mounts === undefined || mounts.rootOf(r.path.virtual) === owner,
     )
-    if (start === paths[index]) {
-      present[index] = (io.records ?? []).length > 0
-    } else if (leavesOf(owned).every(([leaf]) => stripSlash(leaf) !== stripSlash(start.virtual))) {
+    // A file walks to itself.
+    const folder = leavesOf(owned).every(([leaf]) => stripSlash(leaf) !== stripSlash(start.virtual))
+    if (start === operand.path) {
+      operand.shown = (io.records ?? []).length > 0
+      operand.folder = folder
+    } else if (folder) {
       // A mount root holding nothing still gets its row, unless the mount
       // is one file (/.bash_history).
-      found[index]?.push({ path: start, run: index })
+      operand.rows.push({ path: start, run: index })
     }
     // A run's record of its own start is left out: the line renders the
     // operand's row from the operand, and a mount root's as above.
-    found[index]?.push(
+    operand.rows.push(
       ...owned
         .filter(
           (r) => r.size !== undefined || stripSlash(r.path.virtual) !== stripSlash(start.virtual),
@@ -172,16 +216,17 @@ export async function runDu(
     )
     merged = await merged.merge(io)
   }
-  const measured = new Map<PathSpec, PathRecord[]>()
+  if (!view.asBool('count_links')) countOnce(operands)
+  const measured = new Map<PathSpec, Measured>()
   const records: PathRecord[] = []
-  paths.forEach((path, index) => {
-    if (!present[index]) return
-    const target = virtualKey(path)
-    measured.set(target, found[index] ?? [])
-    records.push({ path: target, run: index }, ...(found[index] ?? []))
-  })
+  for (const [index, operand] of operands.entries()) {
+    if (!operand.shown) continue
+    const target = virtualKey(operand.path)
+    measured.set(target, operand)
+    records.push({ path: target, run: index }, ...operand.rows)
+  }
   const entries = (path: PathSpec): Promise<[[string, number][], number]> => {
-    const counted = leavesOf(measured.get(path) ?? [])
+    const counted = leavesOf(measured.get(path)?.rows ?? [])
     return Promise.resolve([counted, counted.reduce((acc, [, size]) => acc + size, 0)])
   }
   const stamped = new Map<string, string>()
@@ -198,10 +243,7 @@ export async function runDu(
     undefined,
     null,
     undefined,
-    () =>
-      [...measured.values()].flatMap((rows) =>
-        rows.flatMap((r) => (r.size === undefined ? [r.path.virtual] : [])),
-      ),
+    (path) => measured.get(path)?.directories() ?? [],
     undefined,
     undefined,
     () => stamped,

@@ -67,7 +67,8 @@ entries returned by `read_tree`. These counts measure VFS work, independent
 of how many HTTP requests a service makes.
 
 Use `backend_reads` for counts by path and `native_calls` for the exact call
-sequence within each mount. Set `inline_cap` on an indexed mount to limit
+sequence within each mount. A list inside `native_calls` holds calls that go
+out together, which may come in any order. Set `inline_cap` on an indexed mount to limit
 how many bytes the fixture can return with the candidates. `fail_search` names
 the folder whose search fails and `fail_with` how, `fail_after` sends that many
 rows first, `fail_containing` gives the index a `files_containing` hook that

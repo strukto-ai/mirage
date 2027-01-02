@@ -64,11 +64,11 @@ fn prepare(config: &[u8]) -> Result<Tr, StreamError> {
     if given && !config.delete && !config.truncate_set1 && set2.is_empty() {
         return Err(StreamError::new(EMPTY_SET2));
     }
-    if !set2.is_empty() && config.truncate_set1 {
-        set1.truncate(set2.len());
-    }
     let mut translate = std::array::from_fn(|index| index as u8);
     if !config.delete {
+        if !set2.is_empty() && config.truncate_set1 {
+            set1.truncate(set2.len());
+        }
         if let Some(&last) = set2.last() {
             for (index, &from) in set1.iter().enumerate() {
                 translate[usize::from(from)] = set2.get(index).copied().unwrap_or(last);
@@ -329,9 +329,9 @@ mod tests {
         splits(&config(b"a", None, &["squeeze"]), b"aaabbbaa", b"abbba");
         splits(&config(b"a", None, &["squeeze"]), b"", b"");
         splits(
-            &config(b"ab", Some(b"a"), &["delete", "squeeze", "truncate"]),
-            b"aabbb",
-            b"bbb",
+            &config(b"ab", Some(b"c"), &["delete", "squeeze", "truncate"]),
+            b"aabbbcc",
+            b"c",
         );
     }
 

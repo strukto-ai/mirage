@@ -198,6 +198,7 @@ pub(crate) struct Program {
     cr_selects: bool,
     lone_lf_selects: bool,
     record_context: bool,
+    looks_back: bool,
     pub(crate) required_terms: Option<SearchHints>,
     /// None when the default matcher did not compile an expression.
     pub(crate) outer_ignore_case: Option<bool>,
@@ -223,6 +224,7 @@ impl Program {
                 cr_selects: false,
                 lone_lf_selects: false,
                 record_context: false,
+                looks_back: false,
             });
         }
         let mut builder = RegexMatcherBuilder::new();
@@ -373,6 +375,10 @@ impl Program {
                 && options.null_data
                 && non_matching.contains(terminator)
                 && !non_matching.contains(b'\n'),
+            looks_back: !options.multiline
+                && (looks.contains(Look::Start)
+                    || options.null_data
+                        && (looks.contains(Look::StartLF) || looks.contains(Look::StartCRLF))),
             outer_ignore_case: Some(outer_ignore_case),
             required_terms: required_terms.map(|(texts, whole_word, ignore_case)| SearchHints {
                 texts,
@@ -398,15 +404,16 @@ impl Program {
         } else {
             joined
         };
+        let looks_back = !options.multiline && pcre_looks_back(patterns, &options);
         let mode = pcre::Mode {
             unicode: options.unicode,
             bytes: !options.unicode,
             ignore_case: options.ignore_case,
-            multi_line: options.null_data || options.multiline || options.crlf,
+            multi_line: options.null_data || options.multiline || options.crlf || looks_back,
             dotall: options.dotall,
             crlf: options.crlf,
             whole_line: false,
-            one_line: !options.null_data && !options.multiline && !options.crlf,
+            one_line: !options.null_data && !options.multiline && !options.crlf && !looks_back,
             inside: false,
         };
         let chars = pcre::pattern_chars(display.as_bytes(), mode.bytes)
@@ -462,6 +469,7 @@ impl Program {
             cr_selects: false,
             lone_lf_selects: options.crlf && !options.multiline && !options.null_data,
             record_context: false,
+            looks_back,
             required_terms,
             outer_ignore_case: None,
         };
@@ -542,6 +550,14 @@ impl Program {
 
     pub(crate) fn uses_record_context(&self) -> bool {
         self.record_context
+    }
+
+    /// Whether the matches of a line can hang on the byte before it. A line
+    /// is selected on its own, while its matches are then found with the line
+    /// before it in view, where `\A`, and `^` past a NUL, no longer hold
+    /// (ripgrep 14.1.1).
+    pub(crate) fn looks_back(&self) -> bool {
+        self.looks_back
     }
 
     /// Whether a line's final CR can select it although no rendered match
@@ -848,6 +864,20 @@ pub(crate) struct Match {
 
 type Capture = Option<(usize, usize)>;
 
+/// Whether a -P pattern may look at the byte before a line: by a look-behind,
+/// an anchor that holds at the very start only, or under --null-data any `^`.
+fn pcre_looks_back(patterns: &[String], options: &Options) -> bool {
+    let behind = |pattern: &String| {
+        ["\\A", "\\G", "(*"].iter().any(|at| pattern.contains(at))
+            || pattern.split("(?").skip(1).any(|group| {
+                let flags = group.trim_start_matches(|c: char| c.is_ascii_alphabetic());
+                flags.starts_with(['-', '^']) || group.starts_with("<=") || group.starts_with("<!")
+            })
+            || options.null_data && pattern.contains('^')
+    };
+    options.null_data && options.line_regexp || patterns.iter().any(behind)
+}
+
 /// A line's matches. `captures` holds every group of each match only when
 /// the pattern has groups past the whole match; otherwise group 0 is the
 /// row itself, so a line of many short matches keeps one span each.
@@ -858,6 +888,18 @@ pub(crate) struct Matches {
 }
 
 impl Matches {
+    /// Count every place from `by` bytes on.
+    pub(crate) fn skip(&mut self, by: usize) {
+        for row in &mut self.rows {
+            row.start = row.start.saturating_sub(by);
+            row.end = row.end.saturating_sub(by);
+        }
+        for (start, end) in self.captures.iter_mut().flatten() {
+            *start = start.saturating_sub(by);
+            *end = end.saturating_sub(by);
+        }
+    }
+
     pub(crate) fn capture(&self, index: usize, group: usize) -> Capture {
         if group >= self.group_count {
             return None;
@@ -1393,7 +1435,13 @@ impl Search {
                         self.at = start + 1;
                         continue;
                     }
-                    Step::Done(Some((start, _))) => from = start,
+                    Step::Done(Some((start, _))) => match self.tried(pcre, start) {
+                        Some(next) => from = next,
+                        None => {
+                            self.phase = Phase::Done;
+                            break;
+                        }
+                    },
                 }
             }
             self.read = self.read.saturating_add(self.haystack.len() - from);
@@ -1438,6 +1486,15 @@ impl Search {
             }
         }
         matches!(self.phase, Phase::Done)
+    }
+
+    /// Where a -P search begun at `self.at` tries a match found to start at
+    /// `start`, or the next place it tries; None where there is none.
+    fn tried(&self, pcre: &Pcre, start: usize) -> Option<usize> {
+        if start == self.at {
+            return Some(start);
+        }
+        pcre.tried(&self.haystack, start)
     }
 
     /// Whether a -P search begun at `self.at` steps over `at`, which is inside
@@ -1519,6 +1576,14 @@ impl Search {
         self.captures.clear();
         self.exceeded = false;
         self.phase = Phase::Reject { cursor: 0 };
+    }
+
+    /// `reset`, to search past the first byte of `haystack` alone, which is
+    /// the one before the text.
+    pub(crate) fn reset_behind(&mut self, haystack: Vec<u8>) {
+        self.reset(haystack, true);
+        self.from = 1;
+        self.at = 1;
     }
 
     pub(crate) fn step(&mut self, program: &Program, budget: &mut usize) -> bool {
@@ -1734,6 +1799,22 @@ impl Search {
     /// groups the backtracker reads, or the NFA from its start, no further
     /// than its end.
     fn located(&mut self, program: &Program, start: usize, end: usize, budget: &mut usize) {
+        if let Some(pcre) = &program.pcre
+            && start > self.from
+        {
+            match pcre.tried(&self.haystack, start) {
+                None => {
+                    self.phase = Phase::Done;
+                    return;
+                }
+                Some(next) if next > start => {
+                    self.from = next;
+                    self.phase = Phase::Restart;
+                    return;
+                }
+                Some(_) => {}
+            }
+        }
         if self.group_count > 1
             && let Some(pcre) = &program.pcre
         {

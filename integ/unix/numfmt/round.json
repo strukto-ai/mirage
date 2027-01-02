@@ -18,6 +18,26 @@
         "round",
         "to"
       ]
+    },
+    {
+      "id": "numfmt_rounds_to_the_digits_it_prints",
+      "seq": 120000159,
+      "targets": [
+        "ram",
+        "opfs",
+        "disk"
+      ],
+      "command": "for f in %.1f %.3f; do printf '%s\\n' 25.75 -25.5 1.1 1000 1023.4 1500 | numfmt --to iec-i --format $f; done; numfmt --to iec --round down --format %.2f -- 25.75 -25.0001; numfmt --to si --format %.2f 999.99",
+      "expect": {
+        "exit": 0,
+        "stdout": "26.0\n-26.0\n2.0\n1000.0\n1.0Ki\n1.5Ki\n26.000\n-26.000\n2.000\n1000.000\n1.000Ki\n1.465Ki\n25.00\n-26.00\n1.00k\n",
+        "stderr": ""
+      },
+      "flags": [
+        "to",
+        "format",
+        "round"
+      ]
     }
   ]
 }

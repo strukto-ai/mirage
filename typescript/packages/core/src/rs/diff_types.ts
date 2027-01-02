@@ -42,5 +42,7 @@ export interface PairResult {
   readonly status: 0 | 1 | 2
   readonly output: readonly ByteSource[]
   readonly stderr: readonly Uint8Array[]
+  /** Either input is binary, and no line of them is shown. */
+  readonly binary?: boolean
 }
 export type InputFactory = () => Promise<ByteSource> | ByteSource

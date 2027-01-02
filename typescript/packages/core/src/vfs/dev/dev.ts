@@ -62,6 +62,7 @@ export class DevIndex extends RAMIndexCacheStore {
 }
 
 export class DevVFS extends RAMVFS {
+  override readonly namedPipes: boolean = true
   override readonly store: RAMStore
   override readonly client: RAMState
 

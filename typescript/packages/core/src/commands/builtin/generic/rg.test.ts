@@ -1432,6 +1432,72 @@ it.each([
     '',
     0,
   ],
+  [
+    "printf 'a NEEDLE b NEEDLE\\nfoo\\nbar NEEDLE\\nbaz\\n' > f; rg -l --type-add 'foo:f' -t foo NEEDLE; rg -l -t all --type-clear txt NEEDLE; echo $?; rg -l --type-clear py -t all NEEDLE; echo $?",
+    'f\n2\n2\n',
+    "rg: unrecognized file type: txt\nrg: No files were searched, which means ripgrep probably applied a filter you didn't expect.\nRunning with --debug will show why files are being skipped.\n",
+    0,
+  ],
+  [
+    "printf 'a NEEDLE b NEEDLE\\nfoo\\nbar NEEDLE\\nbaz\\n' > f; rg -c --count-matches NEEDLE f; rg --count-matches -l NEEDLE f; rg -l -c NEEDLE f; rg --files -c NEEDLE; rg -c --files; rg --type-list -l NEEDLE",
+    '3\nf\n2\nf:2\nf\nf\n',
+    '',
+    0,
+  ],
+  [
+    "printf 'a NEEDLE b NEEDLE\\nfoo\\nbar NEEDLE\\nbaz\\n' > f; rg --json -c NEEDLE f; rg -c --json -q NEEDLE f | grep -c summary",
+    '2\n1\n',
+    '',
+    0,
+  ],
+  [
+    "printf 'a NEEDLE b NEEDLE\\nfoo\\nbar NEEDLE\\nbaz\\n' > f; rg -m 0 NEEDLE f; echo $?; rg -m 0 '(' f; echo $?; rg -m 0 --files; rg -m 0 -t nosuch x f; echo $?",
+    '1\n1\nf\n2\n',
+    'rg: unrecognized file type: nosuch\n',
+    0,
+  ],
+  [
+    "printf 'a NEEDLE b NEEDLE\\nfoo\\nbar NEEDLE\\nbaz\\n' > f; rg --stats -m 1 -A 2 NEEDLE f | grep -v seconds; rg --stats -M 5 NEEDLE f | head -n 2",
+    'a NEEDLE b NEEDLE\nfoo\nbar NEEDLE\n\n3 matches\n2 matched lines\n1 files contained matches\n1 files searched\n33 bytes printed\n33 bytes searched\n[Omitted long line with 2 matches]\n[Omitted long line with 1 matches]\n',
+    '',
+    0,
+  ],
+  [
+    "printf 'a NEEDLE b NEEDLE\\nfoo\\nbar NEEDLE\\nbaz\\n' > f; rg --column -v -C1 NEEDLE f; rg -b -o --column -v -C1 NEEDLE f; rg --vimgrep -v -C1 NEEDLE f",
+    '1-3-a NEEDLE b NEEDLE\n2:foo\n3-5-bar NEEDLE\n4:baz\n1-3-2-NEEDLE\n1-12-11-NEEDLE\n2:18:foo\n3-5-26-NEEDLE\n4:33:baz\nf-1-3-a NEEDLE b NEEDLE\nf-1-12-a NEEDLE b NEEDLE\nf:2:foo\nf-3-5-bar NEEDLE\nf:4:baz\n',
+    '',
+    0,
+  ],
+  [
+    "printf 'a NEEDLE b NEEDLE\\nfoo\\nbar NEEDLE\\nbaz\\n' > f; gzip f; rg -c --pre head -z NEEDLE f.gz; rg -c -z --pre cat NEEDLE f.gz; echo $?; rg -c -z --pre cat --no-pre NEEDLE f.gz; echo $?; rg -c -z --pre cat --pre '' NEEDLE f.gz; echo $?; rg -c --pre cat -z --pre '' NEEDLE f.gz; rg -c -z --pre cat --pre '' -z NEEDLE f.gz; rg -c -z --pre '' NEEDLE f.gz",
+    '2\n1\n1\n1\n2\n2\n2\n',
+    '',
+    0,
+  ],
+  [
+    'printf \'a NEEDLE b NEEDLE\\nfoo\\nbar NEEDLE\\nbaz\\n\' > f; rg --json --path-separator : baz ./f | grep -o \'"text":"./f"\'; rg --path-separator : -l baz ./f',
+    '"text":"./f"\n"text":"./f"\n"text":"./f"\n.:f\n',
+    '',
+    0,
+  ],
+  [
+    "printf 'a NEEDLE b NEEDLE\\nfoo\\nbar NEEDLE\\nbaz\\n' > f; rg --null-data --no-crlf -c NEEDLE f | tr '\\0' @; echo; rg --null-data --crlf -c NEEDLE f | od -An -c; rg --null-data --crlf --no-crlf -c NEEDLE f",
+    '1@\n   2  \\r  \\n\n2\n',
+    '',
+    0,
+  ],
+  [
+    "printf 'a NEEDLE b NEEDLE\\nfoo\\nbar NEEDLE\\nbaz\\n' > f; rg -v --stop-on-nonmatch -P NEEDLE f; echo --; rg -c --stop-on-nonmatch NEEDLE f; rg -P -o '.*?E' f | head -n 2",
+    'foo\n--\n1\na NE\nE\n',
+    '',
+    0,
+  ],
+  [
+    "mkdir -p a/b; echo 'x' > a/b/f; echo b > a/.ignore; rg -l x a; echo $?; rg -l --no-ignore-dot x a; rg -l -u --ignore-dot x a; echo $?; rg -l --no-ignore --ignore x a; echo $?",
+    '1\na/b/f\n1\n1\n',
+    '',
+    0,
+  ],
 ])('answers %s as ripgrep does', async (line, stdout, stderr, status) => {
   const ws = new Workspace({ '/data': new RAMVFS() }, { mode: MountMode.WRITE })
   try {

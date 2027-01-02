@@ -23,7 +23,6 @@ import {
   FileType,
   LineFacts,
   PathSpec,
-  type ReaddirFn,
   type ReadStreamFn,
   type StatFn,
 } from '../../../types.ts'
@@ -32,7 +31,7 @@ import { eisdir, enoent, isFsError, isMissError, isWalkError } from '../../../er
 import { StoreError } from '../../../errors/types.ts'
 import type { Context } from '../../types.ts'
 import type { LinkResolve, MountView } from '../../../view/types.ts'
-import { decodeText, encodeText, utf8Locale } from '../../../shell/bytes.ts'
+import { byteView, decodeText, encodeText, utf8Locale } from '../../../shell/bytes.ts'
 import { charWidth } from '../../../io/async_line_iterator.ts'
 import { groupLabel, identityOf, ownerLabel, type Identity } from '../utils/identity.ts'
 import { fnmatch } from '../../../utils/fnmatch.ts'
@@ -41,14 +40,15 @@ import { formatRecords } from '../utils/output.ts'
 import { linksOf, mountsOf } from '../utils/links.ts'
 import { absentDestError, entryKind, vfsReaddirPath, vfsStatPath } from '../utils/paths.ts'
 import { depthFirst } from '../utils/tree.ts'
-import { SiblingReads, WalkBudget } from '../../../workspace/planner/walk.ts'
+import type { ReadTree, WalkCall } from '../../../workspace/planner/types.ts'
+import { FirstRead, SiblingReads, WalkBudget } from '../../../workspace/planner/walk.ts'
 import { StreamRefusal } from '../../../rs/errors.ts'
 import { AnyTailMatcher } from '../../../rs/glob.ts'
 import { refused, scan } from '../../../rs/scan.ts'
 import { lsModeString, styledTime } from '../utils/formatting.ts'
-import { sortByVersion } from './ls.ts'
 import { isoTimestamp } from '../../../utils/dates.ts'
 import { contentSize, posixMode } from '../../../utils/stat_view.ts'
+import { strverscmp } from '../../../utils/strverscmp.ts'
 import { getLogger } from '../../../utils/log.ts'
 import type { Nested } from '../utils/types.ts'
 
@@ -205,7 +205,8 @@ export function parseFlags(bag: Record<string, FlagValue>): TreeFlags | IOResult
     sizes: fl.asBool('s'),
     dates: fl.asBool('D') || timeFormat !== null,
     perms: fl.asBool('p'),
-    classify: fl.asBool('F'),
+    // Where every name is a directory's, none is marked as one.
+    classify: fl.asBool('F') && !fl.asBool('d'),
     sort,
     reverse: fl.asBool('r'),
     dirsFirst: grouped[grouped.length - 1] === 'dirsfirst',
@@ -468,6 +469,26 @@ function hit(flags: TreeFlags, pattern: string, name: string): boolean {
   return typed.split('|').some((part) => part === '' || fits(text, part))
 }
 
+/**
+ * Whether tree reads the whole tree before it draws any of it: an operand past
+ * --filelimit is then only said not to open, and a directory below it that
+ * does not open leaves the status 0. Mirrors Python's `_reads_whole`.
+ */
+function readsWhole(flags: TreeFlags): boolean {
+  return flags.du || flags.matchDirs || (flags.prune && !flags.dirsOnly)
+}
+
+/**
+ * Whether --prune leaves an entry out: a directory, or a link to one, with
+ * nothing drawn below it, but for one --matchdirs has -P pick. Mirrors
+ * Python's `_pruned`.
+ */
+function pruned(flags: TreeFlags, node: TreeNode): boolean {
+  if (!node.isDir || (node.children?.length ?? 0) > 0) return false
+  const picked = flags.matchDirs ? flags.matchPattern : null
+  return picked === null || picked === '' || !hit(flags, picked, node.stat.name)
+}
+
 /** Whether --matchdirs passes a directory's own files: its path under the
  * operand fits the pattern, `*` stopping at each `/`. */
 function letsFilesThrough(flags: TreeFlags, root: string, directory: string): boolean {
@@ -549,14 +570,14 @@ function ignored(
 
 // A directory's entries in the order --sort (-t, -v, -U) asks for, reversed
 // under -r, directories first under --dirsfirst. Mirrors Python's `_sorted`.
-async function sorted(flags: TreeFlags, nodes: readonly TreeNode[]): Promise<TreeNode[]> {
+function sorted(flags: TreeFlags, nodes: readonly TreeNode[]): TreeNode[] {
   const when = (node: TreeNode): number => {
     const changed = flags.sort === 'ctime' ? node.stat.ctime : null
     return isoTimestamp(changed ?? node.stat.modified) ?? 0
   }
   const compare = (a: TreeNode, b: TreeNode): number => {
     if (flags.sort === 'size') {
-      const by = contentSize(b.stat) - contentSize(a.stat)
+      const by = size(flags, b) - size(flags, a)
       if (by !== 0) return by
     } else if (flags.sort === 'mtime' || flags.sort === 'ctime') {
       const by = when(a) - when(b)
@@ -566,11 +587,8 @@ async function sorted(flags: TreeFlags, nodes: readonly TreeNode[]): Promise<Tre
   }
   let order: TreeNode[]
   if (flags.sort === 'version') {
-    const places = await sortByVersion(nodes.map((n) => n.stat.name))
-    order = places.flatMap((i) => {
-      const node = nodes[i]
-      return node === undefined ? [] : [node]
-    })
+    // By the names' bytes, one that is not UTF-8 among them.
+    order = [...nodes].sort((a, b) => strverscmp(byteView(a.stat.name), byteView(b.stat.name)))
   } else if (flags.sort === 'none') {
     order = [...nodes]
   } else {
@@ -690,16 +708,18 @@ function linkedMounts(treeOpts: TreeOpts, directory: string): string[] | null {
   )
 }
 
-// One directory's own entries, in the order they are drawn. Mirrors Python's
-// `_open_dir`.
+// One directory's own entries, in the order they are drawn, the directory
+// `depth` levels below the operand. Mirrors Python's `_open_dir`.
 async function openDir(
-  readdir: ReaddirFn<[p: PathSpec, nofollow?: boolean, limit?: number]>,
+  readdir: WalkCall<string[]>,
   stat: StatFn,
   path: PathSpec,
   treeOpts: TreeOpts,
   inherited: readonly Ignore[],
+  depth: number,
 ): Promise<Listing> {
   const flags = treeOpts.flags
+  const levels = flags.maxDepth === null ? undefined : flags.maxDepth - depth
   // The mount table is read before the backend, not merged after it. A
   // directory that exists only because mounts sit under it (`/repos` when
   // `/repos/alpha` is mounted) has no backend to list it, so the readdir
@@ -713,7 +733,9 @@ async function openDir(
   const limit = treeOpts.budget?.listingLimit(path.virtual) ?? null
   let entries: string[]
   try {
-    entries = await (limit === null ? readdir(path) : readdir(path, false, limit))
+    entries = await (limit === null
+      ? readdir(path, undefined, undefined, levels)
+      : readdir(path, false, limit, levels))
   } catch (err) {
     if (!isWalkError(err)) throw err
     // An absence only. A directory the backend refused (EACCES, ENOTSUP) is
@@ -800,16 +822,20 @@ async function openDir(
         crossing || (linked?.includes(childPath) === true && treeOpts.crossReaddir !== null),
     })
   }
-  if (flags.fileLimit !== null && kept.length > flags.fileLimit)
+  if (flags.fileLimit !== null && kept.length > flags.fileLimit) {
+    if (depth === 0 && readsWhole(flags)) {
+      return { nodes: null, note: UNOPENABLE_MARK, unopened: 1, crossed: new Set(), rules: [] }
+    }
     return {
       nodes: null,
       note: `  [${String(kept.length)} entries exceeds filelimit, not opening dir]`,
-      unopened: 0,
+      unopened: depth === 0 ? 0 : 1,
       crossed: new Set(),
       rules: [],
     }
+  }
   return {
-    nodes: await sorted(
+    nodes: sorted(
       flags,
       kept.map((k) => k.node),
     ),
@@ -847,9 +873,9 @@ function readBelow(
   treeOpts: TreeOpts,
   listing: Listing,
   node: TreeNode,
-  readdir: ReaddirFn<[p: PathSpec, nofollow?: boolean, limit?: number]>,
+  readdir: WalkCall<string[]>,
   stat: StatFn,
-): [ReaddirFn<[p: PathSpec, nofollow?: boolean, limit?: number]>, StatFn] {
+): [WalkCall<string[]>, StatFn] {
   if (node.stat.type === FileType.SYMLINK) {
     const { mounts, resolve } = treeOpts
     const stays =
@@ -867,13 +893,13 @@ function readBelow(
 // included, could not be opened. Mirrors Python's `_walk_tree`.
 async function* walkTree(
   node: TreeNode,
-  readdir: ReaddirFn<[p: PathSpec, nofollow?: boolean, limit?: number]>,
+  readdir: WalkCall<string[]>,
   stat: StatFn,
   treeOpts: TreeOpts,
   depth: number,
   rules: readonly Ignore[] = [],
 ): Nested<number> {
-  const listing = await openDir(readdir, stat, node.spec, treeOpts, rules)
+  const listing = await openDir(readdir, stat, node.spec, treeOpts, rules, depth)
   node.note = listing.note
   yield listing.unopened
   if (listing.nodes === null) return
@@ -884,9 +910,9 @@ async function* walkTree(
     yield walkTree(child, subReaddir, subStat, treeOpts, depth + 1, listing.rules)
   }
   if (treeOpts.flags.prune && !treeOpts.flags.dirsOnly)
-    nodes = nodes.filter(
-      (n) => n.stat.type !== FileType.DIRECTORY || (n.children?.length ?? 0) > 0 || n.note !== '',
-    )
+    nodes = nodes.filter((n) => !pruned(treeOpts.flags, n))
+  // A directory's size is its entries' too, so they are read first.
+  if (treeOpts.flags.du && treeOpts.flags.sort === 'size') nodes = sorted(treeOpts.flags, nodes)
   node.children = nodes
   node.du += nodes.reduce((sum, child) => sum + child.du, 0)
 }
@@ -1044,7 +1070,9 @@ function textLine(flags: TreeFlags, node: TreeNode, prefix: string, last: boolea
 }
 
 function rootLine(flags: TreeFlags, root: TreeNode): string {
-  const line = root.missing ? root.spec.rawPath : meta(flags, root) + shown(flags, root, true)
+  const line = root.missing
+    ? label(flags, root.spec.rawPath)
+    : meta(flags, root) + shown(flags, root, true)
   return line + root.note
 }
 
@@ -1074,7 +1102,7 @@ function flushed(drawing: Drawing): Uint8Array {
 // that stops early stops the walk. Mirrors Python's `_draw`.
 async function* draw(
   listing: Listing,
-  readdir: ReaddirFn<[p: PathSpec, nofollow?: boolean, limit?: number]>,
+  readdir: WalkCall<string[]>,
   stat: StatFn,
   treeOpts: TreeOpts,
   depth: number,
@@ -1090,7 +1118,7 @@ async function* draw(
     if (opens(treeOpts, node, depth)) {
       if (drawing.lines.length > 0) yield flushed(drawing)
       ;[subReaddir, subStat] = readBelow(treeOpts, listing, node, readdir, stat)
-      below = await openDir(subReaddir, subStat, node.spec, treeOpts, listing.rules)
+      below = await openDir(subReaddir, subStat, node.spec, treeOpts, listing.rules, depth + 1)
       node.note = below.note
       drawing.unopened += below.unopened
     }
@@ -1206,7 +1234,7 @@ function notCrossed(): Promise<string[]> {
 // Python's `_rendered`.
 async function* rendered(
   targets: readonly PathSpec[],
-  readdir: ReaddirFn<[p: PathSpec, nofollow?: boolean, limit?: number]>,
+  readdir: WalkCall<string[]>,
   stat: StatFn,
   treeOpts: TreeOpts,
   statPath: ReturnType<typeof vfsStatPath>,
@@ -1289,7 +1317,7 @@ async function* rendered(
     if (opts.flags.follow && opts.resolve !== null) opts.seen.add(opts.resolve(p.virtual))
     let counted: [number, number]
     if (live) {
-      const listing = await openDir(readdir, stat, spec, opts, [])
+      const listing = await openDir(readdir, stat, spec, opts, [], 0)
       root.children = listing.nodes
       root.note = listing.note
       const drawing: Drawing = {
@@ -1325,7 +1353,7 @@ async function* rendered(
     }
     // A directory below the root it could not open is marked inline and
     // makes the run exit 2, as tree does, with nothing on stderr.
-    if (root.unopened > 0) anyError = true
+    if (root.unopened > 0 && !readsWhole(flags)) anyError = true
   }
   // A walk past walkLimit, or one a store failed on, draws what it listed and
   // says where it stopped, exiting 2 as for a directory it could not open.
@@ -1367,7 +1395,7 @@ async function* rendered(
 /** Start the walk and tie the lifetime of its read-ahead to the drawn stream. */
 async function tree(
   targets: readonly PathSpec[],
-  readdir: ReaddirFn<[p: PathSpec, nofollow?: boolean, limit?: number]>,
+  readdir: WalkCall<string[]>,
   stat: StatFn,
   treeOpts: TreeOpts,
   statPath: ReturnType<typeof vfsStatPath>,
@@ -1496,17 +1524,20 @@ export async function treeGeneric(
  * The listings a walk under `flags` reads ahead; null where it does not open
  * every folder its line shows in name order: another sort, a link it follows,
  * or a folder `--gitignore` or `--filelimit` closes once it is listed. `whole`
- * says the walk reads each operand as one subtree. Mirrors Python's
- * `listing_reads`.
+ * says the walk reads each operand as one subtree, with `readTree`. Mirrors
+ * Python's `listing_reads`.
  */
 export function listingReads(
   flags: TreeFlags,
   mounts: MountView | undefined,
   whole: boolean,
+  readTree: ReadTree,
   signal?: AbortSignal,
 ): SiblingReads | null {
   if (mounts === undefined) return null
-  if (whole) return new SiblingReads(mounts.concurrentReads, { whole, signal })
+  const depth = flags.maxDepth ?? undefined
+  const first = new FirstRead(readTree, mounts, { whole, depth, budgeted: true, signal })
+  if (whole) return new SiblingReads(mounts.concurrentReads, { whole, first, signal })
   if (
     flags.sort !== 'name' ||
     flags.reverse ||
@@ -1519,6 +1550,7 @@ export function listingReads(
   return new SiblingReads(mounts.concurrentReads, {
     maxDepth: flags.maxDepth,
     enters: (virtual) => opensName(flags, virtual.slice(virtual.lastIndexOf('/') + 1)),
+    first,
     signal,
   })
 }

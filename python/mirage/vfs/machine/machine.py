@@ -98,6 +98,7 @@ class MachineVFS(VFS):
     index_ttl: float = 0
     sizes_always_known: bool = True
     reads_ranges: bool = True
+    named_pipes: bool = True
     walk_limit: int = LOCAL_WALK_LIMIT
 
     def __init__(self, config: MachineVFSConfig) -> None:

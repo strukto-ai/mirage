@@ -496,6 +496,61 @@ GNU_UNIQ = [
         "uniq: extra operand ''\nTry 'uniq --help' for more information.\n",
         1,
     ),
+    (
+        "printf 'élan\\nÉlan\\nelan\\n' | LC_ALL=C.UTF-8 uniq -s 1",
+        "élan\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'éa\\néb\\n' | LC_ALL=C.UTF-8 uniq -w 2",
+        "éa\néb\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'abé\\nabè\\n' | LC_ALL=C.UTF-8 uniq -w 3",
+        "abé\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'éa\\néb\\n' | uniq -w 2",
+        "éa\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'x\\343\\200\\200a\\ny\\343\\200\\200b\\n' | LC_ALL=C.UTF-8 "
+        "uniq -f 1",
+        "x　a\ny　b\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\na\\nb\\nc\\nc\\n' | uniq -D --all-repeated=prepend",
+        "\na\na\n\nc\nc\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\na\\nb\\nc\\nc\\n' | uniq --all-repeated=prepend -D",
+        "a\na\nc\nc\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\na\\nb\\n' | uniq --group=prepend --group",
+        "a\na\n\nb\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\na\\nb\\nc\\nc\\nc\\n' | uniq -D -u",
+        "a\nc\nc\n",
+        "",
+        0,
+    ),
 ]
 
 

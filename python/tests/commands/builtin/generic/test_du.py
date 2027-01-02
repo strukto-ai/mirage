@@ -158,7 +158,7 @@ async def test_du_reports_what_it_measured_unless_it_only_summed():
         compute_size=compute_size,
         compute_entries=compute_entries,
         flags=_flags(),
-        directories=lambda: ["/m/dir/e"],
+        directories=lambda _: ["/m/dir/e"],
     )
     assert [(r.path.virtual, r.run, r.size) for r in out.records] == [
         ("/m/dir", 0, None),
@@ -237,7 +237,7 @@ async def test_a_directory_counts_a_block_beside_the_blocks_its_files_hold():
             compute_size=compute_size,
             compute_entries=compute_entries,
             flags=replace(blocks, **over),
-            directories=lambda: ["/dir", "/dir/s"],
+            directories=lambda _: ["/dir", "/dir/s"],
         )
         return out.stdout
 
@@ -1567,6 +1567,21 @@ GNU_DU = [
         "du: m2: No such file or directory\n"
         "du: invalid -t argument 'y'\n",
         1,
+    ),
+    (
+        "mkdir -p d/s; printf '%0100d' 1 > d/f; printf '%0100d' 1 > d/s/g; "
+        "du -b --apparent-size -a d/s d; du --inodes -s d/s d; du -s -b d d/s",
+        "100\td/s/g\n100\td/s\n100\td/f\n100\td\n2\td/s\n2\td\n200\td\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir d; touch d/f; du --inodes --apparent-size -a d; du -d 0 "
+        "--inodes -h d",
+        "1\td/f\n2\td\n2\td\n",
+        "du: warning: options --apparent-size and -b are ineffective with "
+        "--inodes\n",
+        0,
     ),
 ]
 

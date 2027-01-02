@@ -491,6 +491,45 @@
       "flags": [
         "m"
       ]
+    },
+    {
+      "id": "grep_quiet_at_max_count_zero_looks_at_nothing",
+      "seq": 120000179,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "mkdir -p /data/gm; echo x > /data/gm/f; grep -q -L -m 0 x /data/gm /data/gm/f; echo rc=$?; grep -L -m 0 x /data/gm/f; echo rc=$?",
+      "expect": {
+        "exit": 0,
+        "stdout": "rc=1\n/data/gm/f\nrc=1\n",
+        "stderr": ""
+      },
+      "flags": [
+        "q",
+        "L",
+        "m"
+      ]
     }
   ]
 }

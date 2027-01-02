@@ -254,14 +254,12 @@ export function statOperands(
 ): StatFn {
   if (mounts === null) return stat
   const alone = new Set(paths.filter((path) => !descends(path)).map((path) => path.virtual))
-  return reads.stats(
-    stat,
-    paths.filter(
-      (path) => path.walkError === null && (links?.statAt(path.virtual) ?? null) === null,
-    ),
-    (virtual) => !alone.has(virtual),
-    mounts.rootOf,
+  const named = paths.filter(
+    (path) => path.walkError === null && (links?.statAt(path.virtual) ?? null) === null,
   )
+  // Nothing below it is listed, so there is nothing to ask for beside its stat.
+  if (named.length === 1 && named.every((path) => alone.has(path.virtual))) return stat
+  return reads.stats(stat, named, (virtual) => !alone.has(virtual), mounts.rootOf)
 }
 
 /**

@@ -432,7 +432,6 @@ class Admission:
         if (
             mount.index.ttl <= 0
             or caller.explaining is not None
-            or call.path.pattern is not None
             or path != call.typed.virtual
             or hidden_under(call.vis, path)
             or (gate is not None and gate.scopes(path))

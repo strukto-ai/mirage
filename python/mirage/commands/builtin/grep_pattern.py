@@ -30,6 +30,13 @@ NEVER_MATCH = r"(?!)"
 # The matcher options, as GNU grep names them: each one picks the
 # dialect, and two different ones on a line are refused.
 MATCHERS = {"E": RegexSyntax.EXTENDED, "P": RegexSyntax.PERL}
+# The options that name a matcher, and the one each names.
+MATCHER_OPTIONS = {
+    "basic_regexp": "G",
+    "extended_regexp": "E",
+    "fixed_strings": "F",
+    "perl_regexp": "P",
+}
 CONFLICTING_MATCHERS = "conflicting matchers specified"
 
 
@@ -209,13 +216,11 @@ def matcher_syntax(fl: FlagView, prog: str = "grep") -> RegexSyntax:
     Raises:
         UsageError: two different matchers were given.
     """
-    dests = {
-        "basic_regexp": "G",
-        "extended_regexp": "E",
-        "fixed_strings": "F",
-        "perl_regexp": "P",
+    chosen = {
+        matcher
+        for dest, matcher in MATCHER_OPTIONS.items()
+        if fl.as_bool(dest)
     }
-    chosen = {matcher for dest, matcher in dests.items() if fl.as_bool(dest)}
     if len(chosen) > 1:
         raise UsageError(f"{prog}: {CONFLICTING_MATCHERS}")
     for matcher in chosen:

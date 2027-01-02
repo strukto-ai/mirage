@@ -576,6 +576,14 @@ GNU_CMP = [
         "",
         0,
     ),
+    (
+        "printf abc > a; printf abd > b; LC_ALL=C cmp a b; LC_ALL=C.UTF-8 "
+        "cmp a b; cmp -b a b",
+        "a b differ: char 3, line 1\na b differ: byte 3, line 1\na b differ: "
+        "byte 3, line 1 is 143 c 144 d\n",
+        "",
+        1,
+    ),
 ]
 
 

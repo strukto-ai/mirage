@@ -4,14 +4,17 @@ from collections.abc import (
     AsyncIterator,
     Awaitable,
     Callable,
+    Iterator,
     Sequence,
 )
-from contextlib import aclosing
+from contextlib import aclosing, contextmanager
 from dataclasses import dataclass, replace
 from functools import partial
 from typing import TypedDict, assert_never, cast
 
 from mirage.commands.builtin.grep_pattern import (
+    CONFLICTING_MATCHERS,
+    MATCHER_OPTIONS,
     inline_patterns,
     matcher_syntax,
     pattern_warnings,
@@ -83,7 +86,7 @@ from mirage.io.types import ByteSource, IOResult, materialize
 from mirage.rs.regex import LineRegex
 from mirage.rs.scan import scanned
 from mirage.rs.stream import close_stream
-from mirage.shell.bytes import encode_text, utf8_locale
+from mirage.shell.bytes import decode_text, encode_text, utf8_locale
 from mirage.types import (
     FileStat,
     FileType,
@@ -168,8 +171,7 @@ def scan_values(fl: FlagView) -> GrepValues:
 
 
 def max_count(fl: FlagView) -> int | None:
-    """-m as mirage-rs reads it, None for no limit; grep checks it after
-    the matchers, so a bad count yields to conflicting ones.
+    """-m as mirage-rs reads it, None for no limit.
 
     Args:
         fl (FlagView): spec-validated view over the raw flag kwargs.
@@ -209,13 +211,14 @@ def ends_early(f: GrepFlags, pattern: str | None) -> bool:
     """Whether grep ends before it looks at an operand, as grep 3.11 does
     where no line can be selected: under -m 0, which does not even compile
     the pattern, with no pattern, or with only an empty one under -v, which
-    every line holds. -L, which lists the files with none selected, goes on.
+    every line holds. -L, which lists the files with none selected, goes on
+    unless -q has it print nothing.
 
     Args:
         f (GrepFlags): parsed flags.
         pattern (str | None): the pattern list, None for one of no patterns.
     """
-    if f.files_without_match:
+    if f.files_without_match and not f.quiet:
         return False
     if f.max_count == 0:
         return True
@@ -308,6 +311,65 @@ def _reason(exc: BaseException) -> str:
     return fs_strerror(exc) or str(exc)
 
 
+def read_options(fl: FlagView) -> bytes:
+    """What grep says of each -u as it reads the line's options, one after
+    the other.
+
+    Args:
+        fl (FlagView): spec-validated view over the raw flag kwargs.
+
+    Raises:
+        UsageError: its refusal of the first one it does not take, past what
+            it said before.
+    """
+    said = b""
+    matcher: str | None = None
+    for name, raw in fl.texts(
+        "unix_byte_offsets", *MATCHER_OPTIONS, "max_count", *SCANNED
+    ):
+        if name == "unix_byte_offsets":
+            said += UNIX_BYTE_OFFSETS
+            continue
+        try:
+            if name not in MATCHER_OPTIONS:
+                scanned("grep", [(name, raw)])
+            elif matcher in (None, name):
+                matcher = name
+            else:
+                raise UsageError(f"grep: {CONFLICTING_MATCHERS}")
+        except UsageError as exc:
+            raise UsageError(
+                decode_text(said) + str(exc), exc.exit_code
+            ) from exc
+    return said
+
+
+def obsolete_warnings(fl: FlagView) -> bytes:
+    """What grep says of each -u on a line whose options it takes.
+
+    Args:
+        fl (FlagView): spec-validated view over the raw flag kwargs.
+    """
+    return read_options(fl) if fl.as_bool("unix_byte_offsets") else b""
+
+
+@contextmanager
+def after_warnings(fl: FlagView) -> Iterator[None]:
+    """Word grep's refusal of a line as it prints it: of the first option it
+    does not take, and past what it says of each -u it read before.
+
+    Args:
+        fl (FlagView): spec-validated view over the raw flag kwargs.
+    """
+    try:
+        yield
+    except UsageError as exc:
+        said = read_options(fl)
+        if not said:
+            raise
+        raise UsageError(decode_text(said) + str(exc), exc.exit_code) from exc
+
+
 def parse_flags(fl: FlagView, never_match: bool) -> GrepFlags:
     """Convert the raw flag bag into GrepFlags, the only string-keyed reads.
 
@@ -316,6 +378,11 @@ def parse_flags(fl: FlagView, never_match: bool) -> GrepFlags:
         never_match (bool): zero-pattern sentinel from resolve_pattern; it is
             a regex, so it suppresses -F.
     """
+    with after_warnings(fl):
+        return _flags_of(fl, never_match)
+
+
+def _flags_of(fl: FlagView, never_match: bool) -> GrepFlags:
     values = scan_values(fl)
     mode = values["binary_mode"]
     filename = filename_mode(fl)
@@ -358,26 +425,35 @@ def parse_flags(fl: FlagView, never_match: bool) -> GrepFlags:
         label=GREP_STDIN_LABEL if label is None else label,
         filters=WalkFilters(
             file_globs=parse_file_globs(fl),
-            exclude_dir=tuple(fl.as_list("exclude_dir")),
+            # grep ignores the slashes a glob ends in.
+            exclude_dir=tuple(
+                glob.rstrip("/") or glob for glob in fl.as_list("exclude_dir")
+            ),
         ),
     )
 
 
 def search_target_admitted(
-    f: GrepFlags, path: PathSpec, info: FileStat
+    f: GrepFlags, path: PathSpec, info: FileStat, walked: bool = False
 ) -> bool:
-    """Whether grep searches an operand with known metadata.
+    """Whether grep searches an operand, or a file its walk found, with known
+    metadata.
 
     Args:
         f (GrepFlags): effective search flags.
-        path (PathSpec): operand with its original spelling.
+        path (PathSpec): it, with its original spelling.
         info (FileStat): metadata visible to the search.
+        walked (bool): whether a walk found it.
     """
     if info.type == FileType.DIRECTORY:
-        return not f.skip_directories
+        return not f.skip_directories and (
+            walked or dir_admitted(path.raw_path, f.filters, typed=True)
+        )
+    if is_stdin(path):
+        return True
     return (
-        not f.skip_devices or info.type not in DEVICE_TYPES or is_stdin(path)
-    ) and file_admitted(path.raw_path, f.filters)
+        not f.skip_devices or info.type not in DEVICE_TYPES
+    ) and file_admitted(path.raw_path, f.filters, typed=not walked)
 
 
 def line_warnings(fl: FlagView, matcher: LineRegex | None) -> bytes:
@@ -390,9 +466,7 @@ def line_warnings(fl: FlagView, matcher: LineRegex | None) -> bytes:
             when it matches nothing.
     """
     warning = b"" if matcher is None else pattern_warnings(matcher)
-    if fl.as_bool("unix_byte_offsets"):
-        warning = UNIX_BYTE_OFFSETS + warning
-    return warning
+    return obsolete_warnings(fl) + warning
 
 
 @dataclass(frozen=True, slots=True)
@@ -439,13 +513,13 @@ async def grep_generic(
         if binding is not None and binding.lookup == "grouped" and not f.invert
         else None
     )
-    pattern, never_match = await resolve_pattern(
-        texts, fl, operand_stream, GREP_NO_PATTERN
-    )
+    with after_warnings(fl):
+        pattern, never_match = await resolve_pattern(
+            texts, fl, operand_stream, GREP_NO_PATTERN
+        )
     if ends_early(f, None if never_match else pattern):
-        obsolete = fl.as_bool("unix_byte_offsets")
         return None, GrepResult(
-            exit_code=1, stderr=UNIX_BYTE_OFFSETS if obsolete else None
+            exit_code=1, stderr=obsolete_warnings(fl) or None
         )
     if never_match:
         f = replace(f, fixed_string=False)
@@ -458,21 +532,27 @@ async def grep_generic(
         and not fl.as_paths("file")
         else "none"
     )
-    stream, warning = open_grep(
-        stream_config(
-            f,
-            None if never_match else pattern,
-            utf8,
-            lookup=lookup,
-            origins=fl.as_list("file"),
+    with after_warnings(fl):
+        stream, warning = open_grep(
+            stream_config(
+                f,
+                None if never_match else pattern,
+                utf8,
+                lookup=lookup,
+                origins=fl.as_list("file"),
+            )
         )
-    )
+    warning = obsolete_warnings(fl) + warning
     # The named operands grep searches are fetched together only once the
     # pattern has compiled, so a line grep refuses reads none of them.
     if read_many is not None and _reads_every_operand(fl):
         try:
             await read_many(
-                [p for p in paths if file_admitted(p.raw_path, f.filters)]
+                [
+                    p
+                    for p in paths
+                    if file_admitted(p.raw_path, f.filters, typed=True)
+                ]
             )
         except BaseException:
             stream.close()
@@ -491,7 +571,6 @@ async def grep_generic(
                 else None,
                 grep_originals(inline, f, utf8),
                 stream,
-                None,
             )
         except BaseException:
             stream.close()
@@ -499,8 +578,6 @@ async def grep_generic(
         read, readdir, stat = inputs.read, inputs.readdir, inputs.stat
         enter = inputs.enter
         upcoming = inputs.next
-    if fl.as_bool("unix_byte_offsets"):
-        warning = UNIX_BYTE_OFFSETS + warning
 
     # -m over a file leaves standard input past its last selected line, so
     # a stdin operand gives back the rest of the descriptor.
@@ -642,8 +719,14 @@ async def grep_generic(
                         saying.append(partial(note, line))
                     return
                 chain = (*chain, here)
+            # grep opens what it names before its options pass over it.
+            passed_over = not search_target_admitted(f, p, info, walked)
             entries: list[str] = []
-            if info.type == FileType.DIRECTORY and f.recursive:
+            if (
+                info.type == FileType.DIRECTORY
+                and f.recursive
+                and not passed_over
+            ):
                 if not walked:
                     found = await enter(p.virtual)
                     match found:
@@ -658,7 +741,9 @@ async def grep_generic(
                             assert_never(found)
                 if paged is None:
                     entries = await rd(p.virtual)
-            elif info.type == FileType.DIRECTORY:
+            elif info.type == FileType.DIRECTORY or (
+                passed_over and not walked and info.type == FileType.FILE
+            ):
                 await _try_open(p, info, operand_stream)
         except WALK_ERRORS as exc:
             later(f"grep: {folder_name(p)}: {_reason(exc)}")
@@ -667,7 +752,7 @@ async def grep_generic(
             later(f"grep: {p.raw_path}: {posix_phrase(FsCondition.ENOENT)}")
             return
         if info.type == FileType.DIRECTORY:
-            if f.skip_directories:
+            if passed_over:
                 return
             if not f.recursive:
                 later(f"grep: {p.raw_path}: Is a directory")
@@ -702,7 +787,7 @@ async def grep_generic(
             return
         if walked and excluded is not None and excluded(p.virtual):
             return
-        if not search_target_admitted(f, p, info):
+        if passed_over:
             return
         if guarded and writes(p):
             later(f"grep: {p.raw_path}: input file is also the output")
@@ -809,25 +894,39 @@ async def grep_generic(
     return owned(run()), io
 
 
+def may_shut_out(info: FileStat) -> bool:
+    """Whether a reader may be refused what ``info`` is the stat of: one
+    with all three read bits shuts no one out.
+
+    Args:
+        info (FileStat): its stat.
+    """
+    return info.mode is not None and info.mode & 0o444 != 0o444
+
+
 async def _try_open(
-    folder: PathSpec,
+    path: PathSpec,
     info: FileStat,
     read: Callable[[PathSpec], AsyncIterator[bytes]],
 ) -> None:
-    """Open a folder, which fails where its mode shuts the reader out. One
-    with all three read bits shuts no one out, so it costs no call.
+    """Open a file or a folder, which fails where its mode shuts the reader
+    out. It costs no call where that cannot be.
 
     Args:
-        folder (PathSpec): the folder.
+        path (PathSpec): the file or folder.
         info (FileStat): its stat.
         read (Callable[[PathSpec], AsyncIterator[bytes]]): the line's reads.
     """
-    if info.mode is None or info.mode & 0o444 == 0o444:
+    if not may_shut_out(info):
         return
+    source: AsyncIterator[bytes] | None = None
     try:
-        await materialize(read(folder))
+        source = read(path)
+        await anext(aiter(source), b"")
     except IsADirectoryError as exc:
-        logger.debug("grep opened %s: %s", folder.virtual, exc)
+        logger.debug("grep opened %s: %s", path.virtual, exc)
+    finally:
+        await close_quietly(source)
 
 
 def _read_whole(target: _Target) -> tuple[PathSpec, FileStat] | None:

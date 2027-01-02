@@ -1393,6 +1393,45 @@
         "stdout": "HI\nHI\nbye\nXb\n",
         "stderr": ""
       }
+    },
+    {
+      "id": "sed_posix_n_prints_nothing_at_the_end_of_a_file",
+      "seq": 120000164,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "printf 'a\\nb\\nc\\n' > /data/sp1; printf 'e\\nf\\n' > /data/sp2; sed --posix N /data/sp1; echo --; sed --posix -s N /data/sp1 /data/sp2; echo --; sed --posix -s 'N;P;D' /data/sp1 /data/sp2; echo --; printf 'a\\n' | sed --posix --debug N",
+      "expect": {
+        "exit": 0,
+        "stdout": "a\nb\n--\na\nb\ne\nf\n--\na\nb\ne\n--\nSED PROGRAM:\n  N\nINPUT:   'STDIN' line 1\nPATTERN: a\nCOMMAND: N\nEND-OF-CYCLE:\n",
+        "stderr": ""
+      },
+      "flags": [
+        "posix",
+        "s",
+        "debug"
+      ]
     }
   ]
 }

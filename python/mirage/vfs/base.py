@@ -229,6 +229,12 @@ class VFS:
     # EINVAL, as Linux answers both on a FAT disk.
     byte_names: bool = False
 
+    # Whether a name may be a pipe another process writes, as one on a
+    # host's disk may. There a command that could stop early in a file asks
+    # what the file is first, and reads a pipe to its end, so that its
+    # writer never meets a closed reader.
+    named_pipes: bool = False
+
     # Whether the data lives on the host filesystem, which lets a command
     # aggregate on the host instead of streaming through mirage.
     local: bool = False

@@ -233,3 +233,15 @@ Preserve line endings. `head` and `tail` count a final unterminated line.
   - `tail -F`, `--follow=name`, `-f -c`, `-f -n +N` and following multiple
     files use polling.
 </Accordion>
+
+<Accordion title="What if a command stops reading early?">
+  `sed 20q`, `sed -n 20p` and `awk 'NR == 20 { exit }'` stop after 20 lines and
+  close the stream that `read` gave them. Release the request when that
+  happens.
+
+  A named pipe is the exception. A real `sed -n 20p` reads its whole input, and
+  the program that writes the pipe would fail if its reader left early. If your
+  mount can hold one, as a folder on a disk can, set `named_pipes = True`
+  (`namedPipes = true`). `sed` then asks `stat` what the file is before it
+  stops, and reads a pipe to its end.
+</Accordion>

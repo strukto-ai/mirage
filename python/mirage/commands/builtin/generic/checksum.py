@@ -87,6 +87,7 @@ _CHECK_ONLY = (
     ("quiet", "--quiet"),
     ("strict", "--strict"),
 )
+_VERBOSITIES = ("status", "warn", "quiet")
 
 BLAKE2B = "blake2b"
 # The bits of a whole BLAKE2b digest.
@@ -130,9 +131,22 @@ def _refusal(name: str, message: str) -> UsageError:
     )
 
 
+def _verbosity(fl: FlagView) -> str | None:
+    """How much --check says: the last of --status, --warn and --quiet, each
+    of which takes back the others.
+
+    Args:
+        fl (FlagView): The command's flags.
+    """
+    order = fl.typed_order(*_VERBOSITIES)
+    return order[-1] if order else None
+
+
 def _refuse_check_only(fl: FlagView, name: str, check: bool) -> None:
+    said = _verbosity(fl)
     for flag, word in _CHECK_ONLY:
-        if not check and fl.as_bool(flag):
+        overruled = flag in _VERBOSITIES and flag != said
+        if not check and not overruled and fl.as_bool(flag):
             raise _refusal(
                 name,
                 f"the {word} option is meaningful only when verifying "
@@ -238,6 +252,7 @@ def parse_flags(
     if isinstance(algorithm, IOResult):
         return algorithm
     _refuse_conflicts(fl, name)
+    said = _verbosity(fl)
     return ChecksumFlags(
         algorithm=algorithm,
         prog=name,
@@ -247,9 +262,9 @@ def parse_flags(
         zero=fl.as_bool("zero"),
         strict=fl.as_bool("strict"),
         ignore_missing=fl.as_bool("ignore_missing"),
-        status=fl.as_bool("status"),
-        quiet=fl.as_bool("quiet"),
-        warn=fl.as_bool("warn"),
+        status=said == "status",
+        quiet=said == "quiet",
+        warn=said == "warn",
     )
 
 
@@ -344,6 +359,7 @@ def parse_cksum(flags: Mapping[str, FlagValue]) -> ChecksumFlags | IOResult:
             "verifying checksums",
         )
     _refuse_check_only(fl, "cksum", check)
+    said = _verbosity(fl)
     return ChecksumFlags(
         algorithm=digest if digest is not None else ("" if check else "crc"),
         prog="cksum",
@@ -355,9 +371,9 @@ def parse_cksum(flags: Mapping[str, FlagValue]) -> ChecksumFlags | IOResult:
         cksum=True,
         strict=fl.as_bool("strict"),
         ignore_missing=fl.as_bool("ignore_missing"),
-        status=fl.as_bool("status"),
-        quiet=fl.as_bool("quiet"),
-        warn=fl.as_bool("warn"),
+        status=said == "status",
+        quiet=said == "quiet",
+        warn=said == "warn",
     )
 
 

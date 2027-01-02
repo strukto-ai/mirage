@@ -18,6 +18,7 @@ import { expect, describe, it } from 'vitest'
 import { read } from '../../core/ram/fs/read.ts'
 import { eacces, enoent } from '../../errors/fs.ts'
 import { materialize } from '../../io/types.ts'
+import { YIELD_CALLS } from '../../io/yield_budget.ts'
 import { decodeText } from '../../shell/bytes.ts'
 import { ramPath } from '../../test-utils.ts'
 import { ContentType, FileStat, FileType, PathSpec } from '../../types.ts'
@@ -347,6 +348,26 @@ describe('a walk another run carries on', () => {
       found.push(h.virtual)
     expect([found, said]).toEqual([['/db/team/a.txt'], warnings])
   })
+})
+
+it('gives the loop a turn in a walk over many rows', async () => {
+  const names = Array.from({ length: 2 * YIELD_CALLS }, (_, n) => [`/db/${String(n)}.txt`, ''])
+  const tree = new Tree(Object.fromEntries(names) as Record<string, string>)
+  let turns = 0
+  setImmediate(() => (turns += 1))
+  const found = new Set<string>()
+  for await (const h of walkHaystacks(
+    tree.readdir,
+    tree.stat,
+    '/db',
+    '/db',
+    '/',
+    everything,
+    false,
+    null,
+  ))
+    found.add(h.virtual)
+  expect([found.size, turns]).toEqual([2 * YIELD_CALLS, 1])
 })
 
 it('hands a whole directory over unless a rule drops it', async () => {

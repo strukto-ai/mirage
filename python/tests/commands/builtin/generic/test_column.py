@@ -7,7 +7,9 @@ from mirage.commands.spec import SPECS, parse_command, parse_to_kwargs
 from mirage.commands.types import Context
 from mirage.io.memory import MemoryBudget, run_with_memory
 from mirage.io.types import materialize
-from mirage.types import PathSpec
+from mirage.types import MountMode, PathSpec
+from mirage.vfs.ram import RAMVFS
+from mirage.workspace import Workspace
 
 
 @pytest.mark.asyncio
@@ -118,3 +120,66 @@ def test_column_s(env):
     data = b"a:b:c\nd:e:f\n"
     result = env.run("column -t -s :", stdin=data)
     assert result == "a  b  c\nd  e  f\n"
+
+
+ANSWERS = [
+    (
+        'for i in 1 2 3 4 5; do echo "r$i v"; done | LINES=3 column -t -e '
+        "-N a,b",
+        "a   b\nr1  v\nr2  v\nr3  v\na   b\nr4  v\nr5  v\n",
+        "",
+        0,
+    ),
+    (
+        "seq 26 | column -t -e -N a | grep -n a",
+        "1:a\n26:a\n",
+        "",
+        0,
+    ),
+    (
+        "column -t -x </dev/null; column -J -t -x </dev/null; column -x -J "
+        "-N a </dev/null; column -t -N a -C name=b </dev/null; column -c x "
+        "-t -x </dev/null",
+        "",
+        "column: mutually exclusive arguments: --table --fillrows\ncolumn: "
+        "mutually exclusive arguments: --json --fillrows\ncolumn: mutually "
+        "exclusive arguments: --json --fillrows\ncolumn: mutually exclusive "
+        "arguments: --table-column --table-columns\ncolumn: invalid columns "
+        "argument: 'x'\n",
+        1,
+    ),
+    (
+        "printf 'a b\\n' | column -t -W x -E y; printf 'a b\\n' | column -t "
+        "-R x -H y; echo $?",
+        "1\n",
+        "column: undefined column name 'y'\ncolumn: undefined column name "
+        "'y'\n",
+        0,
+    ),
+    (
+        "printf 'apple pie\\nbanana\\nfig bell xyz\\n' | column -t -R 0; "
+        "printf 'a b c dddd\\n' | column -t -m -c 30 -N one,two,three,four",
+        " apple   pie  \nbanana        \n   fig  bell  xyz\none    two    "
+        "three    four   \na      b      c        dddd   \n",
+        "",
+        0,
+    ),
+]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("line", "stdout", "stderr", "status"), ANSWERS)
+async def test_column_answers_as_column_does(line, stdout, stderr, status):
+    # Outputs from util-linux 2.41 (debian:stable-slim), each line in a fresh
+    # directory.
+    ws = Workspace({"/data": RAMVFS()}, mode=MountMode.WRITE)
+    try:
+        await ws.shell("cd /data")
+        io = await ws.shell(line)
+        assert (
+            await io.stdout_str(),
+            await io.stderr_str(),
+            io.exit_code,
+        ) == (stdout, stderr, status)
+    finally:
+        await ws.close()

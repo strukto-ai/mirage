@@ -127,32 +127,37 @@ describe('stream lifetime', () => {
     fresh.close()
   })
 
+  // Where the stack runs out moves with how deep the dive starts: in a call, or
+  // in what follows one that ran out.
   it('replaces an instance the stack ran out in', async () => {
-    const module = new StreamModule(compiledModule())
-    const beside = await open(module, 'base64', DECODE)
-    // Out of stack, then a stream opened from each frame on the way back
-    // until one opens: the first few run out of it, most in the module.
-    const dive = (): boolean => {
-      let opened = false
-      try {
-        opened = dive()
-      } catch (err) {
-        if (!(err instanceof RangeError)) throw err
+    for (let depth = 0; depth < 50; depth++) {
+      const module = new StreamModule(compiledModule())
+      const beside = await open(module, 'base64', DECODE)
+      // Out of stack, then a stream opened from each frame on the way back
+      // until one opens: the first few run out of it, most in the module.
+      const dive = (): boolean => {
+        let opened = false
+        try {
+          opened = dive()
+        } catch (err) {
+          if (!(err instanceof RangeError)) throw err
+        }
+        if (opened) return true
+        try {
+          new OpenStream('base64', DECODE, false, module).close()
+          return true
+        } catch (err) {
+          if (err instanceof RangeError) return false
+          throw err
+        }
       }
-      if (opened) return true
-      try {
-        new OpenStream('base64', DECODE, false, module).close()
-        return true
-      } catch (err) {
-        if (err instanceof RangeError) return false
-        throw err
-      }
+      const from = (above: number): boolean => (above === 0 ? dive() : from(above - 1))
+      expect(from(depth)).toBe(true)
+      const fresh = new OpenStream('base64', DECODE, false, module)
+      expect(new TextDecoder().decode(fresh.feed(new TextEncoder().encode('aGk=')))).toBe('hi')
+      fresh.close()
+      beside.close()
     }
-    expect(dive()).toBe(true)
-    const fresh = new OpenStream('base64', DECODE, false, module)
-    expect(new TextDecoder().decode(fresh.feed(new TextEncoder().encode('aGk=')))).toBe('hi')
-    fresh.close()
-    beside.close()
   })
 
   it('gives back what a refused stream grew, once nothing is open', async () => {

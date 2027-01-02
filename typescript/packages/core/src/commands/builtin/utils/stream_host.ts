@@ -311,6 +311,8 @@ export class StreamHost {
       case 'stat':
       case 'rmdir': {
         const path = typeof request.path === 'string' ? request.path : ''
+        if (request.op === 'stat' && request.unread === true && !this.mayBePipe(path))
+          return { reply: { kind: 'file' } }
         const served = await this.pathOp(request.op, path)
         // A scratch file stays named until it is gone, so a refused or
         // withdrawn unlink is tried again at close.
@@ -700,6 +702,16 @@ export class StreamHost {
       if (!isWalkError(error)) throw error
       logger.debug?.(`scratch file ${path.virtual} not removed`, error)
     }
+  }
+
+  /**
+   * Whether a file a stream would leave half read may be a pipe, whose writer
+   * would meet a closed reader. Mirrors Python's `_may_be_pipe`.
+   */
+  private mayBePipe(name: string): boolean {
+    const mounts = mountsOf(this.ctx)
+    if (mounts?.namedPipes === undefined) return true
+    return mounts.namedPipes(PathSpec.fromStrPath(textView(name), undefined, this.ctx.cwd).virtual)
   }
 
   private async pathOp(op: 'unlink' | 'mkdir' | 'stat' | 'rmdir', name: string): Promise<Served> {

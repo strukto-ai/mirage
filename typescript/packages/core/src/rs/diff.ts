@@ -84,8 +84,9 @@ export async function comparePair(
         await sources[1]?.return?.()
       }
     }
-    const { outcome } = JSON.parse(new TextDecoder().decode(stream.metadata())) as {
+    const { outcome, binary } = JSON.parse(new TextDecoder().decode(stream.metadata())) as {
       outcome: PairOutcome
+      binary?: boolean
     }
     const stderr = stream.takeStderr()
     const result: PairResult = {
@@ -93,6 +94,7 @@ export async function comparePair(
       status: stream.status() as PairResult['status'],
       output: await kept.parts(),
       stderr: stderr.byteLength > 0 ? [stderr] : [],
+      binary: binary === true,
     }
     compared = true
     return result

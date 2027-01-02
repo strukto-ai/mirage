@@ -43,6 +43,7 @@ from mirage.commands.builtin.generic.program import (
     program_files,
     value_refusal,
 )
+from mirage.commands.builtin.generic.rg import run_mode
 from mirage.commands.builtin.utils.constants import STDIN_OPERAND
 from mirage.commands.builtin.utils.identity import find_ids, identity_from
 from mirage.commands.builtin.utils.paths import dispatch_stat, vfs_stat_path
@@ -1818,9 +1819,8 @@ async def handle_command(
         type_list = (
             mixed_search
             and cmd_name == "rg"
-            and FlagView(candidate.flag_kwargs, spec=SPECS[cmd_name]).as_bool(
-                "type_list"
-            )
+            and run_mode(FlagView(candidate.flag_kwargs, spec=SPECS[cmd_name]))
+            == "type_list"
         )
         has_program_files = bool(
             program_files(cmd_name, candidate.flag_kwargs)

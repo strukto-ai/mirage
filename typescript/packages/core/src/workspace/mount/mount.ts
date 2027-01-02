@@ -30,9 +30,10 @@ import { type Measured, type WriteContext } from '../../cache/types.ts'
 import { linkView } from '../../commands/builtin/utils/links.ts'
 import {
   parseFlags as grepFlags,
+  mayShutOut,
   searchTargetAdmitted,
 } from '../../commands/builtin/generic/grep.ts'
-import { fileAdmitted } from '../../commands/builtin/grep_select.ts'
+import { dirAdmitted, fileAdmitted } from '../../commands/builtin/grep_select.ts'
 import {
   dispatchStat,
   linkFollow,
@@ -75,14 +76,15 @@ import {
   truncateByRewrite,
 } from '../../core/generic/rewrite.ts'
 import {
+  MissingPathError,
   ebusy,
   enoent,
   enotdir,
   enotsup,
   invalidName,
   isEnoent,
+  isFsError,
   isWalkError,
-  MissingPathError,
 } from '../../errors/fs.ts'
 import { type Egress, withEgress } from '../../io/gateway.ts'
 import { checkMemory, memoryRoom } from '../../io/memory.ts'
@@ -1796,6 +1798,24 @@ export class MountEntry {
   }
 
   /**
+   * Whether the kept listings answer a stat of `path`, an absence one proves
+   * included, so that it asks the backend nothing. Mirrors Python's
+   * `keeps_stat`.
+   */
+  async keepsStat(path: string): Promise<boolean> {
+    if (!this.lists) return false
+    return this.use(async () => {
+      try {
+        return (await this.stored('stat', this.scope(path), this.index)) !== null
+      } catch (err) {
+        if (!isFsError(err)) throw err
+        logger.debug?.(`a kept listing answers ${path}: ${String(err)}`)
+        return true
+      }
+    })
+  }
+
+  /**
    * Whether a kept listing vouches for its children's names only. A folder's
    * version moves when its names change, not when a child is edited in place,
    * so under `fresh` a mount whose listings are checked by folder answers a
@@ -2292,7 +2312,8 @@ export class MountEntry {
       grep !== null &&
       (grep.skipDirectories === true ||
         grep.skipDevices === true ||
-        !fileAdmitted(path.rawPath, grep.filters))
+        !dirAdmitted(path.rawPath, grep.filters, true) ||
+        !fileAdmitted(path.rawPath, grep.filters, true))
     const admit = decides
       ? (entry: FileStat | null): boolean =>
           entry === null || searchTargetAdmitted(grep, path, entry)
@@ -2346,7 +2367,12 @@ export class MountEntry {
       first !== undefined && statPath !== undefined && (admit !== undefined || needsType)
         ? await statPath(first)
         : null
-    if (admit !== undefined && !admit(entry)) return null
+    if (admit !== undefined && !admit(entry)) {
+      // grep opens what its options then pass over, and its own handler says
+      // where that fails.
+      const general = this.generalCommand(cmdName)
+      return general !== null && entry !== null && mayShutOut(entry) ? [general] : null
+    }
     if (entry?.type === FileType.DIRECTORY) extension = null
     return this.resolveCascade(cmdName, extension)
   }
@@ -2854,14 +2880,11 @@ export class MountEntry {
 
   /**
    * Collect only requested answers while the mount is held. A request for no
-   * lines asks for each file's stat alone, so it leaves out a path whose stat
-   * the stored listings answer, and is not sent when they answer every one. A
-   * whole read skips listed folders and files sized past the remaining budget.
-   * Explicit reads also skip names proved absent by a listing this command
-   * fetched. An older listing cannot rule out a file another client created.
-   * The VFS gets that budget as `inlineBytes`. An explicit request for bytes
-   * names a command's own operands, which it opens one by one: each one the
-   * VFS was asked for and left out is stat'ed (`withMisses`). A request for
+   * lines asks for each file's stat alone. What the kept listings already say
+   * is not asked for (`takeKnown`), and nothing is sent when they answer every
+   * path. The VFS gets the budget as `inlineBytes`. An explicit request for
+   * bytes names a command's own operands, which it opens one by one: each one
+   * the VFS was asked for and left out is stat'ed (`withKnown`). A request for
    * stats alone leaves them to the command, which may list a folder rather
    * than stat it.
    */
@@ -2874,44 +2897,24 @@ export class MountEntry {
     const scopes = new Map(paths.map((p) => [p, this.scope(p)]))
     const whole = options.firstLines === undefined && options.lastLines === undefined
     const rowsOnly = options.firstLines === 0
-    const absent = new Map<string, PathSpec>()
     const room = memoryRoom()
     const inlineBytes = room === null ? limit : Math.min(limit, room)
     return this.use(async () => {
-      if (this.lists && (rowsOnly || whole)) {
-        let left = inlineBytes
-        for (const [path, scope] of [...scopes]) {
-          let row: FileStat | null
-          try {
-            row = (await this.stored('stat', scope, this.index)) as FileStat | null
-          } catch (err) {
-            if (!isEnoent(err)) throw err
-            if (rowsOnly) scopes.delete(path)
-            else if (
-              explicit &&
-              this.index.listedThisCommand(folderOf(indexKey(this.prefix, scope)))
-            ) {
-              absent.set(path, scope)
-            }
-            continue
-          }
-          if (row === null) continue
-          const size = row.size ?? 0
-          if (rowsOnly || row.type === FileType.DIRECTORY || size > left) scopes.delete(path)
-          else left -= size
-        }
-      }
-      if (scopes.size === 0) return null
+      const known =
+        this.lists && (rowsOnly || whole)
+          ? await this.takeKnown(scopes, inlineBytes, explicit, rowsOnly)
+          : new Map<string, FileRead | MissingPathError>()
       const asked = [...scopes].flatMap(([path, scope]) =>
-        !absent.has(path) && this.spells(path) ? [scope] : [],
+        !known.has(path) && this.spells(path) ? [scope] : [],
       )
-      if (asked.length === 0 && !absent.size) return null
+      if (asked.length === 0 && !known.size) return null
       return this.framed(async () => {
         let stream = asked.length
           ? await this.vfs.readMany(asked, { ...options, inlineBytes })
           : null
-        if (explicit && !rowsOnly && (stream !== null || absent.size)) {
-          stream = this.withMisses(stream, scopes, absent)
+        const looks = explicit && !rowsOnly
+        if (known.size || (looks && stream !== null)) {
+          stream = this.withKnown(stream, scopes, known, looks)
         }
         if (stream === null) return null
         return new BatchCollector().reads(
@@ -2928,20 +2931,64 @@ export class MountEntry {
   }
 
   /**
-   * `stream`'s rows, then a miss for each of `scopes` they left out that a
-   * stat finds nothing at. The stats are asked as many at once as the VFS
-   * reads, so the operands a batch did not answer (missing ones) cost one
-   * round between them, and the misses count toward the batch's memory like
-   * the VFS's own. A path a stat finds stays out, for its own read, which
-   * takes the stat from the running command's probe (`call`); so does a path
-   * whose stat fails. Mirrors Python's `_with_misses`.
+   * What the kept listings say of `scopes`, and out of `scopes` what need not be
+   * asked for. Where only stats are wanted that is every path they answer, a
+   * file this command listed answering with its row. A whole read leaves out
+   * folders, and files sized past the remaining budget. An explicit one also
+   * takes a name that a listing this command fetched proves absent; an older
+   * listing cannot rule out a file another client created. Mirrors Python's
+   * `_take_known`.
    */
-  private async *withMisses(
+  private async takeKnown(
+    scopes: Map<string, PathSpec>,
+    budget: number,
+    explicit: boolean,
+    rowsOnly: boolean,
+  ): Promise<Map<string, FileRead | MissingPathError>> {
+    const known = new Map<string, FileRead | MissingPathError>()
+    let left = budget
+    for (const [path, scope] of [...scopes]) {
+      let row: FileStat | null
+      try {
+        row = (await this.stored('stat', scope, this.index)) as FileStat | null
+      } catch (err) {
+        if (!isEnoent(err)) throw err
+        if (rowsOnly) scopes.delete(path)
+        else if (explicit && this.listedNow(scope)) known.set(path, new MissingPathError(scope))
+        continue
+      }
+      if (row === null) continue
+      const size = row.size ?? 0
+      if (rowsOnly && row.type === FileType.FILE && this.listedNow(scope))
+        known.set(path, { path: scope, data: new Uint8Array(), stat: row })
+      else if (rowsOnly || row.type === FileType.DIRECTORY || size > left) scopes.delete(path)
+      else left -= size
+    }
+    return known
+  }
+
+  /** Whether this command listed the folder that holds `scope`. */
+  private listedNow(scope: PathSpec): boolean {
+    return this.index.listedThisCommand(folderOf(indexKey(this.prefix, scope)))
+  }
+
+  /**
+   * `stream`'s rows and the `known` ones, which the index says of some of
+   * `scopes` and which count toward the batch's memory like the VFS's own.
+   * Under `explicit` then a miss for each of `scopes` they left out that a stat
+   * finds nothing at. The stats are asked as many at once as the VFS reads, so
+   * the operands a batch did not answer (missing ones) cost one round between
+   * them. A path a stat finds stays out, for its own read, which takes the stat
+   * from the running command's probe (`call`); so does a path whose stat fails.
+   * Mirrors Python's `_with_known`.
+   */
+  private async *withKnown(
     stream: AsyncIterable<FileRead | MissingPathError> | null,
     scopes: ReadonlyMap<string, PathSpec>,
-    absent: ReadonlyMap<string, PathSpec>,
+    known: ReadonlyMap<string, FileRead | MissingPathError>,
+    explicit: boolean,
   ): AsyncIterable<FileRead | MissingPathError> {
-    const seen = new Set(absent.keys())
+    const seen = new Set(known.keys())
     if (stream !== null) {
       try {
         for await (const row of stream) {
@@ -2952,8 +2999,8 @@ export class MountEntry {
         await closeQuietly(stream)
       }
     }
-    for (const scope of absent.values()) yield new MissingPathError(scope)
-    if (stream === null) return
+    yield* known.values()
+    if (stream === null || !explicit) return
     const left = [...scopes].filter(([virtual]) => !seen.has(virtual)).map(([, scope]) => scope)
     const missing = async (scope: PathSpec): Promise<boolean> => {
       try {

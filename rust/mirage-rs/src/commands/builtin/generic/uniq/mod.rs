@@ -6,6 +6,7 @@ use serde::Deserialize;
 
 use crate::commands::builtin::utils::integer::decimal_bytes;
 use crate::commands::builtin::utils::records::{Records, Take};
+use crate::utils::utf8::{Char, char_at};
 use crate::{Stream, StreamError, constants::WORK, parse_config};
 
 #[derive(Clone, Copy, Deserialize, PartialEq, Eq)]
@@ -31,6 +32,8 @@ struct Config {
     all_repeated: Option<Method>,
     group: Option<Method>,
     zero_terminated: bool,
+    /// Whether the locale is a UTF-8 one.
+    utf8: bool,
 }
 
 pub(crate) fn open(config: &[u8]) -> Result<Box<dyn Stream>, StreamError> {
@@ -51,8 +54,10 @@ pub(crate) fn open(config: &[u8]) -> Result<Box<dyn Stream>, StreamError> {
     }))
 }
 
-/// GNU uniq over bytes, in every locale: -f skips runs of blanks and the
-/// non-blanks after each, -s and -w count bytes, and -i folds ASCII only.
+/// GNU uniq: -f skips runs of blanks and the non-blanks after each, -s
+/// characters, -i folds ASCII only, and -w compares as many times the bytes of
+/// the key's first character as it says (coreutils 9.7). Outside UTF-8 a
+/// character is a byte.
 struct Uniq {
     config: Config,
     terminator: u8,
@@ -76,11 +81,15 @@ enum Phase {
         field: usize,
         blanks: bool,
     },
+    /// Skip as many characters from a place.
+    Skip(usize, usize),
     Compare(usize),
     Close,
     Prepare,
     Copy(usize),
     Plan,
+    /// Keep the current line in place of the one before it.
+    Hold(usize),
     Advance,
     Done,
 }
@@ -98,6 +107,37 @@ fn equal_key(left: &[u8], right: &[u8], ignore_case: bool) -> bool {
         left.eq_ignore_ascii_case(right)
     } else {
         left == right
+    }
+}
+
+/// The character that opens `text`, which is not empty: how many bytes it
+/// takes and whether it is blank. Any byte that opens none stands for itself.
+fn character(text: &[u8], utf8: bool) -> (usize, bool) {
+    if text[0].is_ascii() || !utf8 {
+        return (1, matches!(text[0], b' ' | b'\t'));
+    }
+    match char_at(text) {
+        // No space that forbids a break is blank.
+        Char::Whole(len, cp) => (
+            len,
+            matches!(cp, 0x1680 | 0x2000..=0x2006 | 0x2008..=0x200A | 0x205F | 0x3000),
+        ),
+        _ => (1, false),
+    }
+}
+
+impl Config {
+    /// The key of a line that opens at `start`.
+    fn key(&self, line: &[u8], start: usize) -> (usize, usize) {
+        let start = start.min(line.len());
+        let key = &line[start..];
+        let end = match self.check_chars {
+            Some(count) if !key.is_empty() => key
+                .len()
+                .min(count.saturating_mul(character(key, self.utf8).0)),
+            _ => key.len(),
+        };
+        (start, start + end)
     }
 }
 
@@ -141,13 +181,20 @@ impl Uniq {
                 {
                     self.blank();
                 }
+                self.repeated_groups += 1;
+            }
+            if self.count >= 2 && self.config.unique {
+                // -u leaves out each group's last line, so a line prints once
+                // the next one repeats it.
+                self.record(Source::First, 1);
+                self.phase = Phase::Hold(0);
+                return;
+            }
+            if self.count == 2 {
                 self.record(Source::First, 1);
             }
             if self.count >= 2 {
                 self.record(Source::Current, 1);
-            }
-            if self.count == 2 {
-                self.repeated_groups += 1;
             }
         } else if !(self.config.count || self.config.unique)
             && self.count == if self.config.repeated { 2 } else { 1 }
@@ -207,11 +254,11 @@ impl Uniq {
                         }
                         self.phase = Phase::Done;
                     }
-                    Take::Record((line, _)) if self.config.skip_fields == 0 => {
-                        let start = self.config.skip_chars.min(line.len());
-                        let end = start
-                            .saturating_add(self.config.check_chars.unwrap_or(usize::MAX))
-                            .min(line.len());
+                    Take::Record((line, _))
+                        if self.config.skip_fields == 0
+                            && (self.config.skip_chars == 0 || !self.config.utf8) =>
+                    {
+                        let (start, end) = self.config.key(line, self.config.skip_chars);
                         self.current_key = (start, end);
                         let key = &line[start..end];
                         let before = self
@@ -254,7 +301,7 @@ impl Uniq {
                         unreachable!()
                     };
                     while at < line.len() && field < self.config.skip_fields && work > 0 {
-                        let blank = matches!(line[at], b' ' | b'\t');
+                        let (len, blank) = character(&line[at..], self.config.utf8);
                         if !blanks && blank {
                             field += 1;
                             blanks = true;
@@ -263,25 +310,40 @@ impl Uniq {
                         if !blank {
                             blanks = false;
                         }
-                        at += 1;
+                        at += len;
                         work -= 1;
                     }
-                    if at == line.len() || field == self.config.skip_fields {
-                        let start = at.saturating_add(self.config.skip_chars).min(line.len());
-                        let end = start
-                            .saturating_add(self.config.check_chars.unwrap_or(usize::MAX))
-                            .min(line.len());
+                    self.phase = if at == line.len() || field == self.config.skip_fields {
+                        Phase::Skip(at, self.config.skip_chars)
+                    } else {
+                        Phase::Key { at, field, blanks }
+                    };
+                }
+                Phase::Skip(mut at, mut left) => {
+                    let Take::Record((line, _)) = self.records.peek_span(self.terminator) else {
+                        unreachable!()
+                    };
+                    if !self.config.utf8 {
+                        (at, left) = (at.saturating_add(left), 0);
+                    }
+                    while left > 0 && at < line.len() && work > 0 {
+                        at += character(&line[at..], true).0;
+                        left -= 1;
+                        work -= 1;
+                    }
+                    self.phase = if left > 0 && at < line.len() {
+                        Phase::Skip(at, left)
+                    } else {
+                        let (start, end) = self.config.key(line, at);
                         self.current_key = (start, end);
-                        self.phase = if self.first.is_some()
+                        if self.first.is_some()
                             && end - start == self.first_key.1 - self.first_key.0
                         {
                             Phase::Compare(0)
                         } else {
                             Phase::Close
-                        };
-                    } else {
-                        self.phase = Phase::Key { at, field, blanks };
-                    }
+                        }
+                    };
                 }
                 Phase::Compare(at) => {
                     let Take::Record((line, _)) = self.records.peek_span(self.terminator) else {
@@ -339,6 +401,24 @@ impl Uniq {
                     };
                 }
                 Phase::Plan => self.plan(),
+                Phase::Hold(at) => {
+                    let Take::Record((line, _)) = self.records.peek_span(self.terminator) else {
+                        unreachable!()
+                    };
+                    let end = line.len().min(at.saturating_add(work));
+                    let first = self.first.get_or_insert_with(Vec::new);
+                    if at == 0 {
+                        first.clear();
+                    }
+                    first.extend_from_slice(&line[at..end]);
+                    work -= end - at;
+                    self.phase = if end < line.len() {
+                        Phase::Hold(end)
+                    } else {
+                        self.first_key = self.current_key;
+                        Phase::Advance
+                    };
+                }
                 Phase::Advance => {
                     self.records.advance();
                     self.phase = Phase::Read;
@@ -451,8 +531,58 @@ mod tests {
         whole.0
     }
 
+    // Each from coreutils 9.7 under C.UTF-8.
     #[test]
-    fn keys_count_bytes_and_fold_ascii_only() {
+    fn utf8_keys_skip_characters_and_compare_as_many_of_the_firsts_bytes() {
+        for (options, input, want) in [
+            (r#""skip_chars":1"#, "élan\nÉlan\nelan\n", "élan\n"),
+            (r#""check_chars":1"#, "éa\nÉa\n", "éa\nÉa\n"),
+            (r#""check_chars":2"#, "éa\néb\n", "éa\néb\n"),
+            (r#""check_chars":2"#, "éabc\néabd\n", "éabc\n"),
+            (r#""check_chars":3"#, "abé\nabè\n", "abé\n"),
+            (r#""check_chars":4"#, "abé\nabè\n", "abé\nabè\n"),
+            (
+                r#""skip_chars":1,"check_chars":2"#,
+                "xéèa\nxéèb\n",
+                "xéèa\n",
+            ),
+            (
+                r#""skip_chars":1,"check_chars":2"#,
+                "xéè\nxéé\n",
+                "xéè\nxéé\n",
+            ),
+            (
+                r#""skip_fields":1"#,
+                "x\u{3000}a\ny\u{3000}b\n",
+                "x\u{3000}a\ny\u{3000}b\n",
+            ),
+            (r#""skip_fields":1"#, "x\u{a0}a\ny\u{a0}b\n", "x\u{a0}a\n"),
+            (
+                r#""skip_fields":1,"skip_chars":1"#,
+                "x éa\ny éa\n",
+                "x éa\n",
+            ),
+        ] {
+            let options = format!(r#"{{"utf8":true,{options}}}"#);
+            assert_eq!(
+                uniq(&options, input.as_bytes()),
+                want.as_bytes(),
+                "{options} {input}"
+            );
+        }
+        // A byte that opens no character is one of its own.
+        let (one, two) = (b"ab\xe2\x80x\n".as_slice(), b"ab\xe2\x81x\n".as_slice());
+        let both = [one, two].concat();
+        assert_eq!(uniq(r#"{"utf8":true,"skip_chars":3}"#, &both), both);
+        assert_eq!(uniq(r#"{"utf8":true,"skip_chars":4}"#, &both), one);
+        let giant = [vec![b'x'; WORK * 3], b"a\n".to_vec()].concat();
+        let input = [giant.clone(), giant.clone()].concat();
+        let options = format!(r#"{{"utf8":true,"skip_chars":{}}}"#, WORK * 2);
+        assert_eq!(run("uniq", &options, &[&input]).0, giant);
+    }
+
+    #[test]
+    fn keys_count_bytes_and_fold_ascii_only_outside_utf8() {
         let folded = uniq(r#"{"ignore_case":true}"#, "é\nÉ\nA\na".as_bytes());
         assert_eq!(folded, "é\nÉ\nA\n".as_bytes());
         let skipped = uniq(r#"{"skip_chars":1}"#, "éa\nèa\n".as_bytes());
@@ -479,6 +609,17 @@ mod tests {
         assert_eq!(
             uniq(r#"{"all_repeated":"separate"}"#, input),
             b"a\na\n\nc\nc\nc\n"
+        );
+        assert_eq!(
+            uniq(r#"{"all_repeated":"none","unique":true}"#, input),
+            b"a\nc\nc\n"
+        );
+        assert_eq!(
+            uniq(
+                r#"{"all_repeated":"separate","unique":true,"repeated":true,"ignore_case":true}"#,
+                b"a\nA\nb\nC\nc\nc"
+            ),
+            b"a\n\nC\nc\n"
         );
         assert_eq!(uniq(r#"{"group":"both"}"#, b"a\na\nb"), b"\na\na\n\nb\n\n");
         assert_eq!(uniq(r#"{"group":"both"}"#, b""), b"");

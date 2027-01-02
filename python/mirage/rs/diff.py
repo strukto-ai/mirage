@@ -92,11 +92,13 @@ async def compare_pair(
                 if sources[1] is not None:
                     await sources[1].aclose()
         stderr = stream.take_stderr()
+        found = json.loads(stream.metadata())
         return PairResult(
-            json.loads(stream.metadata())["outcome"],
+            found["outcome"],
             await kept.parts(),
             cast(Literal[0, 1, 2], stream.status()),
             (stderr,) if stderr else (),
+            "binary" in found,
         )
     except BaseException:
         await settle(owned_task(kept.close()))

@@ -23,6 +23,17 @@ import { StreamRefusal } from '../../../rs/errors.ts'
 import { refused } from '../../../rs/scan.ts'
 import { chainOutput, closeStream, openStream } from '../../../rs/stream.ts'
 
+// The options column checks as it reads them.
+const CHECKED = [
+  'table',
+  'json',
+  'fillrows',
+  'table_column',
+  'table_columns',
+  'output_width',
+  'table_columns_limit',
+]
+
 interface ColumnFlags {
   readonly table: boolean
   readonly separator: string | null
@@ -42,6 +53,8 @@ interface ColumnFlags {
   readonly noextreme: string | null
   readonly noHeadings: boolean
   readonly maxout: boolean
+  readonly headerRepeat: boolean
+  readonly typed: readonly string[]
 }
 
 function parseFlags(bag: Record<string, FlagValue>): ColumnFlags {
@@ -66,6 +79,8 @@ function parseFlags(bag: Record<string, FlagValue>): ColumnFlags {
     noextreme: text('table_noextreme'),
     noHeadings: fl.asBool('table_noheadings'),
     maxout: fl.asBool('table_maxout'),
+    headerRepeat: fl.asBool('table_header_repeat'),
+    typed: fl.typedOrder(...CHECKED),
   }
 }
 
@@ -79,6 +94,7 @@ function streamConfig(
   parsed: ColumnFlags,
   columns: string | null,
   inputs: number,
+  lines: string | null,
 ): Readonly<Record<string, JsonValue>> {
   return {
     table: parsed.table,
@@ -101,6 +117,9 @@ function streamConfig(
     noextreme: bytesOf(parsed.noextreme),
     no_headings: parsed.noHeadings,
     maxout: parsed.maxout,
+    header_repeat: parsed.headerRepeat,
+    lines,
+    typed: [...parsed.typed],
   }
 }
 
@@ -137,7 +156,9 @@ export function columnGeneric(
   const parsed = parseFlags(ctx.flags)
   const sources: ByteSource[] = []
   for (const path of paths) sources.push(stream(path))
-  const config = streamConfig(parsed, ctx.env?.COLUMNS ?? null, Math.max(1, sources.length))
+  const { COLUMNS, LINES } = ctx.env ?? {}
+  const inputs = Math.max(1, sources.length)
+  const config = streamConfig(parsed, COLUMNS ?? null, inputs, LINES ?? null)
   if (sources.length === 0) sources.push(ctx.stdin ?? new Uint8Array())
   const io = new IOResult()
   return Promise.resolve([columned(config, sources, io, ctx.signal), io])

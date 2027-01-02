@@ -79,7 +79,6 @@ async def tree(
         and not parsed.follow
     )
     local = any(lists_locally(mounts, path) for path in resolved)
-    reads = None if local else listing_reads(parsed, mounts, whole)
     read_tree: ReadTree = files.read_tree
     if (
         whole
@@ -94,6 +93,7 @@ async def tree(
             links_of(ctx),
             frozenset({".gitignore"} if parsed.gitignore else ()),
         )
+    reads = None if local else listing_reads(parsed, mounts, whole, read_tree)
     readdir, stat = tree_walk(
         read_tree, files.readdir, files.stat, whole, reads=reads
     )

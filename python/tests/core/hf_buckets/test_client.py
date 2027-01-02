@@ -43,6 +43,20 @@ async def test_the_client_owns_a_pool_that_close_drains():
     await acc.close()
 
 
+def test_the_calls_of_a_mount_share_one_operator():
+    # Each operator opens connections of its own.
+    acc = HfBucketsClient(HfBucketsConfig(bucket="org/b"))
+    assert acc.operator() is acc.operator()
+
+
+@pytest.mark.asyncio
+async def test_close_lets_go_of_the_operator():
+    acc = HfBucketsClient(HfBucketsConfig(bucket="org/b"))
+    operator = acc.operator()
+    await acc.close()
+    assert acc.operator() is not operator
+
+
 def test_bucket_path_applies_the_key_prefix_once():
     acc = HfBucketsClient(
         HfBucketsConfig(bucket="org/b", key_prefix="/lead/trail/")

@@ -19,6 +19,26 @@
         "A",
         "c"
       ]
+    },
+    {
+      "id": "od_strings_stop_where_the_count_does",
+      "seq": 120000163,
+      "targets": [
+        "ram",
+        "opfs",
+        "disk"
+      ],
+      "command": "printf 'abc\\0defg\\0h\\0longer one' > /data/ods; od -S 3 -N 8 /data/ods; od -S 4 -N 8 /data/ods; od -S 3 -N 30 /data/ods; od -A d -S 1 -N 2 /data/ods",
+      "expect": {
+        "exit": 0,
+        "stdout": "0000000 abc\n0000003 defg\n0000000 abc\n0000004 defg\n18446744073709551615 ab\n",
+        "stderr": ""
+      },
+      "flags": [
+        "S",
+        "N",
+        "A"
+      ]
     }
   ]
 }

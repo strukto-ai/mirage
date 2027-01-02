@@ -24,18 +24,21 @@ import { GREP_STDIN_LABEL, STDIN_OPERAND } from '../utils/constants.ts'
 import { linkResolver } from '../utils/links.ts'
 import { operandLabel } from '../utils/stream.ts'
 import { decompressInputs } from './decompress.ts'
-import { endsEarly, listingMode, maxCount } from './grep.ts'
+import { endsEarly, maxCount } from './grep.ts'
 import type { GrepFlags } from '../types.ts'
 import { exitCodeFor } from '../grep_scan.ts'
 import { openGrep, streamConfig, streamInput } from '../grep_stream.ts'
 import { OutputStream, closeQuietly, ensureStream } from '../../../io/stream.ts'
-import { closeStream } from '../../../rs/stream.ts'
+import { closeStream, type OpenStream } from '../../../rs/stream.ts'
 import { concat } from '../../../stdlib/bytes.ts'
 
 const ZGREP_NO_PATTERN = "zgrep: missing pattern; try `zgrep --help' for help"
 
 function parseFlags(fl: FlagView, neverMatch: boolean): GrepFlags {
-  const [filesOnly, filesWithoutMatch] = listingMode(fl)
+  // -l and -L list names whatever -q says, and -l wins in either order
+  // (zgrep 1.13).
+  const filesOnly = fl.asBool('files_with_matches')
+  const filesWithoutMatch = fl.asBool('files_without_match') && !filesOnly
   const count = maxCount(fl)
   return {
     ignoreCase: fl.asBool('ignore_case'),
@@ -50,7 +53,7 @@ function parseFlags(fl: FlagView, neverMatch: boolean): GrepFlags {
     withFilename: fl.asBool('with_filename'),
     noFilename: fl.asBool('no_filename'),
     onlyMatching: fl.asBool('only_matching'),
-    quiet: fl.asBool('quiet') && count !== 0,
+    quiet: fl.asBool('quiet') && count !== 0 && !filesOnly && !filesWithoutMatch,
     wholeWord: fl.asBool('word_regexp'),
     lineRegexp: fl.asBool('line_regexp'),
     maxCount: count,
@@ -78,41 +81,52 @@ export async function zgrepGeneric(
   if (resolution.pattern === null) {
     return [null, new IOResult({ exitCode: 2, stderr: encodeText(ZGREP_NO_PATTERN + '\n') })]
   }
+  const resolver = linkResolver(ctx)
+  const decompressed = (p: PathSpec): ReturnType<typeof decompressInputs> =>
+    decompressInputs([p], read, {
+      stdin: ctx.stdin,
+      toStdout: true,
+      force: true,
+      quiet: true,
+      ...(stat !== undefined ? { stat } : {}),
+      resolver,
+    })
   let f: GrepFlags
+  let stream: OpenStream
+  let warnings: Uint8Array
   try {
     f = parseFlags(fl, resolution.neverMatch)
+    const pattern = resolution.neverMatch ? null : resolution.pattern
+    // The grep that zgrep runs on a file ends before it counts.
+    if (endsEarly(f, pattern)) f.countOnly = false
+    ;[stream, warnings] = await openGrep(
+      streamConfig(
+        f,
+        f.maxCount === 0 ? null : pattern,
+        utf8Locale(ctx.env),
+        'none',
+        fl.asList('file'),
+      ),
+    )
   } catch (err) {
     if (!(err instanceof UsageError)) throw err
-    return [null, new IOResult({ exitCode: 2, stderr: encodeText(err.message + '\n') })]
+    // Each file's grep refuses the line.
+    const said: Uint8Array[] = []
+    for (const p of paths.length > 0 ? paths : [STDIN_OPERAND]) {
+      const [body, io] = await decompressed(p)
+      await closeQuietly(body)
+      said.push(await io.materializeStderr(), encodeText(err.message + '\n'))
+    }
+    return [null, new IOResult({ exitCode: err.exitCode, stderr: concat(said) })]
   }
-  const pattern = resolution.neverMatch ? null : resolution.pattern
-  // The grep that zgrep runs on a file ends before it counts.
-  if (endsEarly(f, pattern)) f.countOnly = false
-  const [stream, warnings] = await openGrep(
-    streamConfig(
-      f,
-      f.maxCount === 0 ? null : pattern,
-      utf8Locale(ctx.env),
-      'none',
-      fl.asList('file'),
-    ),
-  )
-  const showFilename = f.withFilename || (paths.length > 1 && !f.noFilename)
-  const resolver = linkResolver(ctx)
-  const result = new IOResult({ exitCode: 1, stderr: warnings.length ? warnings : null })
+  const showFilename = !f.noFilename && (f.withFilename || paths.length > 1)
+  const result = new IOResult({ exitCode: 1 })
   async function* run(): AsyncGenerator<Uint8Array> {
     let anyMatch = false
     let failed = false
     try {
       for (const p of paths.length > 0 ? paths : [STDIN_OPERAND]) {
-        const [body, io] = await decompressInputs([p], read, {
-          stdin: ctx.stdin,
-          toStdout: true,
-          force: true,
-          quiet: true,
-          ...(stat !== undefined ? { stat } : {}),
-          resolver,
-        })
+        const [body, io] = await decompressed(p)
         const selected = new IOResult({ exitCode: 1 })
         try {
           yield* streamInput(
@@ -131,6 +145,7 @@ export async function zgrepGeneric(
           failed ||= io.exitCode === 1 || selected.exitCode === 2
           const diagnostic = concat([
             await io.materializeStderr(),
+            warnings,
             await selected.materializeStderr(),
           ])
           if (diagnostic.length)

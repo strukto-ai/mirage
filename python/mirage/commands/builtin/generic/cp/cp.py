@@ -398,7 +398,9 @@ async def cp_generic(
     trees = SourceTrees(
         walker or own_walk,
         look,
-        lambda src: before_full_walk(dispatch, src, "cp"),
+        lambda src, directory: before_full_walk(
+            dispatch, src, "cp", directory=directory
+        ),
         links,
         ahead,
         concurrent_reads,

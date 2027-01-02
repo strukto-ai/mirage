@@ -409,7 +409,7 @@ export async function askBeforeWalks(
   if (stat === undefined || readdir === undefined) return
   for (const path of paths)
     if (path.rawPath !== '-' && (await isDirectory(stat, path)))
-      await beforeFullWalk(dispatch, path, 'gzip')
+      await beforeFullWalk(dispatch, path, 'gzip', { directory: true })
 }
 
 /** The output -N names from the stored name: its last component, beside the

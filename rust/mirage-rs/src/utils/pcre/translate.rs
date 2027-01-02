@@ -10,6 +10,7 @@
 
 use std::cell::RefCell;
 use std::collections::BTreeSet;
+use std::iter::once;
 
 use regex_syntax::hir::{Class, Hir, HirKind, Look, Repetition};
 
@@ -115,6 +116,16 @@ pub(crate) struct Mode {
     pub(crate) inside: bool,
 }
 
+/// Where PCRE2 tries a pattern, past the place a search begins at.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Tries {
+    Everywhere,
+    /// Where lines start, for a pattern that starts with `^` or `.*`.
+    LineStarts,
+    /// Nowhere, for one that starts with a `.*` whose `.` takes a newline too.
+    Nowhere,
+}
+
 /// The fancy-regex source, whether the whole pattern folds case, and an
 /// extended POSIX expression every match of it also matches (assertions
 /// dropped, back-references and sets widened to any character), for
@@ -135,6 +146,9 @@ pub(crate) struct Translated {
     /// over whole. PCRE2 does so in CRLF mode, except for a pattern that names
     /// a CR or an LF and is tried elsewhere than where lines start.
     pub(crate) whole_crlf: bool,
+    /// Where a search goes on. Over UTF-8 no match starts at a place this
+    /// leaves out, while a byte that is not parts the text in two.
+    pub(crate) tries: Tries,
     /// A `\K` is in the pattern, so a match can start past where its attempt
     /// began.
     pub(crate) keeps: bool,
@@ -259,10 +273,15 @@ impl Frame {
 enum First {
     /// Nothing yet: the piece opens or closes a group.
     Nothing,
-    /// A `.`, which a `*` makes a line's start.
+    /// A `.`, which a `*` makes a line's start, or the search's own where it
+    /// takes a newline too (`Any`).
     Dot,
-    /// Where a line starts: at `^`, or at `.*`, with the groups around those.
+    Any,
+    /// Where a line starts: at `^`, or at `.*`, with the groups around that
+    /// one, the whole pattern first, as 0.
     Line(Vec<usize>),
+    /// Where the search began, in the same way.
+    Search(Vec<usize>),
     Other,
 }
 
@@ -273,6 +292,10 @@ impl First {
             (Self::Line(mut groups), Self::Line(more)) => {
                 groups.extend(more);
                 Self::Line(groups)
+            }
+            (Self::Search(mut groups), Self::Search(more)) => {
+                groups.extend(more);
+                Self::Search(groups)
             }
             _ => Self::Other,
         }
@@ -593,9 +616,10 @@ impl Translator {
             return Err(self.fail(TOO_LARGE, Some(self.src.len())));
         }
         let joined = join(std::mem::take(&mut self.out));
+        let tries = self.tries(&joined);
         let whole_crlf = self.mode.crlf
             && starts_at_newline(&joined.hir)
-            && (!self.names_newline || self.goes_by_line(&joined));
+            && (!self.names_newline || tries == Tries::LineStarts);
         // `Look::StartLF` holds after a `\n` that ends the subject too.
         let exact = self.exact
             && !whole_crlf
@@ -610,6 +634,7 @@ impl Translator {
             hir: joined.hir,
             tied: self.tied,
             whole_crlf,
+            tries,
             keeps: self.keeps,
             behind: self.behind,
             groups: self.groups,
@@ -617,15 +642,23 @@ impl Translator {
         })
     }
 
-    /// Whether PCRE2 tries the pattern only where lines start: every way
-    /// through it starts with `^`, or with a `.*` that no back-reference
-    /// repeats, and it cannot look for one of two letters instead.
-    fn goes_by_line(&self, whole: &Piece) -> bool {
-        let First::Line(groups) = &whole.first else {
-            return false;
+    /// Where PCRE2 goes on to try the pattern: only where lines start when
+    /// every way through it starts with `^`, or with a `.*` that no
+    /// back-reference repeats, and it cannot look for one of two letters
+    /// instead.
+    fn tries(&self, whole: &Piece) -> Tries {
+        let (groups, tries) = match &whole.first {
+            First::Line(groups) => (groups, Tries::LineStarts),
+            First::Search(groups) => (groups, Tries::Nowhere),
+            _ => return Tries::Everywhere,
         };
         let repeated = |(number, _): &(usize, usize)| groups.contains(number);
-        !self.backrefs.iter().any(repeated) && !few_starts(&whole.hir, self.folded)
+        if self.backrefs.iter().any(repeated)
+            || tries == Tries::LineStarts && few_starts(&whole.hir, self.folded)
+        {
+            return Tries::Everywhere;
+        }
+        tries
     }
 
     fn skip_space(&mut self) {
@@ -682,7 +715,7 @@ impl Translator {
             '.' => {
                 self.pos += 1;
                 let (cs, first) = if self.flags.s {
-                    (charset::all(), First::Other)
+                    (charset::all(), First::Any)
                 } else {
                     (self.within_line(), First::Dot)
                 };
@@ -1152,7 +1185,7 @@ impl Translator {
         let edge = frame.kind == Kind::Ahead && self.edge(&frame);
         self.out.push(closer);
         let mut whole = join(self.out.drain(frame.out_start..));
-        if frame.negative || !matches!(whole.first, First::Line(_)) {
+        if frame.negative || !matches!(whole.first, First::Line(_) | First::Search(_)) {
             whole.first = First::Other;
         }
         self.exact &= frame.kind != Kind::Atomic;
@@ -1336,11 +1369,18 @@ impl Translator {
             sub: Box::new(body.hir),
         });
         let plain = self.stack.iter().all(|frame| frame.kind == Kind::Group);
+        let groups = self.stack.iter().filter_map(|frame| frame.group);
+        let around = || once(0).chain(groups.clone()).collect();
+        // A count that gives nothing back is an atomic group, where `.*`
+        // starts no line. `++` is none, nor is `{1,}+`.
+        let atomic = suffix == Some('+') && (low > 1 || high.is_some());
         let first = match body.first {
-            First::Line(groups) if low > 0 => First::Line(groups),
-            First::Dot if plain && low == 0 && high.is_none() => {
-                First::Line(self.stack.iter().filter_map(|frame| frame.group).collect())
+            First::Line(groups) | First::Search(groups) if atomic && !groups.is_empty() => {
+                First::Other
             }
+            first @ (First::Line(_) | First::Search(_)) if low > 0 => first,
+            First::Dot if plain && low == 0 && high.is_none() => First::Line(around()),
+            First::Any if plain && low == 0 && high.is_none() => First::Search(around()),
             _ => First::Other,
         };
         self.out

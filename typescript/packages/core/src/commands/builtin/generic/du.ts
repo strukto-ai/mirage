@@ -890,7 +890,7 @@ async function duOne(
   computeEntries: ComputeEntries,
   flags: DuFlags,
   mounts: MountView | null,
-  directories?: () => readonly string[],
+  directories?: (path: PathSpec) => readonly string[],
   times?: () => ReadonlyMap<string, string>,
 ): Promise<[string[], number, PathRecord[] | null, Newest | undefined]> {
   const label = path.rawPath
@@ -923,13 +923,14 @@ async function duOne(
     const at = stamped.get(virtual)
     return at === undefined ? {} : { modified: at }
   }
+  const seen = directories?.(path) ?? []
   const met = dropShadowed(
-    (directories?.() ?? [])
+    seen
       .filter((d) => norm(d).startsWith(under))
       .map((d): PathRecord => ({ path: PathSpec.fromStrPath(d), run, ...timeOfPath(d) })),
     roots,
   )
-  const walked = (directories?.() ?? []).some((d) => norm(d) === rootKey)
+  const walked = seen.some((d) => norm(d) === rootKey)
   const ownRecord: PathRecord = { path, run, ...timeOfPath(path.virtual) }
   if (found.length === 0 && met.length === 0 && !walked) {
     // A backend that can only produce a size degrades to one total; it
@@ -1012,7 +1013,7 @@ async function duOne(
  * directories a walk could not open (a rule refused them below the operand):
  * GNU names each one, counts what it could, and exits 1; the line is spelled
  * as the operand was typed, and follows the unreadable-operand lines since
- * those are known before any walk. `directories` is read after each operand's
+ * those are known before any walk. `directories` is asked after an operand's
  * walk for every directory it met, so one no file points at (empty, or
  * refused) still gets GNU's row. `inaccessible` is read after the walks for
  * each link `-L` could not follow, with the strerror GNU adds for a chain
@@ -1027,7 +1028,7 @@ export async function du(
   stopped?: () => readonly string[],
   mounts: MountView | null = null,
   unreadable?: () => readonly string[],
-  directories?: () => readonly string[],
+  directories?: (path: PathSpec) => readonly string[],
   inaccessible?: () => readonly (readonly [string, string | null])[],
   // Asked before each operand's walk whether an earlier one already counted
   // it, which GNU then skips without a row.
@@ -1143,7 +1144,7 @@ export async function duGeneric(
   computeEntries: ComputeEntries,
   stopped?: () => readonly string[],
   unreadable?: () => readonly string[],
-  directories?: () => readonly string[],
+  directories?: (path: PathSpec) => readonly string[],
   inaccessible?: () => readonly (readonly [string, string | null])[],
   repeated?: (p: PathSpec) => boolean,
   times?: () => ReadonlyMap<string, string>,

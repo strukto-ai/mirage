@@ -12,7 +12,7 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from dataclasses import replace
+from dataclasses import dataclass, field, replace
 
 from mirage.commands.builtin.constants import OPERAND_CONCURRENCY
 from mirage.commands.builtin.generic.crossmount.constants import (
@@ -52,6 +52,53 @@ from mirage.workspace.files import Files
 # The flags that shape only the rendering: every mount measures without
 # them, and the line renders once.
 RENDERING = frozenset({"summarize", "max_depth"})
+# What --inodes takes back, which each mount's du would warn of again.
+INEFFECTIVE = frozenset({"apparent_size", "bytes"})
+
+
+@dataclass(slots=True)
+class _Measured:
+    """What one operand's walks met.
+
+    Args:
+        path (PathSpec): the operand.
+        rows (list[PathRecord]): the files and directories below it.
+        shown (bool): whether the operand has a row.
+        folder (bool): whether it is a folder, whose own blocks count with
+            nothing left below it.
+    """
+
+    path: PathSpec
+    rows: list[PathRecord] = field(default_factory=list)
+    shown: bool = False
+    folder: bool = False
+
+    def directories(self) -> list[str]:
+        """Each directory among them, the operand's own first."""
+        own = [self.path.virtual] if self.folder else []
+        return own + [r.path.virtual for r in self.rows if r.size is None]
+
+
+def _count_once(operands: list[_Measured]) -> None:
+    """Leave out what an earlier operand counted: what it found below a later
+    one, or that operand whole, which then has no row.
+
+    Args:
+        operands (list[_Measured]): the line's operands, in its order.
+    """
+    counted: set[str] = set()
+    for operand in operands:
+        if not operand.shown:
+            continue
+        name = operand.path.virtual.rstrip("/")
+        operand.shown = name not in counted
+        operand.rows = [
+            row
+            for row in operand.rows
+            if row.path.virtual.rstrip("/") not in counted
+        ]
+        counted.add(name)
+        counted.update(r.path.virtual.rstrip("/") for r in operand.rows)
 
 
 async def run_du(
@@ -105,11 +152,13 @@ async def run_du(
     )
     if isinstance(rendering, IOResult):
         return None, rendering
-    bounded = FlagView(flags, spec=SPECS["du"]).as_bool("one_file_system")
+    view = FlagView(flags, spec=SPECS["du"])
+    bounded = view.as_bool("one_file_system")
     resolved = {k: v for k, v in flags.items() if k != "exclude_from"}
     if rendering.excludes:
         resolved["exclude"] = list(rendering.excludes)
-    measuring = {k: v for k, v in resolved.items() if k not in RENDERING}
+    unused = RENDERING | INEFFECTIVE if rendering.inodes else RENDERING
+    measuring = {k: v for k, v in resolved.items() if k not in unused}
     # Each start is then one mount's own part, and keeps only what that
     # mount owns: a part walked through the dispatcher reaches the mounts
     # below it too, which measure themselves.
@@ -146,46 +195,51 @@ async def run_du(
         paths, plan, [io.exit_code != 0 for io in ios], dispatch
     )
     done = [(step, io) for step, io, keep in zip(plan, ios, kept) if keep]
-    found: list[list[PathRecord]] = [[] for _ in paths]
-    present = [False] * len(paths)
+    operands = [_Measured(path) for path in paths]
     merged = IOResult()
     for (index, start), io in done:
+        operand = operands[index]
         owner = mounts.root_of(start.virtual) if mounts else None
         owned = [
             r
             for r in io.records or []
             if mounts is None or mounts.root_of(r.path.virtual) == owner
         ]
-        if start is paths[index]:
-            present[index] = bool(io.records)
-        elif all(
+        # A file walks to itself.
+        folder = all(
             leaf.rstrip("/") != start.virtual.rstrip("/")
             for leaf, _ in leaves_of(owned)
-        ):
+        )
+        if start is operand.path:
+            operand.shown = bool(io.records)
+            operand.folder = folder
+        elif folder:
             # A mount root holding nothing still gets its row, unless
             # the mount is one file (/.bash_history).
-            found[index].append(PathRecord(start, index))
+            operand.rows.append(PathRecord(start, index))
         # A run's record of its own start is left out: the line renders
         # the operand's row from the operand, and a mount root's as above.
-        found[index].extend(
+        operand.rows.extend(
             replace(r, run=index)
             for r in owned
             if r.size is not None
             or r.path.virtual.rstrip("/") != start.virtual.rstrip("/")
         )
         merged = await merged.merge(io)
+    if not view.as_bool("count_links"):
+        _count_once(operands)
     targets: list[PathSpec] = []
-    measured: dict[PathSpec, list[PathRecord]] = {}
+    measured: dict[PathSpec, _Measured] = {}
     records: list[PathRecord] = []
-    for index, path in enumerate(paths):
-        if present[index]:
-            target = virtual_key(path)
+    for index, operand in enumerate(operands):
+        if operand.shown:
+            target = virtual_key(operand.path)
             targets.append(target)
-            measured[target] = found[index]
-            records += [PathRecord(target, index), *found[index]]
+            measured[target] = operand
+            records += [PathRecord(target, index), *operand.rows]
 
     async def entries(path: PathSpec) -> tuple[list[tuple[str, int]], int]:
-        counted = leaves_of(measured[path])
+        counted = leaves_of(measured[path].rows)
         return counted, sum(size for _, size in counted)
 
     async def size(path: PathSpec) -> int:
@@ -202,12 +256,7 @@ async def run_du(
         compute_size=size,
         compute_entries=entries,
         flags=rendering,
-        directories=lambda: [
-            r.path.virtual
-            for rows in measured.values()
-            for r in rows
-            if r.size is None
-        ],
+        directories=lambda path: measured[path].directories(),
         times=lambda: stamped,
     )
     merged.stderr = out.stderr + await materialize(merged.stderr)

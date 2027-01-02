@@ -58,6 +58,28 @@
         "stdout": "2\n9\n9\n2\n10\n10\n2\n9\n9\n2\n9\n9\nf\ng\n",
         "stderr": ""
       }
+    },
+    {
+      "id": "ls_zero_takes_back_the_format_and_quoting_before_it",
+      "seq": 120000172,
+      "targets": [
+        "ram",
+        "disk",
+        "s3"
+      ],
+      "command": "mkdir -p /data/lz; cd /data/lz; : > 'a b'; : > c; : > 'it'; for o in '-C --zero' '--zero -C' '-m --zero' '-Q --zero' '--zero -Q' '-Cs --zero'; do ls $o | tr '\\0' '@'; echo; done",
+      "expect": {
+        "exit": 0,
+        "stdout": "a b@c@it@\na b  c\tit@\na b@c@it@\na b@c@it@\n\"a b\"@\"c\"@\"it\"@\ntotal 0@0 a b@0 c@0 it@\n",
+        "stderr": ""
+      },
+      "flags": [
+        "C",
+        "zero",
+        "m",
+        "Q",
+        "s"
+      ]
     }
   ]
 }

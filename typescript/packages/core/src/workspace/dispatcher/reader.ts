@@ -343,6 +343,15 @@ export class NamespaceReader implements NamespaceLinks {
         row.workspaceLimits ?? {},
         profile,
       )
+    const landing = (path: string): string => {
+      try {
+        return posixNormpath(this.follow(path))
+      } catch (err) {
+        if (!(err instanceof CycleError)) throw err
+        logger.debug?.(`${path} lands nowhere: ${err.message}`)
+        return path
+      }
+    }
     return {
       descendants: below,
       visibleDescendants: (path: string) => {
@@ -351,15 +360,7 @@ export class NamespaceReader implements NamespaceLinks {
       },
       isRoot: (path: string) => !crossing && this.served().some((m) => m.prefix === normDir(path)),
       rootOf: (path: string) => owner(path)?.prefix ?? '/',
-      landing: (path: string) => {
-        try {
-          return posixNormpath(this.follow(path))
-        } catch (err) {
-          if (!(err instanceof CycleError)) throw err
-          logger.debug?.(`${path} lands nowhere: ${err.message}`)
-          return path
-        }
-      },
+      landing,
       answers: (path: string, name: string) =>
         !crossing && (owner(path)?.calls?.has(name) ?? false),
       searchable: (path: string) => (crossing ? null : (owner(path)?.searchable ?? null)),
@@ -389,7 +390,9 @@ export class NamespaceReader implements NamespaceLinks {
       },
       concurrentReads: (path: string) => owner(path)?.concurrentReads ?? 1,
       local: (path: string) => owner(path)?.local ?? false,
+      namedPipes: (path: string) => owner(landing(path))?.namedPipes ?? false,
       keepsListings: (path: string) => owner(path)?.keepsListings ?? false,
+      keepsStat: (path: string) => owner(path)?.keepsStat?.(path) ?? Promise.resolve(false),
       keepsBodies: (path: string) => owner(path)?.keepsBodies ?? false,
       pinned: (path: string) => owner(path)?.pinned?.(path) ?? false,
     }

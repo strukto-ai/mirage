@@ -19,6 +19,7 @@ from mirage.commands.builtin.generic.ls import (
     laid_out,
     link_mode,
     ls,
+    name_widths,
     parse_flags,
     probe_operand,
     sort_by_version,
@@ -45,7 +46,6 @@ from mirage.types import (
     PathSpec,
 )
 from mirage.utils.key_prefix import mounted_path
-from mirage.utils.width import text_width
 from mirage.vfs.machine.config import MachineVFSConfig
 from mirage.vfs.machine.machine import MachineVFS
 from mirage.vfs.ram import RAMVFS
@@ -418,7 +418,7 @@ async def test_ls_all_measures_each_name_once_for_width_sort():
         tree[f"/{name}"] = _file(name, 1, "2026-01-01T00:00:00Z")
     readdir, stat = _make_fs_backend(tree)
     with patch(
-        "mirage.commands.builtin.generic.ls.text_width", wraps=text_width
+        "mirage.commands.builtin.generic.ls.name_widths", wraps=name_widths
     ) as measured:
         output, io = await ls(
             [_spec("/")],
@@ -433,7 +433,8 @@ async def test_ls_all_measures_each_name_once_for_width_sort():
             == b".\n..\napple.txt\nBanana.txt\nCHERRY.txt\n"
         )
     assert (io.exit_code, io.stderr or b"") == (LS_OK, b"")
-    assert measured.call_count == 5
+    measured.assert_called_once()
+    assert len(measured.call_args.args[0]) == 5
 
 
 @pytest.mark.asyncio
@@ -656,6 +657,29 @@ async def test_recursive_ls_lists_each_directory_as_the_walk_reaches_it():
 
 
 @pytest.mark.asyncio
+async def test_recursive_ls_asks_the_batch_for_its_operands_alone():
+    # Each ask goes through the dispatcher, and a folder the walk opens is
+    # known to be one.
+    tree = {"/dir": _dir("dir"), "/dir/a": _dir("a"), "/dir/a/x": _file("x")}
+    readdir, stat = _make_fs_backend(tree)
+    asked: list[str] = []
+
+    async def batch_stat(p: PathSpec) -> FileStat | None:
+        asked.append(p.virtual)
+        return None
+
+    out, _ = await ls(
+        [_spec("/dir")],
+        readdir=readdir,
+        stat=stat,
+        flags=LsFlags(recursive=True),
+        batch_stat=batch_stat,
+    )
+    assert await materialize(out) == b"/dir:\na\n\n/dir/a:\nx\n"
+    assert asked == ["/dir"]
+
+
+@pytest.mark.asyncio
 async def test_recursive_ls_closed_early_reports_an_operand_it_never_reached():
     tree = {
         "/a": _dir("a"),
@@ -704,6 +728,63 @@ def _mount_view(*roots: str) -> MountView:
         is_root=lambda p: p.rstrip("/") in roots,
         root_of=lambda p: "/",
     )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("kept", "beside"), [(True, ["/dir"]), (False, ["/dir", "/dir/a"])]
+)
+async def test_ls_asks_for_dot_rows_beside_a_listing_unless_the_walk_has_them(
+    kept, beside
+):
+    tree = {
+        "/": _dir("/"),
+        "/dir": _dir("dir"),
+        "/dir/a": _dir("a"),
+        "/dir/a/x": _file("x"),
+    }
+    readdir, stat = _make_fs_backend(tree)
+    events: list[tuple[str, str]] = []
+
+    async def slow(p: PathSpec, index=None) -> list[str]:
+        for _ in range(5):
+            await asyncio.sleep(0)
+        events.append(("listed", p.virtual))
+        return await readdir(p)
+
+    async def stat_path(virtual: str) -> FileStat:
+        events.append(("stat", virtual))
+        return await stat(_spec(virtual))
+
+    out, io = await ls(
+        [_spec("/dir")],
+        readdir=slow,
+        stat=stat,
+        flags=LsFlags(
+            recursive=True, show_dot_entries=True, layout=LsFormat.VERBOSE
+        ),
+        mounts=replace(
+            _mount_view(),
+            concurrent_reads=lambda _: 8,
+            keeps_listings=lambda _: kept,
+        ),
+        stat_path=stat_path,
+    )
+    rows = (await materialize(out)).decode().splitlines()
+    assert [row.rpartition(" ")[2] for row in rows if row.startswith("d")] == [
+        ".",
+        "..",
+        "a",
+        ".",
+        "..",
+    ]
+    assert io.exit_code == LS_OK
+    assert [
+        directory
+        for directory in ("/dir", "/dir/a")
+        if events.index(("stat", directory))
+        < events.index(("listed", directory))
+    ] == beside
 
 
 @pytest.mark.asyncio
@@ -1108,7 +1189,8 @@ def test_parse_flags_accepts_an_unambiguous_prefix(flags, attr, expected):
         ({"classify": "never"}, LsIndicator.NONE),
         ({"classify": "always", "p": True}, LsIndicator.SLASH),
         ({"p": True, "indicator_style": "c"}, LsIndicator.CLASSIFY),
-        ({"file_type": True, "classify": "no"}, LsIndicator.NONE),
+        ({"file_type": True, "classify": "no"}, LsIndicator.FILE_TYPE),
+        ({"p": True, "classify": "auto"}, LsIndicator.SLASH),
     ],
 )
 def test_parse_flags_the_last_indicator_spelling_wins(flags, indicator):
@@ -1400,7 +1482,7 @@ def test_a_pattern_skips_a_leading_dot_only_where_it_spells_one():
 
 
 def test_rows_lay_out_in_columns_across_or_with_commas():
-    rows = ["aaaa", "bbbb", "cccc", "dddd"]
+    rows = [("", name, "") for name in ("aaaa", "bbbb", "cccc", "dddd")]
     assert laid_out(rows, LsFormat.VERTICAL, 22, 8) == [
         "aaaa  cccc",
         "bbbb  dddd",
@@ -1413,8 +1495,25 @@ def test_rows_lay_out_in_columns_across_or_with_commas():
         "aaaa, bbbb, cccc,",
         "dddd",
     ]
-    assert laid_out(rows, LsFormat.SINGLE_COLUMN, 22, 8) == rows
-    assert laid_out(["a\udcffb"], LsFormat.VERTICAL, None, 8) == ["a\udcffb"]
+    marked = [("4 ", "a", "/"), ("8 ", "b", "")]
+    assert laid_out(marked, LsFormat.SINGLE_COLUMN, 22, 8) == ["4 a/", "8 b"]
+    assert laid_out([("", "a\udcffb", "")], LsFormat.VERTICAL, None, 8) == [
+        "a\udcffb"
+    ]
+
+
+def test_a_name_the_locale_cannot_print_counts_as_ls_counts_it():
+    # coreutils 9.7: -1 in UTF-8, its printable ASCII elsewhere.
+    names = ["größe λ", "tab\tname", "a\udcffb"]
+    assert name_widths(names) == [7, -1, -1]
+    assert name_widths(names, utf8=False) == [4, 7, 2]
+    assert name_widths(["a b", "c"], lambda name: f"'{name}'") == [5, 3]
+    rows = [("", name, "") for name in ("sub", "tab\tname", "with space")]
+    wide = [("", "x" * 20, ""), *rows]
+    # The second column is too wide before the name that counts as -1.
+    assert laid_out(wide, LsFormat.VERTICAL, 24, 8) == [
+        "".join(row) for row in wide
+    ]
 
 
 @pytest.mark.asyncio
@@ -3408,6 +3507,47 @@ GNU_LS = [
         "",
         "ls: invalid line width: 'x'\n",
         2,
+    ),
+    (
+        "touch 'a b' c; ls -C --zero | tr '\\0' @; echo; ls --zero -C | tr "
+        "'\\0' @; ls -Q --zero | tr '\\0' @; echo; ls --zero -Q | tr '\\0' @",
+        'a b@c@\na b  c@a b@c@\n"a b"@"c"@',
+        "",
+        0,
+    ),
+    (
+        "touch a b; ls -q --zero -m | tr '\\0' @; ls -l --zero | wc -l",
+        "a, b@0\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir d; touch f; ls -p --classify=never; ls --file-type "
+        "--classify=auto; ls -p -F",
+        "d/\nf\nd/\nf\nd/\nf\n",
+        "",
+        0,
+    ),
+    (
+        "touch $'t\\tb' c x~; LC_ALL=C.UTF-8 ls -C -w 40; LC_ALL=C ls -C -w "
+        "40; ls -C -w 40",
+        "c  t\tb    x~\nc  t\tb  x~\nc  t\tb  x~\n",
+        "",
+        0,
+    ),
+    (
+        "touch $'t\\tab' a größe; LC_ALL=C.UTF-8 ls --sort=width; LC_ALL=C "
+        "ls --sort=width",
+        "t\tab\na\ngröße\na\ngröße\nt\tab\n",
+        "",
+        0,
+    ),
+    (
+        "touch aaaa bb cccc d; ls -s -m | tail -n 1 | tr -d 0-9; ls -C -w 12 "
+        "-F; ls -x -w 12",
+        " aaaa,  bb,  cccc,  d\naaaa  cccc\nbb    d\naaaa  bb\ncccc  d\n",
+        "",
+        0,
     ),
 ]
 

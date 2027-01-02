@@ -249,6 +249,14 @@ fn a_byte_that_is_not_utf8_parts_the_text_around_it() {
         (r"b\K\w", b"b\xffb bb", &[(5, 6)]),
         (r"(a)\1", b"\xffaa aa", &[(1, 3), (4, 6)]),
         (r"(?<!x)aa", b"aa \xff aa", &[(0, 2), (5, 7)]),
+        // A `.*` is not tried past one, but for one in an atomic group, as a
+        // count that gives nothing back makes and `++` does not.
+        (r"(?s)(?:.*?a){1}b", b"q\xffab", &[]),
+        (r"(?s)(?:.*?a)++b", b"q\xffab", &[]),
+        (r"(?s)(?:.*?a){1,}+b", b"q\xffab", &[]),
+        (r"(?s)(?:.*?a){1}+b", b"q\xffab", &[(2, 4)]),
+        (r"(?s)(?:.*?a){2,}+b", b"q\xffaab", &[(2, 5)]),
+        (r"(?:.*?a){1,3}+b", b"q\xffab", &[(2, 4)]),
     ];
     for &(pattern, hay, want) in rows {
         let pcre = compile(pattern, Mode::default()).unwrap();

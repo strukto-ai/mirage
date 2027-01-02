@@ -137,10 +137,8 @@ impl Comm {
         }
         if self.config.total {
             for column in 0..3 {
-                if !self.config.suppress[column] {
-                    self.queue(Part::Bytes(self.counts[column].to_string().into_bytes()));
-                    self.queue(Part::Delimiter);
-                }
+                self.queue(Part::Bytes(self.counts[column].to_string().into_bytes()));
+                self.queue(Part::Delimiter);
             }
             self.queue(Part::Bytes(b"total".to_vec()));
             self.queue(Part::Terminator);
@@ -434,7 +432,8 @@ mod tests {
             &input,
             &input,
         );
-        assert_eq!(result.0, b"total\n");
+        let total = format!("0\t0\t{}\ttotal\n", WORK * 4);
+        assert_eq!(result.0, total.as_bytes());
         assert_eq!(result.2, 0);
         assert!(result.3 > 20);
     }
@@ -474,7 +473,7 @@ mod tests {
         let bytes = comm("{}", b"a\n\xff\n", b"\xfe\n");
         assert_eq!(bytes, (b"a\n\t\xfe\n\xff\n".to_vec(), vec![], 0));
         let options = r#"{"suppress":[true,false,false],"total":true,"delimiter":"|"}"#;
-        assert_eq!(comm(options, b"a\nb", b"b\nc").0, b"|b\nc\n1|1|total\n");
+        assert_eq!(comm(options, b"a\nb", b"b\nc").0, b"|b\nc\n1|1|1|total\n");
     }
 
     #[test]

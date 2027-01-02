@@ -714,7 +714,8 @@
   "workspace/planner/walk": {
    "typescript_only": {
     "keyOf": "A Map compares object keys by reference, so a place in a walk is keyed by its spelling; Python's dict takes the (operand, directory) tuple.",
-    "comparePlaces": "Places are ordered by operand, then by component, with a function; Python compares their tuples."
+    "comparePlaces": "Places are ordered by operand, then by component, with a function; Python compares their tuples.",
+    "endedBy": "A read ahead of the walk runs as the caller with one more abort signal, the walk's own; Python cancels the read's task."
    }
   },
   "workspace/node/explain": {

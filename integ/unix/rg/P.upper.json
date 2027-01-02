@@ -1498,6 +1498,76 @@
         "n",
         "a"
       ]
+    },
+    {
+      "id": "rg_P_dot_star_starts_where_a_line_it_reads_does",
+      "seq": 120000190,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "nextcloud",
+        "tidb-filesystem",
+        "box"
+      ],
+      "command": "export LC_ALL=C.UTF-8; mkdir -p /data/rgo; cd /data/rgo; printf 'a NEEDLE b NEEDLE\\nfoo\\nbar NEEDLE\\nbaz\\n' > two.txt; printf 'x NEEDLE\\ny NEEDLE\\nno\\nz NEEDLE\\n' > run.txt; printf 'caf\\351 NEEDLE na\\357ve\\nplain NEEDLE\\n' > l.txt; rg -a -P '.*NEEDLE' l.txt; echo --; rg -a -P -c '.{0,30}NEEDLE' l.txt; rg -a -P -c '.*NEEDLE|zzz' l.txt; rg -P -o '.*?E' two.txt | head -n 3",
+      "expect": {
+        "exit": 0,
+        "stdout": "plain NEEDLE\n--\n2\n2\na NE\nE\nDLE\n",
+        "stderr": ""
+      },
+      "flags": [
+        "P",
+        "a",
+        "o"
+      ]
+    },
+    {
+      "id": "rg_P_tries_a_counted_possessive_group_past_a_bad_byte",
+      "seq": 120000301,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "nextcloud",
+        "tidb-filesystem",
+        "box"
+      ],
+      "command": "printf 'qa\\377aab\\n' > /data/rgposs; for p in '(?:.*?a){1}+b' '(?:.*?a){2}+b' '(?:.*?a){1,3}+b' '(?:.*?a){2,}+b' '(?:.*?a)++b' '(?:.*?a){1,}+b' '(?:.*?a){1}b'; do rg -a -P -o \"(?s)$p\" /data/rgposs; echo \"rc=$?\"; done",
+      "expect": {
+        "exit": 0,
+        "stdout": "ab\nrc=0\naab\nrc=0\naab\nrc=0\naab\nrc=0\nrc=1\nrc=1\nrc=1\n",
+        "stderr": ""
+      },
+      "flags": [
+        "P",
+        "a",
+        "o"
+      ]
     }
   ]
 }

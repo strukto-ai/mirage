@@ -67,6 +67,45 @@
         "stdout": " 61 0a 09 fe 0a ff 0a\n 61 0a ff fe 0a ff 0a\n",
         "stderr": ""
       }
+    },
+    {
+      "id": "comm_total_counts_what_it_leaves_out",
+      "seq": 120000154,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "printf 'a\\nb\\n' > /data/cm1; printf 'b\\nc\\n' > /data/cm2; comm -12 --total /data/cm1 /data/cm2; comm -123 --total /data/cm1 /data/cm2; comm --total --output-delimiter=: /data/cm1 /data/cm2",
+      "expect": {
+        "exit": 0,
+        "stdout": "b\n1\t1\t1\ttotal\n1\t1\t1\ttotal\na\n::b\n:c\n1:1:1:total\n",
+        "stderr": ""
+      },
+      "flags": [
+        "1",
+        "2",
+        "3"
+      ]
     }
   ]
 }

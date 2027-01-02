@@ -237,6 +237,45 @@
         "stdout": "a\nrc=0\nrc=1\n",
         "stderr": "tail: cannot follow '-' by name\n"
       }
+    },
+    {
+      "id": "tail_a_plus_holds_for_later_counts",
+      "seq": 120000155,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "printf 'a\\nb\\nc\\nd\\n' > /data/tlp; tail -n +3 -c 4 /data/tlp; echo --; tail -c 3 -n +3 /data/tlp; echo --; tail -c +20 -f --pid 2147483647 /data/tlp; echo rc=$?",
+      "expect": {
+        "exit": 0,
+        "stdout": "\nc\nd\n--\nc\nd\n--\na\nb\nc\nd\nrc=0\n",
+        "stderr": "tail: /data/tlp: file truncated\n"
+      },
+      "flags": [
+        "n",
+        "c",
+        "f"
+      ]
     }
   ]
 }

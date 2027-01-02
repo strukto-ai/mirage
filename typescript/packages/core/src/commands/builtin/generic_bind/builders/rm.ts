@@ -80,7 +80,7 @@ const rm: CommandFn = async (_client, paths, _texts, ctx) => {
         if (recursive) {
           // The mount is asked before anything goes, as for cp -r: a removal
           // cut short would leave a tree that looks untouched.
-          await beforeFullWalk(dispatchOf(ctx), p, 'rm')
+          await beforeFullWalk(dispatchOf(ctx), p, 'rm', { directory: true })
           const listing = (dir: PathSpec): Promise<string[]> => files.readdir(dir)
           const probe = (spec: PathSpec): Promise<FileStat> => files.stat(spec)
           // -v names each entry before the tree goes in one call; a tree it
