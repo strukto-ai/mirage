@@ -179,6 +179,22 @@ describe('read-only and write-only properties', () => {
     })
   })
 
+  it('names a type nested too deep, and keeps the operations beside it', () => {
+    let deep: Doc = {}
+    for (let depth = 0; depth < 3_000; depth += 1) deep = { allOf: [deep] }
+    const value = { $ref: '#/components/schemas/Deep' }
+    const nested = { type: 'object', properties: { value } }
+    const body = { type: 'object', properties: { nested } }
+    const post = { requestBody: { content: { 'application/json': { schema: body } } } }
+    const { operations } = buildSource({
+      openapi: '3.1.0',
+      paths: { '/x': { get: {}, post } },
+      components: { schemas: { Deep: deep } },
+    })
+    expect(operations.map((op) => op.name)).toEqual(['get-x', 'post-x'])
+    expect(operations[1]?.inputSchema.$defs).toEqual({ Deep: { title: 'Deep' } })
+  })
+
   it('looks once at each type that others are made of, and counts it', () => {
     const level = (index: number) => ({
       allOf: Array.from({ length: 12 }, () => ({ $ref: `#/components/schemas/L${String(index)}` })),

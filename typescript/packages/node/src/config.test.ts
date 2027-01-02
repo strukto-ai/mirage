@@ -2880,6 +2880,22 @@ describe('an OpenAPI source', () => {
     }
   })
 
+  it('names an entry with too many operations, and its tags', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'openapi-'))
+    const spec = join(dir, 'big.json')
+    const paths = Object.fromEntries(
+      Array.from({ length: 1025 }, (_, i) => [`/p${String(i)}`, { get: { tags: ['all'] } }]),
+    )
+    writeFileSync(spec, JSON.stringify({ openapi: '3.1.0', paths }))
+    const cfg = loadWorkspaceConfig(block({ spec, base_url: 'http://x' }))
+    await expect(configToWorkspaceArgs(cfg)).rejects.toMatchObject({
+      name: 'OpenAPISpecError',
+      message:
+        'tools.items: more than 1024 operations selected; narrow them with tags or operations. Tags: all (1025)',
+    })
+    rmSync(dir, { recursive: true, force: true })
+  })
+
   it('reads a spec path written in YAML', async () => {
     const { SPEC, servedOpenapi } = (await import(FIXTURE)) as Fixture
     const dir = mkdtempSync(join(tmpdir(), 'openapi-'))

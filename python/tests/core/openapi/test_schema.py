@@ -222,6 +222,30 @@ def test_a_type_under_defs_asks_for_none_that_one_it_is_made_of_leaves_out():
     }
 
 
+def test_a_type_nested_too_deep_is_named_and_the_operations_beside_it_kept():
+    deep: dict[str, Any] = {}
+    for _ in range(3_000):
+        deep = {"allOf": [deep]}
+    body = _object(
+        {"nested": _object({"value": {"$ref": "#/components/schemas/Deep"}})}
+    )
+    content = {"application/json": {"schema": body}}
+    get, post = build_source(
+        {
+            "openapi": "3.1.0",
+            "paths": {
+                "/x": {
+                    "get": {},
+                    "post": {"requestBody": {"content": content}},
+                }
+            },
+            "components": {"schemas": {"Deep": deep}},
+        }
+    ).operations
+    assert (get.name, post.name) == ("get-x", "post-x")
+    assert post.input_schema["$defs"] == {"Deep": {"title": "Deep"}}
+
+
 def test_each_type_others_are_made_of_is_looked_at_once_and_counted():
     levels = {
         f"L{i}": {"allOf": [{"$ref": f"#/components/schemas/L{i + 1}"}] * 12}

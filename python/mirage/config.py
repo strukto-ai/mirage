@@ -1617,7 +1617,12 @@ def _named(
         error (GraphQLSpecError | MCPToolsError | OpenAPISpecError): what
             building it raised.
     """
-    return type(error)(f"tools.{name}: {error}")
+    said = f"tools.{name}: {error}"
+    if isinstance(error, OpenAPISpecError):
+        return OpenAPISpecError(said)
+    if isinstance(error, GraphQLSpecError):
+        return GraphQLSpecError(said)
+    return MCPToolsError(said)
 
 
 async def _discover_source(

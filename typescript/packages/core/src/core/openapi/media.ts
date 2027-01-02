@@ -66,7 +66,7 @@ const HEADS: readonly (readonly [RegExp, string])[] = [
 
 /** The media type of a file nothing names one for, by what it begins with. */
 export function typeOfFile(data: Uint8Array): string {
-  const head = new TextDecoder('latin1').decode(data.subarray(0, 12))
+  const head = String.fromCharCode(...data.subarray(0, 12))
   return HEADS.find(([start]) => start.test(head))?.[1] ?? OCTET_MEDIA
 }
 

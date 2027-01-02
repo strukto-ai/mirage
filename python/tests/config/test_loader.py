@@ -2847,6 +2847,24 @@ async def test_an_openapi_entry_builds_from_its_url():
 
 
 @pytest.mark.asyncio
+async def test_an_entry_with_too_many_operations_is_named_with_its_tags(
+    tmp_path,
+):
+    spec = tmp_path / "big.json"
+    paths = {f"/p{i}": {"get": {"tags": ["all"]}} for i in range(1025)}
+    spec.write_text(json.dumps({"openapi": "3.1.0", "paths": paths}))
+    cfg = load_config(
+        _openapi_block({"spec": str(spec), "base_url": "http://x"})
+    )
+    with pytest.raises(OpenAPISpecError) as caught:
+        await discover_tools(cfg)
+    assert str(caught.value) == (
+        "tools.items: more than 1024 operations selected; narrow them with "
+        "tags or operations. Tags: all (1025)"
+    )
+
+
+@pytest.mark.asyncio
 async def test_an_openapi_entry_reads_a_spec_path(tmp_path):
     spec = tmp_path / "items.json"
     titled = {**OPENAPI_SPEC, "info": {"title": "Ítems — ü", "version": "1"}}
