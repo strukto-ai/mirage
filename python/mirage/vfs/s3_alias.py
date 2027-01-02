@@ -17,6 +17,7 @@ from typing import Any, ClassVar
 from pydantic import ConfigDict, SecretStr
 
 from mirage.core.api.config import TimeoutConfig
+from mirage.core.s3.types import S3Provider
 from mirage.vfs.s3 import S3VFS, S3Config
 
 
@@ -125,19 +126,22 @@ class S3AliasVFS(S3VFS):
     """The shared body of every S3-compatible provider VFS.
 
     A provider is an :class:`S3VFS` reached through a provider-shaped
-    config, so all it owns is its ``name``, that config and the redacted
-    state built from it; S3's functions are its own by inheritance, and a
-    mount serves S3's commands under the provider's name. The conversion
-    itself lives on :class:`S3AliasConfig`. A
-    subclass declares only its ``name`` and ``prompt`` and narrows the
-    config type. The name is what the mount registers the commands under,
-    what a snapshot records as the ``type`` (so the alias's own config
-    rebuilds through its own registry entry), and what ``storage_location``
-    and ``df`` report.
+    config, so all it owns is its ``name``, that config, the redacted
+    state built from it, and the :class:`S3Provider` that says where its
+    store differs; S3's functions are its own by inheritance, and a mount
+    serves S3's commands under the provider's name. The conversion itself
+    lives on :class:`S3AliasConfig`. A subclass declares only its
+    ``name``, ``provider`` and ``prompt`` and narrows the config type. The
+    name is what the mount registers the commands under, what a snapshot
+    records as the ``type`` (so the alias's own config rebuilds through
+    its own registry entry), and what ``storage_location`` and ``df``
+    report.
 
     Mirrors the TypeScript ``S3AliasVFS`` in
     ``packages/{node,browser}/src/vfs/s3_alias.ts``.
     """
+
+    provider: S3Provider = S3Provider()
 
     def __init__(self, config: S3AliasConfig) -> None:
         self.alias_config = config

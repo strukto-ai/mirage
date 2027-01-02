@@ -156,11 +156,16 @@ How `write: conditional` behaves depends on where the bucket is:
 - **AWS S3, and the VFSes built on it (R2, GCS, Wasabi and the rest):**
   writes, copies and deletes all carry the condition. A provider that
   ignores the condition on a copy or a delete runs it unconditioned.
-- **MinIO, and the `s3` VFS pointed at a non-AWS endpoint:** only writes
-  carry it. Mirage refuses anything that would copy or delete within the
+  On R2 only writes are sure to be checked: `cp`, `mv` and `rm` may still
+  replace or delete a file that changed after it was read.
+- **MinIO, and the `s3` VFS pointed at any endpoint but AWS's or R2's:** only
+  writes carry it. Mirage refuses anything that would copy or delete within the
   mount (`cp`, `mv`, `rm`, `find -delete`) with `ENOTSUP`.
 - **A TypeScript browser mount signed by presigned URLs:** cannot declare
   `write: conditional`.
+
+With `write: conditional` on, a file can be larger than 5 GiB only on AWS and R2.
+Other providers get each file in one request, which holds 5 GiB at most.
 
 See [read and write behavior](/home/setup/vfs#read-and-write-behavior) for
 what a conditional write does.

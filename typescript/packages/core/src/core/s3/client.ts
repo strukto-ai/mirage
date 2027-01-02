@@ -19,6 +19,11 @@ import { currentRequest } from '../../io/web/request.ts'
 import type { S3Config } from '../../vfs/s3/config.ts'
 import { BackendClient } from '../api/base.ts'
 import { FoundPaths, type ResponseCache } from '../api/responses.ts'
+import { getLogger } from '../../utils/log.ts'
+import { AWS, CUSTOM, PROVIDER_DOMAINS } from './constants.ts'
+import type { S3Provider } from './types.ts'
+
+const logger = getLogger('mirage.core.s3.client')
 
 /** What an SDK client sends its requests over. */
 export type S3Connections = S3Client['config']['requestHandler'] & { destroy(): void }
@@ -28,17 +33,68 @@ export interface BorrowedConnections {
   readonly release: () => void
 }
 
+/**
+ * The endpoint a mount declares: the config's, else AWS_ENDPOINT_URL_S3 or
+ * AWS_ENDPOINT_URL unless AWS_IGNORE_CONFIGURED_ENDPOINT_URLS is true. An
+ * endpoint set only in an AWS profile is not read, and a host with no process
+ * environment has none.
+ */
+export function declaredEndpoint(config: S3Config): string | undefined {
+  if (config.endpoint !== undefined && config.endpoint !== '') return config.endpoint
+  const env: Record<string, string | undefined> =
+    (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env ?? {}
+  if (env.AWS_IGNORE_CONFIGURED_ENDPOINT_URLS?.toLowerCase() === 'true') return undefined
+  const endpoint = env.AWS_ENDPOINT_URL_S3 ?? ''
+  if (endpoint !== '') return endpoint
+  return env.AWS_ENDPOINT_URL !== '' ? env.AWS_ENDPOINT_URL : undefined
+}
+
+function providerAt(endpoint: string | undefined): S3Provider {
+  if (endpoint === undefined) return AWS
+  let host: string
+  try {
+    host = new URL(endpoint).hostname
+  } catch (error) {
+    logger.debug?.(`endpoint not parsed: ${endpoint}: ${String(error)}`)
+    return CUSTOM
+  }
+  for (const [domain, provider] of PROVIDER_DOMAINS)
+    if (host === domain || host.endsWith(`.${domain}`)) return provider
+  return CUSTOM
+}
+
 export class S3StorageClient extends BackendClient {
   readonly config: S3Config
+  private readonly declared: S3Provider | undefined
   readonly found = new FoundPaths()
   // Apart for each network rule, so none carries a read its rule would refuse.
   private readonly connections = new Map<NetworkRule | null, Promise<S3Connections>>()
   private borrowers = 0
   private closed = false
 
-  constructor(config: S3Config) {
+  /** @param provider how the store differs from S3; left out, the endpoint decides. */
+  constructor(config: S3Config, provider?: S3Provider) {
     super()
     this.config = config
+    this.declared = provider
+  }
+
+  /**
+   * Where this client's requests go; undefined for AWS's default. With none in
+   * the config, the environment is read each time, as each op's client reads
+   * it. Mirrors Python's `endpoint`.
+   */
+  get endpoint(): string | undefined {
+    return declaredEndpoint(this.config)
+  }
+
+  /**
+   * How the store behind this client differs from S3. A VFS built for one
+   * provider, such as `r2`, says so itself. The `s3` VFS goes by its endpoint.
+   * Mirrors Python's `provider`.
+   */
+  get provider(): S3Provider {
+    return this.declared ?? providerAt(this.endpoint)
   }
 
   override caches(): readonly ResponseCache<unknown, unknown>[] {

@@ -168,6 +168,10 @@ Set both options in a Durable Object:
 - **`daemonId`** tells Mirage it is the same object when it wakes up. Without
   it, the object can't take its workspace back.
 
+Commands such as `sort` and `>>` can work on a file larger than the object's
+memory. Working data over 1 MiB goes to the object's database until the command
+ends, and Cloudflare bills one written row for each 1 MiB.
+
 Monty's `store()` writes to the object's SQLite database. After a restart,
 reopen the same workspace, store scope and session to `load()` saved values.
 Closing the session or restoring a snapshot clears them. RAM and D1

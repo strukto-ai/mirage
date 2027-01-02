@@ -15,8 +15,7 @@
 import re
 
 from mirage.cache.types import ConditionSupport
-
-AWS_DOMAINS = ("amazonaws.com", "amazonaws.com.cn")
+from mirage.core.s3.types import S3Provider
 
 CONDITION_SUPPORT: ConditionSupport = {
     "put": frozenset({"absent", "match"}),
@@ -25,6 +24,19 @@ CONDITION_SUPPORT: ConditionSupport = {
 }
 
 CUSTOM_CONDITION_SUPPORT: ConditionSupport = {"put": CONDITION_SUPPORT["put"]}
+
+AWS = S3Provider(conditional_parts=True, md5_etag=True)
+R2 = S3Provider(conditional_parts=True, equal_parts=True, md5_etag=True)
+# Any other endpoint of the ``s3`` VFS. It gets MinIO's limits, since it
+# may be MinIO.
+CUSTOM = S3Provider(conditions=CUSTOM_CONDITION_SUPPORT, md5_etag=True)
+
+# The providers the ``s3`` VFS knows by their address.
+PROVIDER_DOMAINS = {
+    "amazonaws.com": AWS,
+    "amazonaws.com.cn": AWS,
+    "r2.cloudflarestorage.com": R2,
+}
 
 SCOPE_ERROR = 5000
 CONDITION_LOST_CODES = frozenset(
@@ -51,12 +63,6 @@ MAX_PARTS = 10000
 # next window is asked for once half of the current one is read.
 LAST_WINDOW = 8 * 1024 * 1024
 PREFETCH_WINDOW = 1024 * 1024
-
-# The stores whose ETag is an object's MD5 for a single-part upload kept
-# unencrypted, so md5sum can take it instead of reading the object.
-MD5_ETAG_STORES = frozenset(
-    {"s3", "r2", "gcs", "minio", "ceph", "digitalocean", "wasabi"}
-)
 
 # An S3 error code safe to log: a short token, not free text that could
 # hold a URL or a credential.

@@ -20,6 +20,8 @@ from pathlib import Path
 
 import pytest
 
+from mirage.core.s3.client import S3StorageClient
+from mirage.core.s3.constants import AWS, CUSTOM, R2
 from mirage.core.s3.driver import _connect
 from mirage.types import MountMode, WritePolicy
 from mirage.utils.loader import load_attr
@@ -44,10 +46,8 @@ def _stub(name: str) -> VFS:
     vfs = cls.__new__(cls)
     vfs.name = name
     if isinstance(vfs, S3VFS):
-        vfs.config = S3Config(
-            bucket="b", endpoint_url="https://s3.amazonaws.com"
-        )
-        vfs._endpoint = vfs.config.endpoint_url
+        config = S3Config(bucket="b", endpoint_url="https://s3.amazonaws.com")
+        vfs.client = S3StorageClient(config, cls.provider)
     return vfs
 
 
@@ -98,6 +98,18 @@ def test_every_backend_declares_the_shared_condition_modes(name):
     } == _CONDITIONS["condition_modes"]["vfs"][name]
 
 
+@pytest.mark.parametrize("name, has", _CONDITIONS["s3_providers"].items())
+def test_every_s3_provider_does_what_the_shared_table_says(name, has):
+    vfs = (
+        S3VFS(S3Config(bucket="b", endpoint_url="https://store.invalid"))
+        if name == "s3+endpoint"
+        else _stub(name)
+    )
+    provider = vfs.client.provider
+    traits = ("conditional_parts", "equal_parts", "md5_etag")
+    assert [trait for trait in traits if getattr(provider, trait)] == has
+
+
 def test_create_only_support_does_not_admit_a_conditional_mount(monkeypatch):
     vfs = _stub("s3")
     monkeypatch.setattr(
@@ -139,6 +151,13 @@ _MINIO = "http://127.0.0.1:9000"
         ({}, {"endpoint_url": _MINIO}, "s3+endpoint"),
         ({}, {"endpoint_url": "https://s3.us-west-2.amazonaws.com"}, "s3"),
         ({}, {"endpoint_url": "https://s3.cn-north-1.amazonaws.com.cn"}, "s3"),
+        ({}, {"endpoint_url": "https://a.r2.cloudflarestorage.com"}, "r2"),
+        ({}, {"endpoint_url": "https://a.eu.r2.cloudflarestorage.com"}, "r2"),
+        (
+            {},
+            {"endpoint_url": "https://r2.cloudflarestorage.com.test"},
+            "s3+endpoint",
+        ),
     ],
     ids=[
         "service-env",
@@ -149,6 +168,9 @@ _MINIO = "http://127.0.0.1:9000"
         "declared-custom",
         "declared-regional",
         "declared-china",
+        "declared-r2",
+        "declared-r2-eu",
+        "declared-lookalike",
     ],
 )
 def test_an_s3_mount_is_judged_on_its_declared_endpoint(
@@ -170,9 +192,11 @@ def test_an_s3_mount_is_judged_on_its_declared_endpoint(
     want = (
         _CONDITIONS["s3+endpoint"]
         if expected == "s3+endpoint"
-        else _CONDITIONS["vfs"]["s3"]
+        else _CONDITIONS["vfs"][expected]
     )
     assert write_conditions(vfs) == frozenset(want)
+    providers = {"s3": AWS, "s3+endpoint": CUSTOM, "r2": R2}
+    assert vfs.client.provider is providers[expected]
 
 
 def test_an_s3_mount_judges_the_endpoint_its_client_uses(monkeypatch):
@@ -192,6 +216,8 @@ def test_an_s3_mount_judges_the_endpoint_its_client_uses(monkeypatch):
     )
     assert write_conditions(pinned) == frozenset(_CONDITIONS["s3+endpoint"])
     assert write_conditions(plain) == frozenset(_CONDITIONS["vfs"]["s3"])
+    assert pinned.resolved_endpoint() == _MINIO
+    assert plain.resolved_endpoint() is None
     monkeypatch.setenv("AWS_ENDPOINT_URL", _MINIO)
     assert write_conditions(plain) == frozenset(_CONDITIONS["s3+endpoint"])
 

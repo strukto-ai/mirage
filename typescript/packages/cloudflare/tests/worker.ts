@@ -36,6 +36,7 @@ import {
   type D1DatabaseLike,
 } from '../src/index.ts'
 import { DurableObjectPagedSqlDriver } from '../src/paged/driver.ts'
+import { buildVfs } from '../src/vfs/registry.ts'
 import { knownProviders } from '@struktoai/mirage-core/machine/registry'
 import { PipeServer } from '@struktoai/mirage-core/mount/sftp'
 import type { SqlDriver } from '@struktoai/mirage-core/vfs/sql/types'
@@ -55,6 +56,7 @@ interface SqlRun {
   readonly walkLimit?: number
   // The workspace's sessions, and on `object` its Durable Object.
   readonly id: string
+  readonly maxMemory?: string
 }
 
 type CellCall =
@@ -245,7 +247,7 @@ async function sqlLines(driver: SqlDriver, run: SqlRun): Promise<Response> {
     {
       mode: MountMode.EXEC,
       workspaceId: run.id,
-      maxMemory: 100 * 1024 * 1024,
+      maxMemory: run.maxMemory ?? 100 * 1024 * 1024,
       tools: {
         'ast-grep': { spec: 'ast-grep' },
         'sg-large': { spec: 'ast-grep', config: { max_memory: '32MB' } },
@@ -351,16 +353,67 @@ export class SqlObject extends DurableObject<Env> {
       return this.cell(url.searchParams.get('session') ?? 'agent', call)
     }
     const run = (await request.json()) as SqlRun
-    if (run.on !== 'paged') return sqlLines(new DurableObjectSqlDriver(this.ctx.storage), run)
-    const driver = await DurableObjectPagedSqlDriver.open(this.ctx.storage)
+    const { sql } = this.ctx.storage
+    const driver =
+      run.on === 'paged'
+        ? await DurableObjectPagedSqlDriver.open(this.ctx.storage)
+        : new DurableObjectSqlDriver(this.ctx.storage)
     let answer: Response
     try {
       answer = await sqlLines(driver, run)
     } finally {
       await driver.close()
     }
-    answer.headers.set('x-stored-bytes', String(this.ctx.storage.sql.databaseSize))
+    answer.headers.set('x-stored-bytes', String(sql.databaseSize))
+    const spools = sql.exec("SELECT name FROM sqlite_master WHERE name GLOB 'mirage_spool_*'")
+    answer.headers.set('x-spools', String(spools.toArray().length))
     return answer
+  }
+}
+
+interface BucketLine {
+  readonly endpoint: string
+  readonly line: string
+}
+
+/** A line over a bucket, and how long each timer still set once it is done would run. */
+async function bucketLine(call: BucketLine): Promise<Response> {
+  const { setTimeout: set, clearTimeout: clear } = globalThis
+  const live = new Map<unknown, number | undefined>()
+  globalThis.setTimeout = ((fn: (...args: unknown[]) => void, ms?: number, ...args: unknown[]) => {
+    const id: unknown = set(() => {
+      live.delete(id)
+      fn(...args)
+    }, ms)
+    live.set(id, ms)
+    return id
+  }) as typeof setTimeout
+  globalThis.clearTimeout = ((id?: number) => {
+    live.delete(id)
+    clear(id)
+  }) as typeof clearTimeout
+  const vfs = await buildVfs('r2', {
+    bucket: 'b',
+    endpoint: call.endpoint,
+    access_key_id: 'key',
+    secret_access_key: 'secret',
+    force_path_style: true,
+    timeout: 1,
+  })
+  const ws = new Workspace({ '/b': vfs }, { mode: MountMode.EXEC })
+  try {
+    const result = await ws.shell(call.line)
+    await ws.close()
+    await new Promise((resolve) => set(resolve, 0))
+    return Response.json({
+      exit: result.exitCode,
+      stdout: decoder.decode(result.stdout),
+      stderr: decoder.decode(result.stderr),
+      timers: [...live.values()],
+    })
+  } finally {
+    globalThis.setTimeout = set
+    globalThis.clearTimeout = clear
   }
 }
 
@@ -430,6 +483,7 @@ export default {
     const { pathname } = new URL(request.url)
     if (pathname.startsWith('/relay/')) return relayFetch(request, env.RELAY)
     if (pathname === '/follow') return follow((await request.json()) as Follow)
+    if (pathname === '/bucket') return bucketLine((await request.json()) as BucketLine)
     if (pathname === '/sftp') return sftpRead()
     if (pathname === '/machines') return Response.json(knownProviders())
     if (pathname === '/flood-notifications') return floodNotifications()

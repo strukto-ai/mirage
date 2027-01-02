@@ -16,6 +16,16 @@ import { createAsyncContext } from '../stdlib/contextvars.ts'
 import { MemoryExhausted } from './errors.ts'
 import { ITEM_BYTES, KEY_BYTES, LIST_BYTES, MAX_BODY_BYTES, OBJECT_BYTES } from './constants.ts'
 
+/** A spool's bytes past its memory limit, in scratch storage. */
+export interface SpoolStore {
+  write(offset: number, data: Uint8Array): Promise<void>
+  read(offset: number, size: number): Promise<Uint8Array>
+  close(): Promise<void>
+  body?(kind: 'fetch' | 'sdk'): Promise<Uint8Array | Blob | AsyncIterable<Uint8Array>>
+}
+
+export type SpoolFactory = () => Promise<SpoolStore>
+
 /**
  * A workspace's `max_memory` and the bytes its stores hold.
  *
@@ -25,6 +35,13 @@ import { ITEM_BYTES, KEY_BYTES, LIST_BYTES, MAX_BODY_BYTES, OBJECT_BYTES } from 
  * in what is left (`room`). Mirrors Python's `MemoryBudget`.
  */
 export class MemoryBudget {
+  /**
+   * This workspace's own scratch storage, for a host that can't share one
+   * between workspaces. On Cloudflare many Durable Objects run in one isolate,
+   * and each can use only its own storage.
+   */
+  scratch: SpoolFactory | null = null
+
   constructor(
     readonly limit: number,
     readonly held: () => number,

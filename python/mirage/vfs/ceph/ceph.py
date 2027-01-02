@@ -12,6 +12,7 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+from mirage.core.s3.types import S3Provider
 from mirage.types import VFSName
 from mirage.vfs.ceph.config import CephConfig
 from mirage.vfs.s3_alias import S3AliasVFS
@@ -19,6 +20,7 @@ from mirage.vfs.s3_alias import S3AliasVFS
 
 class CephVFS(S3AliasVFS):
     name: str = VFSName.CEPH
+    provider = S3Provider(md5_etag=True)
 
     def __init__(self, config: CephConfig) -> None:
         super().__init__(config)

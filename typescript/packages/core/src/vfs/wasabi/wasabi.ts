@@ -19,6 +19,6 @@ import { WasabiConfig } from './config.ts'
 
 export class WasabiVFS extends S3AliasVFS<WasabiConfig, RedactedSchema<typeof WasabiConfig>> {
   constructor(config: WasabiConfig) {
-    super(VFSName.WASABI, config, WasabiConfig)
+    super(VFSName.WASABI, config, WasabiConfig, { md5Etag: true })
   }
 }

@@ -26,6 +26,8 @@ import {
   type SqlStatement,
   type SqlValue,
 } from '@struktoai/mirage-core/vfs/sql/types'
+import type { SpoolFactory } from '@struktoai/mirage-core/io/memory'
+import { objectScratch, type ScratchDriver } from './io/spool.ts'
 
 /** What a Durable Object's `ctx.storage` offers a driver. */
 export interface DurableObjectStorageLike {
@@ -164,6 +166,11 @@ export class DurableSessions extends RecordNamespaceStore {
 
 /** Use the object's own synchronous SQLite for its sessions' Code Mode values. */
 export class SqlWorkspaceStateStore extends SqlStateStore {
+  /** Scratch storage for the workspace, if its driver is a Durable Object's. */
+  scratch(): SpoolFactory | null {
+    return (this.driver as Partial<ScratchDriver>).scratch?.() ?? null
+  }
+
   protected override makeSessions(workspaceId: string): NamespaceStore {
     if (this.driver instanceof DurableObjectSqlDriver)
       return this.driver[sessions](`${this.scope}${workspaceId}/sessions/`)
@@ -178,7 +185,7 @@ export class SqlWorkspaceStateStore extends SqlStateStore {
  * on it keeps its files through hibernation, eviction and restarts. A batch
  * runs in `transactionSync`, all or nothing.
  */
-export class DurableObjectSqlDriver implements SqlDriver {
+export class DurableObjectSqlDriver implements SqlDriver, ScratchDriver {
   readonly dialect = SqlDialect.SQLITE
   readonly exclusive = true
 
@@ -189,6 +196,10 @@ export class DurableObjectSqlDriver implements SqlDriver {
 
   [sessions](scope: string): DurableSessions {
     return new DurableSessions(this, this.storage.sql, scope)
+  }
+
+  scratch(): SpoolFactory {
+    return objectScratch(this.storage)
   }
 
   query(sql: string, params: readonly SqlValue[] = []): Promise<SqlRow[]> {

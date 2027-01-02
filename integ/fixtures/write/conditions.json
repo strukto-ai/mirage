@@ -4,8 +4,9 @@
     "s3": "measured: AWS S3 us-west-2, 2026-10-04 (put, create, copy If-Match, multipart, delete If-Match) and 2026-10-06 (copy If-None-Match, CopySourceIfMatch, DeleteObjects ETag)",
     "seaweedfs": "measured: SeaweedFS 4.48 local, 2026-10-04 and 2026-10-06, all cases honoured",
     "minio": "measured: MinIO (CI image cgr.dev/chainguard/minio@sha256:bd0143\u2026, release dated 2026-09-22): put and create honoured; copy If-Match and If-None-Match, DeleteObject If-Match and DeleteObjects ETag ignored",
-    "s3+endpoint": "type: s3 with a non-AWS endpoint_url may be any S3-compatible server, MinIO included, so it gets MinIO's row",
+    "s3+endpoint": "type: s3 with an endpoint_url that is neither AWS's nor R2's may be any S3-compatible server, MinIO included, so it gets MinIO's row; one at R2's address gets r2's",
     "assumed": "aliyun, backblaze, ceph, digitalocean, gcs, oci, qingstor, r2, scaleway, supabase, tencent, wasabi: ASSUMED via the shared S3 protocol by user decision (2026-10-05); not measured per provider",
+    "r2": "documented: developers.cloudflare.com/r2/api/s3, read 2027-01-02: PutObject and CompleteMultipartUpload check If-Match and If-None-Match as they commit, and a multipart upload's parts but the last must be one size (error 10048). CopyObject checks its destination by cf-copy-destination-if-* headers alone and no condition is listed for DeleteObject or DeleteObjects, so its copy and delete rows stay assumed.",
     "sdk": "botocore 1.40.61 / aiobotocore 2.25.1; @aws-sdk/client-s3 3.1033.0",
     "box": "measured: Box API, 2026-10-05 (new-version upload If-Match: stale etag 412, current 201) and 2026-10-08 (DELETE /files/{id} If-Match: stale 412 precondition_failed, current 204, gone 404). The cache holds the file's sha1; a write compares it with the live sha1 and sends the live etag. A copy, move or upload onto a taken name answers 409 item_name_in_use with context_info.conflicts naming the item there, file or folder (2026-10-08), so a create goes out as a new-file upload.",
     "dropbox": "measured: Dropbox API, 2026-10-04/05 (upload update mode: stale rev 409 path/conflict, current 200) and 2026-10-08 (delete_v2 parent_rev: stale 409 path_write/conflict/file/, current 200, gone path_lookup/not_found/). The cache holds the file's content_hash; a write compares it with the live one (one get_metadata) and sends the live rev. A create uploads in add mode with autorename off and strict_conflict on, which Dropbox's files/upload reference has refuse any file at the path with 409 path/conflict."
@@ -18,6 +19,44 @@
   "s3+endpoint": [
     "put"
   ],
+  "_provider_note": "What else each S3-compatible provider does, as its VFS declares it (S3Provider) on both hosts. conditional_parts = it checks a condition on CompleteMultipartUpload, so a conditional write goes in parts; equal_parts = a multipart upload's parts but the last must be one size; md5_etag = the ETag of an object sent whole and kept unencrypted is its MD5.",
+  "s3_providers": {
+    "s3": [
+      "conditional_parts",
+      "md5_etag"
+    ],
+    "s3+endpoint": [
+      "md5_etag"
+    ],
+    "aliyun": [],
+    "backblaze": [],
+    "ceph": [
+      "md5_etag"
+    ],
+    "digitalocean": [
+      "md5_etag"
+    ],
+    "gcs": [
+      "md5_etag"
+    ],
+    "minio": [
+      "md5_etag"
+    ],
+    "oci": [],
+    "qingstor": [],
+    "r2": [
+      "conditional_parts",
+      "equal_parts",
+      "md5_etag"
+    ],
+    "scaleway": [],
+    "seaweedfs": [],
+    "supabase": [],
+    "tencent": [],
+    "wasabi": [
+      "md5_etag"
+    ]
+  },
   "browser_only": [
     "opfs"
   ],

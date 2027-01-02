@@ -12,7 +12,15 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { VFSName } from '@struktoai/mirage-core/types'
+import {
+  CompleteMultipartUploadCommand,
+  CreateMultipartUploadCommand,
+  PutObjectCommand,
+  S3Client,
+  UploadPartCommand,
+} from '@aws-sdk/client-s3'
+import { mockClient } from 'aws-sdk-client-mock'
+import { PathSpec, VFSName } from '@struktoai/mirage-core/types'
 import { parseConfigWithSchema } from '@struktoai/mirage-core/vfs/secrets'
 import { describe, expect, it } from 'vitest'
 import { AliyunVFS } from '@struktoai/mirage-core/vfs/aliyun/aliyun'
@@ -30,6 +38,7 @@ import { OCIConfig } from '@struktoai/mirage-core/vfs/oci/config'
 import { QingStorConfig } from '@struktoai/mirage-core/vfs/qingstor/config'
 import { QingStorVFS } from '@struktoai/mirage-core/vfs/qingstor/qingstor'
 import { R2Config } from '@struktoai/mirage-core/vfs/r2/config'
+import { R2VFS } from '@struktoai/mirage-core/vfs/r2/r2'
 import type { S3Config } from '@struktoai/mirage-core/vfs/direct/s3'
 import { S3VFS } from './s3/s3.ts'
 import { ScalewayConfig } from '@struktoai/mirage-core/vfs/scaleway/config'
@@ -43,6 +52,7 @@ import { WasabiConfig } from '@struktoai/mirage-core/vfs/wasabi/config'
 import { WasabiVFS } from '@struktoai/mirage-core/vfs/wasabi/wasabi'
 
 const CREDS = { bucket: 'b', accessKeyId: 'AKIA-LEAK', secretAccessKey: 'SECRET-LEAK' }
+const R2_ENDPOINT = 'https://account-123.r2.cloudflarestorage.com'
 
 const REGION_CASES = [
   {
@@ -444,4 +454,35 @@ describe('oci and supabase path style', () => {
       }),
     ).toThrow(/timeout/)
   })
+})
+
+async function* nineMegabytes(): AsyncGenerator<Uint8Array> {
+  await Promise.resolve()
+  for (let i = 0; i < 9; i++) yield new Uint8Array(1024 * 1024)
+}
+
+// Mirrors python's test_a_streamed_conditional_write_is_sent_in_parts.
+it.each([
+  ['r2', new R2VFS({ ...CREDS, accountId: 'account-123' })],
+  ["s3 at R2's address", new S3VFS({ ...CREDS, endpoint: R2_ENDPOINT })],
+])('%s: a streamed conditional write is sent in parts', async (_name, vfs) => {
+  // Whole, it would be held until its end: R2 compares as the parts end.
+  const sdk = mockClient(S3Client)
+  sdk.on(CreateMultipartUploadCommand).resolves({ UploadId: 'upload' })
+  sdk.on(UploadPartCommand).resolves({ ETag: '"part"' })
+  sdk.on(CompleteMultipartUploadCommand).resolves({ ETag: '"new"' })
+  sdk.on(PutObjectCommand).resolves({ ETag: '"new"' })
+  try {
+    const written = await vfs._replace({
+      path: PathSpec.fromStrPath('/r2/f', 'f'),
+      body: nineMegabytes(),
+      condition: { kind: 'match', version: 'old' },
+    })
+    expect(written?.size).toBe(9 * 1024 * 1024)
+    expect(sdk.commandCalls(PutObjectCommand)).toHaveLength(0)
+    expect(sdk.commandCalls(UploadPartCommand)).toHaveLength(2)
+    expect(sdk.commandCalls(CompleteMultipartUploadCommand)[0]?.args[0].input.IfMatch).toBe('"old"')
+  } finally {
+    sdk.restore()
+  }
 })

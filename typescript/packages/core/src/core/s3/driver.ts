@@ -116,7 +116,7 @@ async function connect(client: S3StorageClient): Promise<ObjectStoreConnection<S
   const sdk = await createS3Client(config)
   const send = (sdk as unknown as S3SendClient).send.bind(sdk)
   return {
-    conn: { send, mod, config },
+    conn: { send, mod, config, provider: client.provider },
     close: () => {
       ;(sdk as unknown as { destroy?: () => void }).destroy?.()
       return Promise.resolve()
@@ -375,10 +375,10 @@ async function putStream(
   data: ByteSource,
   cond: WriteCondition,
 ): Promise<ObjectMeta> {
-  // Presigned fetch has no multipart API; custom endpoints keep conditional PUT.
+  // Presigned fetch has no multipart API.
   if (
     conn.config.presignedUrlProvider !== undefined ||
-    (cond.kind !== 'any' && conn.config.endpoint !== undefined && conn.config.endpoint !== '')
+    (cond.kind !== 'any' && conn.provider.conditionalParts !== true)
   ) {
     const spool = new ByteSpool()
     try {
@@ -440,7 +440,8 @@ async function putStream(
           await sendPart(buffer)
           used = 0
           const part = PART_SIZE * 2 ** Math.floor(parts.length / PART_DOUBLING)
-          if (part > buffer.length) buffer = new Uint8Array(part)
+          if (part > buffer.length && conn.provider.equalParts !== true)
+            buffer = new Uint8Array(part)
         }
       }
     }

@@ -12,6 +12,7 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+from mirage.core.s3.constants import R2
 from mirage.types import VFSName
 from mirage.vfs.r2.config import R2Config
 from mirage.vfs.s3_alias import S3AliasVFS
@@ -19,6 +20,7 @@ from mirage.vfs.s3_alias import S3AliasVFS
 
 class R2VFS(S3AliasVFS):
     name: str = VFSName.R2
+    provider = R2
 
     def __init__(self, config: R2Config) -> None:
         super().__init__(config)

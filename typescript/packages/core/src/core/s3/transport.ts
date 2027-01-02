@@ -78,12 +78,34 @@ export async function createS3Client(
       ...(config.sessionToken !== undefined ? { sessionToken: config.sessionToken } : {}),
     }
   }
+  const seconds = config.timeout ?? DEFAULT_TIMEOUT
+  const timedFetch = async (request: Request): Promise<Response> => {
+    const late = new AbortController()
+    const timer = setTimeout(() => {
+      late.abort(new DOMException(`no answer for ${String(seconds)}s`, 'TimeoutError'))
+    }, seconds * 1000)
+    try {
+      return await fetch(request, { signal: AbortSignal.any([request.signal, late.signal]) })
+    } finally {
+      clearTimeout(timer)
+    }
+  }
   options.requestHandler = connections ?? {
-    connectionTimeout: (config.timeout ?? DEFAULT_TIMEOUT) * 1000,
-    requestTimeout: (config.timeout ?? DEFAULT_TIMEOUT) * 1000,
+    connectionTimeout: seconds * 1000,
+    requestTimeout: seconds * 1000,
+    customFetch: timedFetch,
     ...(config.httpAgentProvider !== undefined ? await config.httpAgentProvider() : {}),
   }
-  return new mod.S3Client(options)
+  const client = new mod.S3Client(options)
+  // The SDK's fetch handler (the one without `metadata`) never clears its
+  // `requestTimeout` timer, and a Durable Object is billed while a timer is
+  // set. So that timer is off here, and `timedFetch` keeps the time limit.
+  const handler = client.config.requestHandler as S3Connections & {
+    updateHttpClientConfig(key: 'requestTimeout', value: number): void
+  }
+  if (connections === undefined && handler.metadata === undefined)
+    handler.updateHttpClientConfig('requestTimeout', 0)
+  return client
 }
 
 /**

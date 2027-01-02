@@ -13,6 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { TimeoutConfig } from '../core/api/config.ts'
+import type { S3Provider } from '../core/s3/types.ts'
 import type { ConfigOf, RedactedSchema } from './secrets.ts'
 import * as z from 'zod'
 import { FIELD_NORMALIZERS, redactedConfigDump, secretStr } from './secrets.ts'
@@ -187,10 +188,11 @@ export function makeS3Alias<S extends z.ZodObject>(options: {
 /**
  * The shared body of every S3-compatible provider VFS (MinIO, Ceph,
  * R2, Wasabi, ...). Each is an {@link S3VFS} reached through a
- * provider-shaped config, so all it owns is its `name`, that config and the
- * {@link Alias} that converts and redacts it; the mount serves S3's
- * commands under the name. A subclass supplies its prompt as a plain field
- * and hands the varying pieces to `super`. Mirrors python `S3AliasVFS` in
+ * provider-shaped config, so all it owns is its `name`, that config, the
+ * {@link Alias} that converts and redacts it, and the {@link S3Provider}
+ * that says where its store differs; the mount serves S3's commands under
+ * the name. A subclass supplies its prompt as a plain field and hands the
+ * varying pieces to `super`. Mirrors python `S3AliasVFS` in
  * `mirage/vfs/s3_alias.py`.
  */
 export abstract class S3AliasVFS<
@@ -201,8 +203,13 @@ export abstract class S3AliasVFS<
   readonly aliasConfig: TConfig
   private readonly alias: Alias<TConfig, TRedacted>
 
-  protected constructor(name: string, config: TConfig, alias: Alias<TConfig, TRedacted>) {
-    super(alias.toS3Config(config))
+  protected constructor(
+    name: string,
+    config: TConfig,
+    alias: Alias<TConfig, TRedacted>,
+    provider: S3Provider = {},
+  ) {
+    super(alias.toS3Config(config), provider)
     this.name = name
     this.aliasConfig = config
     this.alias = alias

@@ -16,13 +16,7 @@ import type { S3StorageClient } from '../../core/s3/client.ts'
 import type { ConditionSupport, ReplaceRequest } from '../../cache/types.ts'
 import { appendByStreamedRewrite } from '../../core/generic/rewrite.ts'
 import { checksum as s3Checksum } from '../../core/s3/fs/checksum.ts'
-import {
-  AWS_DOMAINS,
-  CONCURRENT_READS,
-  CONDITION_SUPPORT,
-  CUSTOM_CONDITION_SUPPORT,
-  MD5_ETAG_STORES,
-} from '../../core/s3/constants.ts'
+import { AWS, CONCURRENT_READS, CONDITION_SUPPORT } from '../../core/s3/constants.ts'
 import { copy as s3Copy, copyFrom as s3CopyFrom } from '../../core/s3/fs/copy.ts'
 import { create as s3Create } from '../../core/s3/fs/create.ts'
 import { exists as s3Exists } from '../../core/s3/fs/exists.ts'
@@ -46,38 +40,7 @@ import type { ByteSource } from '../../io/types.ts'
 import type { DirListing, FileRead, FileStat, PathSpec } from '../../types.ts'
 import { stripSlash } from '../../stdlib/str.ts'
 import { VFS } from '../base.ts'
-import type { S3Config } from './config.ts'
 import type { BatchStream, Handed } from '../types.ts'
-import { getLogger } from '../../utils/log.ts'
-
-const logger = getLogger('mirage.vfs.s3.s3')
-
-/**
- * The endpoint a mount declares, for its write-condition row: the config's,
- * else AWS_ENDPOINT_URL_S3 or AWS_ENDPOINT_URL unless
- * AWS_IGNORE_CONFIGURED_ENDPOINT_URLS is true. An endpoint set only in an AWS
- * profile is not read, and a host with no process environment has none.
- */
-export function declaredEndpoint(config: S3Config): string | undefined {
-  if (config.endpoint !== undefined && config.endpoint !== '') return config.endpoint
-  const env: Record<string, string | undefined> =
-    (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env ?? {}
-  if (env.AWS_IGNORE_CONFIGURED_ENDPOINT_URLS?.toLowerCase() === 'true') return undefined
-  const endpoint = env.AWS_ENDPOINT_URL_S3 ?? ''
-  if (endpoint !== '') return endpoint
-  return env.AWS_ENDPOINT_URL !== '' ? env.AWS_ENDPOINT_URL : undefined
-}
-
-function awsEndpoint(endpoint: string): boolean {
-  let host: string
-  try {
-    host = new URL(endpoint).hostname
-  } catch (error) {
-    logger.debug?.(`endpoint not parsed: ${endpoint}: ${String(error)}`)
-    return false
-  }
-  return AWS_DOMAINS.some((domain) => host === domain || host.endsWith(`.${domain}`))
-}
 
 /**
  * S3's functions over its client, which the node and browser
@@ -85,12 +48,7 @@ function awsEndpoint(endpoint: string): boolean {
  */
 export class S3VFS extends VFS<S3StorageClient> {
   override get conditionSupport(): ConditionSupport {
-    if (this.presigned) return {}
-    if (this.name === 'minio') return CUSTOM_CONDITION_SUPPORT
-    const endpoint = this.resolvedEndpoint
-    if (this.name === 's3' && endpoint !== undefined && endpoint !== '' && !awsEndpoint(endpoint))
-      return CUSTOM_CONDITION_SUPPORT
-    return CONDITION_SUPPORT
+    return this.presigned ? {} : (this.client.provider.conditions ?? CONDITION_SUPPORT)
   }
 
   override readonly readsRanges: boolean = true
@@ -112,13 +70,9 @@ export class S3VFS extends VFS<S3StorageClient> {
     return this.readMany === S3VFS.prototype.readMany
   }
 
-  /**
-   * The endpoint this mount's writes go to, for its write-condition row: the
-   * config's. The node mount also reads the environment. Mirrors Python's
-   * `resolved_endpoint`.
-   */
+  /** The endpoint this mount's requests go to; undefined for AWS's default. */
   get resolvedEndpoint(): string | undefined {
-    return this.client.config.endpoint
+    return this.client.endpoint
   }
 
   /** Whether requests go through presigned URLs, which carry no condition. */
@@ -179,9 +133,9 @@ export class S3VFS extends VFS<S3StorageClient> {
   }
 
   override checksum(path: PathSpec, algorithm: string): Promise<string | null> {
-    if (!MD5_ETAG_STORES.has(this.name) || this.presigned) return Promise.resolve(null)
-    const aws = this.name === 's3' && this.resolvedEndpoint === undefined
-    return s3Checksum(this.client, path, algorithm, aws)
+    const { provider } = this.client
+    if (provider.md5Etag !== true || this.presigned) return Promise.resolve(null)
+    return s3Checksum(this.client, path, algorithm, provider === AWS)
   }
 
   override exists(path: PathSpec): Promise<boolean> {

@@ -22,6 +22,6 @@ export class DigitalOceanVFS extends S3AliasVFS<
   RedactedSchema<typeof DigitalOceanConfig>
 > {
   constructor(config: DigitalOceanConfig) {
-    super(VFSName.DIGITALOCEAN, config, DigitalOceanConfig)
+    super(VFSName.DIGITALOCEAN, config, DigitalOceanConfig, { md5Etag: true })
   }
 }

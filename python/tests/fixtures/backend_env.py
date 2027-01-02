@@ -20,6 +20,7 @@ from collections.abc import Iterator
 from contextlib import ExitStack
 from datetime import datetime, timezone
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
@@ -69,6 +70,8 @@ class AsyncMockPaginator:
 
 
 class AsyncMockS3Client:
+    meta = SimpleNamespace(endpoint_url="https://s3.amazonaws.com")
+
     def __init__(self, objects: dict[str, bytes]) -> None:
         self.objects = objects
 

@@ -24,6 +24,7 @@ import { checksum } from './fs/checksum.ts'
 import { DRIVER } from './driver.ts'
 import { read } from './fs/read.ts'
 import { readStream } from './fs/stream.ts'
+import { AWS } from './constants.ts'
 import type { S3Conn, S3Module } from './types.ts'
 
 class HeadObjectCommand {
@@ -58,6 +59,7 @@ const SPEC = PathSpec.fromStrPath('/s3/k.txt', 'k.txt')
 const client = new S3StorageClient({ bucket: 'b', region: 'us-east-1' } as S3Config)
 const conn = {
   config: { bucket: 'b' } as S3Config,
+  provider: AWS,
   mod: { HeadObjectCommand, GetObjectCommand, ListObjectsV2Command } as unknown as S3Module,
   send: refuse,
 } as S3Conn

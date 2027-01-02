@@ -1,23 +1,22 @@
 import { OutputStream, closeQuietly } from './stream.ts'
 import { chunks } from './cooperative.ts'
 import { concat } from '../stdlib/bytes.ts'
-import { checkMemory } from './memory.ts'
+import { checkMemory, memoryBudget, type SpoolFactory, type SpoolStore } from './memory.ts'
 import type { ByteSource } from './types.ts'
 import { SPOOL_MEMORY_LIMIT, IO_BUFFER_SIZE, CHUNK_SIZE } from './constants.ts'
 
-export interface SpoolStore {
-  write(offset: number, data: Uint8Array): Promise<void>
-  read(offset: number, size: number): Promise<Uint8Array>
-  close(): Promise<void>
-  body?(kind: 'fetch' | 'sdk'): Promise<Blob | AsyncIterable<Uint8Array>>
-}
+export type { SpoolFactory, SpoolStore } from './memory.ts'
 
-export type SpoolFactory = () => Promise<SpoolStore>
 let factory: SpoolFactory | null = null
 
 /** Install the execution host's private scratch storage. */
 export function setSpoolFactory(value: SpoolFactory | null): void {
   factory = value
+}
+
+/** The host's scratch storage, or else the running workspace's own. */
+function spoolFactory(): SpoolFactory | null {
+  return factory ?? memoryBudget()?.scratch ?? null
 }
 
 /**
@@ -59,7 +58,7 @@ export class ByteSpool {
 
   /** Whether every byte must stay in memory on this host. */
   get memoryOnly(): boolean {
-    return this.store === null && factory === null
+    return this.store === null && spoolFactory() === null
   }
 
   /** Run `fn` once every call before it has settled, as Python's lock holds them. */
@@ -123,11 +122,12 @@ export class ByteSpool {
 
   private async appendNow(data: Uint8Array): Promise<void> {
     this.cache = new Uint8Array()
+    const scratch = this.store === null ? spoolFactory() : null
     // With no store to spill to, the spool holds every byte in memory, which
     // the workspace's max_memory bounds as it does any object a command builds.
-    if (this.memoryOnly) checkMemory(this.size + data.length)
-    if (this.store === null && this.size + data.length > this.memoryLimit && factory !== null) {
-      this.store = await factory()
+    if (this.store === null && scratch === null) checkMemory(this.size + data.length)
+    if (scratch !== null && this.size + data.length > this.memoryLimit) {
+      this.store = await scratch()
       for (const part of this.memory) {
         await this.store.write(this.stored, part)
         this.stored += part.length
