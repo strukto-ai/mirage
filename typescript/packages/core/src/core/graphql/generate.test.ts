@@ -13,31 +13,33 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { expect, it } from 'vitest'
-import { generated } from './generate.ts'
+import { MAX_SELECTION_FIELDS } from './constants.ts'
+import { type Generated, generated, rootFields } from './generate.ts'
 import { schemaFromSdl } from './schema.ts'
+
+/** The operations of a schema. */
+function all(sdl: string): Generated[] {
+  return rootFields(schemaFromSdl(sdl)).map(generated)
+}
 
 /** The fields a generated operation asks for the query `field` of a schema. */
 function asked(types: string, field = 'item: Item'): string | null | undefined {
-  return generated(schemaFromSdl(`type Query { ${field} } ${types}`))[0]?.selection
+  return all(`type Query { ${field} } ${types}`)[0]?.selection
 }
 
 it('takes the arguments of its field as variables', () => {
-  const [item, all] = generated(
-    schemaFromSdl(`
-      type Query {
-        item(id: ID!, size: Int! = 5, tags: [String!]! = [], note: String = "a"): Int
-        all: Int
-      }
-    `),
-  )
+  const [item, bare] = all(`
+    type Query {
+      item(id: ID!, size: Int! = 5, tags: [String!]! = [], note: String = "a"): Int
+      bare: Int
+    }
+  `)
   expect(item).toMatchObject({
-    kind: 'query',
-    name: 'item',
     document:
       'query item($id: ID!, $size: Int, $tags: [String!], $note: String) { item(id: $id, size: $size, tags: $tags, note: $note)',
     selection: null,
   })
-  expect(all?.document).toBe('query all { all')
+  expect(bare?.document).toBe('query bare { bare')
 })
 
 it.each([
@@ -91,26 +93,61 @@ it('asks each member of a union for what all of them have', () => {
 })
 
 it('says what else each type it asks offers, the nearest to an answer last', () => {
-  const [one] = generated(
-    schemaFromSdl(`
-      type Query { items: Items }
-      type Items { nodes: [Item] edges: [Edge] }
-      type Edge { node: Item }
-      type Item { id: ID! owner: Owner parent: Item }
-      type Owner { id: ID! }
-    `),
-  )
+  const [one] = all(`
+    type Query { items: Items }
+    type Items { nodes: [Item] edges: [Edge] }
+    type Edge { node: Item }
+    type Item { id: ID! owner: Owner parent: Item }
+    type Owner { id: ID! }
+  `)
   expect([...(one?.further ?? [])]).toEqual([
     ['Item', ['owner', 'parent']],
     ['Items', ['edges']],
   ])
 })
 
+it('asks for so many fields at most, however many a schema would unfold to', () => {
+  const fields = (type: string) =>
+    Array.from({ length: 20 }, (_, i) => `f${String(i)}: ${type}`).join(' ')
+  const wide = Array.from(
+    { length: 4 },
+    (_, i) => `type T${String(i)} { ${fields(`T${String(i + 1)}`)} }`,
+  )
+  const [one] = all(`type Query { item: T0 } ${wide.join(' ')} type T4 { ${fields('Int')} }`)
+  const asking = one?.selection?.match(/\bf\d+\b(?! \{)/g) ?? []
+  expect(asking).toHaveLength(MAX_SELECTION_FIELDS)
+  expect(one?.further.get('T0')).toEqual([
+    'f1',
+    'f2',
+    'f3',
+    'f4',
+    'f5',
+    'f6',
+    'f7',
+    'f8',
+    'f9',
+    'f10',
+    'f11',
+    'f12',
+    'f13',
+    'f14',
+    'f15',
+    'f16',
+    'f17',
+    'f18',
+    'f19',
+  ])
+
+  const members = Array.from({ length: MAX_SELECTION_FIELDS + 1 }, (_, i) => `M${String(i)}`)
+  const types = members.map((name) => `type ${name} { id: ID! }`).join(' ')
+  expect(asked(`union Item = ${members.join(' | ')} ${types}`)).toBe('{ __typename }')
+})
+
 it('leaves subscriptions out', () => {
   const schema = schemaFromSdl(
     'type Query { a: Int } type Mutation { b: Int } type Subscription { c: Int }',
   )
-  expect(generated(schema).map(({ kind, name }) => [kind, name])).toEqual([
+  expect(rootFields(schema).map(({ kind, name }) => [kind, name])).toEqual([
     ['query', 'a'],
     ['mutation', 'b'],
   ])

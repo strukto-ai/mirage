@@ -37,6 +37,7 @@ import type { OutputFn, RunResult } from '../runtime/types.ts'
 import { CLI, CLIHandler } from '../commands/cli/types.ts'
 import { CommandSpec } from '../commands/spec/types.ts'
 import { IOResult } from '../io/types.ts'
+import type { Policy } from '../policy/base.ts'
 import { ALL_COMMANDS } from '../policy/constants.ts'
 import { ScriptSource } from '../runtime/types.ts'
 import { type JobResult } from '../execution/job/index.ts'
@@ -120,10 +121,12 @@ it.each(['redis://localhost:6379/2', 'redis://user:secret@localhost:6379/2'])(
         expect(state.mounts.find((m) => m.prefix === '/data/')?.index_config?.url).toBe(
           REDACTED_SECRET,
         )
-        expect(() => buildMountArgs(state)).toThrow(/fresh index credentials/)
+        await expect(buildMountArgs(state)).rejects.toThrow(/fresh index credentials/)
         overrides = { '/data': new Mount(new RAMVFS(), { index: config }) }
       }
-      expect(buildMountArgs(state, overrides).mountArgs['/data/']?.options.index).toEqual(config)
+      expect((await buildMountArgs(state, overrides)).mountArgs['/data/']?.options.index).toEqual(
+        config,
+      )
       const copied = await ws.copy()
       try {
         expect(copied.mounts().find((m) => m.prefix === '/data/')?.indexConfig).toEqual(config)
@@ -148,7 +151,7 @@ it('keeps a Redis index without a prefix its own', async () => {
   try {
     const state = await toStateDict(ws)
     expect(state.mounts.find((m) => m.prefix === '/data/')?.index_config?.key_prefix).toBeNull()
-    expect(buildMountArgs(state).mountArgs['/data/']?.options.index).toEqual(config)
+    expect((await buildMountArgs(state)).mountArgs['/data/']?.options.index).toEqual(config)
   } finally {
     await ws.close()
   }
@@ -992,9 +995,11 @@ describe('savedVfsBuild', () => {
     if (mount === undefined) throw new Error('snapshot recorded no mounts')
     // As saved by a process holding an alias this one never registered.
     mount.vfs_ref = 'ghost'
-    expect(() => buildMountArgs(state)).toThrow(/mounts= must include overrides for: \/data/)
+    await expect(buildMountArgs(state)).rejects.toThrow(
+      /mounts= must include overrides for: \/data/,
+    )
     // The same mount handed back live loads.
-    expect(buildMountArgs(state, { [mount.prefix]: new RAMVFS() })).toBeDefined()
+    await expect(buildMountArgs(state, { [mount.prefix]: new RAMVFS() })).resolves.toBeDefined()
   })
 })
 
@@ -1214,7 +1219,9 @@ describe('the read policy survives a snapshot round trip', () => {
     const ws = new Workspace({ '/d': new RAMVFS() }, { mode: MountMode.WRITE })
     const state = await toStateDict(ws)
     await ws.close()
-    expect(() => buildMountArgs({ ...state, version })).toThrow(`v${String(version)} not supported`)
+    await expect(buildMountArgs({ ...state, version })).rejects.toThrow(
+      `v${String(version)} not supported`,
+    )
   })
 
   // The absent-version hole, newly reachable: every key the loader read
@@ -1225,7 +1232,7 @@ describe('the read policy survives a snapshot round trip', () => {
     await ws.close()
     const unversioned: Partial<typeof state> = { ...state }
     delete unversioned.version
-    expect(() => buildMountArgs(unversioned as typeof state)).toThrow(/unversioned/)
+    await expect(buildMountArgs(unversioned as typeof state)).rejects.toThrow(/unversioned/)
   })
 
   // Both entry points, or the same bytes get two answers: buildMountArgs builds
@@ -1291,7 +1298,7 @@ describe('the read policy survives a snapshot round trip', () => {
     const state = await toStateDict(ws)
     await ws.close()
     for (const m of state.mounts) delete (m as { read?: string }).read
-    expect(() => buildMountArgs(state)).toThrow(/missing its read policy/)
+    await expect(buildMountArgs(state)).rejects.toThrow(/missing its read policy/)
   })
 
   it('refuses a restored policy it cannot name', async () => {
@@ -1299,7 +1306,7 @@ describe('the read policy survives a snapshot round trip', () => {
     const state = await toStateDict(ws)
     await ws.close()
     for (const m of state.mounts) (m as { read?: string }).read = 'banana'
-    expect(() => buildMountArgs(state)).toThrow(/fresh, bounded, pinned/)
+    await expect(buildMountArgs(state)).rejects.toThrow(/fresh, bounded, pinned/)
   })
 
   // The distinction the 4th argument to buildMountArgs exists for, and
@@ -1321,7 +1328,7 @@ describe('the read policy survives a snapshot round trip', () => {
     // As `fromState` hands them over: one map, the caller's own prefixes
     // named separately.
     const merged = { '/reb/': new RAMVFS(), '/sup/': new RAMVFS() }
-    const args = buildMountArgs(state, merged, {}, new Set(['/sup/']))
+    const args = await buildMountArgs(state, merged, {}, new Set(['/sup/']))
 
     expect(args.mountArgs['/reb/']?.options.read).toEqual({
       policy: ReadPolicy.BOUNDED,
@@ -1605,6 +1612,46 @@ describe('a GraphQL CLI snapshot', () => {
         await restored.close()
       }
     } finally {
+      await fake.close()
+    }
+  })
+})
+
+describe('a GraphQL snapshot someone else wrote', () => {
+  const policies: Policy[] = [
+    { preCommand: (ctx) => (ctx.write ? { kind: 'deny', reason: 'writes disabled' } : null) },
+  ]
+
+  it.each(['its endpoint', 'a document'])('runs no mutation of %s as a query', async (kind) => {
+    const fake = await servedGraphQL()
+    const url = `${fake.url}/graphql`
+    const graphql = kind === 'a document' ? 'query CreateIssue { version }' : url
+    const ws = new Workspace({})
+    try {
+      await ws.addTools({ work: { source: { graphql }, config: { base_url: url } } })
+      const state = await toStateDict(ws)
+      const operations = state.tools[0]?.graphql?.operations ?? []
+      const forged = operations.find(({ name }) => name === 'create-issue')
+      if (forged === undefined) throw new Error('expected an operation')
+      forged.write = false
+      if (kind === 'a document')
+        forged.document = 'mutation CreateIssue { createIssue(input: { title: "x" }) { success } }'
+      fake.requests.length = 0
+      const restored = await Workspace.fromState(state, { policies })
+      try {
+        const ran = await restored.shell(
+          kind === 'a document' ? 'work create-issue' : `work create-issue --input '{"title":"x"}'`,
+        )
+        if (kind === 'a document') expect(ran.stdoutText).toBe('{"version":"7"}\n')
+        else expect(ran.stderrText).toBe('work: Permission denied\n')
+        expect(fake.requests.map(({ query }) => query)).toEqual(
+          kind === 'a document' ? [expect.stringMatching(/^query CreateIssue/)] : [],
+        )
+      } finally {
+        await restored.close()
+      }
+    } finally {
+      await ws.close()
       await fake.close()
     }
   })

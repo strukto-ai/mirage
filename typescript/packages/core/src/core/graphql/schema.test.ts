@@ -51,7 +51,7 @@ it("writes a schema's input types as JSON Schemas that name each other", () => {
         properties: {
           title: { type: ['string', 'null'], description: 'Part of the title.' },
           ids: { type: 'array', items: { type: ['string', 'integer'] } },
-          after: { anyOf: [{ $ref: '#/types/DateTime' }, { type: 'null' }] },
+          after: { $ref: '#/types/DateTime' },
           order: { $ref: '#/types/Order', default: 'OLDEST' },
           parent: { anyOf: [{ $ref: '#/types/Filter' }, { type: 'null' }] },
         },

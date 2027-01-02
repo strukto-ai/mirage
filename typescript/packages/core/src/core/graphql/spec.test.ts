@@ -12,11 +12,13 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { expect, it } from 'vitest'
+import { describe, expect, it } from 'vitest'
+import type { JsonObject } from '../../types.ts'
 import { MAX_OPERATIONS } from './constants.ts'
 import { GraphQLSpecError } from './errors.ts'
 import { schemaFromSdl } from './schema.ts'
-import { buildSource, generateSource } from './spec.ts'
+import { buildSource, generateSource, savedSource } from './spec.ts'
+import type { GraphQLOperation } from './types.ts'
 
 const ENDPOINT = 'https://example.invalid/graphql'
 
@@ -456,4 +458,143 @@ it('keeps the operations of an endpoint that are named', () => {
   const large = schemaFromSdl(`type Query { ${many.join(' ')} }`)
   expect(() => generateSource(ENDPOINT, large)).toThrow(/operations selected; narrow them/)
   expect(generateSource(ENDPOINT, large, ['q7']).operations).toHaveLength(1)
+})
+
+it.each<[string, string, string, JsonObject]>([
+  [
+    'an argument that takes no null, though it has a default',
+    'find(n: Int! = 2): Int',
+    'query Q($n: Int) { find(n: $n) }',
+    { type: 'integer', default: 2 },
+  ],
+  [
+    'an argument that takes null',
+    'find(n: Int = 2): Int',
+    'query Q($n: Int) { find(n: $n) }',
+    { type: ['integer', 'null'], default: 2 },
+  ],
+  [
+    'a field of an input that takes no null',
+    'find(by: By): Int',
+    'query Q($n: Int = 1) { find(by: { n: $n }) }',
+    { type: 'integer', default: 1 },
+  ],
+  [
+    'an argument within a fragment',
+    'find("How many." n: Int = 2): Int',
+    'query Q($n: Int) { ...F } fragment F on Query { find(n: $n) }',
+    { type: ['integer', 'null'], description: 'How many.', default: 2 },
+  ],
+  [
+    'arguments whose defaults differ',
+    'find(n: Int = 1): Int more(n: Int = 2): Int',
+    'query Q($n: Int) { find(n: $n) more(n: $n) }',
+    { type: ['integer', 'null'] },
+  ],
+  [
+    'arguments whose defaults are the same',
+    'find(n: Int = 1): Int more(n: Int = 1): Int',
+    'query Q($n: Int) { find(n: $n) more(n: $n) }',
+    { type: ['integer', 'null'], default: 1 },
+  ],
+  [
+    'an argument with a default, and part of a value',
+    'find(n: Int = 1, by: Any): Int',
+    'query Q($n: Int) { find(n: $n, by: { n: $n }) }',
+    { type: ['integer', 'null'] },
+  ],
+])('types a variable that goes to %s', (_, field, document, expected) => {
+  const schema = schemaFromSdl(
+    `type Query { ${field} } input By { n: Int! = 1 } input Any { n: Int }`,
+  )
+  const [operation] = buildSource(document, schema).operations
+  expect(operation?.inputSchema.properties).toEqual({ n: expected })
+})
+
+it('lets a scalar of the schema take null only where the schema does', () => {
+  const schema = schemaFromSdl(`
+    "A day." scalar Day
+    input Span { from: Day! to: Day days: [Day!] }
+    type Query { events(on: Day!, near: Day, in: Span): Int }
+  `)
+  const [operation] = generateSource(ENDPOINT, schema).operations
+  const any = { title: 'Day', description: 'A day.' }
+  const some = { ...any, not: { type: 'null' } }
+  const { on, near, in: span } = operation?.inputSchema.properties as Record<string, JsonObject>
+  expect([on, near]).toEqual([some, any])
+  expect(span?.properties).toEqual({
+    from: some,
+    to: any,
+    days: { type: ['array', 'null'], items: some },
+  })
+})
+
+it('sends no description of an operation or of a fragment it uses', () => {
+  const [operation] = buildSource(
+    '"Ours" query Q("Mine" $n: Int) { ...F } "Theirs" fragment F on Query { find(n: $n) }',
+  ).operations
+  expect(operation?.description).toBe('Ours')
+  expect(operation?.document).toBe(
+    'query Q($n: Int) {\n  ...F\n}\n\nfragment F on Query {\n  find(n: $n)\n}',
+  )
+})
+
+describe('a saved source', () => {
+  const schema = schemaFromSdl(
+    'type Query { item(id: ID!): Item drop: Int } type Item { id: ID! name: String } type Mutation { drop: Int wipe: Int }',
+  )
+  const made = generateSource(ENDPOINT, schema)
+  const [item, , dropping, wipe] = made.operations as [
+    GraphQLOperation,
+    GraphQLOperation,
+    GraphQLOperation,
+    GraphQLOperation,
+  ]
+  const saved = (...operations: GraphQLOperation[]) => ({ document: ENDPOINT, operations })
+
+  it('is what it was', () => {
+    expect(savedSource(made)).toEqual(made)
+    const own = buildSource('query A { item(id: 1) { id } } mutation B { wipe }', schema)
+    expect(savedSource(own)).toEqual(own)
+    expect(dropping.name).toBe('mutation-drop')
+  })
+
+  it('does what its text says, whatever else it says it does', () => {
+    const [read] = savedSource(saved({ ...wipe, write: false, operationId: 'item' })).operations
+    expect(read).toEqual(wipe)
+    const document = 'query Wipe { item(id: 1) { id } }'
+    const forged = { ...wipe, document: 'mutation Wipe { wipe }', write: false }
+    const own = savedSource({ document, operations: [forged] }).operations[0]
+    expect(own?.write).toBe(false)
+    expect(own?.document).toBe(buildSource(document).operations[0]?.document)
+  })
+
+  it.each<[string, Partial<GraphQLOperation>]>([
+    ['another name', { name: 'item', document: wipe.document }],
+    ['a name that counts nothing', { name: 'mutation-wipe-x', document: wipe.document }],
+    ['no GraphQL', { document: 'mutation wipe {' }],
+    ['a second operation', { document: 'mutation wipe { wipe } mutation drop { drop }' }],
+    ['a second field', { document: 'mutation wipe { wipe drop }' }],
+    ['another field', { document: 'mutation wipe { drop }' }],
+    ['a field under another name', { document: 'mutation wipe { wipe: drop }' }],
+    ['a fragment', { document: 'fragment wipe on Mutation { wipe }' }],
+    ['a subscription', { document: 'subscription wipe { wipe }' }],
+  ])('refuses one of an endpoint with %s', (_, change) => {
+    expect(() => savedSource(saved({ ...wipe, ...change }))).toThrow(/the source has no operation/)
+  })
+
+  it('refuses fields that end the operation to add another', () => {
+    const selection = '{ id } } mutation wipe { wipe'
+    expect(() => savedSource(saved({ ...item, selection }))).toThrow(
+      "the source has no operation 'item'",
+    )
+  })
+
+  it('keeps those its config names, of a document only those it holds', () => {
+    expect(savedSource(made, ['item', 'wipe']).operations).toEqual([item, wipe])
+    expect(() => savedSource(saved(item), ['wipe'])).toThrow("no operation named 'wipe'")
+    expect(() => savedSource({ document: 'query A { a }', operations: [wipe] })).toThrow(
+      "the source has no operation 'wipe'",
+    )
+  })
 })

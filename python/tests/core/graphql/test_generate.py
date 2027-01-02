@@ -12,33 +12,38 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import re
+
 import pytest
 
-from mirage.core.graphql.generate import generated
+from mirage.core.graphql.constants import MAX_SELECTION_FIELDS
+from mirage.core.graphql.generate import Generated, generated, root_fields
 from mirage.core.graphql.schema import schema_from_sdl
+
+
+def every(sdl: str) -> list[Generated]:
+    """The operations of a schema."""
+    return [generated(root) for root in root_fields(schema_from_sdl(sdl))]
 
 
 def asked(types: str, field: str = "item: Item") -> str | None:
     """The fields a generated operation asks for a schema's first query."""
-    schema = schema_from_sdl(f"type Query {{ {field} }} {types}")
-    return generated(schema)[0].selection
+    return every(f"type Query {{ {field} }} {types}")[0].selection
 
 
 def test_takes_the_arguments_of_its_field_as_variables() -> None:
-    item, every = generated(
-        schema_from_sdl("""
-        type Query {
-          item(id: ID!, size: Int! = 5, tags: [String!]! = [], note: String = "a"): Int
-          all: Int
-        }
-        """)
-    )
-    assert (item.kind, item.name, item.selection) == ("query", "item", None)
+    item, bare = every("""
+    type Query {
+      item(id: ID!, size: Int! = 5, tags: [String!]! = [], note: String = "a"): Int
+      bare: Int
+    }
+    """)
+    assert item.selection is None
     assert item.document == (
         "query item($id: ID!, $size: Int, $tags: [String!], $note: String) "
         "{ item(id: $id, size: $size, tags: $tags, note: $note)"
     )
-    assert every.document == "query all { all"
+    assert bare.document == "query bare { bare"
 
 
 @pytest.mark.parametrize(
@@ -109,19 +114,35 @@ def test_asks_each_member_of_a_union_for_what_all_of_them_have() -> None:
 
 
 def test_says_what_else_each_type_it_asks_offers() -> None:
-    (one,) = generated(
-        schema_from_sdl("""
-        type Query { items: Items }
-        type Items { nodes: [Item] edges: [Edge] }
-        type Edge { node: Item }
-        type Item { id: ID! owner: Owner parent: Item }
-        type Owner { id: ID! }
-        """)
-    )
+    (one,) = every("""
+    type Query { items: Items }
+    type Items { nodes: [Item] edges: [Edge] }
+    type Edge { node: Item }
+    type Item { id: ID! owner: Owner parent: Item }
+    type Owner { id: ID! }
+    """)
     assert list(one.further.items()) == [
         ("Item", ("owner", "parent")),
         ("Items", ("edges",)),
     ]
+
+
+def test_asks_for_so_many_fields_at_most() -> None:
+    def fields(kind: str) -> str:
+        return " ".join(f"f{i}: {kind}" for i in range(20))
+
+    wide = " ".join(f"type T{i} {{ {fields(f'T{i + 1}')} }}" for i in range(4))
+    (one,) = every(
+        f"type Query {{ item: T0 }} {wide} type T4 {{ {fields('Int')} }}"
+    )
+    asking = re.findall(r"\bf\d+\b(?! \{)", one.selection or "")
+    assert len(asking) == MAX_SELECTION_FIELDS
+    assert one.further["T0"] == tuple(f"f{i}" for i in range(1, 20))
+
+    members = [f"M{i}" for i in range(MAX_SELECTION_FIELDS + 1)]
+    types = " ".join(f"type {name} {{ id: ID! }}" for name in members)
+    union = f"union Item = {' | '.join(members)} {types}"
+    assert asked(union) == "{ __typename }"
 
 
 def test_leaves_subscriptions_out() -> None:
@@ -129,7 +150,7 @@ def test_leaves_subscriptions_out() -> None:
         "type Query { a: Int } type Mutation { b: Int } "
         "type Subscription { c: Int }"
     )
-    assert [(one.kind, one.name) for one in generated(schema)] == [
+    assert [(one.kind, one.name) for one in root_fields(schema)] == [
         ("query", "a"),
         ("mutation", "b"),
     ]

@@ -223,7 +223,7 @@
   },
   "core/graphql/spec": {
    "python_only": {
-    "_Arguments": "graphql-core visits with a Visitor subclass, where graphql-js's visit takes an object written in place."
+    "_Uses": "graphql-core visits with a Visitor subclass, where graphql-js's visit takes an object written in place."
    }
   },
   "core/render/json": {

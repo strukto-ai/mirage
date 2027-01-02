@@ -13,7 +13,8 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import logging
-from collections.abc import Mapping, Sequence
+import re
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Any, TypeVar
 
@@ -35,6 +36,7 @@ from graphql.language import (
     SelectionSetNode,
     TokenKind,
     TypeNode,
+    VariableDefinitionNode,
     VariableNode,
     Visitor,
     parse,
@@ -44,9 +46,11 @@ from graphql.language import (
 from graphql.type import (
     GraphQLArgument,
     GraphQLEnumType,
+    GraphQLInputObjectType,
     GraphQLList,
     GraphQLNonNull,
     GraphQLOutputType,
+    GraphQLScalarType,
     GraphQLSchema,
 )
 from graphql.utilities import (
@@ -56,6 +60,7 @@ from graphql.utilities import (
 )
 from graphql.validation import validate
 
+from mirage.core.api.constants import HTTP_URL
 from mirage.core.graphql.constants import (
     FIELDS_CHARS,
     MAX_ANSWER_NODES,
@@ -65,12 +70,18 @@ from mirage.core.graphql.constants import (
     SELECT,
 )
 from mirage.core.graphql.errors import GraphQLSpecError
-from mirage.core.graphql.generate import Generated, generated
+from mirage.core.graphql.generate import (
+    Generated,
+    RootField,
+    generated,
+    root_fields,
+)
 from mirage.core.graphql.schema import (
     default_of,
     input_types,
     nullable,
     scalar_input,
+    type_reference,
 )
 from mirage.core.graphql.types import GraphQLOperation, GraphQLSource
 from mirage.core.openapi.constants import MAX_INLINE_NODES, MAX_SPEC_NODES
@@ -106,14 +117,14 @@ def _typed(schema: GraphQLSchema) -> _Typed:
 
 
 def _type_schema(
-    node: TypeNode, inputs: Mapping[str, JsonValue]
+    node: TypeNode, schema: GraphQLSchema | None
 ) -> dict[str, JsonValue]:
     """The JSON Schema of a variable's type, null aside; one the schema does
     not have takes any value but null."""
     if isinstance(node, NonNullTypeNode):
-        return _type_schema(node.type, inputs)
+        return _type_schema(node.type, schema)
     if isinstance(node, ListTypeNode):
-        items = _type_schema(node.type, inputs)
+        items = _type_schema(node.type, schema)
         if not isinstance(node.type, NonNullTypeNode):
             items = nullable(items)
         return {"type": "array", "items": items}
@@ -122,13 +133,30 @@ def _type_schema(
     scalar = scalar_input(name)
     if scalar is not None:
         return scalar
-    if name in as_object(inputs.get("types")):
-        return {"$ref": f"#/types/{name}"}
+    known = schema.get_type(name) if schema else None
+    if isinstance(
+        known, (GraphQLScalarType, GraphQLEnumType, GraphQLInputObjectType)
+    ):
+        return type_reference(known)
     return {"not": {"type": "null"}}
 
 
-class _Arguments(Visitor):
-    """The argument of the schema each variable first goes to.
+@dataclass(frozen=True)
+class _Use:
+    """One place an operation passes a variable to.
+
+    Args:
+        argument (GraphQLArgument | None): the argument it is; None where it
+            is part of a value.
+        non_null (bool): whether the place takes no null.
+    """
+
+    argument: GraphQLArgument | None
+    non_null: bool
+
+
+class _Uses(Visitor):
+    """Every place each variable is passed to.
 
     Args:
         info (TypeInfo): follows the walk through the schema.
@@ -137,34 +165,53 @@ class _Arguments(Visitor):
     def __init__(self, info: TypeInfo) -> None:
         super().__init__()
         self.info = info
-        self.found: dict[str, GraphQLArgument] = {}
+        self.found: dict[str, list[_Use]] = {}
 
-    def enter(self, node: Node, *_: Any) -> None:
-        if isinstance(node, ArgumentNode) and isinstance(
-            node.value, VariableNode
-        ):
-            argument = self.info.get_argument()
-            if argument is not None:
-                self.found.setdefault(node.value.name.value, argument)
+    def enter(self, node: Node, _key: Any, parent: Any, *_: Any) -> Any:
+        if isinstance(node, VariableDefinitionNode):
+            return self.SKIP
+        if isinstance(node, VariableNode):
+            whole = isinstance(parent, ArgumentNode)
+            use = _Use(
+                self.info.get_argument() if whole else None,
+                isinstance(self.info.get_input_type(), GraphQLNonNull),
+            )
+            self.found.setdefault(node.name.value, []).append(use)
+        return None
 
 
-def _arguments_of(
-    operation: OperationDefinitionNode, schema: GraphQLSchema
-) -> dict[str, GraphQLArgument]:
-    """The argument of the schema each variable of an operation first goes to."""
+def _uses_of(
+    definitions: Iterable[DefinitionNode], schema: GraphQLSchema
+) -> dict[str, list[_Use]]:
+    """Every place an operation and its fragments pass each variable to."""
     info = TypeInfo(schema)
-    arguments = _Arguments(info)
-    visit(operation, TypeInfoVisitor(info, arguments))
-    return arguments.found
+    uses = _Uses(info)
+    for definition in definitions:
+        visit(definition, TypeInfoVisitor(info, uses))
+    return uses.found
+
+
+def _default_in(uses: Sequence[_Use]) -> dict[str, JsonValue]:
+    """What a variable left out comes to, where that is the same in every
+    place it goes."""
+    first, *others = [
+        default_of(use.argument.default, use.argument.type)
+        if use.argument
+        else {}
+        for use in uses
+    ] or [{}]
+    return first if all(other == first for other in others) else {}
 
 
 def _input_schema(
-    operation: OperationDefinitionNode, types: _Typed | None
+    operation: OperationDefinitionNode,
+    fragments: Sequence[FragmentDefinitionNode],
+    types: _Typed | None,
 ) -> dict[str, JsonValue]:
     """An operation's variables as one object, each described by its own text
-    or that of the argument it goes to."""
+    or that of an argument it is."""
     inputs = types.inputs if types else {}
-    arguments = _arguments_of(operation, types.schema) if types else {}
+    uses = _uses_of((operation, *fragments), types.schema) if types else {}
     budget = types.budget if types else [MAX_SPEC_NODES]
 
     def make(reader: SchemaReader) -> dict[str, JsonValue]:
@@ -174,12 +221,15 @@ def _input_schema(
             name = variable.variable.name.value
             if name in properties:
                 raise GraphQLSpecError("duplicate GraphQL variable")
-            argument = arguments.get(name)
+            places = uses.get(name, [])
             non_null = isinstance(variable.type, NonNullTypeNode)
-            schema = reader.read(_type_schema(variable.type, inputs))
-            if not non_null:
+            schema = reader.read(
+                _type_schema(variable.type, types.schema if types else None)
+            )
+            if not non_null and not any(use.non_null for use in places):
                 schema = nullable(schema)
-            text = argument.description if argument else None
+            arguments = [use.argument for use in places if use.argument]
+            text = arguments[0].description if arguments else None
             if variable.description is not None:
                 text = variable.description.value
             if text:
@@ -190,8 +240,8 @@ def _input_schema(
                 )
             elif non_null:
                 required.append(name)
-            elif argument is not None:
-                schema.update(default_of(argument.default, argument.type))
+            else:
+                schema.update(_default_in(places))
             properties[name] = schema
         defs = reader.definitions()
         return {
@@ -423,12 +473,11 @@ def _description_of(
     return f"GraphQL {operation.operation.value} {name}"
 
 
-def _sent_text(
+def _used_fragments(
     operation: OperationDefinitionNode,
     fragments: Mapping[str, FragmentDefinitionNode],
-) -> str:
-    """An operation as sent: without its descriptions, which older services
-    refuse, and with the fragments it uses."""
+) -> tuple[FragmentDefinitionNode, ...]:
+    """The fragments an operation uses, and those that they use."""
     used: dict[str, FragmentDefinitionNode] = {}
     pending = [operation.selection_set]
     while pending:
@@ -443,6 +492,15 @@ def _sent_text(
                 and node.selection_set is not None
             ):
                 pending.append(node.selection_set)
+    return tuple(used.values())
+
+
+def _sent_text(
+    operation: OperationDefinitionNode,
+    fragments: Sequence[FragmentDefinitionNode],
+) -> str:
+    """An operation and its fragments as sent: without their descriptions,
+    which older services refuse."""
     bare = replace(
         operation,
         description=None,
@@ -451,7 +509,8 @@ def _sent_text(
             for variable in operation.variable_definitions or ()
         ),
     )
-    return "\n\n".join(map(print_ast, [bare, *used.values()]))
+    plain = [replace(fragment, description=None) for fragment in fragments]
+    return "\n\n".join(map(print_ast, [bare, *plain]))
 
 
 def _chosen(
@@ -543,22 +602,24 @@ def build_source(
         _check_document(parsed, schema)
     types = _typed(schema) if schema else None
     results = _ResultTypes(parsed, schema, fragments) if schema else None
-    operations = tuple(
-        GraphQLOperation(
-            name=name,
-            operation_id=definition.name.value if definition.name else "",
-            description=_description_of(definition, schema),
-            document=_sent_text(definition, fragments),
-            selection=None,
-            write=definition.operation is OperationType.MUTATION,
-            input_schema=_input_schema(definition, types),
-            output_schema=results.answer(definition)
-            if results
-            else _answer_keys(definition),
+    operations = []
+    for name, definition in _chosen(list(named.values()), selected):
+        used = _used_fragments(definition, fragments)
+        operations.append(
+            GraphQLOperation(
+                name=name,
+                operation_id=definition.name.value if definition.name else "",
+                description=_description_of(definition, schema),
+                document=_sent_text(definition, used),
+                selection=None,
+                write=definition.operation is OperationType.MUTATION,
+                input_schema=_input_schema(definition, used, types),
+                output_schema=results.answer(definition)
+                if results
+                else _answer_keys(definition),
+            )
         )
-        for name, definition in _chosen(list(named.values()), selected)
-    )
-    return GraphQLSource(document=document, operations=operations)
+    return GraphQLSource(document=document, operations=tuple(operations))
 
 
 def _select_help(one: Generated) -> str:
@@ -597,30 +658,31 @@ def generate_source(
         GraphQLSpecError: as ``build_source``.
     """
     types = _typed(schema)
-    every = generated(schema)
-    taken = {slug(one.name) for one in every}
+    every = root_fields(schema)
+    taken = {slug(root.name) for root in every}
     given: set[str] = set()
-    named: list[tuple[str, str, Generated]] = []
-    for one in every:
-        command = slug(one.name) or one.kind
+    named: list[tuple[str, str, RootField]] = []
+    for root in every:
+        command = slug(root.name) or root.kind
         if command in given:
-            own = command = f"{one.kind}-{command}"
+            own = command = f"{root.kind}-{command}"
             count = 2
             while command in taken:
                 command = f"{own}-{count}"
                 count += 1
             taken.add(command)
         given.add(command)
-        named.append((command, one.name, one))
+        named.append((command, root.name, root))
     if not named:
         raise GraphQLSpecError("the GraphQL schema has no query or mutation")
     operations = []
-    for name, one in _chosen(named, selected):
+    for name, root in _chosen(named, selected):
+        one = generated(root)
         text = one.document if one.selection else f"{one.document} }}"
         parsed = parse(f"{text} {one.selection} }}" if one.selection else text)
         definition = parsed.definitions[0]
         assert isinstance(definition, OperationDefinitionNode)
-        inputs = _input_schema(definition, types)
+        inputs = _input_schema(definition, (), types)
         properties = as_object(inputs["properties"])
         if one.selection is not None:
             key = RESERVED_SELECT if SELECT in properties else SELECT
@@ -631,11 +693,11 @@ def generate_source(
         operations.append(
             GraphQLOperation(
                 name=name,
-                operation_id=one.name,
+                operation_id=root.name,
                 description=_description_of(definition, schema),
                 document=text,
                 selection=one.selection,
-                write=one.kind == "mutation",
+                write=root.kind == "mutation",
                 input_schema=inputs,
                 output_schema=_ResultTypes(parsed, schema, {}).answer(
                     definition
@@ -643,3 +705,85 @@ def generate_source(
             )
         )
     return GraphQLSource(document=endpoint, operations=tuple(operations))
+
+
+def _generated_again(saved: GraphQLOperation) -> GraphQLOperation | None:
+    """A generated operation read again from its own text; None for one that
+    is not a query or mutation of one field, under the name that field gives
+    it."""
+    text = saved.document
+    if saved.selection is not None:
+        text = f"{text} {saved.selection} }}"
+    try:
+        operation, *more = parse(text).definitions
+    except (GraphQLError, RecursionError) as error:
+        logger.debug("a saved operation is not GraphQL: %s", error)
+        return None
+    if more or not isinstance(operation, OperationDefinitionNode):
+        return None
+    selected, *others = operation.selection_set.selections
+    if (
+        operation.operation is OperationType.SUBSCRIPTION
+        or not isinstance(selected, FieldNode)
+        or selected.alias
+        or others
+    ):
+        return None
+    own = selected.name.value
+    kind = operation.operation.value
+    command = slug(own) or kind
+    named = re.compile(f"{command}|{kind}-{command}(?:-[0-9]+)?")
+    if (
+        operation.name is None
+        or operation.name.value != own
+        or not named.fullmatch(saved.name)
+    ):
+        return None
+    return replace(saved, operation_id=own, write=kind == "mutation")
+
+
+def saved_source(
+    source: GraphQLSource, selected: Sequence[str] | None = None
+) -> GraphQLSource:
+    """A source as a snapshot holds it, which anyone may have written.
+
+    What each operation sends, and whether it writes, is read again from the
+    document, or for an endpoint from the operation's own text, so that none
+    does other than what a policy is shown.
+
+    Args:
+        source (GraphQLSource): the saved source.
+        selected (Sequence[str] | None): those to keep, by command or by
+            their own name; every one when None.
+
+    Raises:
+        GraphQLSpecError: an operation is none of its source's, and as
+            ``build_source``.
+    """
+    written = (
+        None
+        if HTTP_URL.fullmatch(source.document)
+        else {op.name: op for op in build_source(source.document).operations}
+    )
+    read: list[tuple[str, str, GraphQLOperation]] = []
+    for saved in source.operations:
+        own = (
+            _generated_again(saved)
+            if written is None
+            else written.get(saved.name)
+        )
+        if own is None:
+            raise GraphQLSpecError(
+                f"the source has no operation {saved.name!r}"
+            )
+        operation = replace(
+            own,
+            description=saved.description,
+            input_schema=saved.input_schema,
+            output_schema=saved.output_schema,
+        )
+        read.append((own.name, own.operation_id, operation))
+    return GraphQLSource(
+        document=source.document,
+        operations=tuple(one for _, one in _chosen(read, selected)),
+    )

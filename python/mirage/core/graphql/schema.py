@@ -22,6 +22,7 @@ from graphql.type import (
     GraphQLInputObjectType,
     GraphQLInputType,
     GraphQLList,
+    GraphQLNamedInputType,
     GraphQLNonNull,
     GraphQLScalarType,
     GraphQLSchema,
@@ -76,7 +77,7 @@ def nullable(schema: dict[str, JsonValue]) -> dict[str, JsonValue]:
         schema (dict[str, JsonValue]): the schema without null.
     """
     if "not" in schema:
-        return {}
+        return {key: value for key, value in schema.items() if key != "not"}
     if "$ref" in schema:
         return {"anyOf": [schema, {"type": "null"}]}
     kind, members = schema.get("type"), schema.get("enum")
@@ -114,8 +115,20 @@ def _strict_input(one: GraphQLInputType) -> dict[str, JsonValue]:
         return _strict_input(one.of_type)
     if isinstance(one, GraphQLList):
         return {"type": "array", "items": _input_of(one.of_type)}
-    name = one.name
-    return scalar_input(name) or {"$ref": f"#/types/{name}"}
+    return scalar_input(one.name) or type_reference(one)
+
+
+def type_reference(one: GraphQLNamedInputType) -> dict[str, JsonValue]:
+    """A type of the schema's own by reference. A scalar of its own takes any
+    value but null.
+
+    Args:
+        one (GraphQLNamedInputType): the type.
+    """
+    own: dict[str, JsonValue] = {"$ref": f"#/types/{one.name}"}
+    if isinstance(one, GraphQLScalarType):
+        own["not"] = {"type": "null"}
+    return own
 
 
 def default_of(

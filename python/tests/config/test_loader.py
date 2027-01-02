@@ -2786,27 +2786,26 @@ async def test_graphql_reads_its_endpoint_or_a_document_typed_by_it() -> None:
     assert await found.stdout_str() == '{"issues":{"nodes":[{"id":"i2"}]}}\n'
 
 
+async def _closed(source: str, config: dict[str, str]) -> StructuredSource:
+    """A GraphQL tool's source in a workspace with no network."""
+    tool = {"source": {"graphql": source}, "config": config}
+    cfg = load_config(
+        {"mounts": {}, "network": False, "tools": {"work": tool}}
+    )
+    return (await discover_tools(cfg))["work"]
+
+
 @pytest.mark.asyncio
 async def test_graphql_reads_its_schema_only_where_its_network_lets_it() -> (
     None
 ):
     async with served_graphql() as fake:
         url = f"{fake.url}/graphql"
-
-        async def closed(
-            source: str, config: dict[str, str]
-        ) -> StructuredSource:
-            tool = {"source": {"graphql": source}, "config": config}
-            cfg = load_config(
-                {"mounts": {}, "network": False, "tools": {"work": tool}}
-            )
-            return (await discover_tools(cfg))["work"]
-
         with pytest.raises(
             GraphQLSpecError, match=r"^tools\.work: cannot read the schema"
         ):
-            await closed(url, {})
-        source = await closed(FIND, {"base_url": url})
+            await _closed(url, {})
+        source = await _closed(FIND, {"base_url": url})
     assert isinstance(source, GraphQLSource)
     assert source.document == FIND
     assert source.operations[0].input_schema["properties"] == {"filter": {}}

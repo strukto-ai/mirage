@@ -312,7 +312,10 @@ export async function toStateDict(ws: WorkspaceLike): Promise<WorkspaceStateDict
  * carried to the selector, which would report the workspace's machines
  * for a language that never existed.
  */
-function cliSpecFromEntry(entry: CLISnapshot): ToolRegistration['spec'] {
+async function cliSpecFromEntry(
+  entry: CLISnapshot,
+  config = entry.config,
+): Promise<ToolRegistration['spec']> {
   const source = entry.mcp
   if (source !== undefined) {
     const server: MCPSource = {
@@ -335,7 +338,8 @@ function cliSpecFromEntry(entry: CLISnapshot): ToolRegistration['spec'] {
   }
   if (entry.functions !== undefined) return functionsCli(entry.functions)
   if (entry.graphql !== undefined) {
-    return {
+    const { savedSource } = await import('../../core/graphql/spec.ts')
+    const saved = {
       document: entry.graphql[GraphQLKey.DOCUMENT],
       operations: entry.graphql[GraphQLKey.OPERATIONS].map((op) => ({
         name: op[GraphQLKey.NAME],
@@ -348,6 +352,7 @@ function cliSpecFromEntry(entry: CLISnapshot): ToolRegistration['spec'] {
         outputSchema: op[GraphQLKey.OUTPUT_SCHEMA] ?? null,
       })),
     }
+    return savedSource(saved, config?.operations as string[] | null | undefined)
   }
   const described = entry.openapi
   if (described !== undefined) {
@@ -658,7 +663,7 @@ export async function resolveToolOverrides(
     const pointers = configHoldsPointer(config)
     if (!pointers && config.auth == null) continue
     const entry = entries.get(name)
-    const restored = spec ?? (entry === undefined ? name : cliSpecFromEntry(entry))
+    const restored = spec ?? (entry === undefined ? name : await cliSpecFromEntry(entry))
     const cli = typeof restored === 'string' ? cliSpecFor(restored) : restored
     const source = cli instanceof CLI ? cli.source : cli
     if (source) validateHttpAuthInput(config)
@@ -699,12 +704,12 @@ export async function resolveToolOverrides(
   return Object.fromEntries(pairs)
 }
 
-export function buildMountArgs(
+export async function buildMountArgs(
   state: WorkspaceStateDict,
   overrides: Record<string, VFS | Mount> = {},
   toolOverrides: ToolOverrides = {},
   userOverrides?: ReadonlySet<string>,
-): MountArgs {
+): Promise<MountArgs> {
   checkFormatVersion(state)
   checkSavedEntries(state)
   const normalized: Record<string, VFS | Mount> = {}
@@ -846,7 +851,7 @@ export function buildMountArgs(
     // directly installed (never registry-named) spec survives the
     // round trip like a shared live VFS.
     const config = Array.isArray(override) ? override[1] : (override ?? e.config)
-    const spec = Array.isArray(override) ? override[0] : cliSpecFromEntry(e)
+    const spec = Array.isArray(override) ? override[0] : await cliSpecFromEntry(e, config)
     if (
       (typeof spec === 'string' || spec instanceof CLI) &&
       e.code_mode === undefined &&

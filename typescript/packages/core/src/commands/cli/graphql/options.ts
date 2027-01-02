@@ -12,12 +12,12 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { JsonValue } from '../../../types.ts'
-import { isRecord } from '../../../utils/records.ts'
+import type { JsonObject, JsonValue } from '../../../types.ts'
+import { asObject } from '../../../utils/records.ts'
 
 /** A property as an option takes it: an ID as its text, so `007` stays as typed. */
-function asOption(prop: JsonValue | undefined): JsonValue {
-  if (!isRecord(prop)) return prop ?? {}
+function asOption(given: unknown): JsonObject {
+  const prop = asObject(given)
   const { type, items } = prop
   if (Array.isArray(type) && type.includes('string'))
     return { ...prop, type: type.filter((kind) => kind !== 'integer') }
@@ -28,7 +28,7 @@ function asOption(prop: JsonValue | undefined): JsonValue {
 export function optionSchema(
   schema: Readonly<Record<string, JsonValue>>,
 ): Record<string, JsonValue> {
-  const properties = isRecord(schema.properties) ? Object.entries(schema.properties) : []
+  const properties = Object.entries(asObject(schema.properties))
   const read = properties.map(([key, prop]) => [key, asOption(prop)] as const)
-  return { ...schema, properties: Object.fromEntries(read) }
+  return { ...schema, properties: Object.fromEntries(read) as JsonValue }
 }

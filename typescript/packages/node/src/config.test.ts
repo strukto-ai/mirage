@@ -2746,6 +2746,17 @@ describe('MCP sources', () => {
 })
 
 // Mirrors test_loader.py's graphql entries.
+/** A GraphQL tool in a workspace with no network, as it is built. */
+function closedGraphQL(source: string, config: Record<string, unknown> = {}) {
+  return configToWorkspaceArgs(
+    loadWorkspaceConfig({
+      mounts: {},
+      network: false,
+      tools: { work: { source: { graphql: source }, config } },
+    }),
+  )
+}
+
 describe('a GraphQL source', () => {
   interface Fixture {
     servedGraphQL: () => Promise<{
@@ -2793,16 +2804,8 @@ describe('a GraphQL source', () => {
     const fake = await servedGraphQL()
     const url = `${fake.url}/graphql`
     try {
-      const closed = (source: string, config: Record<string, unknown> = {}) =>
-        configToWorkspaceArgs(
-          loadWorkspaceConfig({
-            mounts: {},
-            network: false,
-            tools: { work: { source: { graphql: source }, config } },
-          }),
-        )
-      await expect(closed(url)).rejects.toThrow(/^tools\.work: cannot read the schema/)
-      const args = await closed(FIND, { base_url: url })
+      await expect(closedGraphQL(url)).rejects.toThrow(/^tools\.work: cannot read the schema/)
+      const args = await closedGraphQL(FIND, { base_url: url })
       expect(args.options.tools?.work?.spec).toMatchObject({
         document: FIND,
         operations: [{ operationId: 'Find', inputSchema: { properties: { filter: {} } } }],

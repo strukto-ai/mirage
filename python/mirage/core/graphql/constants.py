@@ -20,6 +20,9 @@ MAX_ANSWER_NODES = 1_000
 # How many types without an ``id``, such as a connection and its edges, a
 # generated operation looks through for the fields it asks for.
 MAX_SELECTION_DEPTH = 4
+# Fields a generated operation may ask for; past them it looks through no more
+# types.
+MAX_SELECTION_FIELDS = 500
 # Characters of fields an input that chooses them lists.
 FIELDS_CHARS = 1_000
 # The input of a generated operation that chooses the fields it returns, and

@@ -31,7 +31,10 @@ from graphql.type import (
     is_required_argument,
 )
 
-from mirage.core.graphql.constants import MAX_SELECTION_DEPTH
+from mirage.core.graphql.constants import (
+    MAX_SELECTION_DEPTH,
+    MAX_SELECTION_FIELDS,
+)
 
 
 def _askable(one: GraphQLNamedType) -> dict[str, GraphQLField]:
@@ -47,9 +50,11 @@ def _askable(one: GraphQLNamedType) -> dict[str, GraphQLField]:
     }
 
 
-def _union_selection(members: Sequence[GraphQLNamedType]) -> str:
+def _union_selection(
+    members: Sequence[GraphQLNamedType], budget: list[int]
+) -> str:
     """A union's fields: what every member has under one name and type,
-    asked for on each."""
+    asked for on each while ``budget`` lasts."""
     first, *others = (
         {
             name: str(field.type)
@@ -63,7 +68,8 @@ def _union_selection(members: Sequence[GraphQLNamedType]) -> str:
         for name, kind in first.items()
         if all(fields.get(name) == kind for fields in others)
     ]
-    if not shared:
+    budget[0] -= len(shared) * len(members)
+    if not shared or budget[0] < 0:
         return "{ __typename }"
     fields = " ".join(shared)
     asked = " ".join(
@@ -75,6 +81,7 @@ def _union_selection(members: Sequence[GraphQLNamedType]) -> str:
 def _selection_of(
     output: GraphQLOutputType,
     further: dict[str, tuple[str, ...]],
+    budget: list[int],
     above: tuple[str, ...] = (),
 ) -> str | None:
     """The fields a generated operation asks a type for: its own scalars and
@@ -87,20 +94,24 @@ def _selection_of(
         output (GraphQLOutputType): the type.
         further (dict[str, tuple[str, ...]]): filled with what each type met
             offers besides, by its name.
+        budget (list[int]): the fields it may still ask for.
         above (tuple[str, ...]): the types being looked through.
     """
     one = get_named_type(output)
     if is_leaf_type(one):
         return None
     if isinstance(one, GraphQLUnionType):
-        return _union_selection(one.types)
+        return _union_selection(one.types, budget)
     fields = _askable(one)
     holds = "id" not in fields and len(above) < MAX_SELECTION_DEPTH
     parts: list[str] = []
     left: list[str] = []
     for name, field in fields.items():
         inner = get_named_type(field.type)
-        if is_leaf_type(inner):
+        if budget[0] <= 0:
+            left.append(name)
+        elif is_leaf_type(inner):
+            budget[0] -= 1
             parts.append(name)
         elif (
             holds
@@ -108,7 +119,9 @@ def _selection_of(
             and not (name == "edges" and "nodes" in fields)
             and inner.name not in (*above, one.name)
         ):
-            held = _selection_of(field.type, further, (*above, one.name))
+            held = _selection_of(
+                field.type, further, budget, (*above, one.name)
+            )
             parts.append(f"{name} {held}")
         else:
             left.append(name)
@@ -127,28 +140,22 @@ def _variable_type(argument: GraphQLArgument) -> str:
 
 
 @dataclass(frozen=True)
-class Generated:
-    """One query or mutation of a schema as an operation of its own.
+class RootField:
+    """One query or mutation a schema has.
 
     Args:
         kind (Literal["query", "mutation"]): which of the two.
         name (str): the field's name.
-        document (str): the operation, up to the fields it asks for.
-        selection (str | None): those fields; None for a scalar.
-        further (Mapping[str, tuple[str, ...]]): the fields each type it asks
-            offers besides, by the type's name.
+        field (GraphQLField): the field itself.
     """
 
     kind: Literal["query", "mutation"]
     name: str
-    document: str
-    selection: str | None
-    further: Mapping[str, tuple[str, ...]]
+    field: GraphQLField
 
 
-def generated(schema: GraphQLSchema) -> list[Generated]:
-    """An operation for each query and mutation of a schema, each taking its
-    field's arguments as variables.
+def root_fields(schema: GraphQLSchema) -> list[RootField]:
+    """Every query and mutation of a schema, in its order.
 
     Args:
         schema (GraphQLSchema): the API's schema.
@@ -156,19 +163,43 @@ def generated(schema: GraphQLSchema) -> list[Generated]:
     roots: tuple[
         tuple[Literal["query", "mutation"], GraphQLObjectType | None], ...
     ] = (("query", schema.query_type), ("mutation", schema.mutation_type))
-    made = []
-    for kind, root in roots:
-        for name, field in (root.fields if root else {}).items():
-            head = call = name
-            if field.args:
-                variables = ", ".join(
-                    f"${key}: {_variable_type(argument)}"
-                    for key, argument in field.args.items()
-                )
-                passed = ", ".join(f"{key}: ${key}" for key in field.args)
-                head, call = f"{name}({variables})", f"{name}({passed})"
-            further: dict[str, tuple[str, ...]] = {}
-            selection = _selection_of(field.type, further)
-            document = f"{kind} {head} {{ {call}"
-            made.append(Generated(kind, name, document, selection, further))
-    return made
+    return [
+        RootField(kind, name, field)
+        for kind, root in roots
+        for name, field in (root.fields if root else {}).items()
+    ]
+
+
+@dataclass(frozen=True)
+class Generated:
+    """A query or mutation as an operation of its own.
+
+    Args:
+        document (str): the operation, up to the fields it asks for.
+        selection (str | None): those fields; None for a scalar.
+        further (Mapping[str, tuple[str, ...]]): the fields each type it asks
+            offers besides, by the type's name.
+    """
+
+    document: str
+    selection: str | None
+    further: Mapping[str, tuple[str, ...]]
+
+
+def generated(root: RootField) -> Generated:
+    """The operation for one query or mutation, which takes its field's
+    arguments as variables.
+
+    Args:
+        root (RootField): the query or mutation.
+    """
+    head = call = root.name
+    if arguments := root.field.args:
+        variables = ", ".join(
+            f"${key}: {_variable_type(one)}" for key, one in arguments.items()
+        )
+        passed = ", ".join(f"{key}: ${key}" for key in arguments)
+        head, call = f"{head}({variables})", f"{call}({passed})"
+    further: dict[str, tuple[str, ...]] = {}
+    selection = _selection_of(root.field.type, further, [MAX_SELECTION_FIELDS])
+    return Generated(f"{root.kind} {head} {{ {call}", selection, further)

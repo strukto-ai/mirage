@@ -12,13 +12,20 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 import re
+from dataclasses import replace
 
 import pytest
 
 from mirage.core.graphql.constants import MAX_OPERATIONS
 from mirage.core.graphql.errors import GraphQLSpecError
 from mirage.core.graphql.schema import schema_from_sdl
-from mirage.core.graphql.spec import build_source, generate_source
+from mirage.core.graphql.spec import (
+    build_source,
+    generate_source,
+    saved_source,
+)
+from mirage.core.graphql.types import GraphQLSource
+from mirage.types import JsonValue
 from mirage.utils.records import as_object
 
 ENDPOINT = "https://example.invalid/graphql"
@@ -550,3 +557,176 @@ def test_keeps_the_operations_of_an_endpoint_that_are_named() -> None:
     with pytest.raises(GraphQLSpecError, match="selected; narrow them"):
         generate_source(ENDPOINT, large)
     assert len(generate_source(ENDPOINT, large, ["q7"]).operations) == 1
+
+
+@pytest.mark.parametrize(
+    ("field", "document", "expected"),
+    [
+        (
+            "find(n: Int! = 2): Int",
+            "query Q($n: Int) { find(n: $n) }",
+            {"type": "integer", "default": 2},
+        ),
+        (
+            "find(n: Int = 2): Int",
+            "query Q($n: Int) { find(n: $n) }",
+            {"type": ["integer", "null"], "default": 2},
+        ),
+        (
+            "find(by: By): Int",
+            "query Q($n: Int = 1) { find(by: { n: $n }) }",
+            {"type": "integer", "default": 1},
+        ),
+        (
+            'find("How many." n: Int = 2): Int',
+            "query Q($n: Int) { ...F } fragment F on Query { find(n: $n) }",
+            {
+                "type": ["integer", "null"],
+                "description": "How many.",
+                "default": 2,
+            },
+        ),
+        (
+            "find(n: Int = 1): Int more(n: Int = 2): Int",
+            "query Q($n: Int) { find(n: $n) more(n: $n) }",
+            {"type": ["integer", "null"]},
+        ),
+        (
+            "find(n: Int = 1): Int more(n: Int = 1): Int",
+            "query Q($n: Int) { find(n: $n) more(n: $n) }",
+            {"type": ["integer", "null"], "default": 1},
+        ),
+        (
+            "find(n: Int = 1, by: Any): Int",
+            "query Q($n: Int) { find(n: $n, by: { n: $n }) }",
+            {"type": ["integer", "null"]},
+        ),
+    ],
+    ids=[
+        "an argument that takes no null, though it has a default",
+        "an argument that takes null",
+        "a field of an input that takes no null",
+        "an argument within a fragment",
+        "arguments whose defaults differ",
+        "arguments whose defaults are the same",
+        "an argument with a default, and part of a value",
+    ],
+)
+def test_types_a_variable_by_every_place_it_goes_to(
+    field: str, document: str, expected: dict[str, JsonValue]
+) -> None:
+    schema = schema_from_sdl(
+        f"type Query {{ {field} }} input By {{ n: Int! = 1 }} "
+        "input Any { n: Int }"
+    )
+    (operation,) = build_source(document, schema).operations
+    assert operation.input_schema["properties"] == {"n": expected}
+
+
+def test_a_scalar_of_the_schema_takes_null_only_where_the_schema_does() -> (
+    None
+):
+    schema = schema_from_sdl("""
+    "A day." scalar Day
+    input Span { from: Day! to: Day days: [Day!] }
+    type Query { events(on: Day!, near: Day, in: Span): Int }
+    """)
+    (operation,) = generate_source(ENDPOINT, schema).operations
+    anything: dict[str, JsonValue] = {"title": "Day", "description": "A day."}
+    some = {**anything, "not": {"type": "null"}}
+    properties = as_object(operation.input_schema["properties"])
+    assert [properties["on"], properties["near"]] == [some, anything]
+    assert as_object(properties["in"])["properties"] == {
+        "from": some,
+        "to": anything,
+        "days": {"type": ["array", "null"], "items": some},
+    }
+
+
+def test_sends_no_description_of_an_operation_or_its_fragments() -> None:
+    (operation,) = build_source(
+        '"Ours" query Q("Mine" $n: Int) { ...F } '
+        '"Theirs" fragment F on Query { find(n: $n) }'
+    ).operations
+    assert operation.description == "Ours"
+    assert operation.document == (
+        "query Q($n: Int) {\n  ...F\n}\n\n"
+        "fragment F on Query {\n  find(n: $n)\n}"
+    )
+
+
+SAVED = generate_source(
+    ENDPOINT,
+    schema_from_sdl(
+        "type Query { item(id: ID!): Item drop: Int } "
+        "type Item { id: ID! name: String } "
+        "type Mutation { drop: Int wipe: Int }"
+    ),
+)
+ITEM, _, DROPPING, WIPE = SAVED.operations
+
+
+def test_a_saved_source_is_what_it_was() -> None:
+    assert saved_source(SAVED) == SAVED
+    own = build_source("query A { item(id: 1) { id } } mutation B { wipe }")
+    assert saved_source(own) == own
+    assert DROPPING.name == "mutation-drop"
+
+
+def test_a_saved_operation_does_what_its_text_says() -> None:
+    forged = replace(WIPE, write=False, operation_id="item")
+    assert saved_source(GraphQLSource(ENDPOINT, (forged,))).operations == (
+        WIPE,
+    )
+    document = "query Wipe { item(id: 1) { id } }"
+    forged = replace(WIPE, document="mutation Wipe { wipe }", write=False)
+    (own,) = saved_source(GraphQLSource(document, (forged,))).operations
+    assert own.write is False
+    assert own.document == build_source(document).operations[0].document
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"name": "item"},
+        {"name": "mutation-wipe-x"},
+        {"document": "mutation wipe {"},
+        {"document": "mutation wipe { wipe } mutation drop { drop }"},
+        {"document": "mutation wipe { wipe drop }"},
+        {"document": "mutation wipe { drop }"},
+        {"document": "mutation wipe { wipe: drop }"},
+        {"document": "fragment wipe on Mutation { wipe }"},
+        {"document": "subscription wipe { wipe }"},
+    ],
+    ids=[
+        "another name",
+        "a name that counts nothing",
+        "no GraphQL",
+        "a second operation",
+        "a second field",
+        "another field",
+        "a field under another name",
+        "a fragment",
+        "a subscription",
+    ],
+)
+def test_a_saved_operation_of_an_endpoint_is_refused_with(
+    change: dict[str, str],
+) -> None:
+    source = GraphQLSource(ENDPOINT, (replace(WIPE, **change),))
+    with pytest.raises(GraphQLSpecError, match="the source has no operation"):
+        saved_source(source)
+
+
+def test_saved_fields_cannot_end_the_operation_to_add_another() -> None:
+    forged = replace(ITEM, selection="{ id } } mutation wipe { wipe")
+    with pytest.raises(GraphQLSpecError, match="has no operation 'item'"):
+        saved_source(GraphQLSource(ENDPOINT, (forged,)))
+
+
+def test_a_saved_source_keeps_those_its_config_names() -> None:
+    assert saved_source(SAVED, ["item", "wipe"]).operations == (ITEM, WIPE)
+    with pytest.raises(GraphQLSpecError, match="no operation named 'wipe'"):
+        saved_source(GraphQLSource(ENDPOINT, (ITEM,)), ["wipe"])
+    with pytest.raises(GraphQLSpecError, match="has no operation 'wipe'"):
+        saved_source(GraphQLSource("query A { a }", (WIPE,)))

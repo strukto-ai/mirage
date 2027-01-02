@@ -203,9 +203,12 @@ needs the schema from one of the two.
   - A tool may hold 1024 operations.
   - An answer that takes more than 1,000 selections, list wrappers and enum
     values to describe has no `outputSchema`.
+  - A tool made from an endpoint asks for 500 fields at most unless `select`
+    names others.
   - Before it checks a document against a schema, Mirage counts pairs of fields
-    with the same response name and pairs of fragment spreads. It refuses a
-    document with more than 25,000, to bound the work of finding conflicts.
+    with the same response name and pairs of fragment spreads. With more than
+    25,000, a document is refused if its schema is in `schema_sdl`, and
+    installed without types if the schema comes from the endpoint.
 </Accordion>
 
 ## What a call returns
@@ -265,8 +268,9 @@ tools:
 ```
 
 A connected tool cannot override the endpoint, headers or authentication. For an
-API that requires a custom authorization header, use `config.headers`,
-`config.auth` or `config.oauth` on the tool, or `auth` in
+API that takes its key in a header of its own, set the connection's `auth.type`
+to `header` and `auth.name` to the header. A tool without a connection takes
+`config.headers`, `config.auth` or `config.oauth`, or `auth` in
 [SDK code](/home/configuration/workspace#credentials-in-sdk-code).
 
 ## Control access and snapshots

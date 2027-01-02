@@ -14,12 +14,15 @@
 
 import logging
 from collections.abc import AsyncIterator
+from typing import Any
 
 import pytest
 import pytest_asyncio
 
 from mirage.commands.cli.graphql import discover_source
+from mirage.core.graphql.client import GraphQLClient
 from mirage.core.graphql.errors import GraphQLSpecError
+from mirage.core.graphql.types import GraphQLAnswer
 from mirage.utils.records import as_object
 from tests.fixtures.graphql_server import (
     SDL,
@@ -178,3 +181,19 @@ async def test_reads_the_schema_it_is_given_and_asks_no_endpoint(
         "Cannot query field 'gone' on type 'Query'."
     )
     assert api.requests == []
+
+
+@pytest.mark.asyncio
+async def test_reads_no_schema_from_an_answer_with_errors(
+    api: FakeGraphQL, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def answered(*_: Any) -> GraphQLAnswer:
+        return GraphQLAnswer({"__schema": {}}, "GraphQL errors: too deep")
+
+    monkeypatch.setattr(GraphQLClient, "query", answered)
+    url = f"{api.url}/graphql"
+    with pytest.raises(GraphQLSpecError) as error:
+        await discover_source({"base_url": url}, url)
+    assert str(error.value) == (
+        "cannot read the schema: GraphQL errors: too deep"
+    )

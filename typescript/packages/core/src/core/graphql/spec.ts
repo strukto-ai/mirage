@@ -13,6 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import {
+  isNode,
   OperationTypeNode,
   type DefinitionNode,
   type DocumentNode,
@@ -31,6 +32,7 @@ import {
   type GraphQLArgument,
   type GraphQLOutputType,
   isEnumType,
+  isInputType,
   isListType,
   isNonNullType,
 } from 'graphql/type/definition.js'
@@ -43,6 +45,7 @@ import type { JsonObject, JsonValue } from '../../types.ts'
 import { slug } from '../../utils/naming.ts'
 import { getLogger } from '../../utils/log.ts'
 import { asObject } from '../../utils/records.ts'
+import { HTTP_URL } from '../api/constants.ts'
 import { MAX_INLINE_NODES, MAX_SPEC_NODES } from '../openapi/constants.ts'
 import { readSchemas } from '../openapi/schema.ts'
 import {
@@ -54,8 +57,8 @@ import {
   SELECT,
 } from './constants.ts'
 import { GraphQLSpecError } from './errors.ts'
-import { type Generated, generated } from './generate.ts'
-import { defaultOf, inputTypes, nullable, scalarInput } from './schema.ts'
+import { type Generated, generated, type RootField, rootFields } from './generate.ts'
+import { defaultOf, inputTypes, nullable, scalarInput, typeReference } from './schema.ts'
 import type { GraphQLOperation, GraphQLSource } from './types.ts'
 
 const logger = getLogger('mirage.core.graphql.spec')
@@ -74,48 +77,63 @@ function typed(schema: GraphQLSchema): Typed {
 }
 
 /** The JSON Schema of a variable's type, null aside; one the schema does not have takes any value but null. */
-function typeSchema(node: TypeNode, inputs: JsonObject): JsonObject {
-  if (node.kind === Kind.NON_NULL_TYPE) return typeSchema(node.type, inputs)
+function typeSchema(node: TypeNode, schema: GraphQLSchema | undefined): JsonObject {
+  if (node.kind === Kind.NON_NULL_TYPE) return typeSchema(node.type, schema)
   if (node.kind === Kind.LIST_TYPE) {
-    const items = typeSchema(node.type, inputs)
+    const items = typeSchema(node.type, schema)
     return {
       type: 'array',
       items: node.type.kind === Kind.NON_NULL_TYPE ? items : nullable(items),
     }
   }
   const name = node.name.value
-  const known = Object.hasOwn(asObject(inputs.types), name)
-  return scalarInput(name) ?? (known ? { $ref: `#/types/${name}` } : { not: { type: 'null' } })
+  const type = schema?.getType(name)
+  return scalarInput(name) ?? (isInputType(type) ? typeReference(type) : { not: { type: 'null' } })
 }
 
-/** The argument of the schema each variable of an operation first goes to. */
-function argumentsOf(
-  operation: OperationDefinitionNode,
+/** One place an operation passes a variable to. */
+interface Use {
+  /** The argument it is; null where it is part of a value. */
+  readonly argument: GraphQLArgument | null
+  readonly nonNull: boolean
+}
+
+/** Every place an operation and its fragments pass each variable to. */
+function usesOf(
+  definitions: readonly DefinitionNode[],
   schema: GraphQLSchema,
-): Map<string, GraphQLArgument> {
-  const found = new Map<string, GraphQLArgument>()
+): ReadonlyMap<string, readonly Use[]> {
+  const uses = new Map<string, Use[]>()
   const info = new TypeInfo(schema)
-  visit(
-    operation,
-    visitWithTypeInfo(info, {
-      Argument: (node) => {
-        const argument = info.getArgument()
-        if (node.value.kind !== Kind.VARIABLE || argument == null) return
-        const name = node.value.name.value
-        if (!found.has(name)) found.set(name, argument)
-      },
-    }),
-  )
-  return found
+  const visitor = visitWithTypeInfo(info, {
+    VariableDefinition: () => false,
+    Variable: ({ name }, _key, parent) => {
+      const whole = isNode(parent) && parent.kind === Kind.ARGUMENT
+      const argument = whole ? (info.getArgument() ?? null) : null
+      const found = uses.get(name.value) ?? []
+      uses.set(name.value, found)
+      found.push({ argument, nonNull: isNonNullType(info.getInputType()) })
+    },
+  })
+  for (const definition of definitions) visit(definition, visitor)
+  return uses
 }
 
-/** An operation's variables as one object, each described by its own text or that of the argument it goes to. */
+/** What a variable left out comes to, where that is the same in every place it goes. */
+function defaultIn(uses: readonly Use[]): JsonObject {
+  const [first, ...others] = uses.map(({ argument }) => defaultOf(argument?.defaultValue))
+  const text = JSON.stringify(first)
+  return others.every((other) => JSON.stringify(other) === text) ? (first ?? {}) : {}
+}
+
+/** An operation's variables as one object, each described by its own text or that of an argument it is. */
 function inputSchema(
   operation: OperationDefinitionNode,
+  fragments: readonly FragmentDefinitionNode[],
   types: Typed | null,
 ): Record<string, JsonValue> {
   const inputs = types?.inputs ?? {}
-  const args = types === null ? new Map() : argumentsOf(operation, types.schema)
+  const uses = types === null ? new Map() : usesOf([operation, ...fragments], types.schema)
   const budget = types?.budget ?? { left: MAX_SPEC_NODES }
   return readSchemas(inputs, 'readOnly', budget, MAX_INLINE_NODES, (reader) => {
     const properties: [string, JsonObject][] = []
@@ -124,16 +142,17 @@ function inputSchema(
       const name = variable.variable.name.value
       if (properties.some(([known]) => known === name))
         throw new GraphQLSpecError('duplicate GraphQL variable')
-      const argument = args.get(name) as GraphQLArgument | undefined
+      const places = (uses.get(name) ?? []) as readonly Use[]
       const nonNull = variable.type.kind === Kind.NON_NULL_TYPE
-      const read = reader.read(typeSchema(variable.type, inputs))
-      const schema = nonNull ? read : nullable(read)
+      const read = reader.read(typeSchema(variable.type, types?.schema))
+      const schema = nonNull || places.some((use) => use.nonNull) ? read : nullable(read)
+      const argument = places.find((use) => use.argument !== null)?.argument
       const text = variable.description?.value ?? argument?.description ?? ''
       if (text !== '') schema.description = text
       if (variable.defaultValue !== undefined) {
         schema.default = valueFromASTUntyped(variable.defaultValue)
       } else if (nonNull) required.push(name)
-      else Object.assign(schema, defaultOf(argument?.defaultValue))
+      else Object.assign(schema, defaultIn(places))
       properties.push([name, schema])
     }
     const defs = reader.definitions()
@@ -317,11 +336,11 @@ function descriptionOf(operation: OperationDefinitionNode, schema: GraphQLSchema
   return said ?? `GraphQL ${operation.operation} ${operation.name?.value ?? ''}`
 }
 
-/** An operation as sent: without its descriptions, which older services refuse, and with the fragments it uses. */
-function sentText(
+/** The fragments an operation uses, and those that they use. */
+function usedFragments(
   operation: OperationDefinitionNode,
   fragments: ReadonlyMap<string, FragmentDefinitionNode>,
-): string {
+): FragmentDefinitionNode[] {
   const used = new Map<string, FragmentDefinitionNode>()
   const collect = (definition: DefinitionNode): void => {
     visit(definition, {
@@ -334,10 +353,17 @@ function sentText(
     })
   }
   collect(operation)
-  const bare = visit(operation, {
-    enter: (_node, key) => (key === 'description' ? null : undefined),
-  })
-  return [bare, ...used.values()].map(print).join('\n\n')
+  return [...used.values()]
+}
+
+/** Definitions as sent: without their descriptions, which older services refuse. */
+function sentText(definitions: readonly DefinitionNode[]): string {
+  return definitions
+    .map((definition) =>
+      visit(definition, { enter: (_node, key) => (key === 'description' ? null : undefined) }),
+    )
+    .map(print)
+    .join('\n\n')
 }
 
 /** The operations `selected` names, by command or by their own name; every one when it is null. Throws GraphQLSpecError for a name none has, or more than `MAX_OPERATIONS`. */
@@ -404,16 +430,19 @@ export function buildSource(
   if (schema !== null) checkDocument(parsed, schema)
   const types = schema === null ? null : typed(schema)
   const results = schema === null ? null : new ResultTypes(parsed, schema, fragments)
-  const operations = chosen(named, selected).map(([name, definition]): GraphQLOperation => ({
-    name,
-    operationId: definition.name?.value ?? '',
-    description: descriptionOf(definition, schema),
-    document: sentText(definition, fragments),
-    selection: null,
-    write: definition.operation === OperationTypeNode.MUTATION,
-    inputSchema: inputSchema(definition, types),
-    outputSchema: results === null ? answerKeys(definition) : results.answer(definition),
-  }))
+  const operations = chosen(named, selected).map(([name, definition]): GraphQLOperation => {
+    const used = usedFragments(definition, fragments)
+    return {
+      name,
+      operationId: definition.name?.value ?? '',
+      description: descriptionOf(definition, schema),
+      document: sentText([definition, ...used]),
+      selection: null,
+      write: definition.operation === OperationTypeNode.MUTATION,
+      inputSchema: inputSchema(definition, used, types),
+      outputSchema: results === null ? answerKeys(definition) : results.answer(definition),
+    }
+  })
   return { document, operations }
 }
 
@@ -440,10 +469,10 @@ export function generateSource(
   selected: readonly string[] | null = null,
 ): GraphQLSource {
   const types = typed(schema)
-  const all = generated(schema)
+  const all = rootFields(schema)
   const taken = new Set(all.map((one) => slug(one.name)))
   const given = new Set<string>()
-  const named = all.map((one): [string, string, Generated] => {
+  const named = all.map((one): [string, string, RootField] => {
     let command = slug(one.name) || one.kind
     if (given.has(command)) {
       const own = `${one.kind}-${command}`
@@ -455,11 +484,12 @@ export function generateSource(
     return [command, one.name, one]
   })
   if (!named.length) throw new GraphQLSpecError('the GraphQL schema has no query or mutation')
-  const operations = chosen(named, selected).map(([name, one]): GraphQLOperation => {
-    const { kind, name: operationId, document, selection } = one
+  const operations = chosen(named, selected).map(([name, root]): GraphQLOperation => {
+    const one = generated(root)
+    const { document, selection } = one
     const parsed = parse(`${document} ${selection ?? ''} }`)
     const [definition] = parsed.definitions as [OperationDefinitionNode]
-    const input = inputSchema(definition, types)
+    const input = inputSchema(definition, [], types)
     const properties = asObject(input.properties)
     if (selection !== null) {
       const key = Object.hasOwn(properties, SELECT) ? RESERVED_SELECT : SELECT
@@ -467,14 +497,63 @@ export function generateSource(
     }
     return {
       name,
-      operationId,
+      operationId: root.name,
       description: descriptionOf(definition, schema),
       document: selection === null ? `${document} }` : document,
       selection,
-      write: kind === 'mutation',
+      write: root.kind === 'mutation',
       inputSchema: input,
       outputSchema: new ResultTypes(parsed, schema, new Map()).answer(definition),
     }
   })
   return { document: endpoint, operations }
+}
+
+/** A generated operation read again from its own text; null for one that is not a query or mutation of one field, under the name that field gives it. */
+function generatedAgain(saved: GraphQLOperation): GraphQLOperation | null {
+  const { name, document, selection } = saved
+  let definitions
+  try {
+    ;({ definitions } = parse(selection === null ? document : `${document} ${selection} }`))
+  } catch (error) {
+    logger.debug?.(`a saved operation is not GraphQL: ${String(error)}`)
+    return null
+  }
+  const [operation, ...more] = definitions
+  if (operation?.kind !== Kind.OPERATION_DEFINITION || more.length > 0) return null
+  const { operation: kind, selectionSet } = operation
+  const [field, ...others] = selectionSet.selections
+  if (kind === OperationTypeNode.SUBSCRIPTION || field?.kind !== Kind.FIELD) return null
+  const operationId = field.name.value
+  if (others.length > 0 || field.alias !== undefined || operation.name?.value !== operationId)
+    return null
+  const command = slug(operationId) || kind
+  const clashing = `${kind}-${command}`
+  const counted = name.startsWith(`${clashing}-`) && /^\d+$/.test(name.slice(clashing.length + 1))
+  if (name !== command && name !== clashing && !counted) return null
+  return { ...saved, operationId, write: kind === OperationTypeNode.MUTATION }
+}
+
+/**
+ * A source as a snapshot holds it, which anyone may have written. What each
+ * operation sends, and whether it writes, is read again from the document, or
+ * for an endpoint from the operation's own text, so that none does other than
+ * what a policy is shown. `selected` keeps those it names. Throws
+ * GraphQLSpecError for an operation its source does not have, and as
+ * `buildSource`.
+ */
+export function savedSource(
+  { document, operations }: GraphQLSource,
+  selected: readonly string[] | null = null,
+): GraphQLSource {
+  const written = HTTP_URL.test(document)
+    ? null
+    : new Map(buildSource(document).operations.map((one) => [one.name, one]))
+  const read = operations.map((saved): [string, string, GraphQLOperation] => {
+    const own = written === null ? generatedAgain(saved) : written.get(saved.name)
+    if (own == null) throw new GraphQLSpecError(`the source has no operation '${saved.name}'`)
+    const { description, inputSchema, outputSchema } = saved
+    return [own.name, own.operationId, { ...own, description, inputSchema, outputSchema }]
+  })
+  return { document, operations: chosen(read, selected).map(([, operation]) => operation) }
 }

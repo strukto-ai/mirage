@@ -420,11 +420,14 @@ def cli_snapshot(install: ToolInstall) -> dict[str, Any]:
 
 def cli_spec_from_entry(
     entry: dict[str, Any],
+    config: dict[str, Any] | None = None,
 ) -> str | CLI | StructuredSource:
     """Restore the source before the registry selects its interfaces.
 
     Args:
         entry (dict[str, Any]): one captured ``tools`` entry.
+        config (dict[str, Any] | None): what it is built with, if not the
+            saved one.
 
     Raises:
         ValueError: the captured script names a language no runtime can
@@ -458,7 +461,13 @@ def cli_spec_from_entry(
         return server
     queried = entry.get(ToolKey.GRAPHQL)
     if isinstance(queried, dict):
-        return GraphQLSource(
+        from mirage.core.graphql.spec import (  # noqa: PLC0415 - cold start
+            saved_source,
+        )
+
+        if config is None:
+            config = entry.get(ToolKey.CONFIG)
+        saved = GraphQLSource(
             document=str(queried[GraphQLKey.DOCUMENT]),
             operations=tuple(
                 GraphQLOperation(
@@ -474,6 +483,7 @@ def cli_spec_from_entry(
                 for op in queried[GraphQLKey.OPERATIONS]
             ),
         )
+        return saved_source(saved, (config or {}).get("operations"))
     described = entry.get(ToolKey.OPENAPI)
     if isinstance(described, dict):
         return OpenAPISource(
@@ -1072,7 +1082,7 @@ def build_mount_args(
             config = (
                 override if override is not None else e.get(ToolKey.CONFIG)
             )
-            spec = cli_spec_from_entry(e)
+            spec = cli_spec_from_entry(e, config)
         if (
             isinstance(spec, (str, CLI))
             and ToolKey.CODE_MODE not in e

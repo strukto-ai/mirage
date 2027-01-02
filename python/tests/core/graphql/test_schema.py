@@ -70,9 +70,7 @@ def test_writes_input_types_as_json_schemas_that_name_each_other() -> None:
                 "description": "Part of the title.",
             },
             "ids": {"type": "array", "items": {"type": ["string", "integer"]}},
-            "after": {
-                "anyOf": [{"$ref": "#/types/DateTime"}, {"type": "null"}]
-            },
+            "after": {"$ref": "#/types/DateTime"},
             "order": {"$ref": "#/types/Order", "default": "OLDEST"},
             "parent": {
                 "anyOf": [{"$ref": "#/types/Filter"}, {"type": "null"}]

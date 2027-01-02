@@ -18,11 +18,10 @@ from mirage.types import JsonValue
 from mirage.utils.records import as_object
 
 
-def _as_option(prop: JsonValue) -> JsonValue:
+def _as_option(given: JsonValue) -> dict[str, JsonValue]:
     """A property as an option takes it: an ID as its text, so ``007`` stays
     as typed."""
-    if not isinstance(prop, dict):
-        return prop
+    prop = as_object(given)
     kinds = prop.get("type")
     if isinstance(kinds, list) and "string" in kinds:
         return {**prop, "type": [kind for kind in kinds if kind != "integer"]}

@@ -32,6 +32,8 @@ from mirage.commands.spec.types import CommandSpec
 from mirage.commands.types import Context
 from mirage.core.google.config import GoogleConfig
 from mirage.io import IOResult
+from mirage.policy.base import Policy
+from mirage.policy.types import CommandContext, Deny
 from mirage.runtime.python.monty.runtime import MontyRuntime
 from mirage.runtime.table import NAMED, register_runtime
 from mirage.runtime.types import ScriptSource
@@ -1173,6 +1175,52 @@ async def test_a_graphql_cli_loads_with_the_operations_its_endpoint_had(
             ]
         finally:
             await restored.close()
+
+
+class _ReadOnly(Policy):
+    async def pre_command(self, ctx: CommandContext) -> Deny | None:
+        return Deny("writes disabled") if ctx.write else None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("document", [None, "query CreateIssue { version }"])
+async def test_a_graphql_snapshot_runs_no_mutation_as_a_query(document):
+    async with served_graphql() as fake:
+        url = f"{fake.url}/graphql"
+        ws = Workspace({})
+        tool = {
+            "source": {"graphql": document or url},
+            "config": {"base_url": url},
+        }
+        await ws.add_tools({"work": tool})
+        state = await to_state_dict(ws)
+        await ws.close()
+        (forged,) = (
+            op
+            for op in state[StateKey.TOOLS][0]["graphql"]["operations"]
+            if op["name"] == "create-issue"
+        )
+        forged["write"] = False
+        command = "work create-issue"
+        if document:
+            forged["document"] = (
+                'mutation CreateIssue { createIssue(input: { title: "x" }) '
+                "{ success } }"
+            )
+        else:
+            command += """ --input '{"title":"x"}'"""
+        fake.requests.clear()
+        restored = await Workspace.from_state(state, policies=[_ReadOnly()])
+        ran = await restored.shell(command)
+        out, err = await ran.stdout_str(), await ran.stderr_str()
+        await restored.close()
+    sent = [one["query"] for one in fake.requests]
+    if document:
+        assert out == '{"version":"7"}\n'
+        assert len(sent) == 1 and sent[0].startswith("query CreateIssue")
+    else:
+        assert err == "work: Permission denied\n"
+        assert sent == []
 
 
 @pytest.mark.asyncio

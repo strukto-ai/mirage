@@ -12,7 +12,8 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { afterAll, afterEach, beforeAll, beforeEach, expect, it } from 'vitest'
+import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest'
+import { GraphQLClient } from '../../../core/graphql/client.ts'
 import { GraphQLRequestError, GraphQLSpecError } from '../../../core/graphql/errors.ts'
 import { captureLogs } from '../../../test-utils.ts'
 import {
@@ -112,6 +113,19 @@ it('says why the schema of an endpoint cannot be read', async () => {
   ).rejects.toEqual(
     new GraphQLSpecError('cannot read the schema: HTTP 401: [{"message":"not signed in as ***"}]'),
   )
+})
+
+it('reads no schema from an answer that says something went wrong', async () => {
+  const answer = { data: { __schema: {} }, errors: 'GraphQL errors: [{"message":"too deep"}]' }
+  const query = vi.spyOn(GraphQLClient.prototype, 'query').mockResolvedValue(answer)
+  try {
+    const url = `${api.url}/graphql`
+    await expect(discoverSource({ base_url: url }, url)).rejects.toThrow(
+      `cannot read the schema: ${answer.errors}`,
+    )
+  } finally {
+    query.mockRestore()
+  }
 })
 
 it('reads the schema it is given, and asks no endpoint', async () => {

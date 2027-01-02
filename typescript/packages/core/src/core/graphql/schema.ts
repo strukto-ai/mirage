@@ -14,6 +14,7 @@
 
 import {
   type GraphQLInputType,
+  type GraphQLNamedInputType,
   isEnumType,
   isInputObjectType,
   isInputType,
@@ -50,7 +51,8 @@ export function schemaFromIntrospection(data: JsonObject): GraphQLSchema {
 
 /** A JSON Schema that null matches too. */
 export function nullable(schema: JsonObject): JsonObject {
-  if ('not' in schema) return {}
+  const { not, ...rest } = schema
+  if (not !== undefined) return rest
   if ('$ref' in schema) return { anyOf: [schema, { type: 'null' }] }
   const { type, enum: members } = schema
   if (type === undefined) return schema
@@ -75,7 +77,13 @@ function inputOf(type: GraphQLInputType): JsonObject {
 function strictInput(type: GraphQLInputType): JsonObject {
   if (isListType(type)) return { type: 'array', items: inputOf(type.ofType) }
   if (isNonNullType(type)) return strictInput(type.ofType)
-  return scalarInput(type.name) ?? { $ref: `#/types/${type.name}` }
+  return scalarInput(type.name) ?? typeReference(type)
+}
+
+/** A type of the schema's own by reference. A scalar of its own takes any value but null. */
+export function typeReference(type: GraphQLNamedInputType): JsonObject {
+  const own = { $ref: `#/types/${type.name}` }
+  return isScalarType(type) ? { ...own, not: { type: 'null' } } : own
 }
 
 /** A JSON Schema's default, where JSON can write the GraphQL value. */

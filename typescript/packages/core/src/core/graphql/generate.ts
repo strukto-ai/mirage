@@ -26,7 +26,7 @@ import {
   isUnionType,
 } from 'graphql/type/definition.js'
 import type { GraphQLSchema } from 'graphql/type/schema.js'
-import { MAX_SELECTION_DEPTH } from './constants.ts'
+import { MAX_SELECTION_DEPTH, MAX_SELECTION_FIELDS } from './constants.ts'
 
 /** The fields of a type a call can ask for with no argument, those the schema has retired left out. */
 function askable(type: GraphQLNamedType): GraphQLField<unknown, unknown>[] {
@@ -36,8 +36,8 @@ function askable(type: GraphQLNamedType): GraphQLField<unknown, unknown>[] {
   )
 }
 
-/** A union's fields: what every member has under one name and type, asked for on each. */
-function unionSelection(members: readonly GraphQLNamedType[]): string {
+/** A union's fields: what every member has under one name and type, asked for on each while `budget` lasts. */
+function unionSelection(members: readonly GraphQLNamedType[], budget: { left: number }): string {
   const [first, ...others] = members.map(
     (member) =>
       new Map(
@@ -49,7 +49,8 @@ function unionSelection(members: readonly GraphQLNamedType[]): string {
   const shared = [...(first ?? [])].filter(([name, type]) =>
     others.every((fields) => fields.get(name) === type),
   )
-  if (shared.length === 0) return '{ __typename }'
+  budget.left -= shared.length * members.length
+  if (shared.length === 0 || budget.left < 0) return '{ __typename }'
   const fields = shared.map(([name]) => name).join(' ')
   return `{ __typename ${members.map((member) => `... on ${member.name} { ${fields} }`).join(' ')} }`
 }
@@ -61,16 +62,18 @@ function unionSelection(members: readonly GraphQLNamedType[]): string {
  * that lists its `nodes` is not asked for its `edges`. Null for a scalar.
  *
  * @param further - filled with what each type met offers besides, by its name.
+ * @param budget - the fields it may still ask for.
  * @param above - the types being looked through.
  */
 function selectionOf(
   output: GraphQLOutputType,
   further: Map<string, string[]>,
+  budget: { left: number },
   above: readonly string[] = [],
 ): string | null {
   const type = getNamedType(output)
   if (isLeafType(type)) return null
-  if (isUnionType(type)) return unionSelection(type.getTypes())
+  if (isUnionType(type)) return unionSelection(type.getTypes(), budget)
   const fields = askable(type)
   const names = fields.map((field) => field.name)
   const holds = !names.includes('id') && above.length < MAX_SELECTION_DEPTH
@@ -78,14 +81,17 @@ function selectionOf(
   const left: string[] = []
   for (const field of fields) {
     const inner = getNamedType(field.type)
-    if (isLeafType(inner)) parts.push(field.name)
-    else if (
+    if (budget.left <= 0) left.push(field.name)
+    else if (isLeafType(inner)) {
+      budget.left -= 1
+      parts.push(field.name)
+    } else if (
       holds &&
       field.args.length === 0 &&
       !(field.name === 'edges' && names.includes('nodes')) &&
       ![...above, type.name].includes(inner.name)
     ) {
-      const held = selectionOf(field.type, further, [...above, type.name])
+      const held = selectionOf(field.type, further, budget, [...above, type.name])
       parts.push(`${field.name} ${held ?? ''}`)
     } else left.push(field.name)
   }
@@ -98,10 +104,26 @@ function variableType(argument: GraphQLArgument): string {
   return String(isRequiredArgument(argument) ? argument.type : getNullableType(argument.type))
 }
 
-/** One query or mutation of a schema as an operation of its own. */
-export interface Generated {
+/** One query or mutation a schema has. */
+export interface RootField {
   readonly kind: 'query' | 'mutation'
   readonly name: string
+  readonly field: GraphQLField<unknown, unknown>
+}
+
+/** Every query and mutation of a schema, in its order. */
+export function rootFields(schema: GraphQLSchema): RootField[] {
+  const roots = [
+    ['query', schema.getQueryType()],
+    ['mutation', schema.getMutationType()],
+  ] as const
+  return roots.flatMap(([kind, root]) =>
+    Object.values(root?.getFields() ?? {}).map((field) => ({ kind, name: field.name, field })),
+  )
+}
+
+/** A query or mutation as an operation of its own. */
+export interface Generated {
   /** The operation, up to the fields it asks for. */
   readonly document: string
   readonly selection: string | null
@@ -109,22 +131,14 @@ export interface Generated {
   readonly further: ReadonlyMap<string, readonly string[]>
 }
 
-/** An operation for each query and mutation of a schema, each taking its field's arguments as variables. */
-export function generated(schema: GraphQLSchema): Generated[] {
-  const roots = [
-    ['query', schema.getQueryType()],
-    ['mutation', schema.getMutationType()],
-  ] as const
-  return roots.flatMap(([kind, root]) =>
-    Object.values(root?.getFields() ?? {}).map((field) => {
-      const { name, args } = field
-      const variables = args.map((arg) => `$${arg.name}: ${variableType(arg)}`).join(', ')
-      const passed = args.map((arg) => `${arg.name}: $${arg.name}`).join(', ')
-      const head = args.length > 0 ? `${name}(${variables})` : name
-      const call = args.length > 0 ? `${name}(${passed})` : name
-      const further = new Map<string, string[]>()
-      const selection = selectionOf(field.type, further)
-      return { kind, name, document: `${kind} ${head} { ${call}`, selection, further }
-    }),
-  )
+/** The operation for one query or mutation, which takes its field's arguments as variables. */
+export function generated({ kind, name, field }: RootField): Generated {
+  const { args } = field
+  const variables = args.map((arg) => `$${arg.name}: ${variableType(arg)}`).join(', ')
+  const passed = args.map((arg) => `${arg.name}: $${arg.name}`).join(', ')
+  const head = args.length > 0 ? `${name}(${variables})` : name
+  const call = args.length > 0 ? `${name}(${passed})` : name
+  const further = new Map<string, string[]>()
+  const selection = selectionOf(field.type, further, { left: MAX_SELECTION_FIELDS })
+  return { document: `${kind} ${head} { ${call}`, selection, further }
 }
