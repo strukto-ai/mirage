@@ -42,6 +42,7 @@ class HfBucketsClient(BackendClient):
         self._operator: opendal.AsyncOperator | None = None
 
     async def close(self) -> None:
+        self._operator = None
         await self.account.close()
 
     @property

@@ -93,4 +93,11 @@ describe('HfBucketsClient', () => {
     expect(op).toBe(await client.operator())
     expect(typeof op.read).toBe('function')
   })
+
+  it('lets go of its operator as it closes', async () => {
+    const client = new HfBucketsClient({ bucket: 'ns/store' })
+    const op = await client.operator()
+    await client.close()
+    expect(await client.operator()).not.toBe(op)
+  })
 })
