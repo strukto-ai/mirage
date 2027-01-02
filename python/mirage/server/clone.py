@@ -16,8 +16,6 @@ from collections.abc import Callable, Iterable, Mapping
 from typing import Any
 
 from mirage import Workspace
-from mirage.commands.cli.types import CLI
-from mirage.core.graphql.types import GraphQLSource
 from mirage.core.history.constants import HISTORY_PREFIX
 from mirage.secrets.config import SecretSource
 from mirage.secrets.sources import resolve_config_secrets, resolve_sources_for
@@ -245,22 +243,12 @@ async def clone(
         src_ws, state, skip=set(override_mounts)
     )
     merged = {**existing, **override_mounts}
-    # A replacement GraphQL config defines the result types. Rebuild
-    # from the saved document as load does, keeping other CLIs live.
     tools = reusable_tools(src_ws)
     if capture_tools is not None:
         capture_tools(tools.keys())
     for name, config in override_tools(override).items():
         live = tools.get(name)
-        if isinstance(live, tuple):
-            spec = live[0]
-            if not (
-                isinstance(spec, CLI)
-                and isinstance(spec.source, GraphQLSource)
-            ):
-                tools[name] = (spec, config)
-                continue
-        tools[name] = config
+        tools[name] = (live[0], config) if isinstance(live, tuple) else config
     # The clone shares the source's remote mounts, whose clients run on
     # the source's clock, so it runs on that clock too.
     return await Workspace._from_state(

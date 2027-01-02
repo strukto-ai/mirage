@@ -33,7 +33,7 @@ def test_full_endpoint_and_credentials_are_stored_separately():
     "fields",
     [
         {"document": "query NotInstalled { user }"},
-        {"operations": ["NotInstalled"]},
+        {"operations": "GetUser"},
         {"base_url": "https://example.org:/graphql"},
         {"base_url": "https://example.org:0/graphql"},
         {"base_url": "https://example.org:65536/graphql"},

@@ -87,7 +87,7 @@ class ToolBlock(BaseModel):
 
     model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
 
-    source: ToolSource | Literal["mcp", "openapi"]
+    source: ToolSource | Literal["mcp", "openapi", "graphql"]
     connection: str | None = Field(
         default=None, exclude_if=lambda value: value is None
     )

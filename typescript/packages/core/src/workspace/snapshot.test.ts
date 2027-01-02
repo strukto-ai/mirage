@@ -28,6 +28,7 @@ import {
 import { GWS } from '../commands/cli/builtin/gws/index.ts'
 import { mcpCli } from '../commands/cli/mcp/index.ts'
 import { openapiCli } from '../commands/cli/openapi/index.ts'
+import { servedGraphQL, TOKEN as GRAPHQL_TOKEN } from '../../tests/fixtures/graphql_server.ts'
 import { servedOpenapi, TITLE as OPENAPI_TITLE } from '../../tests/fixtures/openapi_server.ts'
 import { registerCliSpec, unregisterCliSpec } from '../commands/cli/specs.ts'
 import { PythonRuntime } from '../runtime/python/base.ts'
@@ -119,12 +120,10 @@ it.each(['redis://localhost:6379/2', 'redis://user:secret@localhost:6379/2'])(
         expect(state.mounts.find((m) => m.prefix === '/data/')?.index_config?.url).toBe(
           REDACTED_SECRET,
         )
-        await expect(buildMountArgs(state)).rejects.toThrow(/fresh index credentials/)
+        expect(() => buildMountArgs(state)).toThrow(/fresh index credentials/)
         overrides = { '/data': new Mount(new RAMVFS(), { index: config }) }
       }
-      expect((await buildMountArgs(state, overrides)).mountArgs['/data/']?.options.index).toEqual(
-        config,
-      )
+      expect(buildMountArgs(state, overrides).mountArgs['/data/']?.options.index).toEqual(config)
       const copied = await ws.copy()
       try {
         expect(copied.mounts().find((m) => m.prefix === '/data/')?.indexConfig).toEqual(config)
@@ -149,7 +148,7 @@ it('keeps a Redis index without a prefix its own', async () => {
   try {
     const state = await toStateDict(ws)
     expect(state.mounts.find((m) => m.prefix === '/data/')?.index_config?.key_prefix).toBeNull()
-    expect((await buildMountArgs(state)).mountArgs['/data/']?.options.index).toEqual(config)
+    expect(buildMountArgs(state).mountArgs['/data/']?.options.index).toEqual(config)
   } finally {
     await ws.close()
   }
@@ -993,11 +992,9 @@ describe('savedVfsBuild', () => {
     if (mount === undefined) throw new Error('snapshot recorded no mounts')
     // As saved by a process holding an alias this one never registered.
     mount.vfs_ref = 'ghost'
-    await expect(buildMountArgs(state)).rejects.toThrow(
-      /mounts= must include overrides for: \/data/,
-    )
+    expect(() => buildMountArgs(state)).toThrow(/mounts= must include overrides for: \/data/)
     // The same mount handed back live loads.
-    await expect(buildMountArgs(state, { [mount.prefix]: new RAMVFS() })).resolves.toBeDefined()
+    expect(buildMountArgs(state, { [mount.prefix]: new RAMVFS() })).toBeDefined()
   })
 })
 
@@ -1217,9 +1214,7 @@ describe('the read policy survives a snapshot round trip', () => {
     const ws = new Workspace({ '/d': new RAMVFS() }, { mode: MountMode.WRITE })
     const state = await toStateDict(ws)
     await ws.close()
-    await expect(buildMountArgs({ ...state, version })).rejects.toThrow(
-      `v${String(version)} not supported`,
-    )
+    expect(() => buildMountArgs({ ...state, version })).toThrow(`v${String(version)} not supported`)
   })
 
   // The absent-version hole, newly reachable: every key the loader read
@@ -1230,7 +1225,7 @@ describe('the read policy survives a snapshot round trip', () => {
     await ws.close()
     const unversioned: Partial<typeof state> = { ...state }
     delete unversioned.version
-    await expect(buildMountArgs(unversioned as typeof state)).rejects.toThrow(/unversioned/)
+    expect(() => buildMountArgs(unversioned as typeof state)).toThrow(/unversioned/)
   })
 
   // Both entry points, or the same bytes get two answers: buildMountArgs builds
@@ -1296,7 +1291,7 @@ describe('the read policy survives a snapshot round trip', () => {
     const state = await toStateDict(ws)
     await ws.close()
     for (const m of state.mounts) delete (m as { read?: string }).read
-    await expect(buildMountArgs(state)).rejects.toThrow(/missing its read policy/)
+    expect(() => buildMountArgs(state)).toThrow(/missing its read policy/)
   })
 
   it('refuses a restored policy it cannot name', async () => {
@@ -1304,7 +1299,7 @@ describe('the read policy survives a snapshot round trip', () => {
     const state = await toStateDict(ws)
     await ws.close()
     for (const m of state.mounts) (m as { read?: string }).read = 'banana'
-    await expect(buildMountArgs(state)).rejects.toThrow(/fresh, bounded, pinned/)
+    expect(() => buildMountArgs(state)).toThrow(/fresh, bounded, pinned/)
   })
 
   // The distinction the 4th argument to buildMountArgs exists for, and
@@ -1326,7 +1321,7 @@ describe('the read policy survives a snapshot round trip', () => {
     // As `fromState` hands them over: one map, the caller's own prefixes
     // named separately.
     const merged = { '/reb/': new RAMVFS(), '/sup/': new RAMVFS() }
-    const args = await buildMountArgs(state, merged, {}, new Set(['/sup/']))
+    const args = buildMountArgs(state, merged, {}, new Set(['/sup/']))
 
     expect(args.mountArgs['/reb/']?.options.read).toEqual({
       policy: ReadPolicy.BOUNDED,
@@ -1564,6 +1559,48 @@ describe('an OpenAPI CLI snapshot', () => {
           'Bearer s3cr3t-token',
         ])
         expect(fake.specAuth.length).toBe(fetched)
+      } finally {
+        await restored.close()
+      }
+    } finally {
+      await fake.close()
+    }
+  })
+})
+
+describe('a GraphQL CLI snapshot', () => {
+  it('loads with the operations its endpoint had, and its token redacted', async () => {
+    const path = join(tempDir, 'graphql.tar')
+    const fake = await servedGraphQL()
+    const url = `${fake.url}/private/graphql`
+    const config = { auth: { type: 'bearer', token: GRAPHQL_TOKEN } }
+    try {
+      const ws = new Workspace({ '/data': new RAMVFS() })
+      await ws.addTools({ work: { source: { graphql: url }, config } })
+      await ws.snapshot(path)
+      await ws.close()
+      const raw = readFileSync(path)
+      expect(raw.includes(GRAPHQL_TOKEN)).toBe(false)
+      const state = (await readSnapshotTar(new Uint8Array(raw))) as { tools: CLISnapshot[] }
+      const entry = state.tools[0]
+      expect(entry?.config?.base_url).toBe(url)
+      expect(entry?.graphql?.document).toBe(url)
+      expect(entry?.graphql?.operations.map(({ name, selection }) => [name, selection])).toEqual([
+        ['issues', '{ nodes { id title state } pageInfo { hasNextPage } }'],
+        ['issue', '{ id title state }'],
+        ['version', null],
+        ['create-issue', '{ success issue { id title state } }'],
+      ])
+      fake.requests.length = 0
+      const restored = await Workspace.load(path, {}, {}, { work: { ...config, base_url: url } })
+      try {
+        const handlers = restored.clis().get('work')?.cli.handlers
+        expect([handlers?.issues?.write, handlers?.['create-issue']?.write]).toEqual([false, true])
+        const called = await restored.shell("work issue --id i2 --select 'parent { title }'")
+        expect(JSON.parse(called.stdoutText)).toEqual({
+          issue: { parent: { title: 'Crash on start' } },
+        })
+        expect(fake.requests.map(({ variables }) => variables)).toEqual([{ id: 'i2' }])
       } finally {
         await restored.close()
       }

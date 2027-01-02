@@ -19,7 +19,7 @@ import { ToolKey } from './keys.ts'
 // as text or as an object; an entry with none names a CLI.
 export const TOOL_SOURCES: readonly (readonly [keyof CLISnapshot, 'string' | 'object'])[] = [
   [ToolKey.MCP, 'object'],
-  [ToolKey.GRAPHQL, 'string'],
+  [ToolKey.GRAPHQL, 'object'],
   [ToolKey.OPENAPI, 'object'],
   [ToolKey.FUNCTIONS, 'string'],
   [ToolKey.PROGRAM, 'string'],
@@ -30,6 +30,6 @@ export const TOOL_SOURCES: readonly (readonly [keyof CLISnapshot, 'string' | 'ob
 // already running to end before it answers EBUSY.
 export const QUIESCE_SECONDS = 30
 
-export const FORMAT_VERSION = 11
+export const FORMAT_VERSION = 12
 
 export const BLOB_REF_KEY = '__file'

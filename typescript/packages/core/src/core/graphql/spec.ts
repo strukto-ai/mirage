@@ -14,74 +14,136 @@
 
 import {
   OperationTypeNode,
+  type DefinitionNode,
   type DocumentNode,
   type FieldNode,
+  type FragmentDefinitionNode,
   type OperationDefinitionNode,
   type SelectionSetNode,
   type TypeNode,
 } from 'graphql/language/ast.js'
 import { Kind } from 'graphql/language/kinds.js'
 import { parse } from 'graphql/language/parser.js'
+import { print } from 'graphql/language/printer.js'
+import { TokenKind } from 'graphql/language/tokenKind.js'
 import { visit } from 'graphql/language/visitor.js'
 import {
+  type GraphQLArgument,
   type GraphQLOutputType,
   isEnumType,
   isListType,
   isNonNullType,
 } from 'graphql/type/definition.js'
-import { buildSchema } from 'graphql/utilities/buildASTSchema.js'
+import type { GraphQLSchema } from 'graphql/type/schema.js'
 import { TypeInfo, visitWithTypeInfo } from 'graphql/utilities/TypeInfo.js'
 import { validate } from 'graphql/validation/validate.js'
 import { valueFromASTUntyped } from 'graphql/utilities/valueFromASTUntyped.js'
 
-import type { JsonValue } from '../../types.ts'
+import type { JsonObject, JsonValue } from '../../types.ts'
 import { slug } from '../../utils/naming.ts'
+import { getLogger } from '../../utils/log.ts'
+import { asObject } from '../../utils/records.ts'
+import { MAX_INLINE_NODES, MAX_SPEC_NODES } from '../openapi/constants.ts'
+import { readSchemas } from '../openapi/schema.ts'
+import {
+  FIELDS_CHARS,
+  MAX_ANSWER_NODES,
+  MAX_OPERATIONS,
+  RESERVED_SELECT,
+  SCALARS,
+  SELECT,
+} from './constants.ts'
 import { GraphQLSpecError } from './errors.ts'
+import { type Generated, generated } from './generate.ts'
+import { defaultOf, inputTypes, nullable, scalarInput } from './schema.ts'
 import type { GraphQLOperation, GraphQLSource } from './types.ts'
 
-const SCALARS = new Map([
-  ['String', 'string'],
-  ['ID', 'string'],
-  ['Int', 'integer'],
-  ['Float', 'number'],
-  ['Boolean', 'boolean'],
-])
+const logger = getLogger('mirage.core.graphql.spec')
 
-/** Each GraphQL type, including each list element, is nullable unless marked !. */
-function typeSchema(node: TypeNode, flags: boolean): Record<string, JsonValue> {
-  const nonNull = node.kind === Kind.NON_NULL_TYPE
-  const inner = nonNull ? node.type : node
-  if (inner.kind === Kind.LIST_TYPE) {
-    return {
-      type: nonNull ? 'array' : ['array', 'null'],
-      items: typeSchema(inner.type, flags),
-    }
-  }
-  if (inner.name.value === 'ID' && !flags) {
-    return { type: nonNull ? ['string', 'integer'] : ['string', 'integer', 'null'] }
-  }
-  const scalar = SCALARS.get(inner.name.value)
-  if (scalar === undefined) return nonNull ? { not: { type: 'null' } } : {}
-  return { type: nonNull ? scalar : [scalar, 'null'] }
+/** What a schema says of the operations read against it. */
+interface Typed {
+  readonly schema: GraphQLSchema
+  /** Its input types as JSON Schemas (`inputTypes`). */
+  readonly inputs: JsonObject
+  /** The schema nodes the operations' inputs may still take together. */
+  readonly budget: { left: number }
 }
 
-function inputSchema(query: OperationDefinitionNode, flags: boolean): Record<string, JsonValue> {
-  const properties = Object.create(null) as Record<string, JsonValue>
-  const required: string[] = []
-  for (const variable of query.variableDefinitions ?? []) {
-    const name = variable.variable.name.value
-    if (Object.hasOwn(properties, name)) throw new GraphQLSpecError('duplicate GraphQL variable')
-    const schema = typeSchema(variable.type, flags)
-    if (variable.defaultValue !== undefined) {
-      schema.default = valueFromASTUntyped(variable.defaultValue) as JsonValue
-    } else if (variable.type.kind === Kind.NON_NULL_TYPE) {
-      required.push(name)
+function typed(schema: GraphQLSchema): Typed {
+  return { schema, inputs: inputTypes(schema), budget: { left: MAX_SPEC_NODES } }
+}
+
+/** The JSON Schema of a variable's type, null aside; one the schema does not have takes any value but null. */
+function typeSchema(node: TypeNode, inputs: JsonObject): JsonObject {
+  if (node.kind === Kind.NON_NULL_TYPE) return typeSchema(node.type, inputs)
+  if (node.kind === Kind.LIST_TYPE) {
+    const items = typeSchema(node.type, inputs)
+    return {
+      type: 'array',
+      items: node.type.kind === Kind.NON_NULL_TYPE ? items : nullable(items),
     }
-    properties[name] = schema
   }
-  const result: Record<string, JsonValue> = { type: 'object', properties }
-  if (required.length) result.required = required
-  return result
+  const name = node.name.value
+  const known = Object.hasOwn(asObject(inputs.types), name)
+  return scalarInput(name) ?? (known ? { $ref: `#/types/${name}` } : { not: { type: 'null' } })
+}
+
+/** The argument of the schema each variable of an operation first goes to. */
+function argumentsOf(
+  operation: OperationDefinitionNode,
+  schema: GraphQLSchema,
+): Map<string, GraphQLArgument> {
+  const found = new Map<string, GraphQLArgument>()
+  const info = new TypeInfo(schema)
+  visit(
+    operation,
+    visitWithTypeInfo(info, {
+      Argument: (node) => {
+        const argument = info.getArgument()
+        if (node.value.kind !== Kind.VARIABLE || argument == null) return
+        const name = node.value.name.value
+        if (!found.has(name)) found.set(name, argument)
+      },
+    }),
+  )
+  return found
+}
+
+/** An operation's variables as one object, each described by its own text or that of the argument it goes to. */
+function inputSchema(
+  operation: OperationDefinitionNode,
+  types: Typed | null,
+): Record<string, JsonValue> {
+  const inputs = types?.inputs ?? {}
+  const args = types === null ? new Map() : argumentsOf(operation, types.schema)
+  const budget = types?.budget ?? { left: MAX_SPEC_NODES }
+  return readSchemas(inputs, 'readOnly', budget, MAX_INLINE_NODES, (reader) => {
+    const properties: [string, JsonObject][] = []
+    const required: string[] = []
+    for (const variable of operation.variableDefinitions ?? []) {
+      const name = variable.variable.name.value
+      if (properties.some(([known]) => known === name))
+        throw new GraphQLSpecError('duplicate GraphQL variable')
+      const argument = args.get(name) as GraphQLArgument | undefined
+      const nonNull = variable.type.kind === Kind.NON_NULL_TYPE
+      const read = reader.read(typeSchema(variable.type, inputs))
+      const schema = nonNull ? read : nullable(read)
+      const text = variable.description?.value ?? argument?.description ?? ''
+      if (text !== '') schema.description = text
+      if (variable.defaultValue !== undefined) {
+        schema.default = valueFromASTUntyped(variable.defaultValue)
+      } else if (nonNull) required.push(name)
+      else Object.assign(schema, defaultOf(argument?.defaultValue))
+      properties.push([name, schema])
+    }
+    const defs = reader.definitions()
+    return {
+      type: 'object',
+      properties: Object.fromEntries(properties),
+      ...(required.length > 0 ? { required } : {}),
+      ...(Object.keys(defs).length > 0 ? { $defs: defs } : {}),
+    } as Record<string, JsonValue>
+  })
 }
 
 /** Bound pairwise checks before validation. Count response names across
@@ -105,31 +167,37 @@ function checkValidationWork(document: DocumentNode): void {
   })
 }
 
-/** Collect the validated field types once, before expanding fragments. */
+/** Check a document against a schema. Throws GraphQLSpecError with the first thing wrong. */
+function checkDocument(document: DocumentNode, schema: GraphQLSchema): void {
+  checkValidationWork(document)
+  let errors
+  try {
+    errors = validate(schema, document)
+  } catch {
+    throw new GraphQLSpecError('invalid GraphQL schema')
+  }
+  const [first] = errors
+  if (first !== undefined)
+    throw new GraphQLSpecError(`GraphQL document does not match schema: ${first.message}`)
+}
+
+/** An answer whose description would take more than `MAX_ANSWER_NODES`. */
+class AnswerTooLarge extends Error {}
+
+/** Collect the field types once, before expanding fragments. */
 class ResultTypes {
   private readonly types = new Map<FieldNode, GraphQLOutputType>()
-  private readonly fragments = new Map<string, SelectionSetNode>()
-  private remaining = 10_000
+  private remaining = MAX_ANSWER_NODES
 
-  constructor(document: DocumentNode, sdl: unknown) {
-    if (typeof sdl !== 'string') throw new GraphQLSpecError('invalid GraphQL schema')
-    checkValidationWork(document)
-    let schema
-    let errors
-    try {
-      schema = buildSchema(sdl, { noLocation: true })
-      errors = validate(schema, document)
-    } catch {
-      throw new GraphQLSpecError('invalid GraphQL schema')
-    }
-    if (errors.length) throw new GraphQLSpecError('GraphQL document does not match schema')
+  constructor(
+    document: DocumentNode,
+    schema: GraphQLSchema,
+    private readonly fragments: ReadonlyMap<string, FragmentDefinitionNode>,
+  ) {
     const info = new TypeInfo(schema)
     visit(
       document,
       visitWithTypeInfo(info, {
-        FragmentDefinition: (node) => {
-          this.fragments.set(node.name.value, node.selectionSet)
-        },
         Field: (node) => {
           const field = info.getType()
           if (field != null) this.types.set(node, field)
@@ -138,13 +206,25 @@ class ResultTypes {
     )
   }
 
+  /** What one operation's answer holds; null where it takes too much to say. */
+  answer(operation: OperationDefinitionNode): Record<string, JsonValue> | null {
+    this.remaining = MAX_ANSWER_NODES
+    try {
+      return { type: 'object', properties: this.properties([operation.selectionSet]) }
+    } catch (error) {
+      if (!(error instanceof AnswerTooLarge || error instanceof RangeError)) throw error
+      logger.debug?.(`leaving out the schema of an answer: ${error.message}`)
+      return null
+    }
+  }
+
   private charge(count: number): void {
     this.remaining -= count
-    if (this.remaining < 0) throw new GraphQLSpecError('GraphQL result schema is too large')
+    if (this.remaining < 0) throw new AnswerTooLarge('it asks for too many fields')
   }
 
   /** Merge selections by response key, including conditional fields as optional. */
-  properties(groups: SelectionSetNode[]): Record<string, JsonValue> {
+  private properties(groups: readonly SelectionSetNode[]): Record<string, JsonValue> {
     const fields = new Map<string, FieldNode[]>()
     const seen = new Set<string>()
     const pending = groups.flatMap((group) => group.selections).reverse()
@@ -159,23 +239,19 @@ class ResultTypes {
         pending.push(...[...node.selectionSet.selections].reverse())
       } else if (!seen.has(node.name.value)) {
         seen.add(node.name.value)
-        const fragment = this.fragments.get(node.name.value)
-        if (fragment === undefined)
-          throw new GraphQLSpecError('GraphQL document does not match schema')
-        pending.push(...[...fragment.selections].reverse())
+        const spread = this.fragments.get(node.name.value)?.selectionSet.selections ?? []
+        pending.push(...[...spread].reverse())
       }
     }
-    const properties = Object.create(null) as Record<string, JsonValue>
-    for (const [key, nodes] of fields) {
-      const [first] = nodes
-      const field = first && this.types.get(first)
-      if (field === undefined) throw new GraphQLSpecError('GraphQL document does not match schema')
-      properties[key] = this.result(field, nodes)
-    }
-    return properties
+    return Object.fromEntries(
+      [...fields].map(([key, nodes]) => {
+        const field = nodes[0] && this.types.get(nodes[0])
+        return [key, field === undefined ? {} : this.result(field, nodes)]
+      }),
+    )
   }
 
-  private result(field: GraphQLOutputType, nodes: FieldNode[]): Record<string, JsonValue> {
+  private result(field: GraphQLOutputType, nodes: readonly FieldNode[]): Record<string, JsonValue> {
     const nonNull = isNonNullType(field)
     const inner = nonNull ? field.ofType : field
     const result: Record<string, JsonValue> = {}
@@ -204,70 +280,201 @@ class ResultTypes {
   }
 }
 
-function outputSchema(
-  query: OperationDefinitionNode,
-  types: ResultTypes | null,
-): Record<string, JsonValue> | null {
-  if (types !== null) {
-    try {
-      return { type: 'object', properties: types.properties([query.selectionSet]) }
-    } catch (error) {
-      if (error instanceof RangeError)
-        throw new GraphQLSpecError('GraphQL result schema is too deep')
-      throw error
-    }
+/** The top-level keys of an operation's answer, when no schema says more. */
+function answerKeys(operation: OperationDefinitionNode): Record<string, JsonValue> | null {
+  const properties: [string, JsonValue][] = []
+  for (const field of operation.selectionSet.selections) {
+    if (field.kind !== Kind.FIELD) continue
+    const key = (field.alias ?? field.name).value
+    properties.push([key, field.name.value === '__typename' ? { type: 'string' } : {}])
   }
-  const properties = Object.create(null) as Record<string, JsonValue>
-  for (const field of query.selectionSet.selections) {
-    if (field.kind === Kind.FIELD) {
-      const key = (field.alias ?? field.name).value
-      properties[key] = field.name.value === '__typename' ? { type: 'string' } : {}
-    }
-  }
-  return Object.keys(properties).length ? { type: 'object', properties } : null
+  if (properties.length === 0) return null
+  return { type: 'object', properties: Object.fromEntries(properties) }
 }
 
-/** Read named queries locally, optionally checking them against a schema. */
-export function buildSource(document: string, schemaSdl?: unknown): GraphQLSource {
+/** The comment lines right above a definition. */
+function commentAbove(definition: DefinitionNode): string {
+  const lines: string[] = []
+  let token = definition.loc?.startToken
+  for (let above = token?.prev; token != null && above != null; above = above.prev) {
+    if (above.kind !== TokenKind.COMMENT || above.line !== token.line - 1) break
+    lines.unshift(above.value.trim())
+    token = above
+  }
+  return lines.join('\n').trim()
+}
+
+/** What an operation does: its own description, the comment above it, or what the schema says of the one field it asks for. */
+function descriptionOf(operation: OperationDefinitionNode, schema: GraphQLSchema | null): string {
+  const [field, ...others] = operation.selectionSet.selections
+  const root = schema?.getRootType(operation.operation)
+  const asked =
+    field?.kind === Kind.FIELD && others.length === 0
+      ? root?.getFields()[field.name.value]
+      : undefined
+  const texts = [operation.description?.value, commentAbove(operation), asked?.description]
+  const said = texts.map((text) => text?.trim() ?? '').find((text) => text !== '')
+  return said ?? `GraphQL ${operation.operation} ${operation.name?.value ?? ''}`
+}
+
+/** An operation as sent: without its descriptions, which older services refuse, and with the fragments it uses. */
+function sentText(
+  operation: OperationDefinitionNode,
+  fragments: ReadonlyMap<string, FragmentDefinitionNode>,
+): string {
+  const used = new Map<string, FragmentDefinitionNode>()
+  const collect = (definition: DefinitionNode): void => {
+    visit(definition, {
+      FragmentSpread: ({ name }) => {
+        const fragment = fragments.get(name.value)
+        if (fragment === undefined || used.has(name.value)) return
+        used.set(name.value, fragment)
+        collect(fragment)
+      },
+    })
+  }
+  collect(operation)
+  const bare = visit(operation, {
+    enter: (_node, key) => (key === 'description' ? null : undefined),
+  })
+  return [bare, ...used.values()].map(print).join('\n\n')
+}
+
+/** The operations `selected` names, by command or by their own name; every one when it is null. Throws GraphQLSpecError for a name none has, or more than `MAX_OPERATIONS`. */
+function chosen<T>(
+  all: readonly (readonly [string, string, T])[],
+  selected: readonly string[] | null,
+): (readonly [string, T])[] {
+  for (const name of selected ?? []) {
+    if (!all.some(([command, own]) => name === command || name === own))
+      throw new GraphQLSpecError(`no operation named '${name}'`)
+  }
+  const kept = all.filter(
+    ([command, own]) => selected === null || selected.includes(command) || selected.includes(own),
+  )
+  if (kept.length > MAX_OPERATIONS) {
+    throw new GraphQLSpecError(
+      `more than ${String(MAX_OPERATIONS)} operations selected; narrow them with operations`,
+    )
+  }
+  return kept.map(([command, , one]) => [command, one])
+}
+
+/**
+ * The named operations of a document, each typed by `schema` when there is
+ * one. `selected` keeps those it names. Throws GraphQLSpecError for a document
+ * that is not GraphQL, holds anything but named queries, mutations and
+ * fragments, or does not match the schema.
+ */
+export function buildSource(
+  document: string,
+  schema: GraphQLSchema | null = null,
+  selected: readonly string[] | null = null,
+): GraphQLSource {
   let parsed
   try {
-    parsed = parse(document, { noLocation: true })
-  } catch {
-    throw new GraphQLSpecError('invalid GraphQL document')
+    parsed = parse(document)
+  } catch (error) {
+    throw new GraphQLSpecError(`invalid GraphQL document: ${(error as Error).message}`)
   }
-
-  const types = schemaSdl == null ? null : new ResultTypes(parsed, schemaSdl)
-  const operations: GraphQLOperation[] = []
-  const fragments = new Set<string>()
-  const commands = new Set<string>()
+  const fragments = new Map<string, FragmentDefinitionNode>()
+  const named: [string, string, OperationDefinitionNode][] = []
   for (const definition of parsed.definitions) {
     if (definition.kind === Kind.FRAGMENT_DEFINITION) {
       const fragment = definition.name.value
       if (fragments.has(fragment)) throw new GraphQLSpecError('duplicate GraphQL fragment')
-      fragments.add(fragment)
+      fragments.set(fragment, definition)
       continue
     }
     if (
       definition.kind !== Kind.OPERATION_DEFINITION ||
-      definition.operation !== OperationTypeNode.QUERY
+      definition.operation === OperationTypeNode.SUBSCRIPTION
     ) {
-      throw new GraphQLSpecError('only GraphQL queries and fragments are supported')
+      throw new GraphQLSpecError('only GraphQL queries, mutations and fragments are supported')
     }
-    if (definition.name === undefined) throw new GraphQLSpecError('GraphQL queries must be named')
-    const operationId = definition.name.value
-    const name = slug(operationId)
-    if (!name) throw new GraphQLSpecError('GraphQL query has no command name')
-    if (commands.has(name)) throw new GraphQLSpecError('duplicate GraphQL query command')
-    commands.add(name)
-    operations.push({
+    if (definition.name === undefined)
+      throw new GraphQLSpecError('GraphQL operations must be named')
+    const command = slug(definition.name.value)
+    if (!command) throw new GraphQLSpecError('GraphQL operation has no command name')
+    if (named.some(([taken]) => taken === command))
+      throw new GraphQLSpecError('duplicate GraphQL operation command')
+    named.push([command, definition.name.value, definition])
+  }
+  if (!named.length) throw new GraphQLSpecError('a named GraphQL operation is required')
+  if (schema !== null) checkDocument(parsed, schema)
+  const types = schema === null ? null : typed(schema)
+  const results = schema === null ? null : new ResultTypes(parsed, schema, fragments)
+  const operations = chosen(named, selected).map(([name, definition]): GraphQLOperation => ({
+    name,
+    operationId: definition.name?.value ?? '',
+    description: descriptionOf(definition, schema),
+    document: sentText(definition, fragments),
+    selection: null,
+    write: definition.operation === OperationTypeNode.MUTATION,
+    inputSchema: inputSchema(definition, types),
+    outputSchema: results === null ? answerKeys(definition) : results.answer(definition),
+  }))
+  return { document, operations }
+}
+
+/** What the `select` input of a generated operation says: how to fill it, what a call gets without it, and what else there is to ask for. */
+function selectHelp(one: Generated): string {
+  const others = [...one.further].map(([type, names]) => `${type} also has ${names.join(', ')}.`)
+  const text = [
+    'Fields to return, as GraphQL writes them: `id owner { name }`.',
+    `Without it, \`${one.selection ?? ''}\`.`,
+    ...others,
+  ].join(' ')
+  return text.length > FIELDS_CHARS ? `${text.slice(0, FIELDS_CHARS)}…` : text
+}
+
+/**
+ * An operation for each query and mutation of the schema `endpoint` has: its
+ * command is the field's name, its inputs are the field's arguments and the
+ * fields to return. A mutation named as a query is `mutation-<name>`. Throws
+ * as `buildSource`.
+ */
+export function generateSource(
+  endpoint: string,
+  schema: GraphQLSchema,
+  selected: readonly string[] | null = null,
+): GraphQLSource {
+  const types = typed(schema)
+  const all = generated(schema)
+  const taken = new Set(all.map((one) => slug(one.name)))
+  const given = new Set<string>()
+  const named = all.map((one): [string, string, Generated] => {
+    let command = slug(one.name) || one.kind
+    if (given.has(command)) {
+      const own = `${one.kind}-${command}`
+      command = own
+      for (let count = 2; taken.has(command); count += 1) command = `${own}-${String(count)}`
+      taken.add(command)
+    }
+    given.add(command)
+    return [command, one.name, one]
+  })
+  if (!named.length) throw new GraphQLSpecError('the GraphQL schema has no query or mutation')
+  const operations = chosen(named, selected).map(([name, one]): GraphQLOperation => {
+    const { kind, name: operationId, document, selection } = one
+    const parsed = parse(`${document} ${selection ?? ''} }`)
+    const [definition] = parsed.definitions as [OperationDefinitionNode]
+    const input = inputSchema(definition, types)
+    const properties = asObject(input.properties)
+    if (selection !== null) {
+      const key = Object.hasOwn(properties, SELECT) ? RESERVED_SELECT : SELECT
+      properties[key] = { type: 'string', description: selectHelp(one) }
+    }
+    return {
       name,
       operationId,
-      description: `GraphQL query ${operationId}`,
-      inputSchema: inputSchema(definition, false),
-      flagSchema: inputSchema(definition, true),
-      outputSchema: outputSchema(definition, types),
-    })
-  }
-  if (!operations.length) throw new GraphQLSpecError('a named GraphQL query is required')
-  return { document, operations, ...(typeof schemaSdl === 'string' ? { schemaSdl } : {}) }
+      description: descriptionOf(definition, schema),
+      document: selection === null ? `${document} }` : document,
+      selection,
+      write: kind === 'mutation',
+      inputSchema: input,
+      outputSchema: new ResultTypes(parsed, schema, new Map()).answer(definition),
+    }
+  })
+  return { document: endpoint, operations }
 }

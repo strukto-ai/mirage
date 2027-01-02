@@ -45,7 +45,6 @@ import {
   checkFormatVersion,
   checkSavedEntries,
   restoresAsFreshRAM,
-  savedToolConfig,
   savedVfs,
 } from '@struktoai/mirage-core/workspace/snapshot/state'
 import type {
@@ -150,9 +149,7 @@ export function restoredConfig(
   const configs = overrideTools(override)
   const known = new Set(knownCliNames())
   const tools = state.tools.map((entry) => {
-    const config = Object.hasOwn(configs, entry.name)
-      ? configs[entry.name]
-      : (savedToolConfig(entry) ?? {})
+    const config = Object.hasOwn(configs, entry.name) ? configs[entry.name] : (entry.config ?? {})
     return [entry.name, toolOf(entry, config as JsonObject)] as const
   })
   if (tools.length > 0) view.tools = Object.fromEntries(tools)
@@ -271,12 +268,12 @@ function toolOf(entry: CLISnapshot, built: JsonObject): JsonObject {
     source = { mcp: Object.keys(command).length > 0 ? command : url }
   } else if (entry.openapi !== undefined) {
     source = { openapi: taken('spec') }
+  } else if (entry.graphql !== undefined) {
+    source = { graphql: entry.graphql.document }
   } else if (entry.script !== undefined) {
     source = { script: entry.script.source }
   } else {
-    const key = [ToolKey.GRAPHQL, ToolKey.FUNCTIONS, ToolKey.PROGRAM].find(
-      (one) => entry[one] !== undefined,
-    )
+    const key = [ToolKey.FUNCTIONS, ToolKey.PROGRAM].find((one) => entry[one] !== undefined)
     source = key === undefined ? { cli: entry.spec } : { [key]: entry[key] }
   }
   const { name, alias = name } = entry

@@ -5642,7 +5642,7 @@ paths:
         - `airtable`, `discord` and `slack` take a `token`.
         - `linear` and `notion` take an `api_key`.
         - `github` takes a `token` or the three fields `app.app_id`, `app.installation_id` and `app.private_key` for a GitHub App installation. You can limit the installation to a list of repositories with `app.repositories`.
-        - `graphql` takes the full endpoint `base_url` and a `token`. Supply named queries in `source.graphql` on each tool.
+        - `graphql` takes the full endpoint `base_url` and a `token`.
         - `mcp` takes the server `url` and a `token`.
         - `openapi` takes the document URL `spec`, API endpoint `base_url` and a `token`.
 
@@ -7398,7 +7398,7 @@ components:
           oneOf:
             - $ref: '#/components/schemas/ToolSource'
             - type: string
-              enum: [mcp, openapi]
+              enum: [mcp, openapi, graphql]
               description: Read the destination from the named connection.
         connection:
           type: [string, 'null']
@@ -7409,12 +7409,13 @@ components:
             Notion, or the provider name for Airtable, Discord, Linear and Slack).
             Airtable accepts `base_ids`, Linear accepts `team_ids` and `gh` accepts
             `repo` and `branch`. Omit `config` on `discord`, `ntn` and `slack`.
-            For `source.graphql`, the connection supplies the endpoint and token.
-            The tool accepts only an optional public GraphQL schema in `config.schema_sdl`.
             Set `source: mcp` to use the saved URL and omit `config`. For
             `source: openapi`, Mirage reads the spec and base URL from the
             connection. You can configure `tags`, `operations` and `unsupported`.
-            An explicit `source.mcp` or `source.openapi` must match the saved URL.
+            `source: graphql` installs the queries and mutations of the saved
+            endpoint, and a document in `source.graphql` its own. Both take
+            `operations` and a public `schema_sdl`.
+            An explicit source URL must match the saved one.
         interfaces:
           $ref: '#/components/schemas/ToolInterfaces'
         machine:
@@ -7446,7 +7447,7 @@ components:
           description: A Python file with one operation per function.
         graphql:
           type: string
-          description: Inline document of named GraphQL queries. Set the full endpoint in config.base_url or bind a GraphQL connection. Optionally supply config.schema_sdl for typed result discovery.
+          description: A GraphQL endpoint, whose queries and mutations each become an operation, or an inline document of named ones. With a document, set the endpoint in config.base_url or bind a GraphQL connection. The schema is read from the endpoint unless config.schema_sdl gives it.
         openapi:
           anyOf:
             - type: string

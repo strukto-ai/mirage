@@ -14,8 +14,8 @@
 
 
 class GraphQLSpecError(ValueError):
-    """The GraphQL document could not be made into commands."""
+    """A GraphQL document or schema could not be made into commands."""
 
 
 class GraphQLRequestError(Exception):
-    """A GraphQL query failed."""
+    """A GraphQL operation failed. Its message is safe for the caller."""

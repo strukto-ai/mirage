@@ -111,7 +111,7 @@ import { SessionState, varsFromFields, varsToFields } from '../session/session.t
 import { setCwd } from '../session/shell_dirs.ts'
 import type { MountArgs } from './config.ts'
 import { indexConfigDump, restoreIndexConfig } from './config.ts'
-import { MCPKey, OpenAPIKey } from './keys.ts'
+import { GraphQLKey, MCPKey, OpenAPIKey } from './keys.ts'
 import { captureFingerprints, liveOnlyMountPrefixes } from './drift.ts'
 import { readRegular } from './fs.ts'
 import type {
@@ -304,16 +304,6 @@ export async function toStateDict(ws: WorkspaceLike): Promise<WorkspaceStateDict
   }
 }
 
-/** The config a saved tool is built with when no override replaces it. */
-export function savedToolConfig(entry: CLISnapshot): CLISnapshot['config'] {
-  const config = entry.config
-  if (entry.graphql === undefined || config === null || entry.schema_sdl === undefined)
-    return config
-  if ('schema_sdl' in config || 'schemaSdl' in config)
-    throw new Error('duplicate GraphQL schema_sdl in snapshot')
-  return { ...config, schema_sdl: entry.schema_sdl }
-}
-
 /**
  * Restore a registry key, a CLI or a server's tool definitions.
  *
@@ -322,10 +312,7 @@ export function savedToolConfig(entry: CLISnapshot): CLISnapshot['config'] {
  * carried to the selector, which would report the workspace's machines
  * for a language that never existed.
  */
-async function cliSpecFromEntry(
-  entry: CLISnapshot,
-  config = savedToolConfig(entry),
-): Promise<ToolRegistration['spec']> {
+function cliSpecFromEntry(entry: CLISnapshot): ToolRegistration['spec'] {
   const source = entry.mcp
   if (source !== undefined) {
     const server: MCPSource = {
@@ -348,8 +335,19 @@ async function cliSpecFromEntry(
   }
   if (entry.functions !== undefined) return functionsCli(entry.functions)
   if (entry.graphql !== undefined) {
-    const { buildSource } = await import('../../core/graphql/spec.ts')
-    return buildSource(entry.graphql, config?.schema_sdl ?? config?.schemaSdl)
+    return {
+      document: entry.graphql[GraphQLKey.DOCUMENT],
+      operations: entry.graphql[GraphQLKey.OPERATIONS].map((op) => ({
+        name: op[GraphQLKey.NAME],
+        operationId: op[GraphQLKey.OPERATION_ID],
+        description: op[GraphQLKey.DESCRIPTION],
+        document: op[GraphQLKey.DOCUMENT],
+        selection: op[GraphQLKey.SELECTION],
+        write: op[GraphQLKey.WRITE],
+        inputSchema: op[GraphQLKey.INPUT_SCHEMA],
+        outputSchema: op[GraphQLKey.OUTPUT_SCHEMA] ?? null,
+      })),
+    }
   }
   const described = entry.openapi
   if (described !== undefined) {
@@ -468,13 +466,25 @@ function cliSnapshot(install: ToolInstall): CLISnapshot {
       ...(source.discover === undefined ? {} : { [MCPKey.DISCOVER]: { ...source.discover } }),
     }
   } else if (source && 'document' in source) {
-    entry[ToolKey.GRAPHQL] = source.document
-    if (entry.config !== null) {
-      entry.config.base_url = entry.config.baseUrl
-      delete entry.config.baseUrl
-      delete entry.config.schemaSdl
+    entry[ToolKey.GRAPHQL] = {
+      [GraphQLKey.DOCUMENT]: source.document,
+      [GraphQLKey.OPERATIONS]: source.operations.map((op) => ({
+        [GraphQLKey.NAME]: op.name,
+        [GraphQLKey.OPERATION_ID]: op.operationId,
+        [GraphQLKey.DESCRIPTION]: op.description,
+        [GraphQLKey.DOCUMENT]: op.document,
+        [GraphQLKey.SELECTION]: op.selection,
+        [GraphQLKey.WRITE]: op.write,
+        [GraphQLKey.INPUT_SCHEMA]: { ...op.inputSchema },
+        ...(op.outputSchema ? { [GraphQLKey.OUTPUT_SCHEMA]: { ...op.outputSchema } } : {}),
+      })),
     }
-    if (source.schemaSdl !== undefined) entry[ToolKey.SCHEMA_SDL] = source.schemaSdl
+    const { baseUrl, schemaSdl, ...config } = entry.config ?? {}
+    entry.config = {
+      ...config,
+      base_url: baseUrl,
+      ...(schemaSdl === undefined ? {} : { schema_sdl: schemaSdl }),
+    }
   } else if (source) {
     entry[ToolKey.OPENAPI] = {
       [OpenAPIKey.TITLE]: source.title,
@@ -648,7 +658,7 @@ export async function resolveToolOverrides(
     const pointers = configHoldsPointer(config)
     if (!pointers && config.auth == null) continue
     const entry = entries.get(name)
-    const restored = spec ?? (entry === undefined ? name : await cliSpecFromEntry(entry))
+    const restored = spec ?? (entry === undefined ? name : cliSpecFromEntry(entry))
     const cli = typeof restored === 'string' ? cliSpecFor(restored) : restored
     const source = cli instanceof CLI ? cli.source : cli
     if (source) validateHttpAuthInput(config)
@@ -689,12 +699,12 @@ export async function resolveToolOverrides(
   return Object.fromEntries(pairs)
 }
 
-export async function buildMountArgs(
+export function buildMountArgs(
   state: WorkspaceStateDict,
   overrides: Record<string, VFS | Mount> = {},
   toolOverrides: ToolOverrides = {},
   userOverrides?: ReadonlySet<string>,
-): Promise<MountArgs> {
+): MountArgs {
   checkFormatVersion(state)
   checkSavedEntries(state)
   const normalized: Record<string, VFS | Mount> = {}
@@ -835,8 +845,8 @@ export async function buildMountArgs(
     // copy() shares the live spec alongside the revealed config, so a
     // directly installed (never registry-named) spec survives the
     // round trip like a shared live VFS.
-    const config = Array.isArray(override) ? override[1] : (override ?? savedToolConfig(e))
-    const spec = Array.isArray(override) ? override[0] : await cliSpecFromEntry(e, config)
+    const config = Array.isArray(override) ? override[1] : (override ?? e.config)
+    const spec = Array.isArray(override) ? override[0] : cliSpecFromEntry(e)
     if (
       (typeof spec === 'string' || spec instanceof CLI) &&
       e.code_mode === undefined &&
@@ -1373,12 +1383,8 @@ export function reusableTools(ws: WorkspaceLike): ToolOverrides {
   const overrides = Object.create(null) as ToolOverrides
   for (const install of ws.registry.tools.registrations().values()) {
     const name = toolName(install)
-    if ('source' in install) {
-      overrides[name] =
-        'document' in install.source
-          ? { ...install.config, schemaSdl: install.source.schemaSdl }
-          : install.config
-    } else {
+    if ('source' in install) overrides[name] = install.config
+    else {
       overrides[name] = [install.cli, install.config as Record<string, unknown> | null]
     }
   }

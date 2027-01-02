@@ -17,7 +17,7 @@ import type { SecretRef } from '../../secrets/config.ts'
 import { isConfigPointer } from '../../secrets/sources.ts'
 import { isPlainObject } from '../../utils/records.ts'
 
-import type { ToolOptions, ToolSource } from '../../tools/types.ts'
+import type { ToolOptions, ToolSpec } from '../../tools/types.ts'
 
 /**
  * An MCP source a machine runs over stdio, as its `command`, `args` and `cwd`
@@ -51,8 +51,9 @@ function saved(value: unknown): value is SecretRef {
 }
 
 /** One registration shared by shell commands, MCP and Code Mode. */
-export interface ToolBlock<
-  Source extends ToolSource | 'mcp' | 'openapi' = ToolSource | 'mcp' | 'openapi',
-> extends Omit<ToolOptions, 'auth'> {
+export interface ToolBlock<Source extends ToolSpec['source'] = ToolSpec['source']> extends Omit<
+  ToolOptions,
+  'auth'
+> {
   source: Source
 }

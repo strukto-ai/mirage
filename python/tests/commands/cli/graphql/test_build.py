@@ -19,21 +19,22 @@ from mirage.commands.cli.graphql import build_cli
 from mirage.commands.cli.specs import cli_spec_for, register_cli_spec
 from mirage.config import WorkspaceConfig
 from mirage.core.graphql.errors import GraphQLSpecError
+from mirage.core.graphql.schema import schema_from_sdl
 from mirage.core.graphql.spec import build_source
 from mirage.secrets.config import SecretRef
 from mirage.workspace.snapshot.state import to_state_dict
 from mirage.workspace.tools.types import ResolvedToolInterfaces
 
 DOCUMENT = "query GetTeam($teamId: ID!) { team(id: $teamId) { name } }"
-CONFIG = {"base_url": "https://example.invalid/graphql"}
+# Nothing listens there, so no endpoint describes its schema.
+CONFIG = {"base_url": "http://127.0.0.1:9/graphql"}
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("mode", ["untyped", "typed", "embedded"])
+@pytest.mark.parametrize("typed", [False, True])
 async def test_queries_keep_their_alias_and_policy_across_restore(
-    mode: str,
+    typed: bool,
 ) -> None:
-    typed = mode != "untyped"
     config = dict(CONFIG)
     if typed:
         config["schema_sdl"] = (
@@ -52,16 +53,14 @@ async def test_queries_keep_their_alias_and_policy_across_restore(
         await ws.session("limited", profile={"commands": {"work": "deny"}})
         state = await to_state_dict(ws)
     (entry,) = state["tools"]
-    if mode == "embedded":
-        entry.pop("schema_sdl", None)
-        entry["config"] = {
-            "baseUrl": CONFIG["base_url"],
-            "schemaSdl": config["schema_sdl"],
-        }
-    else:
-        assert entry["config"]["base_url"] == CONFIG["base_url"]
-        assert "schema_sdl" not in entry["config"]
-        assert entry.get("schema_sdl") == config.get("schema_sdl")
+    saved = {k: v for k, v in entry["config"].items() if v is not None}
+    assert saved == config
+    assert entry["graphql"]["document"] == DOCUMENT
+    (operation,) = entry["graphql"]["operations"]
+    assert operation["name"] == "get-team"
+    assert operation["operation_id"] == "GetTeam"
+    assert operation["selection"] is None
+    assert operation["write"] is False
     with await Workspace._from_state(state) as restored:
         (source,) = await restored.tools.list()
         assert source["name"] == "tracker"
@@ -103,40 +102,31 @@ async def test_queries_keep_their_alias_and_policy_across_restore(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    "override,expected",
-    [
-        (None, {"type": "integer"}),
-        (
-            {**CONFIG, "schema_sdl": "type Query { score: String! }"},
-            {"type": "string"},
-        ),
-        (CONFIG, {}),
-    ],
+    "override",
+    [None, {**CONFIG, "schema_sdl": "type Query { score: String! }"}],
 )
-async def test_direct_source_schema_survives_unless_config_replaced(
-    override: dict[str, str] | None, expected: dict[str, str]
+async def test_types_survive_whatever_config_replaces_their_own(
+    override: dict[str, str] | None,
 ) -> None:
     source = build_source(
-        "query Scores { score }", "type Query { score: Int! }"
+        "query Scores { score }", schema_from_sdl("type Query { score: Int! }")
     )
     with Workspace({}) as ws:
         ws.register_cli("tracker", build_cli(source), CONFIG)
-        (original,) = await ws.tools.search("Scores")
-        assert original["outputSchema"]["properties"]["score"] == {
-            "type": "integer"
-        }
         state = await to_state_dict(ws)
     with await Workspace._from_state(
         state, tools={"tracker": override} if override is not None else None
     ) as restored:
         (hit,) = await restored.tools.search("Scores")
-        assert hit["outputSchema"]["properties"]["score"] == expected
+        assert hit["outputSchema"]["properties"]["score"] == {
+            "type": "integer"
+        }
 
 
 @pytest.mark.asyncio
 async def test_copy_keeps_a_direct_source_schema_without_a_cli() -> None:
     source = build_source(
-        "query Scores { score }", "type Query { score: Int! }"
+        "query Scores { score }", schema_from_sdl("type Query { score: Int! }")
     )
     with Workspace(
         {},
@@ -156,19 +146,6 @@ async def test_copy_keeps_a_direct_source_schema_without_a_cli() -> None:
             assert hit["outputSchema"]["properties"]["score"] == {
                 "type": "integer"
             }
-
-
-@pytest.mark.asyncio
-async def test_snapshot_refuses_ambiguous_graphql_schema() -> None:
-    schema = "type Query { score: Int! }"
-    with Workspace({}) as ws:
-        source = build_source("query Scores { score }", schema)
-        ws.register_cli("tracker", build_cli(source), CONFIG)
-        state = await to_state_dict(ws)
-    (entry,) = state["tools"]
-    entry["config"]["schemaSdl"] = "type Query { score: String! }"
-    with pytest.raises(ValueError, match="duplicate GraphQL schema_sdl"):
-        await Workspace._from_state(state)
 
 
 @pytest.mark.asyncio
@@ -250,3 +227,13 @@ async def test_structured_query_refuses_clashing_schema_spellings() -> None:
                 }
             )
         assert await ws.tools.list() == []
+
+
+def test_marks_the_commands_that_write() -> None:
+    cli = build_cli(
+        build_source("query Team { team } mutation AddTeam { add }")
+    )
+    assert [(name, leaf.write) for name, leaf in cli.handlers.items()] == [
+        ("team", False),
+        ("add-team", True),
+    ]

@@ -138,8 +138,20 @@ export interface CLISnapshot {
     prompts?: boolean
     discover?: Record<string, JsonValue>
   }
-  graphql?: string
-  schema_sdl?: string
+  /** The operations a GraphQL install was built from, so a load rebuilds it without the schema. */
+  graphql?: {
+    document: string
+    operations: {
+      name: string
+      operation_id: string
+      description: string
+      document: string
+      selection: string | null
+      write: boolean
+      input_schema: Record<string, JsonValue>
+      output_schema?: Record<string, JsonValue>
+    }[]
+  }
   /** The operations an OpenAPI install was built from, so a load rebuilds it without the spec. */
   openapi?: {
     title: string

@@ -50,6 +50,8 @@ class HTTPClient(SessionClient, Generic[_Config]):
             if config.oauth is not None
             else None
         )
+        # What the grant's latest call carried, which a reply may echo.
+        self._bearer = ""
 
     async def close(self) -> None:
         """Close the pool, and the grant's when it has one."""
@@ -80,6 +82,7 @@ class HTTPClient(SessionClient, Generic[_Config]):
         if self.grant is None:
             return await self._sent(method, url, outgoing, data)
         bearer, generation = await self.grant.bearer()
+        self._bearer = bearer
         try:
             return await self._sent(
                 method,
@@ -91,6 +94,7 @@ class HTTPClient(SessionClient, Generic[_Config]):
         except _RenewGrant:
             self.grant.expire(generation)
         bearer, _ = await self.grant.bearer()
+        self._bearer = bearer
         return await self._sent(
             method, url, merged(outgoing, {"Authorization": bearer}), data
         )
@@ -138,13 +142,13 @@ class HTTPClient(SessionClient, Generic[_Config]):
             response.headers.get("Retry-After"),
         )
 
-    def _masked(self, text: str, sent: Mapping[str, str]) -> str:
+    def _masked(self, text: str, sent: Mapping[str, str] | None = None) -> str:
         """A service's words without the credentials it may echo: those
-        configured, and those sent with the call.
+        configured, the grant's, and those sent with the call.
 
         Args:
             text (str): what the service said.
-            sent (Mapping[str, str]): the headers the call carried.
+            sent (Mapping[str, str] | None): the headers the call carried.
         """
         secrets = [
             value
@@ -154,7 +158,11 @@ class HTTPClient(SessionClient, Generic[_Config]):
         if self.config.auth is not None:
             token = self.config.auth.token.get_secret_value()
             secrets += [token, percent_encoded(token)]
-        return mask_values(text, [*secrets, *header_secrets(sent)])
+        carried = {"Authorization": self._bearer}
+        return mask_values(
+            text,
+            [*secrets, *header_secrets(carried), *header_secrets(sent or {})],
+        )
 
     def _http_error(
         self, status: int, body: str, retry_after: str | None = None

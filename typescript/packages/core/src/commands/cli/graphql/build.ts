@@ -21,29 +21,30 @@ import { flagLeaf, inputsNote } from '../source.ts'
 import { CLI, CLIHandler } from '../types.ts'
 import { callOperation } from './call.ts'
 import { HELP_LIMIT, NAME } from './constants.ts'
+import { optionSchema } from './options.ts'
 import { type CommandFn } from '../../types.ts'
 
-/** Build one subcommand per named query without contacting the endpoint. */
+/** Build one subcommand per named operation without contacting the endpoint. */
 export function buildCli(source: GraphQLSource): CLI {
   const subcommands: CommandSpec[] = []
   const handlers: Record<string, CLIHandler> = Object.create(null) as Record<string, CLIHandler>
   for (const op of source.operations) {
     let leaf
     try {
-      leaf = flagLeaf(op.name, op.description, op.flagSchema, HELP_LIMIT)
+      leaf = flagLeaf(op.name, op.description, optionSchema(op.inputSchema), HELP_LIMIT)
     } catch (error) {
       throw new GraphQLSpecError(`operation '${op.name}': ${(error as Error).message}`)
     }
     const [spec, inputs] = leaf
     subcommands.push(spec)
     const fn: CommandFn<GraphQLClient> = (client, paths, texts, ctx) =>
-      callOperation(source.document, op, inputs, client, paths, texts, ctx)
-    handlers[op.name] = new CLIHandler({ fn, write: false, outputSchema: op.outputSchema })
+      callOperation(op, inputs, client, paths, texts, ctx)
+    handlers[op.name] = new CLIHandler({ fn, write: op.write, outputSchema: op.outputSchema })
   }
   return new CLI({
     spec: new CommandSpec({
       name: NAME,
-      description: 'Run a named GraphQL query',
+      description: 'Run a named GraphQL operation',
       epilog: inputsNote(),
       subcommands,
     }),

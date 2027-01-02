@@ -2745,25 +2745,76 @@ describe('MCP sources', () => {
   })
 })
 
-// Mirrors test_loader.py's openapi entries.
-it('parses a GraphQL source without discovery', async () => {
-  const document = 'query ListTeams { teams { id } }'
-  const cfg = loadWorkspaceConfig({
-    mounts: {},
-    tools: {
-      tracker: {
-        source: { graphql: document },
-        config: { base_url: 'https://example.test/graphql' },
-      },
-    },
+// Mirrors test_loader.py's graphql entries.
+describe('a GraphQL source', () => {
+  interface Fixture {
+    servedGraphQL: () => Promise<{
+      url: string
+      requests: unknown[]
+      close: () => Promise<void>
+    }>
+  }
+  const FIXTURE = pathToFileURL(
+    resolve(fileURLToPath(import.meta.url), '../../../core/tests/fixtures/graphql_server.ts'),
+  ).href
+  const FIND = 'query Find($filter: IssueFilter) { issues(filter: $filter) { nodes { id } } }'
+
+  it('reads what its endpoint has, or a document typed by it', async () => {
+    const { servedGraphQL } = (await import(FIXTURE)) as Fixture
+    const fake = await servedGraphQL()
+    const url = `${fake.url}/graphql`
+    try {
+      const cfg = loadWorkspaceConfig({
+        mounts: {},
+        tools: {
+          work: { source: { graphql: url }, config: { operations: ['version'] } },
+          finds: { source: { graphql: FIND }, config: { base_url: url } },
+        },
+      })
+      const args = await configToWorkspaceArgs(cfg)
+      expect(args.options.tools?.work?.config).toMatchObject({ base_url: url })
+      const ws = new Workspace(args.mounts, args.options)
+      try {
+        expect((await ws.shell('work version')).stdoutText).toBe('{"version":"7"}\n')
+        const bad = await ws.shell('finds find --filter \'{"state":"GONE"}\'')
+        expect(bad.exitCode).toBe(1)
+        const found = await ws.shell('finds find --filter \'{"state":"DONE"}\'')
+        expect(found.stdoutText).toBe('{"issues":{"nodes":[{"id":"i2"}]}}\n')
+      } finally {
+        await ws.close()
+      }
+    } finally {
+      await fake.close()
+    }
   })
-  const args = await configToWorkspaceArgs(cfg)
-  expect(args.options.tools?.tracker?.spec).toMatchObject({
-    document,
-    operations: [{ operationId: 'ListTeams' }],
+
+  it('reads its schema only where its network lets it', async () => {
+    const { servedGraphQL } = (await import(FIXTURE)) as Fixture
+    const fake = await servedGraphQL()
+    const url = `${fake.url}/graphql`
+    try {
+      const closed = (source: string, config: Record<string, unknown> = {}) =>
+        configToWorkspaceArgs(
+          loadWorkspaceConfig({
+            mounts: {},
+            network: false,
+            tools: { work: { source: { graphql: source }, config } },
+          }),
+        )
+      await expect(closed(url)).rejects.toThrow(/^tools\.work: cannot read the schema/)
+      const args = await closed(FIND, { base_url: url })
+      expect(args.options.tools?.work?.spec).toMatchObject({
+        document: FIND,
+        operations: [{ operationId: 'Find', inputSchema: { properties: { filter: {} } } }],
+      })
+      expect(fake.requests).toEqual([])
+    } finally {
+      await fake.close()
+    }
   })
 })
 
+// Mirrors test_loader.py's openapi entries.
 function block(config: Record<string, unknown>): Record<string, unknown> {
   const { spec, ...settings } = config
   return { mounts: {}, tools: { items: { source: { openapi: spec }, config: settings } } }

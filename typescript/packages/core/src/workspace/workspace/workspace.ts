@@ -3613,7 +3613,7 @@ export class Workspace {
     // The caller's own overrides, named before the rebuilds are merged
     // in: past this point the two are one map, and only these are a
     // backend other than the one the snapshot saved.
-    const args = await buildMountArgs(
+    const args = buildMountArgs(
       state,
       rebuilt,
       await resolveToolOverrides(state, toolOverrides, options.secrets),

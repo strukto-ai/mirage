@@ -175,7 +175,7 @@ describe('the tool routes', () => {
   it('describes only installed GraphQL queries over HTTP', async () => {
     const app = buildApp()
     apps.push(app)
-    const config = { base_url: 'https://example.invalid/graphql' }
+    const config = { base_url: 'http://127.0.0.1:9/graphql' }
     const query = 'query ListTeams($first: Int!) { groups: teams(first: $first) { id } }'
     const tracker = { source: { graphql: query }, config, interfaces: { cli: 'work', mcp: true } }
     const created = await app.inject({
@@ -186,11 +186,16 @@ describe('the tool routes', () => {
     expect(created.statusCode, created.body).toBe(201)
     const url = `/v1/workspaces/${created.json<{ id: string }>().id}/tools`
     const invalid = {
-      source: { graphql: query + ' mutation RemoveTeam { removeTeam }' },
+      source: { graphql: query + ' subscription Teams { teams }' },
       config,
     }
     const rejected = await app.inject({ method: 'POST', url, payload: { tools: { invalid } } })
     expect(rejected.statusCode, rejected.body).toBe(400)
+    expect(rejected.json()).toMatchObject({
+      error: {
+        message: 'tools.invalid: only GraphQL queries, mutations and fragments are supported',
+      },
+    })
     const found = await app.inject({
       method: 'POST',
       url: `${url}/search`,
@@ -215,10 +220,10 @@ describe('the tool routes', () => {
     })
   })
 
-  it.each(['work', false])('rebuilds GraphQL results on HTTP clone with cli=%s', async (cli) => {
+  it.each(['work', false])('keeps GraphQL operations on HTTP clone with cli=%s', async (cli) => {
     const { app, id } = await workspace()
     const root = `/v1/workspaces/${id}`
-    const endpoint = { base_url: 'https://example.invalid/graphql' }
+    const endpoint = { base_url: 'http://127.0.0.1:9/graphql' }
     const tracker = {
       source: { graphql: 'query Scores { score }' },
       config: { ...endpoint, schema_sdl: 'type Query { score: Int! }' },
@@ -230,21 +235,12 @@ describe('the tool routes', () => {
       payload: { tools: { tracker } },
     })
     expect(added.statusCode, added.body).toBe(204)
-    for (const [config, expected] of [
-      [{ ...endpoint, schema_sdl: 'type Query { score: String! }' }, { type: 'string' }],
-      [endpoint, {}],
-      [{ ...endpoint, schema_sdl: 'type Query { other: Int }' }, null],
-    ] as const) {
-      const override = { tools: { tracker: { config } } }
+    for (const override of [{}, { tools: { tracker: { config: endpoint } } }]) {
       const clone = await app.inject({
         method: 'POST',
         url: `${root}/clone`,
         payload: { override },
       })
-      if (expected === null) {
-        expect(clone.statusCode, clone.body).toBe(400)
-        continue
-      }
       expect(clone.statusCode, clone.body).toBe(201)
       const found = await app.inject({
         method: 'POST',
@@ -254,7 +250,10 @@ describe('the tool routes', () => {
       expect(found.statusCode, found.body).toBe(200)
       const [hit] = found.json<{ items: { cli?: string; mcp: string; outputSchema: unknown }[] }>()
         .items
-      expect(hit?.outputSchema).toEqual({ type: 'object', properties: { score: expected } })
+      expect(hit?.outputSchema).toEqual({
+        type: 'object',
+        properties: { score: { type: 'integer' } },
+      })
       expect(hit?.cli).toBe(cli ? 'work scores' : undefined)
       expect(hit?.mcp).toBe('mcp__tracker__scores')
     }

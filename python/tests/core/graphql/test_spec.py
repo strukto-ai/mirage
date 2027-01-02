@@ -11,21 +11,29 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
+import re
+
 import pytest
 
+from mirage.core.graphql.constants import MAX_OPERATIONS
 from mirage.core.graphql.errors import GraphQLSpecError
-from mirage.core.graphql.spec import build_source
+from mirage.core.graphql.schema import schema_from_sdl
+from mirage.core.graphql.spec import build_source, generate_source
+from mirage.utils.records import as_object
+
+ENDPOINT = "https://example.invalid/graphql"
 
 
 def test_named_queries_keep_the_document_and_response_keys() -> None:
     document = """
-    fragment Viewer on Query { viewer { name } }
+    fragment Viewer on Query { viewer { ...Person } }
+    fragment Person on User { name }
     query ListPRsByID($id: ID!) {
       prs: pullRequests(id: $id) { title }
       kind: __typename
       ...Viewer
     }
-    query WhoAmI { ...Viewer }
+    query WhoAmI { viewer { ...Person } }
     """
     source = build_source(document)
     assert source.document == document
@@ -44,7 +52,21 @@ def test_named_queries_keep_the_document_and_response_keys() -> None:
     }
     assert second.operation_id == "WhoAmI"
     assert second.input_schema == {"type": "object", "properties": {}}
-    assert second.output_schema is None
+    assert second.output_schema == {
+        "type": "object",
+        "properties": {"viewer": {}},
+    }
+    assert sent(first.document) == ["ListPRsByID", "Viewer", "Person"]
+    assert sent(second.document) == ["WhoAmI", "Person"]
+    (spread,) = build_source(
+        "query A { ...F } fragment F on Query { b }"
+    ).operations
+    assert spread.output_schema is None
+
+
+def sent(document: str) -> list[str]:
+    """The operation and fragments a document holds, by name."""
+    return re.findall(r"^(?:query|fragment) (\w+)", document, re.MULTILINE)
 
 
 def test_variables_preserve_defaults_and_json_inputs() -> None:
@@ -135,7 +157,7 @@ def test_variable_names_are_local_and_object_keys_are_literal() -> None:
         "query { viewer }",
         "query _ { viewer }",
         "fragment Viewer on Query { viewer }",
-        "query A { viewer } mutation B { update }",
+        "mutation { update }",
         "subscription Listen { event }",
         "query A { viewer } type Query { viewer: String }",
         "query A { viewer } query A { me }",
@@ -149,19 +171,180 @@ def test_rejects_unsupported_documents(document: str) -> None:
         build_source(document)
 
 
-@pytest.mark.parametrize(
-    "document",
-    [
-        'query A { item(value: "private-value" }',
-        '"Description" query A { viewer }',
-        'query A("Description" $id: ID!) { item(id: $id) }',
-        'query A { ...F } "Description" fragment F on Query { viewer }',
-    ],
-)
-def test_syntax_errors_do_not_echo_the_document(document: str) -> None:
+def test_says_what_is_wrong_with_a_document() -> None:
+    schema = schema_from_sdl("type Query { viewer: String }")
     with pytest.raises(GraphQLSpecError) as error:
-        build_source(document)
-    assert str(error.value) == "invalid GraphQL document"
+        build_source("query A { viewer ")
+    assert str(error.value) == (
+        "invalid GraphQL document: Syntax Error: Expected Name, found <EOF>."
+    )
+    with pytest.raises(GraphQLSpecError) as error:
+        build_source("query A { viewer { id } }", schema)
+    assert str(error.value) == (
+        "GraphQL document does not match schema: Field 'viewer' must not have "
+        "a selection since type 'String' has no subfields."
+    )
+
+
+def test_reads_a_mutation_as_an_operation_that_writes() -> None:
+    read, write = build_source(
+        "query Team { team { id } } mutation RenameTeam($name: String!) "
+        "{ rename(name: $name) { id } }"
+    ).operations
+    assert read.write is False
+    assert write.write is True
+    assert write.name == "rename-team"
+    assert write.operation_id == "RenameTeam"
+    assert write.description == "GraphQL mutation RenameTeam"
+
+
+def test_describes_an_operation_by_its_text_comment_or_one_field() -> None:
+    schema = schema_from_sdl("""
+    type Query {
+      "Find a team."
+      team("Which team." id: ID!, "How many members." first: Int = 10): String
+    }
+    """)
+    document = """
+    "The team to report on."
+    query Described("The one in the URL." $id: ID!) { team(id: $id) }
+
+    # Reads a team
+    # by its id.
+    query Commented($id: ID!) { team(id: $id) }
+
+    # Not about the query below.
+
+    query Plain($id: ID!, $first: Int) { team(id: $id, first: $first) }
+    query Two($id: ID!) { a: team(id: $id) b: team(id: $id) }
+    """
+    operations = build_source(document, schema).operations
+    assert [op.description for op in operations] == [
+        "The team to report on.",
+        "Reads a team\nby its id.",
+        "Find a team.",
+        "GraphQL query Two",
+    ]
+    kind = {"type": ["string", "integer"]}
+    assert operations[0].input_schema["properties"] == {
+        "id": {**kind, "description": "The one in the URL."}
+    }
+    assert operations[2].input_schema["properties"] == {
+        "id": {**kind, "description": "Which team."},
+        "first": {
+            "type": ["integer", "null"],
+            "description": "How many members.",
+            "default": 10,
+        },
+    }
+    assert operations[0].document == (
+        "query Described($id: ID!) {\n  team(id: $id)\n}"
+    )
+
+
+def test_writes_enums_and_input_objects_in_place() -> None:
+    schema = schema_from_sdl("""
+    type Query {
+      issues(filter: Filter, order: Order! = NEWEST, after: Cursor): [String]
+    }
+    "How to sort."
+    enum Order { NEWEST OLDEST }
+    scalar Cursor
+    input Filter {
+      "Part of the title."
+      title: String
+      states: [State!] = [OPEN]
+      team: TeamFilter!
+    }
+    input TeamFilter { key: String! }
+    enum State { OPEN CLOSED }
+    """)
+    (issues,) = build_source(
+        """
+        query Issues($filter: Filter, $order: Order! = OLDEST, $after: Cursor) {
+          issues(filter: $filter, order: $order, after: $after)
+        }
+        """,
+        schema,
+    ).operations
+    assert issues.input_schema == {
+        "type": "object",
+        "properties": {
+            "filter": {
+                "type": ["object", "null"],
+                "properties": {
+                    "title": {
+                        "type": ["string", "null"],
+                        "description": "Part of the title.",
+                    },
+                    "states": {
+                        "type": ["array", "null"],
+                        "items": {
+                            "type": "string",
+                            "enum": ["OPEN", "CLOSED"],
+                        },
+                        "default": ["OPEN"],
+                    },
+                    "team": {
+                        "type": "object",
+                        "properties": {"key": {"type": "string"}},
+                        "required": ["key"],
+                    },
+                },
+                "required": ["team"],
+            },
+            "order": {
+                "type": "string",
+                "enum": ["NEWEST", "OLDEST"],
+                "description": "How to sort.",
+                "default": "OLDEST",
+            },
+            "after": {"title": "Cursor"},
+        },
+    }
+
+
+def test_keeps_an_input_type_that_contains_itself_under_defs() -> None:
+    schema = schema_from_sdl("""
+    type Query { issues(filter: Filter): [String] }
+    input Filter { title: String any: [Filter!] not: Filter }
+    """)
+    (issues,) = build_source(
+        "query Issues($filter: Filter) { issues(filter: $filter) }", schema
+    ).operations
+    itself = {"$ref": "#/$defs/Filter"}
+    properties = {
+        "title": {"type": ["string", "null"]},
+        "any": {"type": ["array", "null"], "items": itself},
+        "not": {"anyOf": [itself, {"type": "null"}]},
+    }
+    assert issues.input_schema == {
+        "type": "object",
+        "properties": {
+            "filter": {"type": ["object", "null"], "properties": properties}
+        },
+        "$defs": {"Filter": {"type": "object", "properties": properties}},
+    }
+
+
+def test_keeps_the_operations_named() -> None:
+    document = (
+        "query ListTeams { teams } query GetTeam { team } "
+        "mutation AddTeam { add }"
+    )
+
+    def names(selected: list[str] | None) -> list[str]:
+        source = build_source(document, None, selected)
+        return [op.operation_id for op in source.operations]
+
+    assert names(None) == ["ListTeams", "GetTeam", "AddTeam"]
+    assert names(["AddTeam", "list-teams"]) == ["ListTeams", "AddTeam"]
+    with pytest.raises(GraphQLSpecError, match="no operation named"):
+        names(["remove-team"])
+    many = " ".join(f"query Q{i} {{ a }}" for i in range(MAX_OPERATIONS + 1))
+    with pytest.raises(GraphQLSpecError, match="selected; narrow them"):
+        build_source(many)
+    assert len(build_source(many, None, ["q7"]).operations) == 1
 
 
 def test_schema_types_only_selected_fields_and_merges_fragments() -> None:
@@ -182,7 +365,7 @@ def test_schema_types_only_selected_fields_and_merges_fragments() -> None:
       user @include(if: $show) { __typename active age }
     }
     """
-    (query,) = build_source(document, sdl).operations
+    (query,) = build_source(document, schema_from_sdl(sdl)).operations
     assert query.output_schema == {
         "type": "object",
         "properties": {
@@ -220,39 +403,29 @@ def test_schema_types_only_selected_fields_and_merges_fragments() -> None:
     }
 
 
-@pytest.mark.parametrize(
-    "sdl",
-    [
-        "type Query { private_value: Missing }",
-        "type Query { private_value: String }",
-        "type Query { private_value: }",
-        "type Query { viewer: String }",
-    ],
-)
-def test_schema_validation_does_not_quote_the_document_or_schema(
-    sdl: str,
-) -> None:
-    with pytest.raises(GraphQLSpecError, match="schema") as error:
-        build_source("query PrivateQuery { viewer { id } }", sdl)
-    assert "private" not in str(error.value).lower()
-
-
-def test_limits_fragment_expansion_in_result_schemas() -> None:
-    document = "query A { ...F13 } fragment F0 on Query { id }" + "".join(
+def test_leaves_out_the_schema_of_an_answer_that_takes_too_much() -> None:
+    nested = (
+        "query A { ...F13 } query Small { id } fragment F0 on Query { id }"
+    )
+    nested += "".join(
         f"fragment F{i} on Query {{"
         f" a: child {{ ...F{i - 1} }} b: child {{ ...F{i - 1} }} }}"
         for i in range(1, 14)
     )
-    with pytest.raises(GraphQLSpecError, match="too large"):
-        build_source(document, "type Query { id: String child: Query }")
-
-
-def test_repeated_enums_share_the_result_schema_budget() -> None:
+    child = schema_from_sdl("type Query { id: String child: Query }")
+    big, small = build_source(nested, child).operations
+    assert big.output_schema is None
+    assert small.output_schema == {
+        "type": "object",
+        "properties": {"id": {"type": ["string", "null"]}},
+    }
     values = " ".join(f"V{i}" for i in range(100))
     fields = " ".join(f"f{i}: states" for i in range(100))
-    sdl = f"type Query {{ states: [State!]! }} enum State {{ {values} }}"
-    with pytest.raises(GraphQLSpecError, match="too large"):
-        build_source(f"query A {{ {fields} }}", sdl)
+    states = schema_from_sdl(
+        f"type Query {{ states: [State!]! }} enum State {{ {values} }}"
+    )
+    (repeated,) = build_source(f"query A {{ {fields} }}", states).operations
+    assert repeated.output_schema is None
 
 
 @pytest.mark.parametrize(
@@ -266,10 +439,114 @@ def test_repeated_enums_share_the_result_schema_budget() -> None:
 )
 def test_checks_validation_work_before_comparing_fields(document: str) -> None:
     with pytest.raises(GraphQLSpecError, match="comparison limit"):
-        build_source(document, "type Query { id: ID! }")
+        build_source(document, schema_from_sdl("type Query { id: ID! }"))
 
 
 def test_distinct_response_keys_do_not_spend_the_comparison_budget() -> None:
     fields = " ".join(f"k{i}: id" for i in range(300))
-    source = build_source(f"query Q {{ {fields} }}", "type Query { id: ID! }")
+    schema = schema_from_sdl("type Query { id: ID! }")
+    source = build_source(f"query Q {{ {fields} }}", schema)
     assert source.operations[0].name == "q"
+
+
+TRACKER = """
+type Query {
+  "The teams you belong to."
+  teams("How many." first: Int = 50): TeamConnection!
+  team(id: ID!): Team
+  version: String!
+  find(select: String!): Team
+}
+type Mutation {
+  "Rename a team."
+  team(id: ID!, input: TeamInput!): TeamPayload!
+}
+type TeamConnection { nodes: [Team!]! edges: [TeamEdge!]! pageInfo: PageInfo! }
+type TeamEdge { cursor: String! node: Team! }
+type PageInfo { hasNextPage: Boolean! endCursor: String }
+type Team { id: ID! name: String! lead: User parent: Team }
+type User { id: ID! name: String! }
+type TeamPayload { success: Boolean! team: Team }
+input TeamInput { name: String! }
+"""
+
+
+def test_makes_an_operation_of_each_query_and_mutation() -> None:
+    source = generate_source(ENDPOINT, schema_from_sdl(TRACKER))
+    assert source.document == ENDPOINT
+    assert [
+        (op.name, op.operation_id, op.write, op.description)
+        for op in source.operations
+    ] == [
+        ("teams", "teams", False, "The teams you belong to."),
+        ("team", "team", False, "GraphQL query team"),
+        ("version", "version", False, "GraphQL query version"),
+        ("find", "find", False, "GraphQL query find"),
+        ("mutation-team", "team", True, "Rename a team."),
+    ]
+    teams, team, version, find, rename = source.operations
+    assert teams.document == (
+        "query teams($first: Int) { teams(first: $first)"
+    )
+    assert teams.selection == (
+        "{ nodes { id name } pageInfo { hasNextPage endCursor } }"
+    )
+    assert teams.input_schema["properties"] == {
+        "first": {
+            "type": ["integer", "null"],
+            "description": "How many.",
+            "default": 50,
+        },
+        "select": {
+            "type": "string",
+            "description": (
+                "Fields to return, as GraphQL writes them: "
+                "`id owner { name }`. Without it, "
+                "`{ nodes { id name } pageInfo { hasNextPage endCursor } }`. "
+                "Team also has lead, parent. TeamConnection also has edges."
+            ),
+        },
+    }
+    assert teams.output_schema is not None
+    answered = as_object(as_object(teams.output_schema["properties"])["teams"])
+    assert answered["type"] == "object"
+    assert list(answered["properties"]) == ["nodes", "pageInfo"]
+    assert team.input_schema["required"] == ["id"]
+    assert version.document == "query version { version }"
+    assert version.selection is None
+    assert version.input_schema == {"type": "object", "properties": {}}
+    assert list(as_object(find.input_schema["properties"])) == [
+        "select",
+        "__select",
+    ]
+    assert rename.document == (
+        "mutation team($id: ID!, $input: TeamInput!) "
+        "{ team(id: $id, input: $input)"
+    )
+    assert rename.selection == "{ success team { id name } }"
+    assert as_object(rename.input_schema["properties"])["input"] == {
+        "type": "object",
+        "properties": {"name": {"type": "string"}},
+        "required": ["name"],
+    }
+    assert rename.input_schema["required"] == ["id", "input"]
+
+
+def test_keeps_the_operations_of_an_endpoint_that_are_named() -> None:
+    schema = schema_from_sdl(TRACKER)
+
+    def names(selected: list[str]) -> list[str]:
+        source = generate_source(ENDPOINT, schema, selected)
+        return [op.name for op in source.operations]
+
+    assert names(["version", "team"]) == ["team", "version", "mutation-team"]
+    assert names(["mutation-team"]) == ["mutation-team"]
+    with pytest.raises(GraphQLSpecError, match="^no operation named 'teem'$"):
+        names(["teem"])
+    with pytest.raises(GraphQLSpecError, match="has no query or mutation"):
+        generate_source(ENDPOINT, schema_from_sdl("scalar Date"))
+    many = " ".join(f"q{i}: Int" for i in range(MAX_OPERATIONS + 1))
+    large = schema_from_sdl(f"type Query {{ {many} }}")
+    with pytest.raises(GraphQLSpecError, match="selected; narrow them"):
+        generate_source(ENDPOINT, large)
+    assert len(generate_source(ENDPOINT, large, ["q7"]).operations) == 1

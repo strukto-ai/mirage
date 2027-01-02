@@ -80,6 +80,7 @@ from mirage.vfs.secrets import REDACTED_SECRET
 from mirage.vfs.slack import SlackConfig, SlackVFS
 from mirage.workspace.snapshot.keys import (
     CacheKey,
+    GraphQLKey,
     JobKey,
     MCPKey,
     MountKey,
@@ -357,6 +358,10 @@ async def _fetch(config: FakeConfig, ref: str) -> ResolvedSecret:
 
 
 POINTER = {"from": "fake", "ref": "r", "key": "TOKEN"}
+QUERIED = {
+    GraphQLKey.DOCUMENT: "query Viewer { viewer { id } }",
+    GraphQLKey.OPERATIONS: [],
+}
 
 
 class FxConfig(BaseModel):
@@ -437,7 +442,7 @@ async def test_an_override_cannot_save_a_secret_as_a_tool_endpoint(
         entry[ToolKey.MCP] = {MCPKey.TITLE: "API", MCPKey.TOOLS: []}
         entry[ToolKey.MCP_ONLY] = True
     elif kind == "graphql":
-        entry[ToolKey.GRAPHQL] = "query Viewer { viewer { id } }"
+        entry[ToolKey.GRAPHQL] = QUERIED
     else:
         entry[ToolKey.OPENAPI] = {
             OpenAPIKey.TITLE: "API",
@@ -454,7 +459,7 @@ async def test_an_override_reads_only_the_credential_in_http_auth():
     register_secrets("fake", FakeConfig, _fetch)
     entry = {
         ToolKey.NAME: "api",
-        ToolKey.GRAPHQL: "query Viewer { viewer { id } }",
+        ToolKey.GRAPHQL: QUERIED,
     }
     state = {StateKey.TOOLS: [entry]}
     for config in (

@@ -31,6 +31,11 @@ const token = 'private-test-credential'
 const auth = { type: 'token', token } satisfies Auth
 const gh = { source: { cli: 'gh' }, auth }
 const url = 'https://example.org/api'
+/** A GraphQL API's settings, its schema among them, so an install asks the endpoint nothing. */
+const graph = {
+  base_url: url,
+  schema_sdl: 'type Query { orders: Order items: Int } type Order { total: Int }',
+}
 
 it.each([SlackVFS, DiscordVFS])('%s requires one resolved token', async (Backend) => {
   const mount = new Backend({ auth })
@@ -68,7 +73,7 @@ it('leaves credential requirements to the source schema for null auth', async ()
   const block = {
     source: { graphql: 'query Orders { orders { total } }' },
     auth: null,
-    config: { base_url: url },
+    config: graph,
   }
   const ws = new Workspace({})
   try {
@@ -148,7 +153,7 @@ it('encodes a Basic password after secret resolution', async () => {
   const ws = new Workspace({})
   try {
     await ws.addTools({
-      api: new GraphQLTool('query List { items }', { auth: basic, config: { base_url: url } }),
+      api: new GraphQLTool('query List { items }', { auth: basic, config: graph }),
     })
     expect(ws.clis().get('api')?.config).toHaveProperty('auth.token', 'päss')
     await expect(
@@ -226,7 +231,7 @@ it('installs GraphQL over OAuth with a public document', async () => {
   const block = {
     source: { graphql: 'query Orders { orders { total } }' },
     auth: grant,
-    config: { base_url: url },
+    config: { ...graph },
   }
   const ws = new Workspace({})
   try {
@@ -236,7 +241,7 @@ it('installs GraphQL over OAuth with a public document', async () => {
   } finally {
     await ws.close()
   }
-  expect(block.config).toEqual({ base_url: url })
+  expect(block.config).toEqual(graph)
 })
 
 it.each([

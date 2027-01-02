@@ -121,7 +121,6 @@ class ToolKey(StrEnum):
     RUNTIME = "runtime"
     MCP = "mcp"
     GRAPHQL = "graphql"
-    SCHEMA_SDL = "schema_sdl"
     OPENAPI = "openapi"
     FUNCTIONS = "functions"
 
@@ -138,6 +137,18 @@ class MCPKey(StrEnum):
     RESOURCES = "resources"
     PROMPTS = "prompts"
     DISCOVER = "discover"
+
+
+class GraphQLKey(StrEnum):
+    DOCUMENT = "document"
+    OPERATIONS = "operations"
+    NAME = "name"
+    OPERATION_ID = "operation_id"
+    DESCRIPTION = "description"
+    SELECTION = "selection"
+    WRITE = "write"
+    INPUT_SCHEMA = "input_schema"
+    OUTPUT_SCHEMA = "output_schema"
 
 
 class OpenAPIKey(StrEnum):

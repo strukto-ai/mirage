@@ -169,7 +169,7 @@ it.each<
       MountKey.TTL,
     ],
   ],
-  ['a tool', ['tools', 0], Object.values(ToolKey), undefined, [ToolKey.SCHEMA_SDL]],
+  ['a tool', ['tools', 0], Object.values(ToolKey), undefined, []],
 ])('policy sees every setting a snapshot saves: %s', async (_what, path, keys, override, kept) => {
   const state = await saved({ cache: { limit: '1MB' } })
   state.tools = [{ name: 'git', spec: 'git', config: null }]
@@ -282,21 +282,13 @@ it.each<[JsonObject, JsonObject | undefined]>([
   expect(((await view(state)).tools?.x as JsonObject).interfaces).toEqual(interfaces)
 })
 
-it('a GraphQL tool shows its own schema', async () => {
+it.each(['query Q { a }', 'https://h/q'])('a GraphQL tool shows its source %s', async (source) => {
   const state = await saved()
+  const config = { base_url: 'https://h/q', schema_sdl: 'type Query { a: Int }' }
   state.tools = [
-    {
-      name: 'x',
-      spec: 'graphql',
-      config: { base_url: 'https://h/q' },
-      graphql: 'query Q { a }',
-      schema_sdl: 'type Query { a: Int }',
-    },
+    { name: 'x', spec: 'graphql', config, graphql: { document: source, operations: [] } },
   ]
-  expect(((await view(state)).tools?.x as JsonObject).config).toEqual({
-    base_url: 'https://h/q',
-    schema_sdl: 'type Query { a: Int }',
-  })
+  expect((await view(state)).tools?.x).toMatchObject({ source: { graphql: source }, config })
 })
 
 it.each<[string, Partial<ConstructorParameters<typeof CLI>[0]>]>([

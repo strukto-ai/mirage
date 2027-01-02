@@ -21,6 +21,7 @@ import { OpenAPIRequestError } from '../../core/openapi/errors.ts'
 import type { GraphQLOperation } from '../../core/graphql/types.ts'
 import type { OpenAPIFile, OpenAPIOperation } from '../../core/openapi/types.ts'
 import { requiresCli } from '../../core/openapi/request.ts'
+import { optionSchema } from '../../commands/cli/graphql/options.ts'
 import { READ_METHODS } from '../../commands/cli/openapi/constants.ts'
 import { MCPClient } from '../../core/mcp/client.ts'
 import { bindCaller, currentCaller } from '../../context/session_context.ts'
@@ -770,7 +771,8 @@ function flagInputs(
   schema: Readonly<Record<string, JsonValue>>,
   operation: ToolFunction['operation'],
 ): readonly FlagInput[] {
-  return flagLeaf('', '', operation && 'flagSchema' in operation ? operation.flagSchema : schema)[1]
+  const read = operation && 'selection' in operation ? optionSchema(schema) : schema
+  return flagLeaf('', '', read)[1]
 }
 
 /**
@@ -824,7 +826,7 @@ function sourceKind(install: ToolInstall): string {
 
 function sourceDescription(install: ToolInstall): string {
   const source = sourceOf(install)
-  if (source) return 'title' in source ? source.title : 'GraphQL queries'
+  if (source) return 'title' in source ? source.title : 'GraphQL operations'
   if (!('cli' in install)) throw new Error('Missing tool source')
   return install.cli.spec.description ?? ''
 }
@@ -847,7 +849,8 @@ export function functionsOf(install: ToolInstall): ToolFunction[] {
       readOnly = toolReadOnly(fn.mcpTool)
     } else if (fn.operation && 'operationId' in fn.operation) {
       outputSchema = fn.operation.outputSchema ?? null
-      readOnly = !('method' in fn.operation) || READ_METHODS.has(fn.operation.method)
+      readOnly =
+        'method' in fn.operation ? READ_METHODS.has(fn.operation.method) : !fn.operation.write
     } else {
       const leaf = 'cli' in install ? install.cli.handlers[fn.words.slice(1).join(' ')] : undefined
       outputSchema = leaf?.outputSchema ?? null
@@ -1374,12 +1377,14 @@ async function invokeStructured(
       'document' in source &&
       client instanceof GraphQLClient &&
       operation &&
-      'operationId' in operation &&
-      !('method' in operation) &&
+      'selection' in operation &&
       source.operations.includes(operation)
     ) {
-      const data = await client.execute(source.document, operation.operationId, payload, signal)
-      return await fn.mcpResult(data, false)
+      const { data, errors } = await client.execute(operation, payload, signal)
+      const result = await fn.mcpResult(data, false)
+      if (errors === null) return result
+      const content = [...(result.content as JsonValue[]), { type: 'text', text: errors }]
+      return { ...result, content, isError: true }
     }
     if (
       source &&

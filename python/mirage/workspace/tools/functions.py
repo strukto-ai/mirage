@@ -26,6 +26,7 @@ from opentelemetry.trace import Span
 
 from mirage.commands.builtin.utils.limit import guard_output, run_with_timeout
 from mirage.commands.cli import mcp
+from mirage.commands.cli.graphql.options import option_schema
 from mirage.commands.cli.mcp.annotations import tool_read_only
 from mirage.commands.cli.mcp.types import MCPTool
 from mirage.commands.cli.openapi.constants import READ_METHODS
@@ -72,6 +73,7 @@ from mirage.utils.activity import Activity
 from mirage.utils.ids import IdSource
 from mirage.utils.json import strict_json
 from mirage.utils.naming import command_word
+from mirage.utils.records import as_array
 from mirage.utils.sanitize import byte_length
 from mirage.workspace.documentation.entry import entry_node, leaves
 from mirage.workspace.documentation.render import allowed
@@ -920,7 +922,7 @@ def _flag_inputs(
     operation: MCPTool | GraphQLOperation | OpenAPIOperation | None,
 ) -> tuple[FlagInput, ...]:
     if isinstance(operation, GraphQLOperation):
-        schema = operation.flag_schema
+        schema = option_schema(schema)
     return flag_leaf("", "", schema)[1]
 
 
@@ -1016,7 +1018,7 @@ def _source_description(install: ToolInstall) -> str:
     if isinstance(source, (mcp.MCPSource, OpenAPISource)):
         return source.title
     if isinstance(source, GraphQLSource):
-        return "GraphQL queries"
+        return "GraphQL operations"
     assert isinstance(install, CLIInstall)
     return install.cli.spec.description or ""
 
@@ -1045,8 +1047,9 @@ def functions_of(install: ToolInstall) -> list[ToolFunction]:
         elif isinstance(fn.operation, (GraphQLOperation, OpenAPIOperation)):
             output = fn.operation.output_schema
             read_only = (
-                isinstance(fn.operation, GraphQLOperation)
-                or fn.operation.method in READ_METHODS
+                not fn.operation.write
+                if isinstance(fn.operation, GraphQLOperation)
+                else fn.operation.method in READ_METHODS
             )
         else:
             assert isinstance(install, CLIInstall)
@@ -1689,10 +1692,17 @@ async def _invoke_structured(
                 and isinstance(op, GraphQLOperation)
                 and any(item is op for item in source.operations)
             ):
-                data = await client.execute(
-                    source.document, op.operation_id, payload
-                )
-                return function.mcp_result(data, False)
+                said = await client.execute(op, payload)
+                result = function.mcp_result(said.data, False)
+                if said.errors is None:
+                    return result
+                content = as_array(result["content"])
+                text: JsonValue = {"type": "text", "text": said.errors}
+                return {
+                    **result,
+                    "content": [*content, text],
+                    "isError": True,
+                }
         if isinstance(source, OpenAPISource):
             from mirage.core.openapi.client import (  # noqa: PLC0415 - cold start
                 OpenAPIClient,

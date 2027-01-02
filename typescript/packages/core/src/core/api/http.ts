@@ -32,6 +32,9 @@ export abstract class HTTPClient<Config extends HTTPConfig> extends BackendClien
 
   readonly grant: GrantTokenManager | null
 
+  /** What the grant's latest call carried, which a reply may echo. */
+  private bearer = ''
+
   constructor(config: Config) {
     super()
     this.config = config
@@ -63,6 +66,7 @@ export abstract class HTTPClient<Config extends HTTPConfig> extends BackendClien
     const grant = this.grant
     if (grant === null) return this.sent(method, url, outgoing, data, signal)
     const [bearer, generation] = await grant.bearer(signal)
+    this.bearer = bearer
     try {
       return await this.sent(
         method,
@@ -77,6 +81,7 @@ export abstract class HTTPClient<Config extends HTTPConfig> extends BackendClien
       grant.expire(generation)
     }
     const [renewed] = await grant.bearer(signal)
+    this.bearer = renewed
     return this.sent(method, url, merged(outgoing, { Authorization: renewed }), data, signal)
   }
 
@@ -111,12 +116,13 @@ export abstract class HTTPClient<Config extends HTTPConfig> extends BackendClien
     return answer
   }
 
-  /** A service's words without the credentials it may echo: those configured, and those `sent` with the call. */
+  /** A service's words without the credentials it may echo: those configured, the grant's, and those `sent` with the call. */
   protected masked(text: string, sent: Readonly<Record<string, string>> = {}): string {
     const { auth, headers } = this.config
     const configured = Object.values(headers ?? {}).filter((one) => one.length >= MIN_SECRET_CHARS)
     if (auth !== undefined && auth !== null) configured.push(auth.token, percentEncoded(auth.token))
-    return maskValues(text, [...configured, ...headerSecrets(sent)])
+    const carried = headerSecrets({ Authorization: this.bearer })
+    return maskValues(text, [...configured, ...carried, ...headerSecrets(sent)])
   }
 
   protected httpError(status: number, _body: string, _retryAfter: string | null = null): Error {

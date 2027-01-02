@@ -13,18 +13,23 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { expect, it } from 'vitest'
+import { MAX_OPERATIONS } from './constants.ts'
 import { GraphQLSpecError } from './errors.ts'
-import { buildSource } from './spec.ts'
+import { schemaFromSdl } from './schema.ts'
+import { buildSource, generateSource } from './spec.ts'
+
+const ENDPOINT = 'https://example.invalid/graphql'
 
 it('keeps the document, query names and response keys', () => {
   const document = `
-    fragment Viewer on Query { viewer { name } }
+    fragment Viewer on Query { viewer { ...Person } }
+    fragment Person on User { name }
     query ListPRsByID($id: ID!) {
       prs: pullRequests(id: $id) { title }
       kind: __typename
       ...Viewer
     }
-    query WhoAmI { ...Viewer }
+    query WhoAmI { viewer { ...Person } }
   `
   const source = buildSource(document)
   expect(source.document).toBe(document)
@@ -44,7 +49,13 @@ it('keeps the document, query names and response keys', () => {
   })
   expect(second?.operationId).toBe('WhoAmI')
   expect(second?.inputSchema).toEqual({ type: 'object', properties: {} })
-  expect(second?.outputSchema).toBeNull()
+  expect(second?.outputSchema).toEqual({ type: 'object', properties: { viewer: {} } })
+  const names = (text = '') => [...text.matchAll(/^(?:query|fragment) (\w+)/gm)].map(([, n]) => n)
+  expect(names(first?.document)).toEqual(['ListPRsByID', 'Viewer', 'Person'])
+  expect(names(second?.document)).toEqual(['WhoAmI', 'Person'])
+  expect(
+    buildSource('query A { ...F } fragment F on Query { b }').operations[0]?.outputSchema,
+  ).toBe(null)
 })
 
 it('preserves variable defaults and JSON inputs', () => {
@@ -117,7 +128,7 @@ it.each([
   'query { viewer }',
   'query _ { viewer }',
   'fragment Viewer on Query { viewer }',
-  'query A { viewer } mutation B { update }',
+  'mutation { update }',
   'subscription Listen { event }',
   'query A { viewer } type Query { viewer: String }',
   'query A { viewer } query A { me }',
@@ -128,13 +139,151 @@ it.each([
   expect(() => buildSource(document)).toThrow(GraphQLSpecError)
 })
 
-it.each([
-  'query A { item(value: "private-value" }',
-  '"Description" query A { viewer }',
-  'query A("Description" $id: ID!) { item(id: $id) }',
-  'query A { ...F } "Description" fragment F on Query { viewer }',
-])('rejects unsupported syntax without echoing the document: %s', (document) => {
-  expect(() => buildSource(document)).toThrow(new GraphQLSpecError('invalid GraphQL document'))
+it('says what is wrong with a document', () => {
+  const schema = schemaFromSdl('type Query { viewer: String }')
+  expect(() => buildSource('query A { viewer ')).toThrow(
+    new GraphQLSpecError('invalid GraphQL document: Syntax Error: Expected Name, found <EOF>.'),
+  )
+  expect(() => buildSource('query A { viewer { id } }', schema)).toThrow(
+    new GraphQLSpecError(
+      'GraphQL document does not match schema: Field "viewer" must not have a selection since type "String" has no subfields.',
+    ),
+  )
+})
+
+it('reads a mutation as an operation that writes', () => {
+  const [read, write] = buildSource(
+    'query Team { team { id } } mutation RenameTeam($name: String!) { rename(name: $name) { id } }',
+  ).operations
+  expect(read?.write).toBe(false)
+  expect(write).toMatchObject({
+    name: 'rename-team',
+    operationId: 'RenameTeam',
+    description: 'GraphQL mutation RenameTeam',
+    write: true,
+  })
+})
+
+it('describes an operation by its own text, the comment above it, or its one field', () => {
+  const schema = schemaFromSdl(`
+    type Query {
+      "Find a team."
+      team("Which team." id: ID!, "How many members." first: Int = 10): String
+    }
+  `)
+  const document = `
+    "The team to report on."
+    query Described("The one in the URL." $id: ID!) { team(id: $id) }
+
+    # Reads a team
+    # by its id.
+    query Commented($id: ID!) { team(id: $id) }
+
+    # Not about the query below.
+
+    query Plain($id: ID!, $first: Int) { team(id: $id, first: $first) }
+    query Two($id: ID!) { a: team(id: $id) b: team(id: $id) }
+  `
+  const { operations } = buildSource(document, schema)
+  expect(operations.map((op) => op.description)).toEqual([
+    'The team to report on.',
+    'Reads a team\nby its id.',
+    'Find a team.',
+    'GraphQL query Two',
+  ])
+  const id = { type: ['string', 'integer'] }
+  expect(operations[0]?.inputSchema.properties).toEqual({
+    id: { ...id, description: 'The one in the URL.' },
+  })
+  expect(operations[2]?.inputSchema.properties).toEqual({
+    id: { ...id, description: 'Which team.' },
+    first: { type: ['integer', 'null'], description: 'How many members.', default: 10 },
+  })
+  expect(operations[0]?.document).toBe('query Described($id: ID!) {\n  team(id: $id)\n}')
+})
+
+it("writes a variable's enums and input objects in place", () => {
+  const schema = schemaFromSdl(`
+    type Query { issues(filter: Filter, order: Order! = NEWEST, after: Cursor): [String] }
+    "How to sort."
+    enum Order { NEWEST OLDEST }
+    scalar Cursor
+    input Filter {
+      "Part of the title."
+      title: String
+      states: [State!] = [OPEN]
+      team: TeamFilter!
+    }
+    input TeamFilter { key: String! }
+    enum State { OPEN CLOSED }
+  `)
+  const [issues] = buildSource(
+    `query Issues($filter: Filter, $order: Order! = OLDEST, $after: Cursor) {
+      issues(filter: $filter, order: $order, after: $after)
+    }`,
+    schema,
+  ).operations
+  expect(issues?.inputSchema).toEqual({
+    type: 'object',
+    properties: {
+      filter: {
+        type: ['object', 'null'],
+        properties: {
+          title: { type: ['string', 'null'], description: 'Part of the title.' },
+          states: {
+            type: ['array', 'null'],
+            items: { type: 'string', enum: ['OPEN', 'CLOSED'] },
+            default: ['OPEN'],
+          },
+          team: { type: 'object', properties: { key: { type: 'string' } }, required: ['key'] },
+        },
+        required: ['team'],
+      },
+      order: {
+        type: 'string',
+        enum: ['NEWEST', 'OLDEST'],
+        description: 'How to sort.',
+        default: 'OLDEST',
+      },
+      after: { title: 'Cursor' },
+    },
+  })
+})
+
+it('keeps an input type that contains itself under $defs', () => {
+  const schema = schemaFromSdl(`
+    type Query { issues(filter: Filter): [String] }
+    input Filter { title: String any: [Filter!] not: Filter }
+  `)
+  const [issues] = buildSource(
+    'query Issues($filter: Filter) { issues(filter: $filter) }',
+    schema,
+  ).operations
+  const itself = { $ref: '#/$defs/Filter' }
+  const properties = {
+    title: { type: ['string', 'null'] },
+    any: { type: ['array', 'null'], items: itself },
+    not: { anyOf: [itself, { type: 'null' }] },
+  }
+  expect(issues?.inputSchema).toEqual({
+    type: 'object',
+    properties: { filter: { type: ['object', 'null'], properties } },
+    $defs: { Filter: { type: 'object', properties } },
+  })
+})
+
+it('keeps the operations named, by command or by their own name', () => {
+  const document = 'query ListTeams { teams } query GetTeam { team } mutation AddTeam { add }'
+  const names = (selected: string[] | null) =>
+    buildSource(document, null, selected).operations.map((op) => op.operationId)
+  expect(names(null)).toEqual(['ListTeams', 'GetTeam', 'AddTeam'])
+  expect(names(['AddTeam', 'list-teams'])).toEqual(['ListTeams', 'AddTeam'])
+  expect(() => names(['remove-team'])).toThrow(
+    new GraphQLSpecError("no operation named 'remove-team'"),
+  )
+  const many = Array.from({ length: MAX_OPERATIONS + 1 }, (_, i) => `query Q${String(i)} { a }`)
+  expect(() => buildSource(many.join(' '))).toThrow(/operations selected; narrow them/)
+  expect(buildSource(many.join(' '), null, ['q7']).operations).toHaveLength(1)
 })
 
 it('types only selected fields and merges fragments with a supplied schema', () => {
@@ -155,7 +304,7 @@ it('types only selected fields and merges fragments with a supplied schema', () 
       user @include(if: $show) { __typename active age }
     }
   `
-  const [query] = buildSource(document, sdl).operations
+  const [query] = buildSource(document, schemaFromSdl(sdl)).operations
   expect(query?.outputSchema).toEqual({
     type: 'object',
     properties: {
@@ -187,32 +336,21 @@ it('types only selected fields and merges fragments with a supplied schema', () 
   })
 })
 
-it.each([
-  'type Query { private_value: Missing }',
-  'type Query { private_value: String }',
-  'type Query { private_value: }',
-  'type Query { viewer: String }',
-])('validates without quoting the document or schema: %s', (sdl) => {
-  const build = () => buildSource('query PrivateQuery { viewer { id } }', sdl)
-  expect(build).toThrow(GraphQLSpecError)
-  expect(build).toThrow(/schema/)
-  expect(build).not.toThrow(/private/i)
-})
-
-it('limits fragment expansion in result schemas', () => {
-  let document = 'query A { ...F13 } fragment F0 on Query { id }'
+it('leaves out the schema of an answer that takes too much to describe', () => {
+  let nested = 'query A { ...F13 } query Small { id } fragment F0 on Query { id }'
   for (let i = 1; i <= 13; i++) {
     const previous = `...F${String(i - 1)}`
-    document += `fragment F${String(i)} on Query { a: child { ${previous} } b: child { ${previous} } }`
+    nested += `fragment F${String(i)} on Query { a: child { ${previous} } b: child { ${previous} } }`
   }
-  expect(() => buildSource(document, 'type Query { id: String child: Query }')).toThrow(/too large/)
-})
-
-it('charges repeated enum values against the result schema budget', () => {
+  const child = schemaFromSdl('type Query { id: String child: Query }')
+  const answers = (document: string, schema = child) =>
+    buildSource(document, schema).operations.map((op) => op.outputSchema)
+  const small = { type: 'object', properties: { id: { type: ['string', 'null'] } } }
+  expect(answers(nested)).toEqual([null, small])
   const values = Array.from({ length: 100 }, (_, i) => 'V' + String(i)).join(' ')
   const fields = Array.from({ length: 100 }, (_, i) => 'f' + String(i) + ': states').join(' ')
-  const sdl = 'type Query { states: [State!]! } enum State { ' + values + ' }'
-  expect(() => buildSource('query A { ' + fields + ' }', sdl)).toThrow(/too large/)
+  const states = schemaFromSdl(`type Query { states: [State!]! } enum State { ${values} }`)
+  expect(answers(`query A { ${fields} }`, states)).toEqual([null])
 })
 
 it.each([
@@ -220,11 +358,102 @@ it.each([
   'query Q { ' + '... on Query { same: id } '.repeat(225) + '}',
   'query Q { ' + '...F '.repeat(225) + '} fragment F on Query { id }',
 ])('checks validation work before comparing fields, case %#', (document) => {
-  expect(() => buildSource(document, 'type Query { id: ID! }')).toThrow(/comparison limit/)
+  const schema = schemaFromSdl('type Query { id: ID! }')
+  expect(() => buildSource(document, schema)).toThrow(/comparison limit/)
 })
 
 it('allows many distinct response keys without spending the comparison budget', () => {
   const fields = Array.from({ length: 300 }, (_, i) => 'k' + String(i) + ': id').join(' ')
-  const source = buildSource('query Q { ' + fields + ' }', 'type Query { id: ID! }')
+  const schema = schemaFromSdl('type Query { id: ID! }')
+  const source = buildSource('query Q { ' + fields + ' }', schema)
   expect(source.operations[0]?.name).toBe('q')
+})
+
+const TRACKER = `
+  type Query {
+    "The teams you belong to."
+    teams("How many." first: Int = 50): TeamConnection!
+    team(id: ID!): Team
+    version: String!
+    find(select: String!): Team
+  }
+  type Mutation {
+    "Rename a team."
+    team(id: ID!, input: TeamInput!): TeamPayload!
+  }
+  type TeamConnection { nodes: [Team!]! edges: [TeamEdge!]! pageInfo: PageInfo! }
+  type TeamEdge { cursor: String! node: Team! }
+  type PageInfo { hasNextPage: Boolean! endCursor: String }
+  type Team { id: ID! name: String! lead: User parent: Team }
+  type User { id: ID! name: String! }
+  type TeamPayload { success: Boolean! team: Team }
+  input TeamInput { name: String! }
+`
+
+it('makes an operation of each query and mutation of an endpoint', () => {
+  const { document, operations } = generateSource(ENDPOINT, schemaFromSdl(TRACKER))
+  expect(document).toBe(ENDPOINT)
+  expect(operations.map((op) => [op.name, op.operationId, op.write, op.description])).toEqual([
+    ['teams', 'teams', false, 'The teams you belong to.'],
+    ['team', 'team', false, 'GraphQL query team'],
+    ['version', 'version', false, 'GraphQL query version'],
+    ['find', 'find', false, 'GraphQL query find'],
+    ['mutation-team', 'team', true, 'Rename a team.'],
+  ])
+  const [teams, team, version, find, rename] = operations
+  expect(teams).toMatchObject({
+    document: 'query teams($first: Int) { teams(first: $first)',
+    selection: '{ nodes { id name } pageInfo { hasNextPage endCursor } }',
+    inputSchema: {
+      properties: {
+        first: { type: ['integer', 'null'], description: 'How many.', default: 50 },
+        select: {
+          type: 'string',
+          description:
+            'Fields to return, as GraphQL writes them: `id owner { name }`. Without it, `{ nodes { id name } pageInfo { hasNextPage endCursor } }`. Team also has lead, parent. TeamConnection also has edges.',
+        },
+      },
+    },
+    outputSchema: {
+      properties: {
+        teams: {
+          type: 'object',
+          properties: {
+            nodes: { type: 'array' },
+            pageInfo: { type: 'object' },
+          },
+        },
+      },
+    },
+  })
+  expect(team?.inputSchema.required).toEqual(['id'])
+  expect(version).toMatchObject({ document: 'query version { version }', selection: null })
+  expect(version?.inputSchema).toEqual({ type: 'object', properties: {} })
+  expect(Object.keys(find?.inputSchema.properties ?? {})).toEqual(['select', '__select'])
+  expect(rename).toMatchObject({
+    document: 'mutation team($id: ID!, $input: TeamInput!) { team(id: $id, input: $input)',
+    selection: '{ success team { id name } }',
+    inputSchema: {
+      properties: {
+        input: { type: 'object', properties: { name: { type: 'string' } }, required: ['name'] },
+      },
+      required: ['id', 'input'],
+    },
+  })
+})
+
+it('keeps the operations of an endpoint that are named', () => {
+  const schema = schemaFromSdl(TRACKER)
+  const names = (selected: string[]) =>
+    generateSource(ENDPOINT, schema, selected).operations.map((op) => op.name)
+  expect(names(['version', 'team'])).toEqual(['team', 'version', 'mutation-team'])
+  expect(names(['mutation-team'])).toEqual(['mutation-team'])
+  expect(() => names(['teem'])).toThrow(new GraphQLSpecError("no operation named 'teem'"))
+  expect(() => generateSource(ENDPOINT, schemaFromSdl('scalar Date'))).toThrow(
+    new GraphQLSpecError('the GraphQL schema has no query or mutation'),
+  )
+  const many = Array.from({ length: MAX_OPERATIONS + 1 }, (_, i) => `q${String(i)}: Int`)
+  const large = schemaFromSdl(`type Query { ${many.join(' ')} }`)
+  expect(() => generateSource(ENDPOINT, large)).toThrow(/operations selected; narrow them/)
+  expect(generateSource(ENDPOINT, large, ['q7']).operations).toHaveLength(1)
 })

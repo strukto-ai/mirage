@@ -43,8 +43,9 @@ class OpenAPITool(Tool):
 
 
 class GraphQLTool(Tool):
-    """A GraphQL operation document."""
+    """A GraphQL document of named operations, or an endpoint whose queries
+    and mutations each become one."""
 
-    def __init__(self, document: str, **options: Unpack[ToolOptions]) -> None:
+    def __init__(self, source: str, **options: Unpack[ToolOptions]) -> None:
         super().__init__(**options)
-        self.source = {"graphql": document}
+        self.source = {"graphql": source}

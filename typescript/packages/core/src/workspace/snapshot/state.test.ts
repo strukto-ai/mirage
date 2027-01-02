@@ -441,7 +441,7 @@ describe('resolveToolOverrides', () => {
       kind === 'mcp'
         ? { mcp: { title: 'API', tools: [] }, mcp_only: true }
         : kind === 'graphql'
-          ? { graphql: 'query Viewer { viewer { id } }' }
+          ? { graphql: { document: 'query Viewer { viewer { id } }', operations: [] } }
           : { openapi: { title: 'API', operations: [] } }
     const state = { tools: [{ name: 'api', ...source }] } as unknown as WorkspaceStateDict
     await expect(
@@ -452,7 +452,9 @@ describe('resolveToolOverrides', () => {
   it('reads only the credential in an HTTP auth override', async () => {
     register()
     const state = {
-      tools: [{ name: 'api', graphql: 'query Viewer { viewer { id } }' }],
+      tools: [
+        { name: 'api', graphql: { document: 'query Viewer { viewer { id } }', operations: [] } },
+      ],
     } as unknown as WorkspaceStateDict
     for (const config of [
       { auth: { type: 'basic', username: pointer, token: 't' } },

@@ -33,6 +33,9 @@ export const LOOPBACK_HOSTS: ReadonlySet<string> = new Set(['localhost', '127.0.
 export const HEADER_NAME = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/
 export const HEADER_VALUE = /^[\x21-\x7e](?:[\x20-\x7e]*[\x21-\x7e])?$/
 
+/** An http(s) URL, where a tool's source may be a document instead. */
+export const HTTP_URL = /^https?:\/\/\S+$/i
+
 /** Decoded bytes one OpenAPI or GraphQL response may carry. */
 export const MAX_REPLY = 16 * 1024 * 1024
 

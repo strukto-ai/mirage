@@ -327,9 +327,9 @@ describe('a plug-in VFS', () => {
     const ws = new Workspace({ '/wiki/': makeVfs() }, { mode: MountMode.READ })
     try {
       const state = await toStateDict(ws)
-      await expect(buildMountArgs(state)).rejects.toThrow(/must include overrides for: \/wiki\//)
+      expect(() => buildMountArgs(state)).toThrow(/must include overrides for: \/wiki\//)
       // A copy hands the live VFS straight back, so it still loads.
-      await expect(buildMountArgs(state, { '/wiki/': makeVfs() })).resolves.toBeDefined()
+      expect(buildMountArgs(state, { '/wiki/': makeVfs() })).toBeDefined()
     } finally {
       await ws.close()
     }

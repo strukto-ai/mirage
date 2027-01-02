@@ -200,20 +200,11 @@ async function clone(
   // The clone shares the source's remote mounts, whose clients run on the
   // source's clock, so it runs on that clock too.
   const systemTime = overrideSystemTime(override)
-  // A replacement GraphQL config defines the result types. Rebuild
-  // from the saved document as load does, keeping other CLIs live.
   const tools = reusableTools(src)
   captureTools?.(Object.keys(tools))
   for (const [name, config] of Object.entries(overrideTools(override))) {
     const live = tools[name]
-    if (Array.isArray(live)) {
-      const { source } = live[0]
-      if (source === null || !('document' in source)) {
-        tools[name] = [live[0], config as Record<string, unknown>]
-        continue
-      }
-    }
-    tools[name] = config
+    tools[name] = Array.isArray(live) ? [live[0], config as Record<string, unknown>] : config
   }
   return host.Workspace.fromState(
     state,

@@ -16,10 +16,13 @@ import json
 from unittest.mock import AsyncMock
 
 import pytest
+from graphql import build_schema, get_introspection_query, graphql_sync
 
 from mirage import Connection, Workspace
 from mirage.auth.bindings import bind_mount, bind_tool, infer_vfs
 from mirage.config import WorkspaceConfig, resolve_secrets
+from mirage.core.graphql.client import GraphQLClient
+from mirage.core.graphql.types import GraphQLAnswer
 from mirage.core.openapi.client import OpenAPIClient
 from mirage.resources.refs import connection_refs
 
@@ -197,6 +200,7 @@ async def test_resolve_connections_without_changing_the_document(shorthand):
     [
         {"source": "mcp"},
         {"source": "openapi"},
+        {"source": "graphql"},
         {"source": "gh", "connection": "work"},
     ],
 )
@@ -211,6 +215,7 @@ def test_source_shorthand_requires_a_named_remote_connection(block):
     [
         {"source": "mcp", "connection": "work"},
         {"source": "openapi", "connection": "wiki"},
+        {"source": "graphql", "connection": "wiki"},
         {
             "source": "mcp",
             "connection": "wiki",
@@ -221,6 +226,11 @@ def test_source_shorthand_requires_a_named_remote_connection(block):
             "connection": "orders",
             "config": {"base_url": MCP},
         },
+        {
+            "source": "graphql",
+            "connection": "reports",
+            "config": {"base_url": MCP},
+        },
     ],
 )
 async def test_source_shorthand_keeps_connection_restrictions(block):
@@ -229,6 +239,29 @@ async def test_source_shorthand_keeps_connection_restrictions(block):
         with pytest.raises(ValueError, match="connection"):
             await ws.add_tools({"api": block}, connections=CONNECTIONS)
         assert not ws.clis()
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_live_graphql_shorthand_has_the_operations_of_its_endpoint(
+    monkeypatch,
+):
+    described = graphql_sync(build_schema(SCHEMA), get_introspection_query())
+    assert described.data is not None
+    query = AsyncMock(return_value=GraphQLAnswer(described.data, None))
+    monkeypatch.setattr(GraphQLClient, "query", query)
+    bound = bind_tool("reports", CONNECTIONS, {"graphql": BASE}, {})
+    assert bound["source"] == {"graphql": BASE}
+    ws = Workspace({})
+    try:
+        await ws.add_tools(
+            {"api": {"source": "graphql", "connection": "reports"}},
+            connections=CONNECTIONS,
+        )
+        query.assert_awaited_once()
+        assert ws.clis()["api"].config.base_url == BASE
+        assert list(ws.clis()["api"].cli.handlers) == ["orders"]
     finally:
         await ws.close()
 
@@ -297,6 +330,7 @@ def test_mount_refuses_tool_settings_and_account_overrides(name, config):
         ("reports", {"graphql": DOCUMENT}, {"headers": {"Host": "other"}}),
         ("reports", {"graphql": DOCUMENT, "cli": "gh"}, {}),
         ("reports", {"graphql": " "}, {}),
+        ("reports", {"graphql": MCP}, {}),
         ("reports", {"openapi": SPEC}, {}),
         ("orders", {"graphql": DOCUMENT}, {}),
         ("notes", {"cli": "ntn"}, {"api_key": "other"}),

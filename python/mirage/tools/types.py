@@ -20,7 +20,9 @@ from mirage.auth.types import Auth
 
 
 class ToolSource(TypedDict, total=False):
-    """Exactly one provider and its reference."""
+    """Exactly one provider and its reference. ``graphql`` is a document of
+    named operations, or the endpoint whose queries and mutations each become
+    one."""
 
     cli: str
     script: str
@@ -51,4 +53,4 @@ class ToolOptions(TypedDict, total=False):
 class ToolSpec(ToolOptions):
     """The dictionary form of a live SDK registration."""
 
-    source: ToolSource | Literal["mcp", "openapi"]
+    source: ToolSource | Literal["mcp", "openapi", "graphql"]
