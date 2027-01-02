@@ -31,7 +31,7 @@ export interface ScratchDriver {
 const BLOCK = 1024 * 1024
 const PREFIX = 'mirage_spool_'
 
-const swept = new WeakSet<ScratchStorage>()
+const swept = new WeakSet()
 let made = 0
 
 function bytesOf(value: unknown): Uint8Array<ArrayBuffer> {
@@ -127,8 +127,11 @@ class ObjectSpool implements SpoolStore {
  */
 export function objectScratch(storage: ScratchStorage): SpoolFactory {
   const { sql } = storage
-  if (!swept.has(storage)) {
-    swept.add(storage)
+  // The databases of one object each wrap its storage, over the same `sql`.
+  // Some storages answer a new `sql` each time.
+  const backing = storage.sql === sql ? sql : storage
+  if (!swept.has(backing)) {
+    swept.add(backing)
     const left = sql.exec(`SELECT name FROM sqlite_master WHERE name GLOB '${PREFIX}*'`).toArray()
     for (const { name } of left) sql.exec(`DROP TABLE ${String(name)}`)
   }

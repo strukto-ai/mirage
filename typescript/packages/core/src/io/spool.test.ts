@@ -136,8 +136,11 @@ it('answers concurrent reads of a spilled spool each from its own window', async
   }
 })
 
+function text(bytes: Uint8Array): string {
+  return new TextDecoder().decode(bytes)
+}
+
 it("spills into the running workspace's own scratch storage, and into no other's", async () => {
-  const text = (bytes: Uint8Array): string => new TextDecoder().decode(bytes)
   const kept = new Map<string, Uint8Array>()
   const run = (name: string): Promise<string> => {
     const budget = new MemoryBudget(8, () => 0)

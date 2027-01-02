@@ -50,6 +50,11 @@ def test_a_custom_endpoint_can_replace_the_account_id():
     assert s3.path_style is True
 
 
+async def nine_megabytes() -> AsyncIterator[bytes]:
+    for _ in range(9):
+        yield b"x" * (1024 * 1024)
+
+
 @pytest.mark.asyncio
 async def test_a_streamed_conditional_write_is_sent_in_parts():
     # Whole, it would be held until its end: R2 compares as the parts end.
@@ -60,16 +65,12 @@ async def test_a_streamed_conditional_write_is_sent_in_parts():
     sdk.put_object.return_value = {"ETag": '"new"'}
     vfs = R2VFS(R2Config(bucket="b", account_id="account-123"))
 
-    async def source() -> AsyncIterator[bytes]:
-        for _ in range(9):
-            yield b"x" * (1024 * 1024)
-
     path = PathSpec(virtual="/r2/f", directory="/r2/", vfs_path="f")
     with patch_s3_session(
         SimpleNamespace(client=lambda **_: nullcontext(sdk))
     ):
         written = await vfs._replace(
-            ReplaceRequest(path, source(), MatchWrite("old"))
+            ReplaceRequest(path, nine_megabytes(), MatchWrite("old"))
         )
     assert written is not None and written.size == 9 * 1024 * 1024
     sdk.put_object.assert_not_called()

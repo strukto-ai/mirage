@@ -80,7 +80,8 @@ it('drops what an object that stopped left, and nothing of one that runs', async
   const storage = new ObjectStorage()
   const stopped = await objectScratch(storage)()
   await stopped.write(0, bytes(MIB))
-  objectScratch(storage)
+  // Each paged database of an object wraps the one storage in a facade of its own.
+  for (const facade of [storage, { sql: storage.sql }]) objectScratch(facade)
   expect(tables(storage)).toHaveLength(1)
   const restarted = storage.restarted()
   objectScratch(restarted)

@@ -455,6 +455,11 @@ describe('oci and supabase path style', () => {
   })
 })
 
+async function* nineMegabytes(): AsyncGenerator<Uint8Array> {
+  await Promise.resolve()
+  for (let i = 0; i < 9; i++) yield new Uint8Array(1024 * 1024)
+}
+
 // Mirrors python's test_a_streamed_conditional_write_is_sent_in_parts.
 it('r2: a streamed conditional write is sent in parts', async () => {
   // Whole, it would be held until its end: R2 compares as the parts end.
@@ -463,14 +468,10 @@ it('r2: a streamed conditional write is sent in parts', async () => {
   sdk.on(UploadPartCommand).resolves({ ETag: '"part"' })
   sdk.on(CompleteMultipartUploadCommand).resolves({ ETag: '"new"' })
   sdk.on(PutObjectCommand).resolves({ ETag: '"new"' })
-  async function* source(): AsyncGenerator<Uint8Array> {
-    await Promise.resolve()
-    for (let i = 0; i < 9; i++) yield new Uint8Array(1024 * 1024)
-  }
   try {
     const written = await new R2VFS({ ...CREDS, accountId: 'account-123' })._replace({
       path: PathSpec.fromStrPath('/r2/f', 'f'),
-      body: source(),
+      body: nineMegabytes(),
       condition: { kind: 'match', version: 'old' },
     })
     expect(written?.size).toBe(9 * 1024 * 1024)
