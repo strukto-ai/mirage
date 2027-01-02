@@ -7,20 +7,20 @@ from mirage.vfs.s3.config import S3Config
 
 @dataclass(frozen=True, slots=True)
 class S3Provider:
-    """What an S3-compatible provider does where the stores differ.
+    """How an S3-compatible provider differs from the others.
 
-    Each provider's VFS declares its own beside its name; the ``s3`` VFS
-    has its endpoint's.
+    Each provider's VFS declares its own. The ``s3`` VFS goes by its
+    endpoint: AWS or not.
 
     Args:
-        conditions (ConditionSupport | None): the writes it checks a
-            condition on, all of S3's when None.
-        conditional_parts (bool): whether it checks one as a multipart
-            upload completes; else a conditional write goes whole.
-        equal_parts (bool): whether a multipart upload's parts, the last
-            aside, must be one size.
-        md5_etag (bool): whether the ETag of an object sent whole and kept
-            unencrypted is its MD5.
+        conditions (ConditionSupport | None): which requests it checks a
+            condition on (write, copy, delete); None for all of them.
+        conditional_parts (bool): whether a conditional write can go in
+            parts. If not, the file is sent in one request.
+        equal_parts (bool): whether all parts of an upload, except the
+            last, must be the same size.
+        md5_etag (bool): whether the ETag is the file's MD5, for a file
+            sent in one request and stored unencrypted.
     """
 
     conditions: ConditionSupport | None = None
@@ -36,7 +36,7 @@ class S3Conn:
     Args:
         client (Any): open aioboto3 S3 client.
         config (S3Config): the client's config.
-        provider (S3Provider): what the store it reaches does.
+        provider (S3Provider): how its store differs from S3.
     """
 
     client: Any

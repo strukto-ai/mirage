@@ -146,7 +146,7 @@ export class DurableObjectPagedSqlDriver
     private readonly storage: DurableObjectStorageLike,
   ) {}
 
-  /** In the storage itself: the database inside keeps what it is given until a flush. */
+  /** Kept in the storage directly: the paged database would hold it in memory until a flush. */
   scratch(): SpoolFactory {
     return objectScratch(this.storage)
   }

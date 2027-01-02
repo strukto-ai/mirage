@@ -27,8 +27,8 @@ CONDITION_SUPPORT: ConditionSupport = {
 
 CUSTOM_CONDITION_SUPPORT: ConditionSupport = {"put": CONDITION_SUPPORT["put"]}
 
-# AWS itself, and what the ``s3`` VFS takes any other endpoint to be: it
-# may be MinIO.
+# AWS, and any other endpoint of the ``s3`` VFS. The second gets MinIO's
+# limits, since it may be MinIO.
 AWS = S3Provider(conditional_parts=True, md5_etag=True)
 CUSTOM = S3Provider(conditions=CUSTOM_CONDITION_SUPPORT, md5_etag=True)
 

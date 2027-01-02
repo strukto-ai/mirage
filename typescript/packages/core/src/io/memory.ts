@@ -36,9 +36,9 @@ export type SpoolFactory = () => Promise<SpoolStore>
  */
 export class MemoryBudget {
   /**
-   * The workspace's own scratch storage, on a host that has none its
-   * workspaces can share: Durable Objects run in one isolate, and each may
-   * reach its own storage alone.
+   * This workspace's own scratch storage, for a host that can't share one
+   * between workspaces. On Cloudflare many Durable Objects run in one isolate,
+   * and each can use only its own storage.
    */
   scratch: SpoolFactory | null = null
 

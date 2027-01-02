@@ -14,7 +14,7 @@ export function setSpoolFactory(value: SpoolFactory | null): void {
   factory = value
 }
 
-/** The execution host's scratch storage, or the running workspace's own where it has none. */
+/** The host's scratch storage, or else the running workspace's own. */
 function spoolFactory(): SpoolFactory | null {
   return factory ?? memoryBudget()?.scratch ?? null
 }

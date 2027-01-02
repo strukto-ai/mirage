@@ -97,10 +97,9 @@ export async function createS3Client(
     ...(config.httpAgentProvider !== undefined ? await config.httpAgentProvider() : {}),
   }
   const client = new mod.S3Client(options)
-  // The SDK's fetch handler, which alone names no protocol, leaves the timer
-  // of its requestTimeout running after the answer, and a Durable Object with
-  // a timer set stays awake, and billed, until it fires. There `timedFetch`
-  // times the request, and its timer ends with the answer.
+  // The SDK's fetch handler (the one without `metadata`) never clears its
+  // `requestTimeout` timer, and a Durable Object is billed while a timer is
+  // set. So that timer is off here, and `timedFetch` keeps the time limit.
   const handler = client.config.requestHandler as S3Connections & {
     updateHttpClientConfig(key: 'requestTimeout', value: number): void
   }

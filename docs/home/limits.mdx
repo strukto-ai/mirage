@@ -213,10 +213,10 @@ we plan to fix them: if you hit one, please
     storage. A `tar` member of unknown size is staged before its header is
     written. `zip` copies unchanged members but reads the whole archive to
     update it.
-  - Scratch storage is a temporary file, or a blob in a browser. In a
-    Durable Object it is the object's own database, when the workspace's
-    [store](/typescript/cloudflare-quickstart#keep-files-and-sessions) is
-    there. Any other Worker has none: what would spill counts against
+  - Scratch storage is a temporary file, a blob in a browser, or a Durable
+    Object's own database if the workspace keeps its
+    [store](/typescript/cloudflare-quickstart#keep-files-and-sessions) there.
+    Other Workers have none, so the data stays in memory and counts against
     `max_memory`.
   - A single large record, archive metadata, `awk` arrays, `tac` with a
     regex, `diff`, `patch` and `jq --slurp` keep their working data in
@@ -225,11 +225,11 @@ we plan to fix them: if you hit one, please
     whose groups would need more; `--regex-size-limit` governs compilation
     only.
   - Disk, OPFS, GridFS, Drive, Dropbox, OneDrive, SharePoint and Box
-    write by streaming upload. S3 uploads in 8 MiB parts, which grow past
-    8 GiB to reach the largest object S3 keeps. R2 wants its parts one size,
-    so an upload there ends at 10,000 of them (about 78 GiB). A presigned
-    write is one PUT of at most 5 GiB, as is a conditional one anywhere but
-    on AWS and R2, and an append to S3 uploads the object again.
+    write by streaming upload. So does S3, in parts, up to the largest object
+    S3 keeps. An append to S3 uploads the object again.
+  - The largest file you can write to R2 is about 78 GiB. With a presigned
+    URL it is 5 GiB, and also with `write: conditional` on any S3-compatible
+    store but AWS and R2.
   - Streaming bounds memory, not CPU: compression and comparison cost the
     same, and spilling adds local I/O.
 </Accordion>

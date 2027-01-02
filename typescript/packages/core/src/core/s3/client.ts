@@ -69,7 +69,7 @@ export class S3StorageClient extends BackendClient {
   private borrowers = 0
   private closed = false
 
-  /** @param provider what the store does, where the mount's VFS names one. */
+  /** @param provider how the store differs from S3; left out, the endpoint decides. */
   constructor(config: S3Config, provider?: S3Provider) {
     super()
     this.config = config
@@ -77,10 +77,10 @@ export class S3StorageClient extends BackendClient {
   }
 
   /**
-   * What the store this client's requests go to does: the one its VFS named,
-   * else AWS's or another server's, as its endpoint is. One the config carries
-   * is fixed; without it the environment is read again, as each op's client
-   * reads it. Mirrors Python's `provider`.
+   * How the store behind this client differs from S3. A VFS built for one
+   * provider, such as `r2`, says so itself. The `s3` VFS goes by its endpoint:
+   * AWS or not. With no endpoint in the config, the environment is read each
+   * time, as each op's client reads it. Mirrors Python's `provider`.
    */
   get provider(): S3Provider {
     if (this.declared !== undefined) return this.declared

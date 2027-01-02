@@ -55,7 +55,7 @@ export const AWS_DOMAINS: readonly string[] = ['amazonaws.com', 'amazonaws.com.c
 
 /** AWS itself. */
 export const AWS: S3Provider = { conditionalParts: true, md5Etag: true }
-/** What the `s3` VFS takes any other endpoint to be: it may be MinIO. */
+/** Any other endpoint of the `s3` VFS. It gets MinIO's limits, since it may be MinIO. */
 export const CUSTOM: S3Provider = { conditions: CUSTOM_CONDITION_SUPPORT, md5Etag: true }
 
 // An S3 error code safe to log: a short token, not free text that could hold

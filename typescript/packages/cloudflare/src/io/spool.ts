@@ -15,19 +15,19 @@
 import { checkMemory, type SpoolFactory, type SpoolStore } from '@struktoai/mirage-core/io/memory'
 import { turn } from '@struktoai/mirage-core/io/yield_budget'
 
-/** What scratch needs of a Durable Object's `ctx.storage`. */
+/** What scratch storage needs of a Durable Object's `ctx.storage`. */
 export interface ScratchStorage {
   readonly sql: {
     exec(query: string, ...bindings: unknown[]): { toArray(): Record<string, unknown>[] }
   }
 }
 
-/** A driver whose Durable Object keeps scratch for the workspace on it. */
+/** A driver that can keep scratch data in its Durable Object. */
 export interface ScratchDriver {
   scratch(): SpoolFactory
 }
 
-// An object is billed for each row it writes, and a row holds 2 MB at most.
+// Cloudflare bills each row an object writes, and a row holds 2 MB at most.
 const BLOCK = 1024 * 1024
 const PREFIX = 'mirage_spool_'
 
@@ -39,10 +39,9 @@ function bytesOf(value: unknown): Uint8Array<ArrayBuffer> {
 }
 
 /**
- * One spool in a table of its own, in blocks that each fill a row. The last
- * block stays in memory until it is full, so a spool read as it is filled
- * writes no row twice. The table is dropped with the spool, which bills no
- * row, where deleting its rows would bill each.
+ * Keeps one spool in its own table, 1 MiB to a row. The last block stays in
+ * memory until it is full, so filling the spool writes each row once. Closing
+ * drops the table, which costs nothing; deleting its rows would bill each one.
  */
 class ObjectSpool implements SpoolStore {
   private length = 0
@@ -88,7 +87,7 @@ class ObjectSpool implements SpoolStore {
     return Promise.resolve(out)
   }
 
-  /** The whole spool in memory, which `max_memory` bounds: a stream here has no length to upload by. */
+  /** The whole spool in memory, within `max_memory`: an upload has to say its length first. */
   async body(): Promise<Uint8Array> {
     checkMemory(this.length)
     return this.read(0, this.length)
@@ -121,14 +120,15 @@ class ObjectSpool implements SpoolStore {
 }
 
 /**
- * Scratch for the spools of a workspace in a Durable Object, in the object's
- * own storage. An object that stopped while a command ran left its tables
- * behind, which the first call of its next run drops.
+ * Scratch storage in a Durable Object's own database. An object that stops
+ * during a command leaves its tables behind, and the first call after it
+ * starts again drops them.
  */
 export function objectScratch(storage: ScratchStorage): SpoolFactory {
   const { sql } = storage
-  // The databases of one object each wrap its storage, over the same `sql`.
-  // Some storages answer a new `sql` each time.
+  // Two databases in one object each wrap its storage but share its `sql`, so
+  // `sql` tells whether it is the same one. If `sql` is new each time, the
+  // storage itself has to.
   const backing = storage.sql === sql ? sql : storage
   if (!swept.has(backing)) {
     swept.add(backing)

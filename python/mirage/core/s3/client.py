@@ -57,8 +57,8 @@ class S3StorageClient(BackendClient):
 
     Args:
         config (S3Config): the bucket, endpoint and credentials.
-        provider (S3Provider | None): what the store does, where the
-            mount's VFS names one.
+        provider (S3Provider | None): how the store differs from S3; None
+            to go by the endpoint.
     """
 
     def __init__(
@@ -80,13 +80,12 @@ class S3StorageClient(BackendClient):
 
     @property
     def provider(self) -> S3Provider:
-        """What the store this client's requests go to does.
+        """How the store behind this client differs from S3.
 
-        The one its VFS named, else AWS's or another server's, as its
-        endpoint is. One the config carries is fixed; without it, it is
-        the endpoint the running loop's client opened with, and before
-        that client opens, the environment's, which it will read. Mirrors
-        TS ``provider``, whose client opens for each op.
+        A VFS built for one provider, such as ``r2``, says so itself. The
+        ``s3`` VFS goes by its endpoint: AWS or not. With no endpoint in
+        the config, that is the one the running loop's client opened with,
+        or the environment's before it opens. Mirrors TS ``provider``.
         """
         if self._provider is not None:
             return self._provider

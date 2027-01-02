@@ -166,7 +166,7 @@ export class DurableSessions extends RecordNamespaceStore {
 
 /** Use the object's own synchronous SQLite for its sessions' Code Mode values. */
 export class SqlWorkspaceStateStore extends SqlStateStore {
-  /** Scratch for the workspace's spools, on a driver whose Durable Object keeps some. */
+  /** Scratch storage for the workspace, if its driver is a Durable Object's. */
   scratch(): SpoolFactory | null {
     return (this.driver as Partial<ScratchDriver>).scratch?.() ?? null
   }

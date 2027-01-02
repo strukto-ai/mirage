@@ -23,22 +23,22 @@ export interface S3Module {
 }
 
 /**
- * What an S3-compatible provider does where the stores differ. Each
- * provider's VFS declares its own beside its name; the `s3` VFS has its
- * endpoint's. Mirrors Python's S3Provider.
+ * How an S3-compatible provider differs from the others. Each provider's VFS
+ * declares its own. The `s3` VFS goes by its endpoint: AWS or not. Mirrors
+ * Python's S3Provider.
  */
 export interface S3Provider {
-  /** The writes it checks a condition on; all of S3's when absent. */
+  /** Which requests it checks a condition on (write, copy, delete); all of them when left out. */
   readonly conditions?: ConditionSupport
-  /** Whether it checks one as a multipart upload completes; else a conditional write goes whole. */
+  /** Whether a conditional write can go in parts. If not, the file is sent in one request. */
   readonly conditionalParts?: boolean
-  /** Whether a multipart upload's parts, the last aside, must be one size. */
+  /** Whether all parts of an upload, except the last, must be the same size. */
   readonly equalParts?: boolean
-  /** Whether the ETag of an object sent whole and kept unencrypted is its MD5. */
+  /** Whether the ETag is the file's MD5, for a file sent in one request and stored unencrypted. */
   readonly md5Etag?: boolean
 }
 
-/** One open S3 client, the module and config that shaped it, and what its provider does. */
+/** One open S3 client, the module and config that shaped it, and its provider. */
 export interface S3Conn {
   send: S3SendClient['send']
   mod: S3Module
