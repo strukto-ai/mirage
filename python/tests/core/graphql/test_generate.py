@@ -16,9 +16,13 @@ import re
 
 import pytest
 
-from mirage.core.graphql.constants import MAX_SELECTION_FIELDS
+from mirage.core.graphql.constants import (
+    MAX_SELECTION_FIELDS,
+    MAX_SELECTION_LOOKS,
+)
 from mirage.core.graphql.generate import Generated, generated, root_fields
 from mirage.core.graphql.schema import schema_from_sdl
+from mirage.core.openapi.constants import NODE_CHARS
 
 
 def every(sdl: str) -> list[Generated]:
@@ -135,7 +139,7 @@ def test_asks_for_so_many_fields_at_most() -> None:
     (one,) = every(
         f"type Query {{ item: T0 }} {wide} type T4 {{ {fields('Int')} }}"
     )
-    asking = re.findall(r"\bf\d+\b(?! \{)", one.selection or "")
+    asking = re.findall(r"\bf\d+\b", one.selection or "")
     assert len(asking) == MAX_SELECTION_FIELDS
     assert one.further["T0"] == tuple(f"f{i}" for i in range(1, 20))
 
@@ -143,6 +147,62 @@ def test_asks_for_so_many_fields_at_most() -> None:
     types = " ".join(f"type {name} {{ id: ID! }}" for name in members)
     union = f"union Item = {' | '.join(members)} {types}"
     assert asked(union) == "{ __typename }"
+
+
+def test_asks_for_no_more_where_types_hold_nothing_but_each_other() -> None:
+    types = " ".join(
+        f"type T{i} {{ "
+        + " ".join(f"f{j}: T{(i + j + 1) % 20}" for j in range(12))
+        + " }"
+        for i in range(20)
+    )
+    asking = re.findall(r"\bf\d+\b", asked(types, "item: T0") or "")
+    assert len(asking) == MAX_SELECTION_FIELDS
+
+
+def test_counts_a_long_name_as_many() -> None:
+    name = "n" * (MAX_SELECTION_FIELDS // 2 * NODE_CHARS)
+    held = " ".join(f"h{i}: Held" for i in range(20))
+    (one,) = every(
+        f"type Query {{ item: Item }} type Item {{ {held} }} "
+        f"type Held {{ {name}: Int }}"
+    )
+    assert (one.selection or "").count(name) == 1
+    assert one.further["Held"] == (name,)
+
+    types = " ".join(f"type {one} {{ a: Int }}" for one in ("A", "B", name))
+    unions = f"type Item {{ u: Any v: Any }} union Any = A | B | {name}"
+    assert (asked(f"{unions} {types}") or "").count(name) == 1
+
+
+@pytest.mark.parametrize(
+    "before",
+    [
+        " ".join(f"f{i}: Item" for i in range(MAX_SELECTION_LOOKS)),
+        f"f({' '.join(f'a{i}: Int' for i in range(MAX_SELECTION_LOOKS))}): Item",
+    ],
+    ids=["fields", "arguments"],
+)
+def test_goes_over_so_much_of_a_type_at_most(before: str) -> None:
+    assert asked(f"type Item {{ {before} last: Int }}") == "{ __typename }"
+
+
+def test_goes_over_so_many_members_of_unions_at_most() -> None:
+    members = " ".join(f"type M{i} {{ m{i}: Int }}" for i in range(150))
+    union = f"union Any = {' | '.join(f'M{i}' for i in range(150))} {members}"
+
+    def item(unions: int) -> str:
+        fields = " ".join(f"u{i}: Any" for i in range(unions))
+        return (
+            asked(
+                f"type Item {{ {fields} last: Last }} {union} "
+                "type Last { a: Int }"
+            )
+            or ""
+        )
+
+    assert item(20).endswith(" last { a } }")
+    assert item(40).endswith(" last { __typename } }")
 
 
 def test_leaves_subscriptions_out() -> None:

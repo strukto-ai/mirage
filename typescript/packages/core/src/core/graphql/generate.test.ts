@@ -13,9 +13,15 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { expect, it } from 'vitest'
-import { MAX_SELECTION_FIELDS } from './constants.ts'
+import { NODE_CHARS } from '../openapi/constants.ts'
+import { MAX_SELECTION_FIELDS, MAX_SELECTION_LOOKS } from './constants.ts'
 import { type Generated, generated, rootFields } from './generate.ts'
 import { schemaFromSdl } from './schema.ts'
+
+/** What `make` gives for so many numbers, one after another. */
+function each(count: number, make: (i: string) => string): string {
+  return Array.from({ length: count }, (_, i) => make(String(i))).join(' ')
+}
 
 /** The operations of a schema. */
 function all(sdl: string): Generated[] {
@@ -107,14 +113,10 @@ it('says what else each type it asks offers, the nearest to an answer last', () 
 })
 
 it('asks for so many fields at most, however many a schema would unfold to', () => {
-  const fields = (type: string) =>
-    Array.from({ length: 20 }, (_, i) => `f${String(i)}: ${type}`).join(' ')
-  const wide = Array.from(
-    { length: 4 },
-    (_, i) => `type T${String(i)} { ${fields(`T${String(i + 1)}`)} }`,
-  )
-  const [one] = all(`type Query { item: T0 } ${wide.join(' ')} type T4 { ${fields('Int')} }`)
-  const asking = one?.selection?.match(/\bf\d+\b(?! \{)/g) ?? []
+  const fields = (type: string) => each(20, (i) => `f${i}: ${type}`)
+  const wide = each(4, (i) => `type T${i} { ${fields(`T${String(Number(i) + 1)}`)} }`)
+  const [one] = all(`type Query { item: T0 } ${wide} type T4 { ${fields('Int')} }`)
+  const asking = one?.selection?.match(/\bf\d+\b/g) ?? []
   expect(asking).toHaveLength(MAX_SELECTION_FIELDS)
   expect(one?.further.get('T0')).toEqual([
     'f1',
@@ -141,6 +143,40 @@ it('asks for so many fields at most, however many a schema would unfold to', () 
   const members = Array.from({ length: MAX_SELECTION_FIELDS + 1 }, (_, i) => `M${String(i)}`)
   const types = members.map((name) => `type ${name} { id: ID! }`).join(' ')
   expect(asked(`union Item = ${members.join(' | ')} ${types}`)).toBe('{ __typename }')
+})
+
+it('asks for no more where types hold nothing but each other', () => {
+  const other = (i: string, j: string) => `T${String((Number(i) + Number(j) + 1) % 20)}`
+  const types = each(20, (i) => `type T${i} { ${each(12, (j) => `f${j}: ${other(i, j)}`)} }`)
+  expect(asked(types, 'item: T0')?.match(/\bf\d+\b/g)).toHaveLength(MAX_SELECTION_FIELDS)
+})
+
+it('counts a long name as many', () => {
+  const name = 'n'.repeat((MAX_SELECTION_FIELDS / 2) * NODE_CHARS)
+  const held = `type Item { ${each(20, (i) => `h${i}: Held`)} }`
+  const [one] = all(`type Query { item: Item } ${held} type Held { ${name}: Int }`)
+  expect(one?.selection?.split(name)).toHaveLength(2)
+  expect(one?.further.get('Held')).toEqual([name])
+
+  const types = ['A', 'B', name].map((type) => `type ${type} { a: Int }`).join(' ')
+  const unions = `type Item { u: Any v: Any } union Any = A | B | ${name}`
+  expect(asked(`${unions} ${types}`)?.split(name)).toHaveLength(2)
+})
+
+it.each([
+  ['fields', each(MAX_SELECTION_LOOKS, (i) => `f${i}: Item`)],
+  ['arguments', `f(${each(MAX_SELECTION_LOOKS, (i) => `a${i}: Int`)}): Item`],
+])('goes over so many %s at most', (_, before) => {
+  expect(asked(`type Item { ${before} last: Int }`)).toBe('{ __typename }')
+})
+
+it('goes over so many members of unions at most', () => {
+  const members = each(150, (i) => `type M${i} { m${i}: Int }`)
+  const union = `union Any = ${each(150, (i) => `| M${i}`)} ${members} type Last { a: Int }`
+  const item = (unions: number) =>
+    asked(`type Item { ${each(unions, (i) => `u${i}: Any`)} last: Last } ${union}`)
+  expect(item(20)).toMatch(/ last \{ a \} \}$/)
+  expect(item(40)).toMatch(/ last \{ __typename \} \}$/)
 })
 
 it('leaves subscriptions out', () => {

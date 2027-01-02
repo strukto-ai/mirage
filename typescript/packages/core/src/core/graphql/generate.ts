@@ -26,22 +26,40 @@ import {
   isUnionType,
 } from 'graphql/type/definition.js'
 import type { GraphQLSchema } from 'graphql/type/schema.js'
-import { MAX_SELECTION_DEPTH, MAX_SELECTION_FIELDS } from './constants.ts'
+import { NODE_CHARS } from '../openapi/constants.ts'
+import { MAX_SELECTION_DEPTH, MAX_SELECTION_FIELDS, MAX_SELECTION_LOOKS } from './constants.ts'
 
-/** The fields of a type a call can ask for with no argument, those the schema has retired left out. */
-function askable(type: GraphQLNamedType): GraphQLField<unknown, unknown>[] {
-  if (!isObjectType(type) && !isInterfaceType(type)) return []
-  return Object.values(type.getFields()).filter(
-    (field) => field.deprecationReason == null && !field.args.some(isRequiredArgument),
-  )
+/** What an operation may still ask for or look through, and go over to find it. */
+interface Budget {
+  fields: number
+  looks: number
+}
+
+/** What a name counts for: one, and one more for each `NODE_CHARS` letters. */
+function costOf(name: string): number {
+  return 1 + Math.floor(name.length / NODE_CHARS)
+}
+
+/** The fields of a type a call can ask for with no argument, those the schema has retired left out, as far as `budget` goes. */
+function askable(type: GraphQLNamedType, budget: Budget): GraphQLField<unknown, unknown>[] {
+  const found: GraphQLField<unknown, unknown>[] = []
+  if (!(isObjectType(type) || isInterfaceType(type)) || budget.looks <= 0) return found
+  for (const field of Object.values(type.getFields())) {
+    budget.looks -= costOf(field.name) + field.args.length
+    if (budget.looks < 0) break
+    if (field.deprecationReason == null && !field.args.some(isRequiredArgument)) found.push(field)
+  }
+  return found
 }
 
 /** A union's fields: what every member has under one name and type, asked for on each while `budget` lasts. */
-function unionSelection(members: readonly GraphQLNamedType[], budget: { left: number }): string {
+function unionSelection(members: readonly GraphQLNamedType[], budget: Budget): string {
+  for (const member of members) budget.looks -= costOf(member.name)
+  if (budget.looks < 0) return '{ __typename }'
   const [first, ...others] = members.map(
     (member) =>
       new Map(
-        askable(member)
+        askable(member, budget)
           .filter((field) => isLeafType(getNamedType(field.type)))
           .map((field) => [field.name, String(field.type)]),
       ),
@@ -49,8 +67,10 @@ function unionSelection(members: readonly GraphQLNamedType[], budget: { left: nu
   const shared = [...(first ?? [])].filter(([name, type]) =>
     others.every((fields) => fields.get(name) === type),
   )
-  budget.left -= shared.length * members.length
-  if (shared.length === 0 || budget.left < 0) return '{ __typename }'
+  if (shared.length === 0) return '{ __typename }'
+  const asked = shared.reduce((sum, [name]) => sum + costOf(name), 0)
+  for (const member of members) budget.fields -= costOf(member.name) + asked
+  if (budget.fields < 0) return '{ __typename }'
   const fields = shared.map(([name]) => name).join(' ')
   return `{ __typename ${members.map((member) => `... on ${member.name} { ${fields} }`).join(' ')} }`
 }
@@ -62,38 +82,38 @@ function unionSelection(members: readonly GraphQLNamedType[], budget: { left: nu
  * that lists its `nodes` is not asked for its `edges`. Null for a scalar.
  *
  * @param further - filled with what each type met offers besides, by its name.
- * @param budget - the fields it may still ask for.
  * @param above - the types being looked through.
  */
 function selectionOf(
   output: GraphQLOutputType,
   further: Map<string, string[]>,
-  budget: { left: number },
+  budget: Budget,
   above: readonly string[] = [],
 ): string | null {
   const type = getNamedType(output)
   if (isLeafType(type)) return null
   if (isUnionType(type)) return unionSelection(type.getTypes(), budget)
-  const fields = askable(type)
-  const names = fields.map((field) => field.name)
-  const holds = !names.includes('id') && above.length < MAX_SELECTION_DEPTH
+  const fields = askable(type, budget)
+  const names = new Set(fields.map((field) => field.name))
+  const holds = !names.has('id') && above.length < MAX_SELECTION_DEPTH
+  const met = [...above, type.name]
   const parts: string[] = []
   const left: string[] = []
   for (const field of fields) {
     const inner = getNamedType(field.type)
-    if (budget.left <= 0) left.push(field.name)
-    else if (isLeafType(inner)) {
-      budget.left -= 1
-      parts.push(field.name)
-    } else if (
+    const cost = costOf(field.name)
+    const through =
       holds &&
       field.args.length === 0 &&
-      !(field.name === 'edges' && names.includes('nodes')) &&
-      ![...above, type.name].includes(inner.name)
-    ) {
-      const held = selectionOf(field.type, further, budget, [...above, type.name])
-      parts.push(`${field.name} ${held ?? ''}`)
-    } else left.push(field.name)
+      !(field.name === 'edges' && names.has('nodes')) &&
+      !met.includes(inner.name)
+    if (cost > budget.fields || !(through || isLeafType(inner))) {
+      left.push(field.name)
+      continue
+    }
+    budget.fields -= cost
+    const held = selectionOf(field.type, further, budget, met)
+    parts.push(held === null ? field.name : `${field.name} ${held}`)
   }
   if (left.length > 0) further.set(type.name, left)
   return `{ ${parts.length > 0 ? parts.join(' ') : '__typename'} }`
@@ -139,6 +159,7 @@ export function generated({ kind, name, field }: RootField): Generated {
   const head = args.length > 0 ? `${name}(${variables})` : name
   const call = args.length > 0 ? `${name}(${passed})` : name
   const further = new Map<string, string[]>()
-  const selection = selectionOf(field.type, further, { left: MAX_SELECTION_FIELDS })
+  const budget = { fields: MAX_SELECTION_FIELDS, looks: MAX_SELECTION_LOOKS }
+  const selection = selectionOf(field.type, further, budget)
   return { document: `${kind} ${head} { ${call}`, selection, further }
 }

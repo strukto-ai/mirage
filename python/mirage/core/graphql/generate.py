@@ -34,31 +34,62 @@ from graphql.type import (
 from mirage.core.graphql.constants import (
     MAX_SELECTION_DEPTH,
     MAX_SELECTION_FIELDS,
+    MAX_SELECTION_LOOKS,
 )
+from mirage.core.openapi.constants import NODE_CHARS
 
 
-def _askable(one: GraphQLNamedType) -> dict[str, GraphQLField]:
+@dataclass
+class _Budget:
+    """What an operation may still ask for or look through, and go over to
+    find it.
+
+    Args:
+        fields (int): the fields it may ask for or look through.
+        looks (int): those it may go over, each with its arguments.
+    """
+
+    fields: int = MAX_SELECTION_FIELDS
+    looks: int = MAX_SELECTION_LOOKS
+
+
+def _cost_of(name: str) -> int:
+    """What a name counts for: one, and one more for each ``NODE_CHARS``
+    letters."""
+    return 1 + len(name) // NODE_CHARS
+
+
+def _askable(
+    one: GraphQLNamedType, budget: _Budget
+) -> dict[str, GraphQLField]:
     """The fields of a type a call can ask for with no argument, those the
-    schema has retired left out."""
+    schema has retired left out, as far as ``budget`` goes."""
+    found: dict[str, GraphQLField] = {}
     if not isinstance(one, (GraphQLObjectType, GraphQLInterfaceType)):
-        return {}
-    return {
-        name: field
-        for name, field in one.fields.items()
-        if field.deprecation_reason is None
-        and not any(map(is_required_argument, field.args.values()))
-    }
+        return found
+    for name, field in one.fields.items():
+        budget.looks -= _cost_of(name) + len(field.args)
+        if budget.looks < 0:
+            break
+        if field.deprecation_reason is None and not any(
+            map(is_required_argument, field.args.values())
+        ):
+            found[name] = field
+    return found
 
 
 def _union_selection(
-    members: Sequence[GraphQLNamedType], budget: list[int]
+    members: Sequence[GraphQLNamedType], budget: _Budget
 ) -> str:
     """A union's fields: what every member has under one name and type,
     asked for on each while ``budget`` lasts."""
+    budget.looks -= sum(_cost_of(member.name) for member in members)
+    if budget.looks < 0:
+        return "{ __typename }"
     first, *others = (
         {
             name: str(field.type)
-            for name, field in _askable(member).items()
+            for name, field in _askable(member, budget).items()
             if is_leaf_type(get_named_type(field.type))
         }
         for member in members
@@ -68,20 +99,23 @@ def _union_selection(
         for name, kind in first.items()
         if all(fields.get(name) == kind for fields in others)
     ]
-    budget[0] -= len(shared) * len(members)
-    if not shared or budget[0] < 0:
+    if not shared:
+        return "{ __typename }"
+    asked = sum(map(_cost_of, shared))
+    budget.fields -= sum(_cost_of(member.name) + asked for member in members)
+    if budget.fields < 0:
         return "{ __typename }"
     fields = " ".join(shared)
-    asked = " ".join(
+    parts = " ".join(
         f"... on {member.name} {{ {fields} }}" for member in members
     )
-    return f"{{ __typename {asked} }}"
+    return f"{{ __typename {parts} }}"
 
 
 def _selection_of(
     output: GraphQLOutputType,
     further: dict[str, tuple[str, ...]],
-    budget: list[int],
+    budget: _Budget,
     above: tuple[str, ...] = (),
 ) -> str | None:
     """The fields a generated operation asks a type for: its own scalars and
@@ -94,7 +128,7 @@ def _selection_of(
         output (GraphQLOutputType): the type.
         further (dict[str, tuple[str, ...]]): filled with what each type met
             offers besides, by its name.
-        budget (list[int]): the fields it may still ask for.
+        budget (_Budget): what is left of the operation's.
         above (tuple[str, ...]): the types being looked through.
     """
     one = get_named_type(output)
@@ -102,29 +136,26 @@ def _selection_of(
         return None
     if isinstance(one, GraphQLUnionType):
         return _union_selection(one.types, budget)
-    fields = _askable(one)
+    fields = _askable(one, budget)
     holds = "id" not in fields and len(above) < MAX_SELECTION_DEPTH
+    met = (*above, one.name)
     parts: list[str] = []
     left: list[str] = []
     for name, field in fields.items():
         inner = get_named_type(field.type)
-        if budget[0] <= 0:
-            left.append(name)
-        elif is_leaf_type(inner):
-            budget[0] -= 1
-            parts.append(name)
-        elif (
+        cost = _cost_of(name)
+        through = (
             holds
             and not field.args
             and not (name == "edges" and "nodes" in fields)
-            and inner.name not in (*above, one.name)
-        ):
-            held = _selection_of(
-                field.type, further, budget, (*above, one.name)
-            )
-            parts.append(f"{name} {held}")
-        else:
+            and inner.name not in met
+        )
+        if cost > budget.fields or not (through or is_leaf_type(inner)):
             left.append(name)
+            continue
+        budget.fields -= cost
+        held = _selection_of(field.type, further, budget, met)
+        parts.append(name if held is None else f"{name} {held}")
     if left:
         further[one.name] = tuple(left)
     return f"{{ {' '.join(parts) or '__typename'} }}"
@@ -201,5 +232,5 @@ def generated(root: RootField) -> Generated:
         passed = ", ".join(f"{key}: ${key}" for key in arguments)
         head, call = f"{head}({variables})", f"{call}({passed})"
     further: dict[str, tuple[str, ...]] = {}
-    selection = _selection_of(root.field.type, further, [MAX_SELECTION_FIELDS])
+    selection = _selection_of(root.field.type, further, _Budget())
     return Generated(f"{root.kind} {head} {{ {call}", selection, further)
