@@ -127,10 +127,10 @@
         "tidb-filesystem",
         "box"
       ],
-      "command": "mkdir -p /data/rgo; cd /data/rgo; printf 'a NEEDLE b NEEDLE\\nfoo\\nbar NEEDLE\\nbaz\\n' > two.txt; printf 'x NEEDLE\\ny NEEDLE\\nno\\nz NEEDLE\\n' > run.txt; echo 'zipped NEEDLE' | gzip > z.gz; rg -c --pre head -z NEEDLE z.gz; rg -c -z --pre cat NEEDLE z.gz; echo rc=$?; rg -c -z --pre cat --no-pre NEEDLE z.gz; echo rc=$?; rg -c -z --pre '' NEEDLE z.gz",
+      "command": "mkdir -p /data/rgo; cd /data/rgo; printf 'a NEEDLE b NEEDLE\\nfoo\\nbar NEEDLE\\nbaz\\n' > two.txt; printf 'x NEEDLE\\ny NEEDLE\\nno\\nz NEEDLE\\n' > run.txt; echo 'zipped NEEDLE' | gzip > z.gz; rg -c --pre head -z NEEDLE z.gz; rg -c -z --pre cat NEEDLE z.gz; echo rc=$?; rg -c -z --pre cat --no-pre NEEDLE z.gz; echo rc=$?; rg -c -z --pre cat --pre '' NEEDLE z.gz; echo rc=$?; rg -c -z --pre '' NEEDLE z.gz",
       "expect": {
         "exit": 0,
-        "stdout": "1\nrc=1\nrc=1\n1\n",
+        "stdout": "1\nrc=1\nrc=1\nrc=1\n1\n",
         "stderr": ""
       },
       "flags": [

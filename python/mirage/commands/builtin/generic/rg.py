@@ -100,7 +100,7 @@ from mirage.commands.builtin.utils.wrap import (
 )
 from mirage.commands.errors import UsageError
 from mirage.commands.spec import SPECS
-from mirage.commands.spec.flag_view import FlagBag, FlagView
+from mirage.commands.spec.flag_view import FlagBag, FlagView, typed_text
 from mirage.commands.spec.types import FlagValue
 from mirage.commands.types import Context
 from mirage.errors.constants import FS_ERRORS, WALK_ERRORS
@@ -379,6 +379,28 @@ def _ignored_kinds(fl: FlagView) -> dict[str, bool]:
     return reads
 
 
+def _read_through(fl: FlagView) -> tuple[bool, str | None]:
+    """Whether compressed files are decompressed (-z), and the --pre command.
+    Typed in order, -z drops the command and a command turns -z off, which
+    dropping the command (--no-pre, or --pre with none) does not turn back
+    on (14.1.1).
+
+    Args:
+        fl (FlagView): the flag view.
+    """
+    zipped, command = False, None
+    for name, value in fl.occurrences(
+        "search_zip", "no_search_zip", "pre", "no_pre"
+    ):
+        if name in ("pre", "no_pre"):
+            command = typed_text(value) or None
+            zipped = zipped and command is None
+        else:
+            zipped = name == "search_zip"
+            command = None if zipped else command
+    return zipped, command
+
+
 def parse_flags(fl: FlagView) -> RgFlags:
     """Convert the raw flag bag into RgFlags, the only string-keyed reads.
 
@@ -428,10 +450,7 @@ def parse_flags(fl: FlagView) -> RgFlags:
     )
     separator = values["context_separator"]
     path_separator = values["path_separator"]
-    # --pre with a command turns off the -z before it, and -z the --pre. One
-    # with none preprocesses nothing.
-    command = fl.as_str("pre") or None
-    zips = ("search_zip", "no_search_zip", *(("pre",) if command else ()))
+    search_zip, command = _read_through(fl)
     globs = []
     for option, glob in fl.texts("glob", "glob_not"):
         if option == "glob_not":
@@ -478,10 +497,8 @@ def parse_flags(fl: FlagView) -> RgFlags:
         multiline=_last(fl, "multiline", "no_multiline", "stop_on_nonmatch")
         == "multiline",
         stats=_last(fl, "stats", "no_stats") == "stats",
-        search_zip=_last(fl, *zips) == "search_zip",
-        pre=command
-        if _last(fl, "pre", "no_pre", "search_zip") == "pre"
-        else None,
+        search_zip=search_zip,
+        pre=command,
         pre_globs=tuple(fl.as_list("pre_glob")),
         json=json_records,
         multiline_dotall=_last(fl, "multiline_dotall", "no_multiline_dotall")

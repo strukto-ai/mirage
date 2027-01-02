@@ -1469,8 +1469,8 @@ it.each([
     0,
   ],
   [
-    "printf 'a NEEDLE b NEEDLE\\nfoo\\nbar NEEDLE\\nbaz\\n' > f; gzip f; rg -c --pre head -z NEEDLE f.gz; rg -c -z --pre cat NEEDLE f.gz; echo $?; rg -c -z --pre cat --no-pre NEEDLE f.gz; echo $?; rg -c -z --pre '' NEEDLE f.gz",
-    '2\n1\n1\n2\n',
+    "printf 'a NEEDLE b NEEDLE\\nfoo\\nbar NEEDLE\\nbaz\\n' > f; gzip f; rg -c --pre head -z NEEDLE f.gz; rg -c -z --pre cat NEEDLE f.gz; echo $?; rg -c -z --pre cat --no-pre NEEDLE f.gz; echo $?; rg -c -z --pre cat --pre '' NEEDLE f.gz; echo $?; rg -c --pre cat -z --pre '' NEEDLE f.gz; rg -c -z --pre cat --pre '' -z NEEDLE f.gz; rg -c -z --pre '' NEEDLE f.gz",
+    '2\n1\n1\n1\n2\n2\n2\n',
     '',
     0,
   ],

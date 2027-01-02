@@ -44,7 +44,7 @@ import {
 import type { CommandFnResult, Context } from '../../types.ts'
 import { SearchIndexError, StoreError, WalkLimitError } from '../../../errors/types.ts'
 import { specOf } from '../../spec/builtins.ts'
-import { FlagView, flagBag } from '../../spec/flag_view.ts'
+import { FlagView, flagBag, typedText } from '../../spec/flag_view.ts'
 import type { FlagValue } from '../../spec/types.ts'
 import { byteView, decodeText, encodeText, lossyText, textView } from '../../../shell/bytes.ts'
 import { scanned } from '../../../rs/scan.ts'
@@ -309,6 +309,28 @@ function ignoredKinds(fl: FlagView): ReadonlyMap<string, boolean> {
 }
 
 /**
+ * Whether compressed files are decompressed (-z), and the --pre command. Typed
+ * in order, -z drops the command and a command turns -z off, which dropping
+ * the command (--no-pre, or --pre with none) does not turn back on (14.1.1).
+ * Mirrors Python's `_read_through`.
+ */
+function readThrough(fl: FlagView): [searchZip: boolean, pre: string | null] {
+  let zipped = false
+  let command: string | null = null
+  for (const [name, value] of fl.occurrences('search_zip', 'no_search_zip', 'pre', 'no_pre')) {
+    if (name === 'pre' || name === 'no_pre') {
+      const typed = typedText(value)
+      command = typed === '' ? null : typed
+      if (command !== null) zipped = false
+    } else {
+      zipped = name === 'search_zip'
+      if (zipped) command = null
+    }
+  }
+  return [zipped, command]
+}
+
+/**
  * Convert the raw flag bag into RgFlags, the only string-keyed reads.
  * Options that override one another are read in line order, the last one
  * winning as it does in ripgrep: -i/-s/-S, -w/-x, -n/-N, -H/-I, every option
@@ -332,11 +354,7 @@ export function parseFlags(fl: FlagView): RgFlags {
   // --json prints its own records: no heading or separators, and line
   // numbers unless -N turned them off.
   const jsonRecords = mode === 'json'
-  // --pre with a command turns off the -z before it, and -z the --pre. One
-  // with none preprocesses nothing.
-  const typedPre = fl.asStr('pre') ?? ''
-  const command = typedPre === '' ? null : typedPre
-  const zips = ['search_zip', 'no_search_zip', ...(command === null ? [] : ['pre'])]
+  const [searchZip, pre] = readThrough(fl)
   const binaryMode = binaryModeOf(fl)
   const mmap = last(fl, 'mmap', 'no_mmap')
   const kinds = ignoredKinds(fl)
@@ -391,8 +409,8 @@ export function parseFlags(fl: FlagView): RgFlags {
     crlf: last(fl, 'null_data', 'crlf', 'no_crlf') === 'crlf',
     multiline: last(fl, 'multiline', 'no_multiline', 'stop_on_nonmatch') === 'multiline',
     stats: last(fl, 'stats', 'no_stats') === 'stats',
-    searchZip: last(fl, ...zips) === 'search_zip',
-    pre: last(fl, 'pre', 'no_pre', 'search_zip') === 'pre' ? command : null,
+    searchZip,
+    pre,
     preGlobs: fl.asList('pre_glob'),
     json: jsonRecords,
     multilineDotall: last(fl, 'multiline_dotall', 'no_multiline_dotall') === 'multiline_dotall',
