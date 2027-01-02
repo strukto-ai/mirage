@@ -60,6 +60,17 @@ it('keeps the document, query names and response keys', () => {
   ).toBe(null)
 })
 
+it('follows a chain of fragments however long, and sends them as the document orders them', () => {
+  const chain = Array.from({ length: 10_000 }, (_, i) =>
+    i === 0
+      ? 'fragment F0 on Query { id }'
+      : `fragment F${String(i)} on Query { ...F${String(i - 1)} }`,
+  )
+  const [query] = buildSource(['query Q { ...F9999 }', ...chain].join('\n')).operations
+  const sent = [...(query?.document ?? '').matchAll(/^fragment (\w+)/gm)].map(([, name]) => name)
+  expect(sent).toEqual(chain.map((_, i) => `F${String(i)}`))
+})
+
 it('preserves variable defaults and JSON inputs', () => {
   const [query] = buildSource(`
     query Search(
@@ -362,6 +373,41 @@ it.each([
 ])('checks validation work before comparing fields, case %#', (document) => {
   const schema = schemaFromSdl('type Query { id: ID! }')
   expect(() => buildSource(document, schema)).toThrow(/comparison limit/)
+})
+
+/** `make` for each number below `count`, one after another. */
+function each(count: number, make: (index: string) => string): string {
+  return Array.from({ length: count }, (_, index) => make(String(index))).join('\n')
+}
+
+it('only names the types of inputs that take too much to describe', () => {
+  const schema = schemaFromSdl(
+    `type Query { a(in: Big!, id: ID): ID } input Big { ${each(700, (i) => `f${i}: ID`)} }`,
+  )
+  const [query] = buildSource(
+    'query Q($in: Big!, $id: ID) { a(in: $in, id: $id) }',
+    schema,
+  ).operations
+  expect(query?.inputSchema).toEqual({
+    type: 'object',
+    properties: { in: { title: 'Big' }, id: { type: ['string', 'integer', 'null'] } },
+    required: ['in'],
+  })
+  expect(() => buildSource(`query Q(${each(2_500, (i) => `$v${i}: ID`)}) { a }`)).toThrow(
+    "GraphQL operation 'Q' has too many variables",
+  )
+})
+
+it('refuses operations whose inputs take too much together', () => {
+  const schema = schemaFromSdl(
+    `type Query { a(in: Big): ID } input Big { ${each(300, (i) => `f${i}: ID`)} }`,
+  )
+  const queries = (count: number) =>
+    each(count, (i) => `query Q${i}($in: Big) { k${i}: a(in: $in) }`)
+  expect(buildSource(queries(20), schema).operations).toHaveLength(20)
+  expect(() => buildSource(queries(700), schema)).toThrow(
+    "the selected operations' inputs expand past 1000000 nodes; narrow them with operations",
+  )
 })
 
 it('allows many distinct response keys without spending the comparison budget', () => {

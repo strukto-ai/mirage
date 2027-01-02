@@ -16,6 +16,7 @@ from dataclasses import replace
 
 import pytest
 
+from mirage.core.graphql import spec as graphql_spec
 from mirage.core.graphql.constants import MAX_OPERATIONS
 from mirage.core.graphql.errors import GraphQLSpecError
 from mirage.core.graphql.schema import schema_from_sdl
@@ -74,6 +75,19 @@ def test_named_queries_keep_the_document_and_response_keys() -> None:
 def sent(document: str) -> list[str]:
     """The operation and fragments a document holds, by name."""
     return re.findall(r"^(?:query|fragment) (\w+)", document, re.MULTILINE)
+
+
+def test_a_chain_of_fragments_is_followed_and_sent_in_document_order() -> None:
+    chain = [
+        "fragment F0 on Query { id }"
+        if i == 0
+        else f"fragment F{i} on Query {{ ...F{i - 1} }}"
+        for i in range(10_000)
+    ]
+    document = "\n".join(["query Q { ...F9999 }", *chain])
+    (query,) = build_source(document).operations
+    sent = re.findall(r"^fragment (\w+)", query.document, re.MULTILINE)
+    assert sent == [f"F{i}" for i in range(10_000)]
 
 
 def test_variables_preserve_defaults_and_json_inputs() -> None:
@@ -447,6 +461,46 @@ def test_leaves_out_the_schema_of_an_answer_that_takes_too_much() -> None:
 def test_checks_validation_work_before_comparing_fields(document: str) -> None:
     with pytest.raises(GraphQLSpecError, match="comparison limit"):
         build_source(document, schema_from_sdl("type Query { id: ID! }"))
+
+
+def test_types_of_inputs_that_take_too_much_are_only_named() -> None:
+    fields = " ".join(f"f{i}: ID" for i in range(700))
+    schema = schema_from_sdl(
+        f"type Query {{ a(in: Big!, id: ID): ID }} input Big {{ {fields} }}"
+    )
+    (query,) = build_source(
+        "query Q($in: Big!, $id: ID) { a(in: $in, id: $id) }", schema
+    ).operations
+    assert query.input_schema == {
+        "type": "object",
+        "properties": {
+            "in": {"title": "Big"},
+            "id": {"type": ["string", "integer", "null"]},
+        },
+        "required": ["in"],
+    }
+    variables = " ".join(f"$v{i}: ID" for i in range(2_500))
+    with pytest.raises(GraphQLSpecError) as caught:
+        build_source(f"query Q({variables}) {{ a }}")
+    assert str(caught.value) == "GraphQL operation 'Q' has too many variables"
+
+
+def test_operations_whose_inputs_take_too_much_together_are_refused(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(graphql_spec, "MAX_SPEC_NODES", 5_000)
+    fields = " ".join(f"f{i}: ID" for i in range(300))
+    schema = schema_from_sdl(
+        f"type Query {{ a(in: Big): ID }} input Big {{ {fields} }}"
+    )
+    queries = [
+        f"query Q{i}($in: Big) {{ k{i}: a(in: $in) }}" for i in range(6)
+    ]
+    assert build_source("\n".join(queries[:2]), schema).operations
+    with pytest.raises(
+        GraphQLSpecError, match="inputs expand past 5000 nodes; narrow them"
+    ):
+        build_source("\n".join(queries), schema)
 
 
 def test_distinct_response_keys_do_not_spend_the_comparison_budget() -> None:

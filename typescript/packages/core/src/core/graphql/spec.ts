@@ -42,12 +42,12 @@ import { validate } from 'graphql/validation/validate.js'
 import { valueFromASTUntyped } from 'graphql/utilities/valueFromASTUntyped.js'
 
 import type { JsonObject, JsonValue } from '../../types.ts'
-import { slug } from '../../utils/naming.ts'
+import { slug, UniqueNames } from '../../utils/naming.ts'
 import { getLogger } from '../../utils/log.ts'
 import { asObject } from '../../utils/records.ts'
 import { HTTP_URL } from '../api/constants.ts'
 import { MAX_INLINE_NODES, MAX_SPEC_NODES } from '../openapi/constants.ts'
-import { readSchemas } from '../openapi/schema.ts'
+import { readSchemas, type SchemaReader, TooLarge } from '../openapi/schema.ts'
 import {
   FIELDS_CHARS,
   MAX_ANSWER_NODES,
@@ -126,16 +126,23 @@ function defaultIn(uses: readonly Use[]): JsonObject {
   return others.every((other) => JSON.stringify(other) === text) ? (first ?? {}) : {}
 }
 
-/** An operation's variables as one object, each described by its own text or that of an argument it is. */
+/**
+ * An operation's variables as one object, each described by its own text or
+ * that of an argument it is. Where that takes more than `MAX_INLINE_NODES`
+ * each type is only named.
+ */
 function inputSchema(
   operation: OperationDefinitionNode,
   fragments: readonly FragmentDefinitionNode[],
   types: Typed | null,
 ): Record<string, JsonValue> {
-  const inputs = types?.inputs ?? {}
   const uses = types === null ? new Map() : usesOf([operation, ...fragments], types.schema)
   const budget = types?.budget ?? { left: MAX_SPEC_NODES }
-  return readSchemas(inputs, 'readOnly', budget, MAX_INLINE_NODES, (reader) => {
+  if (budget.left < 0)
+    throw new GraphQLSpecError(
+      `the selected operations' inputs expand past ${String(MAX_SPEC_NODES)} nodes; narrow them with operations`,
+    )
+  const make = (reader: SchemaReader): Record<string, JsonValue> => {
     const properties: [string, JsonObject][] = []
     const required: string[] = []
     for (const variable of operation.variableDefinitions ?? []) {
@@ -162,7 +169,18 @@ function inputSchema(
       ...(required.length > 0 ? { required } : {}),
       ...(Object.keys(defs).length > 0 ? { $defs: defs } : {}),
     } as Record<string, JsonValue>
-  })
+  }
+  for (const inputs of [types?.inputs ?? {}, {}]) {
+    try {
+      return readSchemas(inputs, 'readOnly', budget, MAX_INLINE_NODES, make)
+    } catch (error) {
+      if (!(error instanceof TooLarge)) throw error
+      logger.debug?.(`naming the types of an operation's inputs: ${error.message}`)
+    }
+  }
+  throw new GraphQLSpecError(
+    `GraphQL operation '${operation.name?.value ?? ''}' has too many variables`,
+  )
 }
 
 /** Bound pairwise checks before validation. Count response names across
@@ -336,24 +354,23 @@ function descriptionOf(operation: OperationDefinitionNode, schema: GraphQLSchema
   return said ?? `GraphQL ${operation.operation} ${operation.name?.value ?? ''}`
 }
 
-/** The fragments an operation uses, and those that they use. */
+/** The fragments an operation uses, and those that they use, in the document's order. */
 function usedFragments(
   operation: OperationDefinitionNode,
   fragments: ReadonlyMap<string, FragmentDefinitionNode>,
 ): FragmentDefinitionNode[] {
-  const used = new Map<string, FragmentDefinitionNode>()
-  const collect = (definition: DefinitionNode): void => {
-    visit(definition, {
+  const used = new Set<FragmentDefinitionNode>()
+  const pending: DefinitionNode[] = [operation]
+  for (let next = pending.pop(); next !== undefined; next = pending.pop())
+    visit(next, {
       FragmentSpread: ({ name }) => {
         const fragment = fragments.get(name.value)
-        if (fragment === undefined || used.has(name.value)) return
-        used.set(name.value, fragment)
-        collect(fragment)
+        if (fragment === undefined || used.has(fragment)) return
+        used.add(fragment)
+        pending.push(fragment)
       },
     })
-  }
-  collect(operation)
-  return [...used.values()]
+  return [...fragments.values()].filter((fragment) => used.has(fragment))
 }
 
 /** Definitions as sent: without their descriptions, which older services refuse. */
@@ -404,7 +421,7 @@ export function buildSource(
     throw new GraphQLSpecError(`invalid GraphQL document: ${(error as Error).message}`)
   }
   const fragments = new Map<string, FragmentDefinitionNode>()
-  const named: [string, string, OperationDefinitionNode][] = []
+  const named = new Map<string, [string, string, OperationDefinitionNode]>()
   for (const definition of parsed.definitions) {
     if (definition.kind === Kind.FRAGMENT_DEFINITION) {
       const fragment = definition.name.value
@@ -422,15 +439,15 @@ export function buildSource(
       throw new GraphQLSpecError('GraphQL operations must be named')
     const command = slug(definition.name.value)
     if (!command) throw new GraphQLSpecError('GraphQL operation has no command name')
-    if (named.some(([taken]) => taken === command))
-      throw new GraphQLSpecError('duplicate GraphQL operation command')
-    named.push([command, definition.name.value, definition])
+    if (named.has(command)) throw new GraphQLSpecError('duplicate GraphQL operation command')
+    named.set(command, [command, definition.name.value, definition])
   }
-  if (!named.length) throw new GraphQLSpecError('a named GraphQL operation is required')
+  if (named.size === 0) throw new GraphQLSpecError('a named GraphQL operation is required')
   if (schema !== null) checkDocument(parsed, schema)
   const types = schema === null ? null : typed(schema)
   const results = schema === null ? null : new ResultTypes(parsed, schema, fragments)
-  const operations = chosen(named, selected).map(([name, definition]): GraphQLOperation => {
+  const all = [...named.values()]
+  const operations = chosen(all, selected).map(([name, definition]): GraphQLOperation => {
     const used = usedFragments(definition, fragments)
     return {
       name,
@@ -470,16 +487,11 @@ export function generateSource(
 ): GraphQLSource {
   const types = typed(schema)
   const all = rootFields(schema)
-  const taken = new Set(all.map((one) => slug(one.name)))
+  const others = new UniqueNames(new Set(all.map((one) => slug(one.name))), '-')
   const given = new Set<string>()
   const named = all.map((one): [string, string, RootField] => {
-    let command = slug(one.name) || one.kind
-    if (given.has(command)) {
-      const own = `${one.kind}-${command}`
-      command = own
-      for (let count = 2; taken.has(command); count += 1) command = `${own}-${String(count)}`
-      taken.add(command)
-    }
+    const own = slug(one.name) || one.kind
+    const command = given.has(own) ? others.give(`${one.kind}-${own}`) : own
     given.add(command)
     return [command, one.name, one]
   })

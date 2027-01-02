@@ -85,9 +85,9 @@ from mirage.core.graphql.schema import (
 )
 from mirage.core.graphql.types import GraphQLOperation, GraphQLSource
 from mirage.core.openapi.constants import MAX_INLINE_NODES, MAX_SPEC_NODES
-from mirage.core.openapi.schema import SchemaReader, read_schemas
+from mirage.core.openapi.schema import SchemaReader, TooLarge, read_schemas
 from mirage.types import JsonValue
-from mirage.utils.naming import slug
+from mirage.utils.naming import UniqueNames, slug
 from mirage.utils.records import as_object
 
 logger = logging.getLogger(__name__)
@@ -209,10 +209,15 @@ def _input_schema(
     types: _Typed | None,
 ) -> dict[str, JsonValue]:
     """An operation's variables as one object, each described by its own text
-    or that of an argument it is."""
-    inputs = types.inputs if types else {}
+    or that of an argument it is. Where that takes more than
+    ``MAX_INLINE_NODES`` each type is only named."""
     uses = _uses_of((operation, *fragments), types.schema) if types else {}
     budget = types.budget if types else [MAX_SPEC_NODES]
+    if budget[0] < 0:
+        raise GraphQLSpecError(
+            f"the selected operations' inputs expand past {MAX_SPEC_NODES} "
+            "nodes; narrow them with operations"
+        )
 
     def make(reader: SchemaReader) -> dict[str, JsonValue]:
         properties: dict[str, JsonValue] = {}
@@ -251,7 +256,19 @@ def _input_schema(
             **({"$defs": {**defs}} if defs else {}),
         }
 
-    return read_schemas(inputs, "readOnly", budget, MAX_INLINE_NODES, make)
+    for inputs in (types.inputs if types else {}, {}):
+        try:
+            return read_schemas(
+                inputs, "readOnly", budget, MAX_INLINE_NODES, make
+            )
+        except TooLarge as error:
+            logger.debug(
+                "naming the types of an operation's inputs: %s", error
+            )
+    name = operation.name.value if operation.name else ""
+    raise GraphQLSpecError(
+        f"GraphQL operation {name!r} has too many variables"
+    )
 
 
 def _check_validation_work(document: DocumentNode) -> None:
@@ -477,22 +494,23 @@ def _used_fragments(
     operation: OperationDefinitionNode,
     fragments: Mapping[str, FragmentDefinitionNode],
 ) -> tuple[FragmentDefinitionNode, ...]:
-    """The fragments an operation uses, and those that they use."""
-    used: dict[str, FragmentDefinitionNode] = {}
+    """The fragments an operation uses, and those that they use, in the
+    document's order."""
+    used: set[str] = set()
     pending = [operation.selection_set]
     while pending:
         for node in pending.pop(0).selections:
             if isinstance(node, FragmentSpreadNode):
                 name = node.name.value
                 if name in fragments and name not in used:
-                    used[name] = fragments[name]
+                    used.add(name)
                     pending.append(fragments[name].selection_set)
             elif (
                 isinstance(node, (FieldNode, InlineFragmentNode))
                 and node.selection_set is not None
             ):
                 pending.append(node.selection_set)
-    return tuple(used.values())
+    return tuple(one for name, one in fragments.items() if name in used)
 
 
 def _sent_text(
@@ -659,18 +677,13 @@ def generate_source(
     """
     types = _typed(schema)
     every = root_fields(schema)
-    taken = {slug(root.name) for root in every}
+    others = UniqueNames({slug(root.name) for root in every}, "-")
     given: set[str] = set()
     named: list[tuple[str, str, RootField]] = []
     for root in every:
         command = slug(root.name) or root.kind
         if command in given:
-            own = command = f"{root.kind}-{command}"
-            count = 2
-            while command in taken:
-                command = f"{own}-{count}"
-                count += 1
-            taken.add(command)
+            command = others.give(f"{root.kind}-{command}")
         given.add(command)
         named.append((command, root.name, root))
     if not named:
