@@ -10,6 +10,7 @@
 
 use std::cell::RefCell;
 use std::collections::BTreeSet;
+use std::iter::once;
 
 use regex_syntax::hir::{Class, Hir, HirKind, Look, Repetition};
 
@@ -276,7 +277,8 @@ enum First {
     /// takes a newline too (`Any`).
     Dot,
     Any,
-    /// Where a line starts: at `^`, or at `.*`, with the groups around those.
+    /// Where a line starts: at `^`, or at `.*`, with the groups around that
+    /// one, the whole pattern first, as 0.
     Line(Vec<usize>),
     /// Where the search began, in the same way.
     Search(Vec<usize>),
@@ -1367,8 +1369,15 @@ impl Translator {
             sub: Box::new(body.hir),
         });
         let plain = self.stack.iter().all(|frame| frame.kind == Kind::Group);
-        let around = || self.stack.iter().filter_map(|frame| frame.group).collect();
+        let groups = self.stack.iter().filter_map(|frame| frame.group);
+        let around = || once(0).chain(groups.clone()).collect();
+        // A count that gives nothing back is an atomic group, where `.*`
+        // starts no line. `++` is none, nor is `{1,}+`.
+        let atomic = suffix == Some('+') && (low > 1 || high.is_some());
         let first = match body.first {
+            First::Line(groups) | First::Search(groups) if atomic && !groups.is_empty() => {
+                First::Other
+            }
             first @ (First::Line(_) | First::Search(_)) if low > 0 => first,
             First::Dot if plain && low == 0 && high.is_none() => First::Line(around()),
             First::Any if plain && low == 0 && high.is_none() => First::Search(around()),

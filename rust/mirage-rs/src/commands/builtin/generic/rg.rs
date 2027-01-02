@@ -3212,6 +3212,16 @@ impl Input {
         Some(counted)
     }
 
+    /// Whether ripgrep's buffer holds text before the line being searched. A
+    /// read fills it on from the last line that had ended, so the next one
+    /// starts the buffer.
+    fn follows(&self) -> bool {
+        if self.slice {
+            return self.searching_offset > 0;
+        }
+        self.searching_terminated && self.searching_offset > self.start
+    }
+
     /// How far ripgrep says it searched where the search ended early: a
     /// slice to the end of its last match, or of the line it was at where
     /// each is searched alone, and none of the read of a file it reads.
@@ -3757,10 +3767,7 @@ impl Rg {
                 } else if program.looks_back()
                     && !config.invert
                     && !matches.is_empty()
-                    && input.searching_offset > 0
-                    // What a read leaves past its last terminator starts the
-                    // next one's buffer, with nothing before it.
-                    && (input.searching_terminated || input.slice)
+                    && input.follows()
                     && config.needs_every_match()
                     && !(input.searching_lone_lf(program) && data.last() == Some(&b'\n'))
                 {
@@ -4129,6 +4136,8 @@ impl Stream for Rg {
             begin.origin,
             self.config.multiline,
             self.config.widest_context(),
+            self.config.terminator(),
+            self.program.looks_back(),
         )?);
         self.ending = false;
         // The last input's finished search carries its automata's states
@@ -5742,11 +5751,51 @@ mod tests {
             "invert": true, "context_before": 1, "replace": "X"});
         let (out, _, _) = run(b"foo one\0foo two\0bar\0", config);
         assert_eq!(String::from_utf8_lossy(&out), "X two\0bar\0");
-        // A read file's last record, without its end, starts a buffer.
-        let config = json!({"patterns": ["^foo"], "null_data": true, "ban_nul": false,
-            "only_matching": true});
-        for (origin, want) in [("file", "foo\0foo\0"), ("mapped", "foo\0foo two\0")] {
-            let (out, _) = print_binary(b"foo one\0foo two", &config, "text", origin);
+    }
+
+    #[test]
+    fn a_line_that_starts_ripgreps_buffer_has_nothing_before_it() {
+        let nul = json!({"patterns": ["^foo"], "null_data": true, "ban_nul": false});
+        let line = json!({"patterns": [r"\Afo"]});
+        let behind = json!({"patterns": [r"(?<=\n)a|b"], "engine": "pcre2"});
+        let long = |size: usize| [vec![b'x'; size - 1], b"\nfoo\nfoo\n".to_vec()].concat();
+        let (stdin, block) = (long(8 * 1024), long(64 * 1024));
+        for (data, config, read, mapped) in [
+            // The last record, without its end.
+            (
+                &b"foo one\0foo two"[..],
+                &nul,
+                "foo\0foo\0",
+                "foo\0foo two\0",
+            ),
+            // A line that ends in the three bytes read for a byte-order mark
+            // is a read of its own, a longer one is not.
+            (b"fo\nfoo\nfoo\n", &line, "fo\nfo\nfoo\n", "fo\nfoo\nfoo\n"),
+            (b"f\n\nfoo\n", &line, "fo\n", "foo\n"),
+            (b"foo\nfoo\n", &line, "fo\nfoo\n", "fo\nfoo\n"),
+            (b"x\nab\n", &behind, "b\n", "a\nb\n"),
+            (b"xyz\nab\n", &behind, "a\nb\n", "a\nb\n"),
+            (b"fo\0foo\0", &nul, "foo\0", "foo\0"),
+            (b"\xef\xbb\xbffo\nfoo\n", &line, "fo\nfoo\n", "fo\nfoo\n"),
+            (&block, &line, "fo\nfoo\n", "foo\nfoo\n"),
+        ] {
+            let mut config = config.clone();
+            config["only_matching"] = true.into();
+            for binary in ["text", "convert"] {
+                if binary == "convert" && data.contains(&0) {
+                    continue;
+                }
+                for (origin, want) in [("file", read), ("stdin", read), ("mapped", mapped)] {
+                    let (out, _) = print_binary(data, &config, binary, origin);
+                    let shown = String::from_utf8_lossy(&data[..data.len().min(20)]);
+                    assert_eq!(out, want, "{shown:?} {origin} {binary}");
+                }
+            }
+        }
+        // Standard input is handed over 8 KiB first, a file is not.
+        let config = json!({"patterns": [r"\Afo"], "only_matching": true});
+        for (origin, want) in [("stdin", "fo\nfoo\n"), ("file", "foo\nfoo\n")] {
+            let (out, _) = print_binary(&stdin, &config, "text", origin);
             assert_eq!(out, want, "{origin}");
         }
     }

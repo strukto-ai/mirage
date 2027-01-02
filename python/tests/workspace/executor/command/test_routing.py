@@ -202,6 +202,14 @@ async def test_rg_searches_the_cwd_once_dash_f_takes_stdin():
         assert (
             default_cwd_operand(["rg", "a"], "rg", reg, "/ram", b"a\n") is None
         )
+        # --files lists the cwd, unless a later option searches after all.
+        for words, lists in (
+            (["rg", "-l", "--files"], True),
+            (["rg", "--files", "-l", "a"], False),
+            (["rg", "--files", "--json", "a"], False),
+        ):
+            listed = default_cwd_operand(words, "rg", reg, "/ram", b"a\n")
+            assert (listed is not None) == lists
     finally:
         await ws.close()
 

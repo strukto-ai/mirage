@@ -143,6 +143,44 @@
         "files",
         "json"
       ]
+    },
+    {
+      "id": "rg_searches_stdin_where_a_mode_takes_over_from_files",
+      "seq": 120000302,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "echo needle | rg --files -l needle; echo needle | rg --files -c needle; echo needle | rg --files --json needle | grep -c '<stdin>'",
+      "expect": {
+        "exit": 0,
+        "stdout": "<stdin>\n1\n3\n",
+        "stderr": ""
+      },
+      "flags": [
+        "files",
+        "l",
+        "c",
+        "json"
+      ]
     }
   ]
 }

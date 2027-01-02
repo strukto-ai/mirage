@@ -118,6 +118,11 @@ pub(crate) struct Haystack {
     binary: Binary,
     origin: Origin,
     multiline: bool,
+    /// What ends a line.
+    terminator: u8,
+    /// The pattern may look at the byte before a line, which the line a
+    /// buffer starts with does not have.
+    looks_back: bool,
     /// Where the last lines taken end, `wanted` of them at most: the first
     /// is where the lines start that the buffer keeps as it is filled again,
     /// none or one more than the context has.
@@ -151,12 +156,16 @@ impl Haystack {
         origin: Origin,
         multiline: bool,
         context: usize,
+        terminator: u8,
+        looks_back: bool,
     ) -> Result<Self, StreamError> {
         Ok(Self {
             decode: Decode::new(label)?,
             binary,
             origin,
             multiline,
+            terminator,
+            looks_back,
             ends: VecDeque::new(),
             wanted: if context == 0 {
                 1
@@ -218,7 +227,7 @@ impl Haystack {
                 .front()
                 .map_or(&[][..], |chunk| &chunk[self.position..]);
             let buffered = STDIN_BLOCK - BOM;
-            if memchr(b'\n', &rest[..rest.len().min(buffered)]).is_some() {
+            if memchr(self.terminator, &rest[..rest.len().min(buffered)]).is_some() {
                 return buffered;
             }
         }
@@ -242,7 +251,7 @@ impl Haystack {
         if decoded.is_empty() {
             return Ok(());
         }
-        let first = self.taken == 0 && self.binary != Binary::Text;
+        let first = self.taken == 0 && (self.binary != Binary::Text || self.looks_back);
         if self.binary != Binary::Text {
             let at = self.taken + self.held as u64;
             let slice = self.slice();
@@ -258,9 +267,9 @@ impl Haystack {
                     }
                 }
             }
-            if first && self.newline.is_none() {
-                self.newline = memchr(b'\n', &decoded).map(|end| self.held + end);
-            }
+        }
+        if first && self.newline.is_none() {
+            self.newline = memchr(self.terminator, &decoded).map(|end| self.held + end);
         }
         self.held += decoded.len();
         match self.chunks.back_mut() {
@@ -280,7 +289,10 @@ impl Haystack {
         if self.open > 0 {
             return self.open;
         }
-        if self.binary == Binary::Text || self.slice() && (self.taken > 0 || self.held >= BLOCK) {
+        let slice = self.slice();
+        if self.binary == Binary::Text && (slice || !self.looks_back)
+            || slice && (self.taken > 0 || self.held >= BLOCK)
+        {
             return self.held;
         }
         let room = self.room(printed);
@@ -323,7 +335,7 @@ impl Haystack {
         let piece = &chunk[self.position..self.position + size];
         let known = self.ends.len();
         self.ends.extend(
-            memrchr_iter(b'\n', piece)
+            memrchr_iter(self.terminator, piece)
                 .take(wanted)
                 .map(|end| self.taken + end as u64 + 1),
         );
@@ -410,7 +422,7 @@ mod tests {
     }
 
     fn haystack(binary: Binary, origin: Origin, context: usize) -> Haystack {
-        Haystack::new(binary, "auto", origin, false, context).unwrap()
+        Haystack::new(binary, "auto", origin, false, context, b'\n', false).unwrap()
     }
 
     fn take(input: &mut Haystack, limit: usize) -> Vec<u8> {

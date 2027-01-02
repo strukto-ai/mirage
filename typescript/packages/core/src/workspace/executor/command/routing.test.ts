@@ -130,6 +130,13 @@ describe('defaultCwdOperand', () => {
       const file = new PathSpec({ virtual: '/ram/p', directory: '/ram/', vfsPath: '' })
       expect(defaultCwdOperand(['rg', '-f', file], 'rg', reg, '/ram', stdin)).toBeNull()
       expect(defaultCwdOperand(['rg', 'a'], 'rg', reg, '/ram', stdin)).toBeNull()
+      // --files lists the cwd, unless a later option searches after all.
+      for (const [words, lists] of [
+        [['rg', '-l', '--files'], true],
+        [['rg', '--files', '-l', 'a'], false],
+        [['rg', '--files', '--json', 'a'], false],
+      ] as const)
+        expect(defaultCwdOperand([...words], 'rg', reg, '/ram', stdin) !== null).toBe(lists)
     } finally {
       await ws.close()
     }

@@ -132,7 +132,7 @@ export function defaultCwdOperand(
     // stdin but walk the cwd instead. A stdin that is no file, FIFO or socket
     // (`< /dev/null`, `< dir`), or no descriptor at all (`<&-`), is not
     // searched either (grep_cli::is_readable_stdin, ripgrep 14.1.1).
-    if (!fl.asList('file').includes('-') && !fl.asBool('files')) return null
+    if (!fl.asList('file').includes('-') && runMode(fl) !== 'files') return null
   }
   const operand = classifyBarePath('.', registry, cwd)
   if (typeof operand === 'string') return null

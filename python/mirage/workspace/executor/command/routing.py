@@ -161,7 +161,7 @@ def default_cwd_operand(
         # FIFO or socket (`< /dev/null`, `< dir`), or no descriptor at all
         # (`<&-`), is not searched either (grep_cli::is_readable_stdin,
         # ripgrep 14.1.1).
-        if "-" not in fl.as_list("file") and not fl.as_bool("files"):
+        if "-" not in fl.as_list("file") and run_mode(fl) != "files":
             return None
     operand = classify_bare_path(".", registry, cwd)
     if not isinstance(operand, PathSpec):

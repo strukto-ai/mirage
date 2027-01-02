@@ -1533,6 +1533,41 @@
         "a",
         "o"
       ]
+    },
+    {
+      "id": "rg_P_tries_a_counted_possessive_group_past_a_bad_byte",
+      "seq": 120000301,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "nextcloud",
+        "tidb-filesystem",
+        "box"
+      ],
+      "command": "printf 'qa\\377aab\\n' > /data/rgposs; for p in '(?:.*?a){1}+b' '(?:.*?a){2}+b' '(?:.*?a){1,3}+b' '(?:.*?a){2,}+b' '(?:.*?a)++b' '(?:.*?a){1,}+b' '(?:.*?a){1}b'; do rg -a -P -o \"(?s)$p\" /data/rgposs; echo \"rc=$?\"; done",
+      "expect": {
+        "exit": 0,
+        "stdout": "ab\nrc=0\naab\nrc=0\naab\nrc=0\naab\nrc=0\nrc=1\nrc=1\nrc=1\n",
+        "stderr": ""
+      },
+      "flags": [
+        "P",
+        "a",
+        "o"
+      ]
     }
   ]
 }
