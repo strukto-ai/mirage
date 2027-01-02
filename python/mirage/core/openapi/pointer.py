@@ -14,7 +14,7 @@
 
 import logging
 import re
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from typing import Any
 from urllib.parse import unquote
 
@@ -70,13 +70,18 @@ def pointer(document: Mapping[str, Any], ref: Any) -> Any:
     return current
 
 
-def resolved(document: Mapping[str, Any], node: Any) -> dict[str, Any]:
+def resolved(
+    document: Mapping[str, Any],
+    node: Any,
+    step: Callable[[], None] | None = None,
+) -> dict[str, Any]:
     """A mapping with its own chain of ``$ref``s followed, the keys written
     beside each kept over its target's; what it holds stays as written.
 
     Args:
         document (Mapping[str, Any]): the spec.
         node (Any): the mapping, or a reference to one.
+        step (Callable[[], None] | None): called for each reference followed.
 
     Raises:
         OpenAPISpecError: it is no mapping, or a reference points at
@@ -89,6 +94,8 @@ def resolved(document: Mapping[str, Any], node: Any) -> dict[str, Any]:
     beside: dict[str, Any] = {}
     read = node
     while "$ref" in read:
+        if step is not None:
+            step()
         ref = read["$ref"]
         target = pointer(document, ref)
         if ref in seen:

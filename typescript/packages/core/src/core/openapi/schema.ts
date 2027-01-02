@@ -27,7 +27,8 @@ import {
   NODE_CHARS,
   SAFE_NAME,
 } from './constants.ts'
-import { decodedPointer, pointer } from './pointer.ts'
+import { OpenAPISpecError } from './errors.ts'
+import { decodedPointer, pointer, resolved } from './pointer.ts'
 
 const logger = getLogger('mirage.core.openapi.schema')
 
@@ -233,38 +234,36 @@ export class SchemaReader {
     return known
   }
 
-  /**
-   * What a type is made of, as the document writes it: itself, what it refers
-   * to and every member of an `allOf`. Each is a step, and throws TooLarge past
-   * `MAX_SCHEMA_NODES` of them.
-   */
+  /** Count a step of looking through types. Throws TooLarge past `MAX_SCHEMA_NODES` of them. */
+  private readonly step = (): void => {
+    this.looked += 1
+    if (this.looked > MAX_SCHEMA_NODES)
+      throw new TooLarge(`its schemas are made of more than ${String(MAX_SCHEMA_NODES)} others`)
+  };
+
+  /** What a type is made of, as the document writes it: itself and every member of its `allOf`s, each with its references followed. */
   private *madeOf(type: unknown): Generator<JsonObject> {
     const parts = [type]
     const seen = new Set<JsonObject>()
     for (const part of parts) {
-      this.looked += 1
-      if (this.looked > MAX_SCHEMA_NODES)
-        throw new TooLarge(`its schemas are made of more than ${String(MAX_SCHEMA_NODES)} others`)
+      this.step()
       if (!isRecord(part) || seen.has(part)) continue
       seen.add(part)
-      yield part
-      if ('$ref' in part) {
-        try {
-          parts.push(pointer(this.document, part.$ref))
-        } catch (error) {
-          logger.debug?.(`a type is made of one the document lacks: ${String(error)}`)
-        }
+      let read = part
+      try {
+        read = resolved(this.document, part, this.step)
+      } catch (error) {
+        if (!(error instanceof OpenAPISpecError)) throw error
+        logger.debug?.(`a type is made of one the document lacks: ${error.message}`)
       }
-      for (const member of asArray(part.allOf)) parts.push(member)
+      yield read
+      for (const member of asArray(read.allOf)) parts.push(member)
     }
   }
 
-  /** Whether a type has the mark. What it says beside its `$ref` counts over what it refers to. */
+  /** Whether a type, or one it is made of, has the mark. */
   private hasMark(type: unknown): boolean {
-    for (const part of this.madeOf(type)) {
-      if (part[this.mark] === true) return true
-      if (part[this.mark] === false && '$ref' in part) return false
-    }
+    for (const part of this.madeOf(type)) if (part[this.mark] === true) return true
     return false
   }
 
@@ -322,26 +321,30 @@ export class SchemaReader {
    * target's. `stack` holds each reference being written in place with the
    * level it was met at: met again further down it is a type within itself,
    * and at the same level, as by an `allOf` of its own, it adds nothing.
+   * `part` is whether it is one that another type is made of, which is then
+   * the one that says what is asked for.
    */
   private expand(
     node: unknown,
     levels: number,
     stack: readonly (readonly [string, number])[],
     depth: number,
+    part = false,
   ): unknown {
     this.spend(node)
     if (depth > MAX_SCHEMA_DEPTH) {
       throw new TooLarge(`its schemas nest past ${String(MAX_SCHEMA_DEPTH)} levels`)
     }
     if (Array.isArray(node))
-      return (node as unknown[]).map((item) => this.expand(item, levels, stack, depth + 1))
+      return (node as unknown[]).map((item) => this.expand(item, levels, stack, depth + 1, part))
     if (!isRecord(node)) return node
     const own: JsonObject = Object.fromEntries(
       Object.entries(node)
         .filter(([key]) => key !== '$ref')
         .map(([key, value]) => [key, this.child(key, value, levels, stack, depth)]),
     )
-    if (!('$ref' in node)) return this.asked(node, own)
+    const whole = (read: JsonObject): JsonObject => (part ? read : this.asked(node, read))
+    if (!('$ref' in node)) return whole(own)
     const ref = String(node.$ref)
     let target: unknown
     try {
@@ -355,10 +358,10 @@ export class SchemaReader {
     if (open !== undefined || levels < 0) {
       const [name, marked] = this.keep(ref, target)
       const mark = marked ? { [this.mark]: true } : {}
-      return this.asked(node, { ...mark, ...own, $ref: `#/$defs/${name}` })
+      return whole({ ...mark, ...own, $ref: `#/$defs/${name}` })
     }
-    const inlined = this.expand(target, levels, [...stack, [ref, levels]], depth + 1)
-    return isRecord(inlined) ? this.asked(node, { ...inlined, ...own }) : inlined
+    const inlined = this.expand(target, levels, [...stack, [ref, levels]], depth + 1, true)
+    return isRecord(inlined) ? whole({ ...inlined, ...own }) : inlined
   }
 
   /**
@@ -377,7 +380,8 @@ export class SchemaReader {
       return value
     }
     const below = key === 'allOf' ? levels : Math.max(levels - 1, -1)
-    if (!MAP_KEYS.has(key) || !isRecord(value)) return this.expand(value, below, stack, depth + 1)
+    if (!MAP_KEYS.has(key) || !isRecord(value))
+      return this.expand(value, below, stack, depth + 1, key === 'allOf')
     this.spend(value)
     return Object.fromEntries(
       Object.entries(value).map(([name, schema]) => [

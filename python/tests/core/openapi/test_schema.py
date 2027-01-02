@@ -222,6 +222,43 @@ def test_a_type_under_defs_asks_for_none_that_one_it_is_made_of_leaves_out():
     }
 
 
+def _ref(name: str, **beside: Any) -> dict[str, Any]:
+    return {"$ref": f"#/components/schemas/{name}", **beside}
+
+
+def test_marks_and_requirements_read_under_defs_as_in_place():
+    schemas = {
+        "Plain": NAME,
+        "Alias": {
+            "allOf": [_ref("Plain", readOnly=False), {"readOnly": True}]
+        },
+        "Base": {"properties": {"id": ID}},
+        "Marked": {
+            "properties": {"id": _ref("Alias"), "child": _ref("Marked")},
+            "required": ["id"],
+        },
+        "Open": {
+            "allOf": [
+                _ref("Base", required=["id"]),
+                {"properties": {"id": NAME}},
+            ],
+            "properties": {"child": _ref("Open")},
+        },
+    }
+    marked = _posted(_ref("Marked"), schemas).input_schema
+    left = {"properties": {"child": {"$ref": "#/$defs/Marked"}}}
+    assert marked["properties"] == left["properties"]
+    assert as_object(marked["$defs"])["Marked"] == left
+    open_ = _posted(_ref("Open"), schemas).input_schema
+    assert as_object(open_["$defs"])["Open"] == {
+        "allOf": [
+            {"$ref": "#/$defs/Base", "required": ["id"]},
+            {"properties": {"id": NAME}},
+        ],
+        "properties": {"child": {"$ref": "#/$defs/Open"}},
+    }
+
+
 def test_a_type_nested_too_deep_is_named_and_the_operations_beside_it_kept():
     deep: dict[str, Any] = {}
     for _ in range(3_000):

@@ -60,14 +60,16 @@ export function pointer(document: JsonObject, ref: unknown): unknown {
  * A mapping with its own chain of `$ref`s followed, the keys written beside
  * each kept over its target's; what it holds stays as written. Throws
  * OpenAPISpecError for a reference to nothing, to no mapping, back to itself,
- * or through more than `MAX_SCHEMA_DEPTH` others.
+ * or through more than `MAX_SCHEMA_DEPTH` others. Calls `step` for each one
+ * followed.
  */
-export function resolved(document: JsonObject, node: unknown): JsonObject {
+export function resolved(document: JsonObject, node: unknown, step?: () => void): JsonObject {
   if (!isRecord(node)) throw new OpenAPISpecError('not a mapping')
   const seen: string[] = []
   let beside: JsonObject = {}
   let read = node
   while ('$ref' in read) {
+    step?.()
     const { $ref: ref, ...own } = read
     const target = pointer(document, ref)
     if (seen.includes(ref as string))

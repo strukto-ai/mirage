@@ -28,7 +28,7 @@ from mirage.core.openapi.constants import (
     SAFE_NAME,
 )
 from mirage.core.openapi.errors import OpenAPISpecError
-from mirage.core.openapi.pointer import decoded_pointer, pointer
+from mirage.core.openapi.pointer import decoded_pointer, pointer, resolved
 from mirage.utils.naming import UniqueNames
 from mirage.utils.records import as_array, as_object, is_record
 
@@ -305,41 +305,44 @@ class SchemaReader:
             self._kept.append((ref, name))
         return known
 
+    def _step(self) -> None:
+        """Count a step of looking through types.
+
+        Raises:
+            TooLarge: it is past ``MAX_SCHEMA_NODES`` of them.
+        """
+        self.looked += 1
+        if self.looked > MAX_SCHEMA_NODES:
+            raise TooLarge(
+                f"its schemas are made of more than {MAX_SCHEMA_NODES} others"
+            )
+
     def _made_of(self, schema: Any) -> Iterator[dict[str, Any]]:
-        """What a type is made of, as the document writes it: itself, what
-        it refers to and every member of an ``allOf``. Each is a step, and
-        past ``MAX_SCHEMA_NODES`` of them it raises TooLarge."""
+        """What a type is made of, as the document writes it: itself and
+        every member of its ``allOf``s, each with its references
+        followed."""
         parts = [schema]
         seen: set[int] = set()
         for part in parts:
-            self.looked += 1
-            if self.looked > MAX_SCHEMA_NODES:
-                raise TooLarge(
-                    "its schemas are made of more than "
-                    f"{MAX_SCHEMA_NODES} others"
-                )
+            self._step()
             if not isinstance(part, dict) or id(part) in seen:
                 continue
             seen.add(id(part))
-            yield part
-            if "$ref" in part:
-                try:
-                    parts.append(pointer(self._document, part["$ref"]))
-                except OpenAPISpecError as error:
-                    logger.debug(
-                        "a type is made of one the document lacks: %s", error
-                    )
-            parts.extend(as_array(part.get("allOf")))
+            read = part
+            try:
+                read = resolved(self._document, part, self._step)
+            except OpenAPISpecError as error:
+                logger.debug(
+                    "a type is made of one the document lacks: %s", error
+                )
+            yield read
+            parts.extend(as_array(read.get("allOf")))
 
     def _has_mark(self, schema: Any) -> bool:
-        """Whether a type has the mark. What it says beside its ``$ref``
-        counts over what it refers to."""
-        for part in self._made_of(schema):
-            if part.get(self._mark) is True:
-                return True
-            if part.get(self._mark) is False and "$ref" in part:
-                return False
-        return False
+        """Whether a type, or one it is made of, has the mark."""
+        return any(
+            part.get(self._mark) is True for part in self._made_of(schema)
+        )
 
     def _leaves_out(self, schema: Any, name: str) -> bool:
         """Whether a type has a property of this name only with the mark."""
@@ -400,18 +403,21 @@ class SchemaReader:
         levels: int,
         stack: tuple[tuple[str, int], ...],
         depth: int,
+        part: bool = False,
     ) -> Any:
         """``node`` with its references read, the keys beside one kept over
         its target's. ``stack`` holds each reference being written in place
         with the level it was met at: met again further down it is a type
         within itself, and at the same level, as by an ``allOf`` of its own,
-        it adds nothing."""
+        it adds nothing. ``part`` is whether it is one that another type is
+        made of, which is then the one that says what is asked for."""
         self._spend(node)
         if depth > MAX_SCHEMA_DEPTH:
             raise TooLarge(f"its schemas nest past {MAX_SCHEMA_DEPTH} levels")
         if isinstance(node, list):
             return [
-                self._expand(item, levels, stack, depth + 1) for item in node
+                self._expand(item, levels, stack, depth + 1, part)
+                for item in node
             ]
         if not isinstance(node, dict):
             return node
@@ -421,7 +427,7 @@ class SchemaReader:
             if key != "$ref"
         }
         if "$ref" not in node:
-            return self._asked(node, own)
+            return own if part else self._asked(node, own)
         ref = node["$ref"]
         try:
             target = pointer(self._document, ref)
@@ -434,15 +440,15 @@ class SchemaReader:
         if met is not None or levels < 0:
             name, marked = self._keep(ref, target)
             mark: dict[str, Any] = {self._mark: True} if marked else {}
-            return self._asked(
-                node, {**mark, **own, "$ref": f"#/$defs/{name}"}
-            )
+            kept = {**mark, **own, "$ref": f"#/$defs/{name}"}
+            return kept if part else self._asked(node, kept)
         inlined = self._expand(
-            target, levels, (*stack, (ref, levels)), depth + 1
+            target, levels, (*stack, (ref, levels)), depth + 1, True
         )
         if not isinstance(inlined, dict):
             return inlined
-        return self._asked(node, {**inlined, **own})
+        read = {**inlined, **own}
+        return read if part else self._asked(node, read)
 
     def _child(
         self,
@@ -460,7 +466,7 @@ class SchemaReader:
             return value
         below = levels if key == "allOf" else max(levels - 1, -1)
         if key not in MAP_KEYS or not isinstance(value, dict):
-            return self._expand(value, below, stack, depth + 1)
+            return self._expand(value, below, stack, depth + 1, key == "allOf")
         self._spend(value)
         return {
             str(name): self._expand(schema, below, stack, depth + 1)

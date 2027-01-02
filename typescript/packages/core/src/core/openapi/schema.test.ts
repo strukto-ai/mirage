@@ -179,6 +179,32 @@ describe('read-only and write-only properties', () => {
     })
   })
 
+  it('reads marks and what is required under $defs as it does in place', () => {
+    const ref = (name: string, beside: Doc = {}) => ({
+      $ref: `#/components/schemas/${name}`,
+      ...beside,
+    })
+    const schemas = {
+      Plain: NAME,
+      Alias: { allOf: [ref('Plain', { readOnly: false }), { readOnly: true }] },
+      Base: { properties: { id: ID } },
+      Marked: { properties: { id: ref('Alias'), child: ref('Marked') }, required: ['id'] },
+      Open: {
+        allOf: [ref('Base', { required: ['id'] }), { properties: { id: NAME } }],
+        properties: { child: ref('Open') },
+      },
+    }
+    const marked = posted(ref('Marked'), schemas).inputSchema
+    const left = { properties: { child: { $ref: '#/$defs/Marked' } } }
+    expect(marked.properties).toEqual(left.properties)
+    expect((marked.$defs as Doc).Marked).toEqual(left)
+    const open = posted(ref('Open'), schemas).inputSchema
+    expect((open.$defs as Doc).Open).toEqual({
+      allOf: [{ $ref: '#/$defs/Base', required: ['id'] }, { properties: { id: NAME } }],
+      properties: { child: { $ref: '#/$defs/Open' } },
+    })
+  })
+
   it('names a type nested too deep, and keeps the operations beside it', () => {
     let deep: Doc = {}
     for (let depth = 0; depth < 3_000; depth += 1) deep = { allOf: [deep] }
