@@ -510,7 +510,12 @@ def _used_fragments(
                 and node.selection_set is not None
             ):
                 pending.append(node.selection_set)
-    return tuple(one for name, one in fragments.items() if name in used)
+    return tuple(
+        sorted(
+            (fragments[name] for name in used),
+            key=lambda one: one.loc.start if one.loc else 0,
+        )
+    )
 
 
 def _sent_text(

@@ -370,7 +370,7 @@ function usedFragments(
         pending.push(fragment)
       },
     })
-  return [...fragments.values()].filter((fragment) => used.has(fragment))
+  return [...used].sort((a, b) => (a.loc?.start ?? 0) - (b.loc?.start ?? 0))
 }
 
 /** Definitions as sent: without their descriptions, which older services refuse. */
