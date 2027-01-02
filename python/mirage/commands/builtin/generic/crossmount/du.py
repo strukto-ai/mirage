@@ -12,7 +12,7 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from dataclasses import replace
+from dataclasses import dataclass, field, replace
 
 from mirage.commands.builtin.constants import OPERAND_CONCURRENCY
 from mirage.commands.builtin.generic.crossmount.constants import (
@@ -56,30 +56,49 @@ RENDERING = frozenset({"summarize", "max_depth"})
 INEFFECTIVE = frozenset({"apparent_size", "bytes"})
 
 
-def _count_once(
-    paths: list[PathSpec], found: list[list[PathRecord]], present: list[bool]
-) -> None:
+@dataclass(slots=True)
+class _Measured:
+    """What one operand's walks met.
+
+    Args:
+        path (PathSpec): the operand.
+        rows (list[PathRecord]): the files and directories below it.
+        shown (bool): whether the operand has a row.
+        folder (bool): whether it is a folder, whose own blocks count with
+            nothing left below it.
+    """
+
+    path: PathSpec
+    rows: list[PathRecord] = field(default_factory=list)
+    shown: bool = False
+    folder: bool = False
+
+    def directories(self) -> list[str]:
+        """Each directory among them, the operand's own first."""
+        own = [self.path.virtual] if self.folder else []
+        return own + [r.path.virtual for r in self.rows if r.size is None]
+
+
+def _count_once(operands: list[_Measured]) -> None:
     """Leave out what an earlier operand counted: what it found below a later
     one, or that operand whole, which then has no row.
 
     Args:
-        paths (list[PathSpec]): the operands.
-        found (list[list[PathRecord]]): what each operand's walk met.
-        present (list[bool]): whether each operand prints.
+        operands (list[_Measured]): the line's operands, in its order.
     """
     counted: set[str] = set()
-    for index, path in enumerate(paths):
-        if not present[index]:
+    for operand in operands:
+        if not operand.shown:
             continue
-        operand = path.virtual.rstrip("/")
-        present[index] = operand not in counted
-        found[index] = [
-            record
-            for record in found[index]
-            if record.path.virtual.rstrip("/") not in counted
+        name = operand.path.virtual.rstrip("/")
+        operand.shown = name not in counted
+        operand.rows = [
+            row
+            for row in operand.rows
+            if row.path.virtual.rstrip("/") not in counted
         ]
-        counted.add(operand)
-        counted.update(r.path.virtual.rstrip("/") for r in found[index])
+        counted.add(name)
+        counted.update(r.path.virtual.rstrip("/") for r in operand.rows)
 
 
 async def run_du(
@@ -176,13 +195,10 @@ async def run_du(
         paths, plan, [io.exit_code != 0 for io in ios], dispatch
     )
     done = [(step, io) for step, io, keep in zip(plan, ios, kept) if keep]
-    found: list[list[PathRecord]] = [[] for _ in paths]
-    present = [False] * len(paths)
-    # The operands that are folders, whose own blocks count with nothing
-    # left below them.
-    folders: list[PathSpec] = []
+    operands = [_Measured(path) for path in paths]
     merged = IOResult()
     for (index, start), io in done:
+        operand = operands[index]
         owner = mounts.root_of(start.virtual) if mounts else None
         owned = [
             r
@@ -194,17 +210,16 @@ async def run_du(
             leaf.rstrip("/") != start.virtual.rstrip("/")
             for leaf, _ in leaves_of(owned)
         )
-        if start is paths[index]:
-            present[index] = bool(io.records)
-            if folder:
-                folders.append(start)
+        if start is operand.path:
+            operand.shown = bool(io.records)
+            operand.folder = folder
         elif folder:
             # A mount root holding nothing still gets its row, unless
             # the mount is one file (/.bash_history).
-            found[index].append(PathRecord(start, index))
+            operand.rows.append(PathRecord(start, index))
         # A run's record of its own start is left out: the line renders
         # the operand's row from the operand, and a mount root's as above.
-        found[index].extend(
+        operand.rows.extend(
             replace(r, run=index)
             for r in owned
             if r.size is not None
@@ -212,27 +227,19 @@ async def run_du(
         )
         merged = await merged.merge(io)
     if not view.as_bool("count_links"):
-        _count_once(paths, found, present)
+        _count_once(operands)
     targets: list[PathSpec] = []
-    measured: dict[PathSpec, list[PathRecord]] = {}
-    met: dict[PathSpec, list[str]] = {}
+    measured: dict[PathSpec, _Measured] = {}
     records: list[PathRecord] = []
-    for index, path in enumerate(paths):
-        if present[index]:
-            target = virtual_key(path)
+    for index, operand in enumerate(operands):
+        if operand.shown:
+            target = virtual_key(operand.path)
             targets.append(target)
-            measured[target] = found[index]
-            met[target] = [
-                *([path.virtual] if path in folders else []),
-                *(r.path.virtual for r in found[index] if r.size is None),
-            ]
-            records += [PathRecord(target, index), *found[index]]
-    directories: list[str] = []
+            measured[target] = operand
+            records += [PathRecord(target, index), *operand.rows]
 
     async def entries(path: PathSpec) -> tuple[list[tuple[str, int]], int]:
-        nonlocal directories
-        directories = met[path]
-        counted = leaves_of(measured[path])
+        counted = leaves_of(measured[path].rows)
         return counted, sum(size for _, size in counted)
 
     async def size(path: PathSpec) -> int:
@@ -249,7 +256,7 @@ async def run_du(
         compute_size=size,
         compute_entries=entries,
         flags=rendering,
-        directories=lambda: directories,
+        directories=lambda path: measured[path].directories(),
         times=lambda: stamped,
     )
     merged.stderr = out.stderr + await materialize(merged.stderr)

@@ -40,20 +40,37 @@ export const RENDERING: ReadonlySet<string> = new Set(['summarize', 'max_depth']
 export const INEFFECTIVE: ReadonlySet<string> = new Set(['apparent_size', 'bytes'])
 
 /**
+ * What one operand's walks met: the files and directories below it, whether it
+ * has a row, and whether it is a folder, whose own blocks count with nothing
+ * left below it. Mirrors Python's `_Measured`.
+ */
+interface Measured {
+  readonly path: PathSpec
+  rows: PathRecord[]
+  shown: boolean
+  folder: boolean
+}
+
+/** Each directory an operand's walks met, its own first. */
+function directoriesOf({ path, rows, folder }: Measured): string[] {
+  const below = rows.flatMap((r) => (r.size === undefined ? [r.path.virtual] : []))
+  return folder ? [path.virtual, ...below] : below
+}
+
+/**
  * Leave out what an earlier operand counted: what it found below a later one,
  * or that operand whole, which then has no row. Mirrors Python's
  * `_count_once`.
  */
-function countOnce(paths: readonly PathSpec[], found: PathRecord[][], present: boolean[]): void {
+function countOnce(operands: readonly Measured[]): void {
   const counted = new Set<string>()
-  for (const [index, path] of paths.entries()) {
-    if (present[index] !== true) continue
-    const operand = stripSlash(path.virtual)
-    present[index] = !counted.has(operand)
-    const fresh = (found[index] ?? []).filter((r) => !counted.has(stripSlash(r.path.virtual)))
-    found[index] = fresh
-    counted.add(operand)
-    for (const record of fresh) counted.add(stripSlash(record.path.virtual))
+  for (const operand of operands) {
+    if (!operand.shown) continue
+    const name = stripSlash(operand.path.virtual)
+    operand.shown = !counted.has(name)
+    operand.rows = operand.rows.filter((r) => !counted.has(stripSlash(r.path.virtual)))
+    counted.add(name)
+    for (const row of operand.rows) counted.add(stripSlash(row.path.virtual))
   }
 }
 
@@ -168,31 +185,29 @@ export async function runDu(
     const io = ios[i]
     return kept[i] === true && io !== undefined ? [{ step, io }] : []
   })
-  const found: PathRecord[][] = paths.map(() => [])
-  const present = paths.map(() => false)
-  // The operands that are folders, whose own blocks count with nothing left
-  // below them.
-  const folders = new Set<PathSpec>()
+  const operands = paths.map((path): Measured => ({ path, rows: [], shown: false, folder: false }))
   let merged = new IOResult()
   for (const { step, io } of done) {
     const [index, start] = step
+    const operand = operands[index]
+    if (operand === undefined) continue
     const owner = mounts?.rootOf(start.virtual)
     const owned = (io.records ?? []).filter(
       (r) => mounts === undefined || mounts.rootOf(r.path.virtual) === owner,
     )
     // A file walks to itself.
     const folder = leavesOf(owned).every(([leaf]) => stripSlash(leaf) !== stripSlash(start.virtual))
-    if (start === paths[index]) {
-      present[index] = (io.records ?? []).length > 0
-      if (folder) folders.add(start)
+    if (start === operand.path) {
+      operand.shown = (io.records ?? []).length > 0
+      operand.folder = folder
     } else if (folder) {
       // A mount root holding nothing still gets its row, unless the mount
       // is one file (/.bash_history).
-      found[index]?.push({ path: start, run: index })
+      operand.rows.push({ path: start, run: index })
     }
     // A run's record of its own start is left out: the line renders the
     // operand's row from the operand, and a mount root's as above.
-    found[index]?.push(
+    operand.rows.push(
       ...owned
         .filter(
           (r) => r.size !== undefined || stripSlash(r.path.virtual) !== stripSlash(start.virtual),
@@ -201,25 +216,17 @@ export async function runDu(
     )
     merged = await merged.merge(io)
   }
-  if (!view.asBool('count_links')) countOnce(paths, found, present)
-  const measured = new Map<PathSpec, PathRecord[]>()
-  const met = new Map<PathSpec, string[]>()
+  if (!view.asBool('count_links')) countOnce(operands)
+  const measured = new Map<PathSpec, Measured>()
   const records: PathRecord[] = []
-  paths.forEach((path, index) => {
-    if (!present[index]) return
-    const target = virtualKey(path)
-    const rows = found[index] ?? []
-    measured.set(target, rows)
-    met.set(target, [
-      ...(folders.has(path) ? [path.virtual] : []),
-      ...rows.flatMap((r) => (r.size === undefined ? [r.path.virtual] : [])),
-    ])
-    records.push({ path: target, run: index }, ...rows)
-  })
-  let directories: readonly string[] = []
+  for (const [index, operand] of operands.entries()) {
+    if (!operand.shown) continue
+    const target = virtualKey(operand.path)
+    measured.set(target, operand)
+    records.push({ path: target, run: index }, ...operand.rows)
+  }
   const entries = (path: PathSpec): Promise<[[string, number][], number]> => {
-    directories = met.get(path) ?? []
-    const counted = leavesOf(measured.get(path) ?? [])
+    const counted = leavesOf(measured.get(path)?.rows ?? [])
     return Promise.resolve([counted, counted.reduce((acc, [, size]) => acc + size, 0)])
   }
   const stamped = new Map<string, string>()
@@ -236,7 +243,10 @@ export async function runDu(
     undefined,
     null,
     undefined,
-    () => directories,
+    (path) => {
+      const operand = measured.get(path)
+      return operand === undefined ? [] : directoriesOf(operand)
+    },
     undefined,
     undefined,
     () => stamped,

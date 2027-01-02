@@ -559,7 +559,7 @@ async def du(
             compute_entries,
             stopped=lambda: tally.stopped,
             unreadable=lambda: tally.unreadable,
-            directories=lambda: tally.directories,
+            directories=lambda _: tally.directories,
             inaccessible=lambda: tally.inaccessible,
             repeated=(
                 follow.repeated if follow is not None else tally.repeated

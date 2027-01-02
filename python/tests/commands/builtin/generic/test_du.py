@@ -158,7 +158,7 @@ async def test_du_reports_what_it_measured_unless_it_only_summed():
         compute_size=compute_size,
         compute_entries=compute_entries,
         flags=_flags(),
-        directories=lambda: ["/m/dir/e"],
+        directories=lambda _: ["/m/dir/e"],
     )
     assert [(r.path.virtual, r.run, r.size) for r in out.records] == [
         ("/m/dir", 0, None),
@@ -237,7 +237,7 @@ async def test_a_directory_counts_a_block_beside_the_blocks_its_files_hold():
             compute_size=compute_size,
             compute_entries=compute_entries,
             flags=replace(blocks, **over),
-            directories=lambda: ["/dir", "/dir/s"],
+            directories=lambda _: ["/dir", "/dir/s"],
         )
         return out.stdout
 
