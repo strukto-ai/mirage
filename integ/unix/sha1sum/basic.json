@@ -163,7 +163,7 @@
         "gdrive-folder",
         "box"
       ],
-      "command": "mkdir -p /data/sm; cd /data/sm; echo a > a; sha1sum a > l; echo bad >> l; for o in '--status --warn' '--warn --status' '--status --quiet' '--quiet --warn' '--warn --quiet'; do sha1sum -c $o l 2>&1; echo \"rc=$?\"; done",
+      "command": "mkdir -p /data/sm; echo a > /data/sm/a; cd /data/sm; sha1sum a > l; echo bad >> l; for o in '--status --warn' '--warn --status' '--status --quiet' '--quiet --warn' '--warn --quiet'; do sha1sum -c $o l 2>&1; echo \"rc=$?\"; done",
       "expect": {
         "exit": 0,
         "stdout": "a: OK\nsha1sum: l: 2: improperly formatted SHA1 checksum line\nsha1sum: WARNING: 1 line is improperly formatted\nrc=0\nrc=0\nsha1sum: WARNING: 1 line is improperly formatted\nrc=0\na: OK\nsha1sum: l: 2: improperly formatted SHA1 checksum line\nsha1sum: WARNING: 1 line is improperly formatted\nrc=0\nsha1sum: WARNING: 1 line is improperly formatted\nrc=0\n",

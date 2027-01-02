@@ -143,7 +143,7 @@
         "gdrive",
         "gdrive-folder"
       ],
-      "command": "mkdir -p /data/fquit/s; : > /data/fquit/f; cd /data/fquit; find . -quit; echo --; find . -name f -o -quit | sort; echo --; find . -false -quit -o -true | sort; echo --; find s/ ./s// -printf '%h|%f|%p\\n'",
+      "command": "mkdir -p /data/fquit/s; : > /data/fquit/s/g; : > /data/fquit/f; cd /data/fquit; find . -quit; echo --; find . -name f -o -quit | sort; echo --; find . -maxdepth 1 -false -quit -o -true | sort; echo --; find s/ ./s// -maxdepth 0 -printf '%h|%f|%p\\n'",
       "expect": {
         "exit": 0,
         "stdout": "--\n--\n.\n./f\n./s\n--\ns|s/|s/\n.|s/|./s//\n",

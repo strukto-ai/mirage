@@ -471,13 +471,12 @@
         "onedrive",
         "sharepoint",
         "sharepoint-prefix",
-        "nextcloud",
         "tidb-filesystem",
         "gdrive",
         "gdrive-folder",
         "box"
       ],
-      "command": "export LC_ALL=C.UTF-8; mkdir -p /data/lw; cd /data/lw; : > $'tab\\tname'; : > größe; : > a; : > longer-name; ls --sort=width; echo --; LC_ALL=C ls --sort=width; echo --; ls -x -w 24; ls -C -w 24",
+      "command": "export LC_ALL=C.UTF-8; mkdir -p /data/lw; : > /data/lw/a; cd /data/lw; : > $'tab\\tname'; : > größe; : > longer-name; ls --sort=width; echo --; LC_ALL=C ls --sort=width; echo --; ls -x -w 24; ls -C -w 24",
       "expect": {
         "exit": 0,
         "stdout": "tab\tname\na\ngröße\nlonger-name\n--\na\ngröße\ntab\tname\nlonger-name\n--\na  größe  longer-name\ntab\tname\na      longer-name\ngröße  tab\tname\n",

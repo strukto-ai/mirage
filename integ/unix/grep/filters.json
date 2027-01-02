@@ -459,7 +459,7 @@
         "gdrive-folder",
         "box"
       ],
-      "command": "mkdir -p /data/gf/sub; cd /data/gf; echo needle > sub/a.txt; echo needle > b.txt; grep --exclude-dir sub needle sub; echo rc=$?; grep --exclude-dir sub/ -r needle sub . | sort; grep --exclude 'sub/a.txt' needle sub/a.txt b.txt; grep --exclude '*' needle - < b.txt; grep -r --exclude-dir '*' needle; grep -r --exclude-dir '*' needle .; echo rc=$?",
+      "command": "mkdir -p /data/gf/sub; echo needle > /data/gf/sub/a.txt; cd /data/gf; echo needle > b.txt; grep --exclude-dir sub needle sub; echo rc=$?; grep --exclude-dir sub/ -r needle sub . | sort; grep --exclude 'sub/a.txt' needle sub/a.txt b.txt; grep --exclude '*' needle - < b.txt; grep -r --exclude-dir '*' needle; grep -r --exclude-dir '*' needle .; echo rc=$?",
       "expect": {
         "exit": 0,
         "stdout": "rc=1\n./b.txt:needle\nb.txt:needle\nneedle\nb.txt:needle\nrc=1\n",

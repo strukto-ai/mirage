@@ -155,7 +155,7 @@
         "gdrive-folder",
         "box"
       ],
-      "command": "mkdir -p /data/zgl; cd /data/zgl; echo needle | gzip > a.gz; echo other > b; zgrep -H -h needle a.gz b; zgrep -l -L needle a.gz b; zgrep -L -q needle a.gz b; echo rc=$?; zgrep -L nosuch a.gz b; echo rc=$?; zgrep -P -G x a.gz b; echo rc=$?",
+      "command": "mkdir -p /data/zgl; echo other > /data/zgl/b; cd /data/zgl; echo needle | gzip > a.gz; zgrep -H -h needle a.gz b; zgrep -l -L needle a.gz b; zgrep -L -q needle a.gz b; echo rc=$?; zgrep -L nosuch a.gz b; echo rc=$?; zgrep -P -G x a.gz b; echo rc=$?",
       "expect": {
         "exit": 0,
         "stdout": "needle\na.gz\nb\nrc=0\na.gz\nb\nrc=1\nrc=2\n",

@@ -2336,7 +2336,7 @@
         "gdrive-folder",
         "box"
       ],
-      "command": "mkdir -p /data/lc/sub; cd /data/lc; : > f; ls -p --classify=never; ls --file-type --classify=auto; ls -F --classify=never; ls -p -F; : > g; ls -m -s f g",
+      "command": "mkdir -p /data/lc/sub; : > /data/lc/sub/x; cd /data/lc; : > f; ls -p --classify=never; ls --file-type --classify=auto; ls -F --classify=never; ls -p -F; : > g; ls -m -s f g",
       "expect": {
         "exit": 0,
         "stdout": "f\nsub/\nf\nsub/\nf\nsub/\nf\nsub/\n0 f, 0 g\n",

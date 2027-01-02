@@ -159,7 +159,7 @@
         "gdrive-folder",
         "box"
       ],
-      "command": "mkdir -p /data/tv/big; cd /data/tv; : > v1.10; : > v1.9; : > v1.9~; for i in 1 2 3; do : > big/$i; done; tree -v -i --noreport .; tree -i --prune --filelimit 2 .",
+      "command": "mkdir -p /data/tv/big; for i in 1 2 3; do : > /data/tv/big/$i; done; cd /data/tv; : > v1.10; : > v1.9; : > v1.9~; tree -v -i --noreport .; tree -i --prune --filelimit 2 .",
       "expect": {
         "exit": 0,
         "stdout": ".\nbig\n1\n2\n3\nv1.9\nv1.9~\nv1.10\n.  [error opening dir]\n\n0 directories, 1 file\n",
