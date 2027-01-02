@@ -96,8 +96,6 @@ logger = logging.getLogger(__name__)
 LS_OK = 0
 LS_MINOR_PROBLEM = 1
 LS_FAILURE = 2
-# A listing that shows `.` and `..`, with their rows asked for beside it.
-_DOTTED = 3
 # The width and tab stops a listing in columns takes when nothing names
 # them.
 LINE_WIDTH = 80
@@ -1270,20 +1268,171 @@ async def _stat_entries(
     return stats, warnings
 
 
-async def _beside(
-    listing: Awaitable[list[str]], dots: Awaitable[None]
-) -> list[str]:
-    """A listing, with the rows of its ``.`` and ``..`` asked for beside it:
-    both are in once it answers or fails.
+class DotRows:
+    """The rows of the ``.`` and ``..`` that top a listing under ``-a``.
+
+    Their stats go out beside the listing where its mount takes all three
+    calls at once, else once the listing is in.
 
     Args:
-        listing (Awaitable[list[str]]): the directory's listing.
-        dots (Awaitable[None]): what asks for the rows.
+        flags (LsFlags): the line's options.
+        stat (StatFn): the listing's stat.
+        stat_path (StatPath | None): the workspace's stat of a path.
+        mounts (MountView | None): the mount boundaries.
     """
-    names, _ = await asyncio.gather(listing, dots, return_exceptions=True)
-    if isinstance(names, BaseException):
-        raise names
-    return names
+
+    def __init__(
+        self,
+        flags: LsFlags,
+        stat: StatFn,
+        stat_path: StatPath | None,
+        mounts: MountView | None,
+    ) -> None:
+        self._names = [
+            name for name in (".", "..") if not ignored(flags.ignore, name)
+        ]
+        self._stat = stat
+        self._stat_path = stat_path
+        self._mounts = mounts
+        # How many calls a listing makes together, its rows' among them.
+        self.calls = 3 if stat_needed(flags) else 1
+        # The answers that came beside a listing, a failure kept for where
+        # its row prints.
+        self._asked: dict[
+            tuple[str, str], FileStat | None | BaseException
+        ] = {}
+
+    async def beside(
+        self, listing: Awaitable[list[str]], directory: PathSpec, operand: bool
+    ) -> list[str]:
+        """``listing``, its rows' stats asked for beside it where they may
+        be: all are in once it answers or fails.
+
+        Args:
+            listing (Awaitable[list[str]]): the directory's listing.
+            directory (PathSpec): the directory.
+            operand (bool): whether the line names it.
+        """
+        if not self._goes_beside(directory.virtual, operand):
+            return await listing
+        names, _ = await asyncio.gather(
+            listing, self._ask(directory), return_exceptions=True
+        )
+        if isinstance(names, BaseException):
+            raise names
+        return names
+
+    def own(self, directory: PathSpec) -> FileStat | None:
+        """A directory's own row, which its ``.`` is, or that one's failure
+        raised; None where it was not asked for beside the listing.
+
+        Args:
+            directory (PathSpec): the directory.
+        """
+        asked = (directory.virtual, ".")
+        if asked not in self._asked:
+            return None
+        row = self._asked[asked]
+        if row is None:
+            raise enoent(directory)
+        if isinstance(row, BaseException):
+            raise row
+        return row
+
+    async def rows(
+        self, directory: PathSpec, found: list[LsWarning]
+    ) -> list[FileStat]:
+        """The rows of a listing that is in.
+
+        Args:
+            directory (PathSpec): the directory listed.
+            found (list[LsWarning]): takes what ls says of a row whose stat
+                failed.
+        """
+        rows = []
+        for name in self._names:
+            try:
+                row = await self._answer(directory, name)
+            except (OSError, ValueError) as exc:
+                logger.debug(
+                    "ls: stat %s/%s: %r", directory.virtual, name, exc
+                )
+                rows.append(_entry_row(name, stat_failed=True))
+                found.append(
+                    LsWarning(
+                        f"ls: cannot access '{name}': {_err_text(exc)}", False
+                    )
+                )
+                continue
+            if row is None:
+                row = FileStat(name=name, type=FileType.DIRECTORY)
+            rows.append(replace(row, name=name))
+        return rows
+
+    def _goes_beside(self, virtual: str, operand: bool) -> bool:
+        mounts = self._mounts
+        if (
+            self.calls == 1
+            or mounts is None
+            or mounts.concurrent_reads is None
+            or mounts.concurrent_reads(virtual) < self.calls
+        ):
+            return False
+        # Below an operand, the listings the walk came through hold both.
+        return (
+            operand
+            or mounts.keeps_listings is None
+            or not mounts.keeps_listings(virtual)
+        )
+
+    async def _ask(self, directory: PathSpec) -> None:
+        rows = await asyncio.gather(
+            *(self._look(directory, name) for name in self._names),
+            return_exceptions=True,
+        )
+        for name, row in zip(self._names, rows, strict=True):
+            self._asked[directory.virtual, name] = row
+
+    async def _answer(self, directory: PathSpec, name: str) -> FileStat | None:
+        if self.calls == 1:
+            return None
+        asked = (directory.virtual, name)
+        if asked not in self._asked:
+            return await self._look(directory, name)
+        row = self._asked.pop(asked)
+        if isinstance(row, BaseException):
+            raise row
+        return row
+
+    async def _look(self, directory: PathSpec, name: str) -> FileStat | None:
+        """The stat of a directory's ``.`` or ``..``, None for one another
+        mount holds.
+
+        GNU stats a parent across mounts. Here the synthetic row avoids
+        contacting another backend to list this directory.
+
+        Args:
+            directory (PathSpec): the directory being listed.
+            name (str): ``.`` or ``..``.
+        """
+        mounts = self._mounts
+        target = posixpath.normpath(posixpath.join(directory.virtual, name))
+        prefix = mount_prefix_of(directory.virtual, directory.vfs_path)
+        if not (
+            mounts.root_of(directory.virtual) == mounts.root_of(target)
+            if mounts is not None
+            else self._stat_path is not None or under_path(target, prefix)
+        ):
+            return None
+        if self._stat_path is not None:
+            return await self._stat_path(target)
+        return await self._stat(
+            PathSpec(
+                virtual=target,
+                directory=target,
+                vfs_path=rekey(directory.virtual, directory.vfs_path, target),
+            )
+        )
 
 
 async def probe_operand(
@@ -1309,8 +1458,7 @@ async def probe_operand(
     ignore: Sequence[str] = (),
     stdin: ByteSource | None = None,
     batch_stat: Callable[[PathSpec], Awaitable[FileStat | None]] | None = None,
-    ask_dots: Callable[[PathSpec, bool], Awaitable[None] | None] | None = None,
-    dot_row: Callable[[PathSpec], FileStat | None] | None = None,
+    dots: DotRows | None = None,
 ) -> tuple[Operand, list[LsWarning]]:
     """List one directory and report whether it turned out to be one.
 
@@ -1351,13 +1499,8 @@ async def probe_operand(
             holds for an operand, asked before its listing: a file there
             needs none, and a path the batch found missing fails as the
             listing would. A directory below an operand is not asked for.
-        ask_dots (Callable | None): what asks for the ``.`` and ``..`` the
-            listing shows beside it, by the directory and whether it is an
-            operand, and answers once both are in, a failure kept for where
-            their rows print; None, or an answer of None, where nothing is
-            asked beside it.
-        dot_row (Callable | None): the ``.`` asked for so, which is the
-            directory's own row, or its failure raised; None for none.
+        dots (DotRows | None): the ``.`` and ``..`` the listing shows, None
+            for none.
     """
     # The operand is quoted as typed; a directory below it as the operand
     # spelled it.
@@ -1368,8 +1511,7 @@ async def probe_operand(
         )
 
     async def own_stat(p: PathSpec) -> FileStat:
-        # The `.` asked for beside the listing is the same row.
-        row = None if deref or dot_row is None else dot_row(p)
+        row = None if deref or dots is None else dots.own(p)
         if row is not None:
             return row
         return await followed_stat(stat, links if deref else None, p)
@@ -1395,8 +1537,11 @@ async def probe_operand(
         listing = (
             readdir(path) if limit is None else readdir(path, limit=limit)
         )
-        dots = None if ask_dots is None else ask_dots(path, command_line_arg)
-        names = await (listing if dots is None else _beside(listing, dots))
+        names = await (
+            listing
+            if dots is None
+            else dots.beside(listing, path, command_line_arg)
+        )
     except (OSError, ValueError) as exc:
         if isinstance(exc, DotWalkError):
             # The operand did not resolve, so neither the path it
@@ -2043,78 +2188,14 @@ async def ls(
             program,
         )
 
-    # The `.` and `..` rows asked for beside the listing they top.
-    dot_rows: dict[tuple[str, str], FileStat | None | BaseException] = {}
-
-    async def dot_stat(directory: PathSpec, name: str) -> FileStat | None:
-        """The stat of a directory's ``.`` or ``..``, None for one another
-        mount holds.
-
-        GNU stats a parent across mounts. Here the synthetic row avoids
-        contacting another backend to list this directory.
-
-        Args:
-            directory (PathSpec): the directory being listed.
-            name (str): ``.`` or ``..``.
-        """
-        target = posixpath.normpath(posixpath.join(directory.virtual, name))
-        prefix = mount_prefix_of(directory.virtual, directory.vfs_path)
-        if not (
-            mounts.root_of(directory.virtual) == mounts.root_of(target)
-            if mounts is not None
-            else stat_path is not None or under_path(target, prefix)
-        ):
-            return None
-        if stat_path is not None:
-            return await stat_path(target)
-        return await stat(
-            PathSpec(
-                virtual=target,
-                directory=target,
-                vfs_path=rekey(directory.virtual, directory.vfs_path, target),
-            )
-        )
-
-    async def keep_dots(directory: PathSpec) -> None:
-        names = [n for n in (".", "..") if not ignored(flags.ignore, n)]
-        rows = await asyncio.gather(
-            *(dot_stat(directory, name) for name in names),
-            return_exceptions=True,
-        )
-        for name, row in zip(names, rows, strict=True):
-            dot_rows[directory.virtual, name] = row
-
-    def ask_dots(directory: PathSpec, operand: bool) -> Awaitable[None] | None:
-        if (
-            mounts is None
-            or mounts.concurrent_reads is None
-            or mounts.concurrent_reads(directory.virtual) < _DOTTED
-        ):
-            return None
-        # Below an operand, the listings the walk came through hold both.
-        if (
-            not operand
-            and mounts.keeps_listings is not None
-            and mounts.keeps_listings(directory.virtual)
-        ):
-            return None
-        return keep_dots(directory)
-
-    def dot_row(directory: PathSpec) -> FileStat | None:
-        asked = (directory.virtual, ".")
-        if asked not in dot_rows:
-            return None
-        row = dot_rows[asked]
-        if row is None:
-            raise enoent(directory)
-        if isinstance(row, BaseException):
-            raise row
-        return row
-
     needed = stat_needed(flags)
-    dotted = flags.show_dot_entries and needed
-    # For names-only -a, let with_dots sort all rows together. A recursive
-    # walk needs the original rows sorted for descent.
+    dots = (
+        DotRows(flags, stat, stat_path, mounts)
+        if flags.show_dot_entries
+        else None
+    )
+    # For names-only -a, all rows are sorted together once `.` and `..` are
+    # among them. A recursive walk needs the original rows sorted for descent.
     probe = functools.partial(
         probe_operand,
         readdir=readdir,
@@ -2136,8 +2217,7 @@ async def ls(
         ignore=flags.ignore,
         stdin=stdin,
         batch_stat=batch_stat,
-        ask_dots=ask_dots if dotted else None,
-        dot_row=dot_row,
+        dots=dots,
     )
     operands: list[Operand] = []
     budgets: dict[int, WalkBudget] = {}
@@ -2159,7 +2239,9 @@ async def ls(
         probed,
         1
         if flags.recursive
-        else _operands_at_once(paths, mounts, _DOTTED if dotted else 1),
+        else _operands_at_once(
+            paths, mounts, 1 if dots is None else dots.calls
+        ),
     ):
         warnings.extend(p_ws)
         if budget is not None:
@@ -2250,53 +2332,6 @@ async def ls(
                 yield LsWarning(f"ls: {line}", False)
         finished.add(id(operand))
 
-    async def with_dots(
-        dir_spec: PathSpec, entries: list[FileStat], found: list[LsWarning]
-    ) -> list[FileStat]:
-        """Add dot rows, keeping ``..`` synthetic across mount boundaries
-        (``dot_stat``).
-
-        Args:
-            dir_spec (PathSpec): directory being listed.
-            entries (list[FileStat]): listed entries.
-            found (list[LsWarning]): warnings from this listing.
-        """
-        dots = []
-        for name in (".", ".."):
-            if ignored(flags.ignore, name):
-                continue
-            row = FileStat(name=name, type=FileType.DIRECTORY)
-            if needed:
-                try:
-                    if (dir_spec.virtual, name) in dot_rows:
-                        found_row = dot_rows.pop((dir_spec.virtual, name))
-                        if isinstance(found_row, BaseException):
-                            raise found_row
-                    else:
-                        found_row = await dot_stat(dir_spec, name)
-                    if found_row is not None:
-                        row = replace(found_row, name=name)
-                except (OSError, ValueError) as exc:
-                    logger.debug(
-                        "ls: stat %s/%s: %r", dir_spec.virtual, name, exc
-                    )
-                    row = _entry_row(name, stat_failed=True)
-                    found.append(
-                        LsWarning(
-                            f"ls: cannot access '{name}': {_err_text(exc)}",
-                            False,
-                        )
-                    )
-            dots.append(row)
-        return sort_stats(
-            dots + entries,
-            flags.sort_by,
-            flags.reverse,
-            time_kind=flags.time_kind,
-            group_dirs_first=flags.group_dirs_first,
-            widths=widths,
-        )
-
     async def pieces() -> AsyncGenerator[bytes | LsWarning, None]:
         # The listing a block at a time, each warning the walk meets
         # between the blocks it falls between.
@@ -2325,9 +2360,16 @@ async def ls(
                     yield item
                     continue
                 dir_spec, entries = item
-                if flags.show_dot_entries:
+                if dots is not None:
                     found: list[LsWarning] = []
-                    entries = await with_dots(dir_spec, entries, found)
+                    entries = sort_stats(
+                        [*await dots.rows(dir_spec, found), *entries],
+                        flags.sort_by,
+                        flags.reverse,
+                        time_kind=flags.time_kind,
+                        group_dirs_first=flags.group_dirs_first,
+                        widths=widths,
+                    )
                     for warning in found:
                         yield warning
                 if headed:

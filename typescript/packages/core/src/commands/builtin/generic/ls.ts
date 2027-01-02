@@ -87,8 +87,6 @@ const logger = getLogger('mirage.commands.builtin.generic.ls')
 export const LS_OK = 0
 export const LS_MINOR_PROBLEM = 1
 export const LS_FAILURE = 2
-// A listing that shows `.` and `..`, with their rows asked for beside it.
-const DOTTED = 3
 
 // How a name prints under the line's quoting style.
 type Quote = (name: string) => string
@@ -155,13 +153,10 @@ interface WalkOpts {
   // listing: a file there needs none, and a path the batch found missing
   // fails as the listing would. A directory below an operand is not asked for.
   batchStat: ((path: PathSpec) => Promise<FileStat | null>) | null
-  // Asks for the `.` and `..` a listing shows beside it, by the directory and
-  // whether it is an operand, and answers once both are in, a failure kept for
-  // where their rows print; null, or an answer of undefined, where nothing is
-  // asked beside it.
-  askDots: ((directory: PathSpec, operand: boolean) => Promise<void> | undefined) | null
-  // The `.` asked for so, which is the directory's own row; null for none.
-  dotRow: ((directory: PathSpec) => FileStat | null) | null
+  // The `.` and `..` the listing shows, null for none.
+  dots: DotRows | null
+  // Ends an operand's probe once another operand has failed.
+  stop?: AbortSignal
 }
 
 // One ls operand once its kind is known. `row` is set when the operand is not
@@ -908,15 +903,110 @@ async function operandRow(
 }
 
 /**
- * A listing, with the rows of its `.` and `..` asked for beside it: both are
- * in once it answers or fails. Mirrors Python's `_beside`.
+ * The rows of the `.` and `..` that top a listing under -a. Their stats go out
+ * beside the listing where its mount takes all three calls at once, else once
+ * the listing is in. Mirrors Python's `DotRows`.
  */
-async function beside<T>(listing: Promise<T>, dots: Promise<void> | undefined): Promise<T> {
-  try {
-    return await listing
-  } finally {
-    await dots
+class DotRows {
+  /** How many calls a listing makes together, its rows' among them. */
+  readonly calls: number
+  private readonly names: readonly string[]
+  // The answers that came beside a listing, a failure kept for where its row
+  // prints.
+  private readonly asked = new Map<string, PromiseSettledResult<FileStat | null>>()
+
+  constructor(
+    flags: LsFlags,
+    private readonly stat: StatFn,
+    private readonly statPath: StatPath | null,
+    private readonly mounts: MountView | null,
+  ) {
+    this.calls = statNeeded(flags) ? 3 : 1
+    this.names = ['.', '..'].filter((name) => !ignored(flags.ignore, name))
   }
+
+  /**
+   * `listing`, its rows' stats asked for beside it where they may be: all are
+   * in once it answers or fails. `operand` says whether the line names the
+   * directory.
+   */
+  async beside<T>(listing: Promise<T>, directory: PathSpec, operand: boolean): Promise<T> {
+    if (!this.goesBeside(directory.virtual, operand)) return listing
+    const asked = this.names.map((name) => this.look(directory, name))
+    const rows = Promise.allSettled(asked)
+    try {
+      return await listing
+    } finally {
+      for (const [at, row] of (await rows).entries())
+        this.asked.set(dotKey(directory, this.names[at] ?? ''), row)
+    }
+  }
+
+  /**
+   * A directory's own row, which its `.` is, or that one's failure thrown; null
+   * where it was not asked for beside the listing.
+   */
+  own(directory: PathSpec): FileStat | null {
+    const row = this.asked.get(dotKey(directory, '.'))
+    if (row === undefined) return null
+    if (row.status === 'rejected') throw row.reason
+    if (row.value === null) throw enoent(directory)
+    return row.value
+  }
+
+  /** The rows of a listing that is in; `found` takes what ls says of one whose stat failed. */
+  async rows(directory: PathSpec, found: LsWarning[]): Promise<FileStat[]> {
+    const rows: FileStat[] = []
+    for (const name of this.names) {
+      try {
+        const row = await this.answer(directory, name)
+        rows.push(row?.with({ name }) ?? new FileStat({ name, type: FileType.DIRECTORY }))
+      } catch (err) {
+        if (!isLsError(err)) throw err
+        rows.push(entryRow(name, { statFailed: true }))
+        found.push({ message: `ls: cannot access '${name}': ${errText(err)}`, serious: false })
+      }
+    }
+    return rows
+  }
+
+  private goesBeside(virtual: string, operand: boolean): boolean {
+    if (this.calls === 1 || (this.mounts?.concurrentReads?.(virtual) ?? 1) < this.calls)
+      return false
+    // Below an operand, the listings the walk came through hold both.
+    return operand || this.mounts?.keepsListings?.(virtual) !== true
+  }
+
+  private async answer(directory: PathSpec, name: string): Promise<FileStat | null> {
+    if (this.calls === 1) return null
+    const key = dotKey(directory, name)
+    const row = this.asked.get(key)
+    if (row === undefined) return this.look(directory, name)
+    this.asked.delete(key)
+    if (row.status === 'rejected') throw row.reason
+    return row.value
+  }
+
+  /**
+   * The stat of a directory's `.` or `..`, null for one another mount holds.
+   * GNU stats a parent across mounts. Here the synthetic row avoids contacting
+   * another backend to list this directory.
+   */
+  private async look(directory: PathSpec, name: string): Promise<FileStat | null> {
+    const { mounts, statPath } = this
+    const target = posixNormpath(`${directory.virtual}/${name}`)
+    const prefix = mountPrefixOf(directory.virtual, directory.vfsPath)
+    const held =
+      mounts !== null
+        ? mounts.rootOf(directory.virtual) === mounts.rootOf(target)
+        : statPath !== null || underPath(target, prefix)
+    if (!held) return null
+    return statPath !== null ? statPath(target) : this.stat(childSpec(target, prefix))
+  }
+}
+
+function dotKey(directory: PathSpec, name: string): string {
+  return `${directory.virtual}/${name}`
 }
 
 // List one operand and report whether it turned out to be a directory.
@@ -939,7 +1029,7 @@ async function probeOperand(
   const links = ctx.links
   // The `.` asked for beside the listing is the same row.
   const ownStat: StatFn = async (p: PathSpec) =>
-    (ctx.deref ? null : ctx.dotRow?.(p)) ?? followedStat(stat, ctx.deref ? links : null, p)
+    (ctx.deref ? null : ctx.dots?.own(p)) ?? followedStat(stat, ctx.deref ? links : null, p)
   if (path.walkError === null && (commandLineArg || !ctx.deref)) {
     // The table's readdir opens what a link leads to, as opendir(3) does,
     // so a link the line left unresolved is asked first: the router
@@ -953,8 +1043,9 @@ async function probeOperand(
   try {
     const held = commandLineArg && ctx.batchStat !== null ? await ctx.batchStat(path) : null
     if (held !== null) return { path, row: asOperand(held, path), groups: [] }
-    const dots = ctx.askDots?.(path, commandLineArg)
-    const listed = await beside(statEntries(readdir, stat, path, ctx, warnings, spelled), dots)
+    const listing = statEntries(readdir, stat, path, ctx, warnings, spelled)
+    const dots = ctx.stop?.aborted === true ? null : ctx.dots
+    const listed = await (dots?.beside(listing, path, commandLineArg) ?? listing)
     stats = listed.stats
     structureOnly = listed.structureOnly
     empty = listed.empty
@@ -1666,39 +1757,9 @@ async function ls(
     )
   }
 
-  // The `.` and `..` rows asked for beside the listing they top.
-  const dotRows = new Map<string, PromiseSettledResult<FileStat | null>>()
-  const dotKey = (directory: PathSpec, name: string): string => `${directory.virtual}/${name}`
-
-  /** The stat of a directory's `.` or `..`, null for one another mount holds.
-   * GNU stats a parent across mounts. Here the synthetic row avoids
-   * contacting another backend to list this directory. */
-  async function dotStat(directory: PathSpec, name: string): Promise<FileStat | null> {
-    const target = posixNormpath(`${directory.virtual}/${name}`)
-    const prefix = mountPrefixOf(directory.virtual, directory.vfsPath)
-    const held =
-      mounts !== null
-        ? mounts.rootOf(directory.virtual) === mounts.rootOf(target)
-        : statPath !== null || underPath(target, prefix)
-    if (!held) return null
-    return statPath !== null ? statPath(target) : stat(childSpec(target, prefix))
-  }
-
-  async function keepDots(directory: PathSpec): Promise<void> {
-    const names = ['.', '..'].filter((name) => !ignored(flags.ignore, name))
-    const rows = await Promise.allSettled(names.map((name) => dotStat(directory, name)))
-    for (const [at, row] of rows.entries()) dotRows.set(dotKey(directory, names[at] ?? ''), row)
-  }
-
-  function askDots(directory: PathSpec, operand: boolean): Promise<void> | undefined {
-    if ((mounts?.concurrentReads?.(directory.virtual) ?? 1) < DOTTED) return undefined
-    // Below an operand, the listings the walk came through hold both.
-    if (!operand && mounts?.keepsListings?.(directory.virtual) === true) return undefined
-    return keepDots(directory)
-  }
-
-  // For names-only -a, let withDots sort all rows together. A recursive
-  // walk needs the original rows sorted for descent.
+  const dots = flags.showDotEntries ? new DotRows(flags, stat, statPath, mounts) : null
+  // For names-only -a, all rows are sorted together once `.` and `..` are among
+  // them. A recursive walk needs the original rows sorted for descent.
   const needed = statNeeded(flags)
   const walkOpts: WalkOpts = {
     widths,
@@ -1718,14 +1779,7 @@ async function ls(
     statNeeded: needed,
     stdin,
     batchStat,
-    askDots: flags.showDotEntries && needed ? askDots : null,
-    dotRow: (directory) => {
-      const row = dotRows.get(dotKey(directory, '.'))
-      if (row === undefined) return null
-      if (row.status === 'rejected') throw row.reason
-      if (row.value === null) throw enoent(directory)
-      return row.value
-    },
+    dots,
   }
   const probed: Operand[] = []
   const budgets = new Map<Operand, WalkBudget>()
@@ -1737,18 +1791,15 @@ async function ls(
     targets,
     async (p, stop) => {
       const budget = recursive ? new WalkBudget(p, walkOpts.mounts) : undefined
-      const { links: seen, statPath: mountStat, askDots: dots } = walkOpts
+      const { links: seen, statPath: mountStat } = walkOpts
       // Once another operand has failed, this one asks for nothing more: not
       // its listing or what it asks for beside it, an entry's stat, a link's
       // target, nor a child mount's row.
       const stopping: WalkOpts = {
         ...walkOpts,
+        stop,
         links: seen === null ? null : { ...seen, targetStat: guarded(stop, seen.targetStat) },
         statPath: mountStat === null ? null : guarded(stop, mountStat),
-        askDots:
-          dots === null
-            ? null
-            : (directory, operand) => (stop.aborted ? undefined : dots(directory, operand)),
       }
       const opts = budget === undefined ? stopping : { ...stopping, budget }
       const said: LsWarning[] = []
@@ -1762,7 +1813,7 @@ async function ls(
       )
       return { operand, said, budget }
     },
-    recursive ? 1 : operandsAtOnce(targets, mounts, walkOpts.askDots === null ? 1 : DOTTED),
+    recursive ? 1 : operandsAtOnce(targets, mounts, dots?.calls ?? 1),
   )
   for (const { operand, said, budget } of probes) {
     warnings.push(...said)
@@ -1847,34 +1898,6 @@ async function ls(
     finished.add(operand)
   }
 
-  /** Add dot rows, keeping `..` synthetic across mount boundaries (`dotStat`). */
-  async function withDots(
-    dirSpec: PathSpec,
-    entries: FileStat[],
-    found: LsWarning[],
-  ): Promise<FileStat[]> {
-    const dots: FileStat[] = []
-    for (const name of ['.', '..']) {
-      if (ignored(flags.ignore, name)) continue
-      let row = new FileStat({ name, type: FileType.DIRECTORY })
-      if (walkOpts.statNeeded) {
-        const asked = dotRows.get(dotKey(dirSpec, name))
-        dotRows.delete(dotKey(dirSpec, name))
-        try {
-          if (asked?.status === 'rejected') throw asked.reason
-          const stated = asked === undefined ? await dotStat(dirSpec, name) : asked.value
-          if (stated !== null) row = stated.with({ name })
-        } catch (err) {
-          if (!isLsError(err)) throw err
-          row = entryRow(name, { statFailed: true })
-          found.push({ message: `ls: cannot access '${name}': ${errText(err)}`, serious: false })
-        }
-      }
-      dots.push(row)
-    }
-    return sortStats([...dots, ...entries], sortBy, reverse, timeKind, groupDirsFirst, widths)
-  }
-
   // The listing a block at a time, each warning the walk meets between the
   // blocks it falls between.
   async function* pieces(): AsyncGenerator<Uint8Array | LsWarning> {
@@ -1901,9 +1924,16 @@ async function ls(
         }
         const [dirSpec, group] = item
         let entries = group
-        if (flags.showDotEntries) {
+        if (dots !== null) {
           const found: LsWarning[] = []
-          entries = await withDots(dirSpec, group, found)
+          entries = await sortStats(
+            [...(await dots.rows(dirSpec, found)), ...group],
+            sortBy,
+            reverse,
+            timeKind,
+            groupDirsFirst,
+            widths,
+          )
           yield* found
         }
         if (headed) {
