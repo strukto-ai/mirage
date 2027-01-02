@@ -51,9 +51,12 @@ from mirage.cache.types import (
     WriteContext,
 )
 from mirage.commands.builtin.generic.grep import (
+    may_shut_out,
+    search_target_admitted,
+)
+from mirage.commands.builtin.generic.grep import (
     parse_flags as parse_grep_flags,
 )
-from mirage.commands.builtin.generic.grep import search_target_admitted
 from mirage.commands.builtin.grep_select import dir_admitted, file_admitted
 from mirage.commands.builtin.utils.links import dispatch_of, link_view
 from mirage.commands.builtin.utils.paths import (
@@ -1303,7 +1306,14 @@ class MountEntry:
             entry = await stat_path(paths[0] if probe else paths[0].virtual)
             if entry is not None:
                 if admit is not None and not admit(paths[0], entry):
-                    return None
+                    # grep opens what its options then pass over, and its
+                    # own handler says where that fails.
+                    general = self.general_command(cmd_name)
+                    return (
+                        [general]
+                        if general is not None and may_shut_out(entry)
+                        else None
+                    )
                 if entry.type == FileType.DIRECTORY:
                     extension = None
         return self._resolve_cascade(cmd_name, extension)
@@ -3237,8 +3247,7 @@ class MountEntry:
         scopes = {path: self._scope(path) for path in paths}
         whole = first_lines is None and last_lines is None
         rows_only = first_lines == 0
-        absent: dict[str, PathSpec] = {}
-        listed: list[FileEntry | MissingPathError] = []
+        known: dict[str, FileRead | MissingPathError] = {}
         room = memory_room()
         inline_bytes = limit if room is None else min(limit, room)
 
@@ -3255,7 +3264,7 @@ class MountEntry:
                 last_lines,
                 inline_bytes,
                 explicit=explicit and not rows_only,
-                absent=absent,
+                known=known,
                 metadata_fields=metadata_fields,
             )
 
@@ -3269,27 +3278,28 @@ class MountEntry:
                         if rows_only:
                             del scopes[path]
                         elif explicit and fresh(scope):
-                            absent[path] = scope
+                            known[path] = MissingPathError(scope)
                         continue
                     if row is None:
                         continue
                     size = row.size or 0
                     if (
                         rows_only
+                        and row.type == FileType.FILE
+                        and fresh(scope)
+                    ):
+                        known[path] = FileRead(scope, b"", stat=row)
+                    elif (
+                        rows_only
                         or row.type == FileType.DIRECTORY
                         or size > left
                     ):
                         del scopes[path]
-                        if (
-                            rows_only
-                            and row.type == FileType.FILE
-                            and fresh(scope)
-                        ):
-                            listed.append(FileEntry(scope, stat=row))
                     else:
                         left -= size
-            asked = await self._framed(collect) if scopes else None
-            return [*listed, *(asked or ())] if listed else asked
+            if not scopes:
+                return None
+            return await self._framed(collect)
 
     async def _read_many(
         self,
@@ -3300,7 +3310,7 @@ class MountEntry:
         inline_bytes: int,
         each: int | None = None,
         *,
-        absent: Mapping[str, PathSpec],
+        known: Mapping[str, FileRead | MissingPathError],
         explicit: bool = False,
         metadata_fields: MetadataFields = MetadataFields.ALL,
     ) -> list[FileEntry | MissingPathError] | None:
@@ -3319,16 +3329,17 @@ class MountEntry:
                 None for no bound; a longer one is left out before it
                 counts toward ``limit``.
             metadata_fields (MetadataFields): fields for metadata-only reads.
-            absent (Mapping[str, PathSpec]): names proven absent by the index.
+            known (Mapping[str, FileRead | MissingPathError]): what the index
+                says of some of ``scopes``, which the VFS is not asked for.
             explicit (bool): whether to add a row for each of ``scopes``
                 the VFS left out and a stat finds missing.
         """
         asked = [
             scope
             for path, scope in scopes.items()
-            if path not in absent and self.spells(path)
+            if path not in known and self.spells(path)
         ]
-        if not asked and not absent:
+        if not asked and not known:
             return None
         hook = self.vfs.read_many
         names, variadic = parameters(getattr(hook, "__func__", hook))
@@ -3351,8 +3362,8 @@ class MountEntry:
             else None
         )
         stream = await answer if inspect.isawaitable(answer) else answer
-        if explicit and (stream is not None or absent):
-            stream = self._with_misses(stream, scopes, absent)
+        if known or explicit and stream is not None:
+            stream = self._with_known(stream, scopes, known, explicit)
         if stream is None:
             return None
         return await BatchCollector().reads(
@@ -3365,29 +3376,32 @@ class MountEntry:
             oversize_stats=explicit and self.vfs.bounded_read_ahead,
         )
 
-    async def _with_misses(
+    async def _with_known(
         self,
         stream: AsyncIterator[FileRead | MissingPathError] | None,
         scopes: Mapping[str, PathSpec],
-        absent: Mapping[str, PathSpec],
+        known: Mapping[str, FileRead | MissingPathError],
+        explicit: bool,
     ) -> AsyncIterator[FileRead | MissingPathError]:
-        """``stream``'s rows, then a miss for each of ``scopes`` they left
-        out that a stat finds nothing at. The stats are asked as many at
-        once as the VFS reads, so the operands a batch did not answer
-        (missing ones) cost one round between them, and the misses count
-        toward the batch's memory like the VFS's own. A path a stat finds
-        stays out, for its own read, which takes the stat from the
-        running command's probe (``call``); so does a path whose stat
-        fails.
+        """``stream``'s rows and the ``known`` ones, which count toward the
+        batch's memory like the VFS's own. Under ``explicit`` then a miss
+        for each of ``scopes`` they left out that a stat finds nothing at.
+        The stats are asked as many at once as the VFS reads, so the
+        operands a batch did not answer (missing ones) cost one round
+        between them. A path a stat finds stays out, for its own read,
+        which takes the stat from the running command's probe (``call``);
+        so does a path whose stat fails.
 
         Args:
             stream (AsyncIterator[FileRead | MissingPathError] | None):
-                the VFS's rows, or None for only the index's misses.
-            absent (Mapping[str, PathSpec]): names proven absent by the index.
+                the VFS's rows, or None for only the index's.
             scopes (Mapping[str, PathSpec]): the requested files by
                 virtual path, keyed below the mount.
+            known (Mapping[str, FileRead | MissingPathError]): what the index
+                says of some of them.
+            explicit (bool): whether to look for the ones left out.
         """
-        seen = set(absent)
+        seen = set(known)
         if stream is not None:
             try:
                 async for row in stream:
@@ -3395,9 +3409,9 @@ class MountEntry:
                     yield row
             finally:
                 await close_quietly(stream)
-        for scope in absent.values():
-            yield MissingPathError(scope)
-        if stream is None:
+        for answer in known.values():
+            yield answer
+        if stream is None or not explicit:
             return
         left = [
             scope for virtual, scope in scopes.items() if virtual not in seen
@@ -3612,7 +3626,7 @@ class MountEntry:
             None,
             budget,
             limit,
-            absent={},
+            known={},
         )
         if rows is None:
             return None

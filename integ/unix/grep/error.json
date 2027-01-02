@@ -802,6 +802,49 @@
         "P",
         "m"
       ]
+    },
+    {
+      "id": "grep_refuses_the_first_option_it_cannot_take",
+      "seq": 120000303,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "for o in '-m x -u' '-u -m x -u' '-m x -A y' '-A y -m x' '-m x -E -P' '-E -P -m x' '-m x --binary-files=y' '-m x -d y'; do grep $o x </dev/null 2>&1; echo \"rc=$?\"; done",
+      "expect": {
+        "exit": 0,
+        "stdout": "grep: invalid max count\nrc=2\ngrep: warning: --unix-byte-offsets (-u) is obsolete\ngrep: invalid max count\nrc=2\ngrep: invalid max count\nrc=2\ngrep: y: invalid context length argument\nrc=2\ngrep: invalid max count\nrc=2\ngrep: conflicting matchers specified\nrc=2\ngrep: invalid max count\nrc=2\ngrep: invalid max count\nrc=2\n",
+        "stderr": ""
+      },
+      "flags": [
+        "m",
+        "u",
+        "A",
+        "E",
+        "P",
+        "d",
+        "binary-files"
+      ]
     }
   ]
 }

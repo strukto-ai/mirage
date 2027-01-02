@@ -13,6 +13,7 @@ from functools import partial
 from typing import TypedDict, assert_never, cast
 
 from mirage.commands.builtin.grep_pattern import (
+    CONFLICTING_MATCHERS,
     MATCHER_OPTIONS,
     inline_patterns,
     matcher_syntax,
@@ -78,7 +79,6 @@ from mirage.commands.types import Context
 from mirage.errors.constants import FS_ERRORS, WALK_ERRORS
 from mirage.errors.fs import fs_strerror, walk_refusal
 from mirage.errors.posix import posix_phrase
-from mirage.errors.render import format_fs_error
 from mirage.errors.types import FsCondition, SearchIndexError, WalkLimitError
 from mirage.io.async_line_iterator import SharedInput
 from mirage.io.stream import OutputStream, close_quietly
@@ -171,8 +171,7 @@ def scan_values(fl: FlagView) -> GrepValues:
 
 
 def max_count(fl: FlagView) -> int | None:
-    """-m as mirage-rs reads it, None for no limit; grep checks it after
-    the matchers, so a bad count yields to conflicting ones.
+    """-m as mirage-rs reads it, None for no limit.
 
     Args:
         fl (FlagView): spec-validated view over the raw flag kwargs.
@@ -312,37 +311,52 @@ def _reason(exc: BaseException) -> str:
     return fs_strerror(exc) or str(exc)
 
 
+def read_options(fl: FlagView) -> bytes:
+    """What grep says of each -u as it reads the line's options, one after
+    the other.
+
+    Args:
+        fl (FlagView): spec-validated view over the raw flag kwargs.
+
+    Raises:
+        UsageError: its refusal of the first one it does not take, past what
+            it said before.
+    """
+    said = b""
+    matcher: str | None = None
+    for name, raw in fl.texts(
+        "unix_byte_offsets", *MATCHER_OPTIONS, "max_count", *SCANNED
+    ):
+        if name == "unix_byte_offsets":
+            said += UNIX_BYTE_OFFSETS
+            continue
+        try:
+            if name not in MATCHER_OPTIONS:
+                scanned("grep", [(name, raw)])
+            elif matcher in (None, name):
+                matcher = name
+            else:
+                raise UsageError(f"grep: {CONFLICTING_MATCHERS}")
+        except UsageError as exc:
+            raise UsageError(
+                decode_text(said) + str(exc), exc.exit_code
+            ) from exc
+    return said
+
+
 def obsolete_warnings(fl: FlagView) -> bytes:
-    """What grep says of each -u as it reads the line's options, which it
-    stops doing at the first one it refuses.
+    """What grep says of each -u on a line whose options it takes.
 
     Args:
         fl (FlagView): spec-validated view over the raw flag kwargs.
     """
-    if not fl.as_bool("unix_byte_offsets"):
-        return b""
-    said = 0
-    matcher: str | None = None
-    for name, raw in fl.texts("unix_byte_offsets", *MATCHER_OPTIONS, *SCANNED):
-        if name == "unix_byte_offsets":
-            said += 1
-        elif name in MATCHER_OPTIONS:
-            if matcher not in (None, name):
-                break
-            matcher = name
-        else:
-            try:
-                scanned("grep", [(name, raw)])
-            except UsageError as exc:
-                logger.debug("grep reads no option past this one: %s", exc)
-                break
-    return UNIX_BYTE_OFFSETS * said
+    return read_options(fl) if fl.as_bool("unix_byte_offsets") else b""
 
 
 @contextmanager
 def after_warnings(fl: FlagView) -> Iterator[None]:
-    """Word grep's refusal of a line as it prints it, past what it says of
-    each -u it read first.
+    """Word grep's refusal of a line as it prints it: of the first option it
+    does not take, and past what it says of each -u it read before.
 
     Args:
         fl (FlagView): spec-validated view over the raw flag kwargs.
@@ -350,17 +364,10 @@ def after_warnings(fl: FlagView) -> Iterator[None]:
     try:
         yield
     except UsageError as exc:
-        said = obsolete_warnings(fl)
+        said = read_options(fl)
         if not said:
             raise
         raise UsageError(decode_text(said) + str(exc), exc.exit_code) from exc
-    except FS_ERRORS as exc:
-        # A -f file that could not be read.
-        said = obsolete_warnings(fl)
-        if not said:
-            raise
-        line = format_fs_error("grep", exc, fl.as_paths("file"))
-        raise UsageError(decode_text(said + line).removesuffix("\n")) from exc
 
 
 def parse_flags(fl: FlagView, never_match: bool) -> GrepFlags:
@@ -715,10 +722,7 @@ async def grep_generic(
                     return
                 chain = (*chain, here)
             # grep opens what it names before its options pass over it.
-            passed_over = (
-                info.type == FileType.DIRECTORY
-                and not search_target_admitted(f, p, info, walked)
-            )
+            passed_over = not search_target_admitted(f, p, info, walked)
             entries: list[str] = []
             if (
                 info.type == FileType.DIRECTORY
@@ -739,7 +743,9 @@ async def grep_generic(
                             assert_never(found)
                 if paged is None:
                     entries = await rd(p.virtual)
-            elif info.type == FileType.DIRECTORY:
+            elif info.type == FileType.DIRECTORY or (
+                passed_over and not walked and info.type == FileType.FILE
+            ):
                 await _try_open(p, info, operand_stream)
         except WALK_ERRORS as exc:
             later(f"grep: {folder_name(p)}: {_reason(exc)}")
@@ -783,7 +789,7 @@ async def grep_generic(
             return
         if walked and excluded is not None and excluded(p.virtual):
             return
-        if not search_target_admitted(f, p, info, walked):
+        if passed_over:
             return
         if guarded and writes(p):
             later(f"grep: {p.raw_path}: input file is also the output")
@@ -890,25 +896,39 @@ async def grep_generic(
     return owned(run()), io
 
 
+def may_shut_out(info: FileStat) -> bool:
+    """Whether a reader may be refused what ``info`` is the stat of: one
+    with all three read bits shuts no one out.
+
+    Args:
+        info (FileStat): its stat.
+    """
+    return info.mode is not None and info.mode & 0o444 != 0o444
+
+
 async def _try_open(
-    folder: PathSpec,
+    path: PathSpec,
     info: FileStat,
     read: Callable[[PathSpec], AsyncIterator[bytes]],
 ) -> None:
-    """Open a folder, which fails where its mode shuts the reader out. One
-    with all three read bits shuts no one out, so it costs no call.
+    """Open a file or a folder, which fails where its mode shuts the reader
+    out. It costs no call where that cannot be.
 
     Args:
-        folder (PathSpec): the folder.
+        path (PathSpec): the file or folder.
         info (FileStat): its stat.
         read (Callable[[PathSpec], AsyncIterator[bytes]]): the line's reads.
     """
-    if info.mode is None or info.mode & 0o444 == 0o444:
+    if not may_shut_out(info):
         return
+    source: AsyncIterator[bytes] | None = None
     try:
-        await materialize(read(folder))
+        source = read(path)
+        await anext(aiter(source), b"")
     except IsADirectoryError as exc:
-        logger.debug("grep opened %s: %s", folder.virtual, exc)
+        logger.debug("grep opened %s: %s", path.virtual, exc)
+    finally:
+        await close_quietly(source)
 
 
 def _read_whole(target: _Target) -> tuple[PathSpec, FileStat] | None:

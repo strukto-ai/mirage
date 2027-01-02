@@ -37,6 +37,7 @@ import {
 } from '../../../types.ts'
 import type { CommandFnResult, Context } from '../../types.ts'
 import {
+  CONFLICTING_MATCHERS,
   MATCHER_OPTIONS,
   inlinePatterns,
   matcherSyntax,
@@ -55,7 +56,7 @@ import { lookAhead } from '../look_ahead.ts'
 import { exitCodeFor } from '../grep_scan.ts'
 import type { GrepFlags, EnterFolder, FolderListing } from '../types.ts'
 import { groupsOf, openGrep, streamConfig, streamInput } from '../grep_stream.ts'
-import { OutputStream } from '../../../io/stream.ts'
+import { closeQuietly, OutputStream } from '../../../io/stream.ts'
 import type { OpenStream } from '../../../rs/stream.ts'
 import type { LineRegex } from '../../../rs/regex.ts'
 import { excludedBy, fileAdmitted, dirAdmitted, parseFileGlobs } from '../grep_select.ts'
@@ -229,30 +230,34 @@ export function lineWarnings(fl: FlagView, matcher: LineRegex | null): string {
 }
 
 /**
- * What grep says of each -u as it reads the line's options, which it stops
- * doing at the first one it refuses. Mirrors Python's `obsolete_warnings`.
+ * What grep says of each -u as it reads the line's options, one after the
+ * other. Throws its refusal of the first one it does not take, past what it
+ * said before. Mirrors Python's `read_options`.
  */
-function obsoleteWarnings(fl: FlagView): string {
-  if (!fl.asBool('unix_byte_offsets')) return ''
+function readOptions(fl: FlagView): string {
   let said = ''
   let matcher: string | null = null
-  const read = ['unix_byte_offsets', ...Object.keys(MATCHER_OPTIONS), ...SCANNED]
+  const read = ['unix_byte_offsets', ...Object.keys(MATCHER_OPTIONS), 'max_count', ...SCANNED]
   for (const [name, raw] of fl.texts(...read)) {
-    if (name === 'unix_byte_offsets') said += UNIX_BYTE_OFFSETS
-    else if (name in MATCHER_OPTIONS) {
-      if (matcher !== null && matcher !== name) break
-      matcher = name
-    } else {
-      try {
-        scanned('grep', [[name, raw]])
-      } catch (error) {
-        if (!(error instanceof UsageError)) throw error
-        logger.debug?.(`grep reads no option past this one: ${error.message}`)
-        break
-      }
+    if (name === 'unix_byte_offsets') {
+      said += UNIX_BYTE_OFFSETS
+      continue
+    }
+    try {
+      if (!(name in MATCHER_OPTIONS)) scanned('grep', [[name, raw]])
+      else if (matcher === null || matcher === name) matcher = name
+      else throw new UsageError(`grep: ${CONFLICTING_MATCHERS}`)
+    } catch (error) {
+      if (!(error instanceof UsageError)) throw error
+      throw new UsageError(said + error.message, error.exitCode)
     }
   }
   return said
+}
+
+/** What grep says of each -u on a line whose options it takes. Mirrors Python's `obsolete_warnings`. */
+function obsoleteWarnings(fl: FlagView): string {
+  return fl.asBool('unix_byte_offsets') ? readOptions(fl) : ''
 }
 
 /** The winning filename flag: true for -H, false for -h, null for neither. */
@@ -281,15 +286,16 @@ function reason(error: unknown): string {
 }
 
 /**
- * What `settle` answers, its refusal worded as grep prints it, past what grep
- * says of each -u it read first. Mirrors Python's `after_warnings`.
+ * What `settle` answers, its refusal worded as grep prints it: of the first
+ * option it does not take, and past what it says of each -u it read before.
+ * Mirrors Python's `after_warnings`.
  */
 export function afterWarnings<T>(fl: FlagView, settle: () => T): T {
   try {
     return settle()
   } catch (error) {
     if (!(error instanceof UsageError)) throw error
-    throw new UsageError(obsoleteWarnings(fl) + error.message, error.exitCode)
+    throw new UsageError(readOptions(fl) + error.message, error.exitCode)
   }
 }
 
@@ -610,7 +616,7 @@ export async function grepGeneric(
         chain = [...chain, here]
       }
       // grep opens what it names before its options pass over it.
-      passedOver = info.type === FileType.DIRECTORY && !searchTargetAdmitted(f, p, info, walked)
+      passedOver = !searchTargetAdmitted(f, p, info, walked)
       if (info.type === FileType.DIRECTORY && f.recursive && !passedOver) {
         if (!walked) {
           const found = await enter(p.virtual)
@@ -624,7 +630,10 @@ export async function grepGeneric(
           paged = found.listing
         }
         entries = paged === null ? await rd(p.virtual) : paged.children(p.virtual)
-      } else if (info.type === FileType.DIRECTORY) {
+      } else if (
+        info.type === FileType.DIRECTORY ||
+        (passedOver && !walked && info.type === FileType.FILE)
+      ) {
         await tryOpen(p, info, stream)
       }
     } catch (error) {
@@ -668,7 +677,7 @@ export async function grepGeneric(
       return
     }
     if (walked && info.type !== FileType.FILE) return
-    if (!searchTargetAdmitted(f, p, info, walked)) return
+    if (passedOver) return
     if (walked && excluded?.(p.virtual) === true) return
     if (guarded && writes(p)) {
       later(`grep: ${p.rawPath}: input file is also the output`)
@@ -769,17 +778,28 @@ export async function grepGeneric(
 }
 
 /**
- * Open a folder, which fails where its mode shuts the reader out. One with all
- * three read bits shuts no one out, so it costs no call. Mirrors Python's
- * `_try_open`.
+ * Whether a reader may be refused what `info` is the stat of: one with all
+ * three read bits shuts no one out. Mirrors Python's `may_shut_out`.
  */
-async function tryOpen(folder: PathSpec, info: FileStat, read: ReadStreamFn): Promise<void> {
-  if (info.mode === null || (info.mode & 0o444) === 0o444) return
+export function mayShutOut(info: FileStat): boolean {
+  return info.mode !== null && (info.mode & 0o444) !== 0o444
+}
+
+/**
+ * Open a file or a folder, which fails where its mode shuts the reader out. It
+ * costs no call where that cannot be. Mirrors Python's `_try_open`.
+ */
+async function tryOpen(path: PathSpec, info: FileStat, read: ReadStreamFn): Promise<void> {
+  if (!mayShutOut(info)) return
+  let source: AsyncIterable<Uint8Array> | null = null
   try {
-    await materialize(read(folder))
+    source = read(path)
+    await source[Symbol.asyncIterator]().next()
   } catch (err) {
     if (!isEisdir(err)) throw err
-    logger.debug?.(`grep opened ${folder.virtual}: ${String(err)}`)
+    logger.debug?.(`grep opened ${path.virtual}: ${String(err)}`)
+  } finally {
+    await closeQuietly(source)
   }
 }
 

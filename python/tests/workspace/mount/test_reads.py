@@ -19,7 +19,7 @@ from collections.abc import AsyncIterator
 import pytest
 
 from mirage.cache.context import read_versioned
-from mirage.errors.fs import enoent
+from mirage.errors.fs import MissingPathError, enoent
 from mirage.io.errors import MemoryExhausted
 from mirage.io.memory import MemoryBudget, run_with_memory
 from mirage.io.types import ByteSource
@@ -28,7 +28,7 @@ from mirage.observe.context import (
     command_records,
     record_stream,
 )
-from mirage.types import MountMode, PathSpec
+from mirage.types import FileEntry, FileStat, FileType, MountMode, PathSpec
 from mirage.vfs.base import VFS
 from mirage.vfs.ram import RAMVFS
 from mirage.workspace import Workspace
@@ -549,3 +549,38 @@ async def test_a_read_many_batch_records_each_file_with_its_version() -> None:
         ("read", "/m/a", "v-a", "r-a"),
         ("read", "/m/b", "v-b", "r-b"),
     ]
+
+
+@pytest.mark.asyncio
+async def test_rows_a_listing_answers_count_toward_the_batchs_memory(
+    monkeypatch,
+) -> None:
+    class Lists(ReadsMany):
+        async def readdir(self, path: PathSpec) -> list[FileStat]:
+            return [
+                FileStat(name=name, type=FileType.FILE, size=len(data))
+                for name, data in self.files.items()
+            ]
+
+    vfs = Lists({f"file-{n}": b"x" * n for n in range(8)})
+    mount = MountEntry("/m/", vfs)
+    await mount.call("readdir", "/m")
+    monkeypatch.setattr(
+        type(mount.index), "listed_this_command", lambda *_: True
+    )
+    paths = [f"/m/file-{n}" for n in range(8)]
+
+    async def rows(room: int) -> list[FileEntry | MissingPathError] | None:
+        return await run_with_memory(
+            MemoryBudget(room, lambda: 0),
+            mount.read_many(paths, room, 0, None, explicit=True),
+        )
+
+    found = await rows(1 << 20)
+    assert found is not None
+    assert [(row.path.virtual, row.stat.size) for row in found] == [
+        (path, n) for n, path in enumerate(paths)
+    ]
+    with pytest.raises(MemoryExhausted):
+        await rows(64)
+    assert vfs.asked == 0

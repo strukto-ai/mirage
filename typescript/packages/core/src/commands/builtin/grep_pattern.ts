@@ -37,7 +37,7 @@ export const MATCHER_OPTIONS: Readonly<Record<string, string>> = {
   fixed_strings: 'F',
   perl_regexp: 'P',
 }
-const CONFLICTING_MATCHERS = 'conflicting matchers specified'
+export const CONFLICTING_MATCHERS = 'conflicting matchers specified'
 
 // Resolve the pattern-list argument from -e values (list[str] when
 // multiple) or the positional. Returns the POSIX newline-joined pattern

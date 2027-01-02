@@ -30,6 +30,7 @@ import { type Measured, type WriteContext } from '../../cache/types.ts'
 import { linkView } from '../../commands/builtin/utils/links.ts'
 import {
   parseFlags as grepFlags,
+  mayShutOut,
   searchTargetAdmitted,
 } from '../../commands/builtin/generic/grep.ts'
 import { dirAdmitted, fileAdmitted } from '../../commands/builtin/grep_select.ts'
@@ -2366,7 +2367,12 @@ export class MountEntry {
       first !== undefined && statPath !== undefined && (admit !== undefined || needsType)
         ? await statPath(first)
         : null
-    if (admit !== undefined && !admit(entry)) return null
+    if (admit !== undefined && !admit(entry)) {
+      // grep opens what its options then pass over, and its own handler says
+      // where that fails.
+      const general = this.generalCommand(cmdName)
+      return general !== null && entry !== null && mayShutOut(entry) ? [general] : null
+    }
     if (entry?.type === FileType.DIRECTORY) extension = null
     return this.resolveCascade(cmdName, extension)
   }
@@ -2895,8 +2901,7 @@ export class MountEntry {
     const scopes = new Map(paths.map((p) => [p, this.scope(p)]))
     const whole = options.firstLines === undefined && options.lastLines === undefined
     const rowsOnly = options.firstLines === 0
-    const absent = new Map<string, PathSpec>()
-    const listed: FileEntry[] = []
+    const known = new Map<string, FileRead | MissingPathError>()
     const room = memoryRoom()
     const inlineBytes = room === null ? limit : Math.min(limit, room)
     return this.use(async () => {
@@ -2911,28 +2916,28 @@ export class MountEntry {
           } catch (err) {
             if (!isEnoent(err)) throw err
             if (rowsOnly) scopes.delete(path)
-            else if (explicit && fresh(scope)) absent.set(path, scope)
+            else if (explicit && fresh(scope)) known.set(path, new MissingPathError(scope))
             continue
           }
           if (row === null) continue
           const size = row.size ?? 0
-          if (rowsOnly || row.type === FileType.DIRECTORY || size > left) {
-            scopes.delete(path)
-            if (rowsOnly && row.type === FileType.FILE && fresh(scope))
-              listed.push({ path: scope, stat: row })
-          } else left -= size
+          if (rowsOnly && row.type === FileType.FILE && fresh(scope))
+            known.set(path, { path: scope, data: new Uint8Array(), stat: row })
+          else if (rowsOnly || row.type === FileType.DIRECTORY || size > left) scopes.delete(path)
+          else left -= size
         }
       }
       const asked = [...scopes].flatMap(([path, scope]) =>
-        !absent.has(path) && this.spells(path) ? [scope] : [],
+        !known.has(path) && this.spells(path) ? [scope] : [],
       )
-      if (asked.length === 0 && !absent.size) return listed.length > 0 ? listed : null
-      const answer = await this.framed(async () => {
+      if (asked.length === 0 && !known.size) return null
+      return this.framed(async () => {
         let stream = asked.length
           ? await this.vfs.readMany(asked, { ...options, inlineBytes })
           : null
-        if (explicit && !rowsOnly && (stream !== null || absent.size)) {
-          stream = this.withMisses(stream, scopes, absent)
+        const looks = explicit && !rowsOnly
+        if (known.size || (looks && stream !== null)) {
+          stream = this.withKnown(stream, scopes, known, looks)
         }
         if (stream === null) return null
         return new BatchCollector().reads(
@@ -2945,25 +2950,26 @@ export class MountEntry {
           explicit && this.vfs.boundedReadAhead,
         )
       })
-      return listed.length > 0 ? [...listed, ...(answer ?? [])] : answer
     })
   }
 
   /**
-   * `stream`'s rows, then a miss for each of `scopes` they left out that a
-   * stat finds nothing at. The stats are asked as many at once as the VFS
-   * reads, so the operands a batch did not answer (missing ones) cost one
-   * round between them, and the misses count toward the batch's memory like
-   * the VFS's own. A path a stat finds stays out, for its own read, which
-   * takes the stat from the running command's probe (`call`); so does a path
-   * whose stat fails. Mirrors Python's `_with_misses`.
+   * `stream`'s rows and the `known` ones, which the index says of some of
+   * `scopes` and which count toward the batch's memory like the VFS's own.
+   * Under `explicit` then a miss for each of `scopes` they left out that a stat
+   * finds nothing at. The stats are asked as many at once as the VFS reads, so
+   * the operands a batch did not answer (missing ones) cost one round between
+   * them. A path a stat finds stays out, for its own read, which takes the stat
+   * from the running command's probe (`call`); so does a path whose stat fails.
+   * Mirrors Python's `_with_known`.
    */
-  private async *withMisses(
+  private async *withKnown(
     stream: AsyncIterable<FileRead | MissingPathError> | null,
     scopes: ReadonlyMap<string, PathSpec>,
-    absent: ReadonlyMap<string, PathSpec>,
+    known: ReadonlyMap<string, FileRead | MissingPathError>,
+    explicit: boolean,
   ): AsyncIterable<FileRead | MissingPathError> {
-    const seen = new Set(absent.keys())
+    const seen = new Set(known.keys())
     if (stream !== null) {
       try {
         for await (const row of stream) {
@@ -2974,8 +2980,8 @@ export class MountEntry {
         await closeQuietly(stream)
       }
     }
-    for (const scope of absent.values()) yield new MissingPathError(scope)
-    if (stream === null) return
+    yield* known.values()
+    if (stream === null || !explicit) return
     const left = [...scopes].filter(([virtual]) => !seen.has(virtual)).map(([, scope]) => scope)
     const missing = async (scope: PathSpec): Promise<boolean> => {
       try {

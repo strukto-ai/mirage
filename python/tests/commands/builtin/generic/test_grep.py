@@ -984,6 +984,21 @@ GNU_GREP = [
         0,
     ),
     (
+        "for o in '-m x -u' '-u -m x -u' '-m x -A y' '-A y -m x' "
+        "'-m x -E -P' '-E -P -m x' '-m x --binary-files=y'; do "
+        "echo x | grep $o x 2>&1; done",
+        "grep: invalid max count\n"
+        "grep: warning: --unix-byte-offsets (-u) is obsolete\n"
+        "grep: invalid max count\n"
+        "grep: invalid max count\n"
+        "grep: y: invalid context length argument\n"
+        "grep: invalid max count\n"
+        "grep: conflicting matchers specified\n"
+        "grep: invalid max count\n",
+        "",
+        2,
+    ),
+    (
         "echo x | grep -u -u x; echo x | grep -E -P -u x; echo $?; echo x | "
         "grep -E -u -P x; echo $?",
         "x\n2\n2\n",
@@ -1496,5 +1511,46 @@ async def test_grep_refusals_answer_as_gnu_does(
             await io.stderr_str(),
             io.exit_code,
         ) == (stdout, stderr, status)
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("other", ["", " /r/f"])
+@pytest.mark.parametrize(
+    ("options", "name", "said"),
+    [
+        ("--exclude-dir=d", "d", True),
+        ("-r --exclude-dir=d", "d", True),
+        ("-d skip", "d", True),
+        ("--exclude=f", "f", True),
+        # One that anyone may read costs no look.
+        ("--exclude-dir=open", "open", False),
+    ],
+)
+async def test_grep_opens_what_its_options_pass_over(
+    options, name, said, other
+):
+    shut = [
+        (op, path, "EACCES")
+        for op in ("read", "readdir")
+        for path in ("/d", "/f", "/open")
+    ]
+    ws = Workspace(
+        {"/w": FaultRAM(shut), "/r": RAMVFS()}, mode=MountMode.WRITE
+    )
+    try:
+        await ws.shell(
+            "mkdir /w/d /w/open; echo x > /w/f; echo x > /r/f; "
+            "chmod 311 /w/d; chmod 0 /w/f; chmod 755 /w/open"
+        )
+        io = await ws.shell(f"grep {options} x /w/{name}{other}")
+        denied = f"grep: /w/{name}: Permission denied\n" if said else ""
+        found = "/r/f:x\n" if other and "--exclude=f" not in options else ""
+        assert (await io.stdout_str(), await io.stderr_str()) == (
+            found,
+            denied,
+        )
+        assert io.exit_code == (2 if said else 0 if found else 1)
     finally:
         await ws.close()
