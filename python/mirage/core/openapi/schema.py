@@ -27,7 +27,7 @@ from mirage.core.openapi.constants import (
     SAFE_NAME,
 )
 from mirage.core.openapi.errors import OpenAPISpecError
-from mirage.core.openapi.pointer import decoded_pointer, pointer
+from mirage.core.openapi.pointer import decoded_pointer, pointer, resolved
 from mirage.utils.records import as_array, as_object, is_record
 
 logger = logging.getLogger(__name__)
@@ -303,6 +303,16 @@ class SchemaReader:
             self._kept.append((ref, name))
         return f"#/$defs/{name}"
 
+    def _mark_of(self, target: Any) -> dict[str, Any]:
+        """The mark of a type that is only referred to, which is its
+        property's too."""
+        try:
+            read = resolved(self._document, target)
+        except OpenAPISpecError as error:
+            logger.debug("a type has no mark to read: %s", error)
+            return {}
+        return {self._mark: True} if _marked(read, self._mark) else {}
+
     def _spend(self, node: Any) -> None:
         """Charge one node, and one more per ``NODE_CHARS`` of a string or of
         a mapping's keys: every operation keeps its own copy."""
@@ -364,7 +374,7 @@ class SchemaReader:
         if met == levels:
             return own
         if met is not None or levels < 0:
-            return {**own, "$ref": self._keep(ref)}
+            return {**self._mark_of(target), **own, "$ref": self._keep(ref)}
         inlined = self._expand(
             target, levels, (*stack, (ref, levels)), depth + 1
         )

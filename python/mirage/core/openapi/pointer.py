@@ -18,6 +18,7 @@ from collections.abc import Mapping
 from typing import Any
 from urllib.parse import unquote
 
+from mirage.core.openapi.constants import MAX_SCHEMA_DEPTH
 from mirage.core.openapi.errors import OpenAPISpecError
 
 logger = logging.getLogger(__name__)
@@ -69,30 +70,38 @@ def pointer(document: Mapping[str, Any], ref: Any) -> Any:
     return current
 
 
-def resolved(
-    document: Mapping[str, Any], node: Any, seen: tuple[str, ...] = ()
-) -> dict[str, Any]:
+def resolved(document: Mapping[str, Any], node: Any) -> dict[str, Any]:
     """A mapping with its own chain of ``$ref``s followed, the keys written
     beside each kept over its target's; what it holds stays as written.
 
     Args:
         document (Mapping[str, Any]): the spec.
         node (Any): the mapping, or a reference to one.
-        seen (tuple[str, ...]): the references already followed.
 
     Raises:
         OpenAPISpecError: it is no mapping, or a reference points at
-            nothing, at no mapping, or back at itself.
+            nothing, at no mapping, back at itself, or through more than
+            ``MAX_SCHEMA_DEPTH`` others.
     """
     if not isinstance(node, dict):
         raise OpenAPISpecError("not a mapping")
-    if "$ref" not in node:
-        return node
-    ref = node["$ref"]
-    target = pointer(document, ref)
-    if ref in seen:
-        raise OpenAPISpecError(f"$ref {seen[0]!r} refers back to itself")
-    if not isinstance(target, dict):
-        raise OpenAPISpecError(f"$ref {ref!r} is not a mapping")
-    own = {key: value for key, value in node.items() if key != "$ref"}
-    return {**resolved(document, target, (*seen, ref)), **own}
+    seen: list[str] = []
+    beside: dict[str, Any] = {}
+    read = node
+    while "$ref" in read:
+        ref = read["$ref"]
+        target = pointer(document, ref)
+        if ref in seen:
+            raise OpenAPISpecError(f"$ref {seen[0]!r} refers back to itself")
+        if len(seen) == MAX_SCHEMA_DEPTH:
+            raise OpenAPISpecError(
+                f"$ref {seen[0]!r} goes through more than "
+                f"{MAX_SCHEMA_DEPTH} others"
+            )
+        if not isinstance(target, dict):
+            raise OpenAPISpecError(f"$ref {ref!r} is not a mapping")
+        seen.append(ref)
+        own = {key: value for key, value in read.items() if key != "$ref"}
+        beside = {**own, **beside}
+        read = target
+    return {**read, **beside} if seen else node

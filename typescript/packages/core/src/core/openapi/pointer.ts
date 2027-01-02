@@ -15,6 +15,7 @@
 import type { JsonObject } from '../../types.ts'
 import { getLogger } from '../../utils/log.ts'
 import { isRecord } from '../../utils/records.ts'
+import { MAX_SCHEMA_DEPTH } from './constants.ts'
 import { OpenAPISpecError } from './errors.ts'
 
 const logger = getLogger('mirage.core.openapi.pointer')
@@ -58,21 +59,27 @@ export function pointer(document: JsonObject, ref: unknown): unknown {
 /**
  * A mapping with its own chain of `$ref`s followed, the keys written beside
  * each kept over its target's; what it holds stays as written. Throws
- * OpenAPISpecError for a reference to nothing, to no mapping, or back to
- * itself.
+ * OpenAPISpecError for a reference to nothing, to no mapping, back to itself,
+ * or through more than `MAX_SCHEMA_DEPTH` others.
  */
-export function resolved(
-  document: JsonObject,
-  node: unknown,
-  seen: readonly string[] = [],
-): JsonObject {
+export function resolved(document: JsonObject, node: unknown): JsonObject {
   if (!isRecord(node)) throw new OpenAPISpecError('not a mapping')
-  if (!('$ref' in node)) return node
-  const { $ref: ref, ...own } = node
-  const target = pointer(document, ref)
-  if (seen.includes(ref as string)) {
-    throw new OpenAPISpecError(`$ref '${seen[0] ?? ''}' refers back to itself`)
+  const seen: string[] = []
+  let beside: JsonObject = {}
+  let read = node
+  while ('$ref' in read) {
+    const { $ref: ref, ...own } = read
+    const target = pointer(document, ref)
+    if (seen.includes(ref as string))
+      throw new OpenAPISpecError(`$ref '${seen[0] ?? ''}' refers back to itself`)
+    if (seen.length === MAX_SCHEMA_DEPTH)
+      throw new OpenAPISpecError(
+        `$ref '${seen[0] ?? ''}' goes through more than ${String(MAX_SCHEMA_DEPTH)} others`,
+      )
+    if (!isRecord(target)) throw new OpenAPISpecError(`$ref '${String(ref)}' is not a mapping`)
+    seen.push(ref as string)
+    beside = { ...own, ...beside }
+    read = target
   }
-  if (!isRecord(target)) throw new OpenAPISpecError(`$ref '${String(ref)}' is not a mapping`)
-  return { ...resolved(document, target, [...seen, ref as string]), ...own }
+  return seen.length === 0 ? node : { ...read, ...beside }
 }

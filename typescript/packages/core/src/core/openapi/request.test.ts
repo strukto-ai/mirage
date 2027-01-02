@@ -437,6 +437,13 @@ function one(paths: Doc): OpenAPIOperation {
 
 const bytes = (text: string): Uint8Array => new TextEncoder().encode(text)
 
+/** An operation that takes a body of one media type. */
+function raw(media: string, required: boolean, schema?: Doc): OpenAPIOperation {
+  const content = { [media]: schema === undefined ? {} : { schema } }
+  const requestBody = { content, required, description: 'What to store.' }
+  return one({ '/blob': { put: { summary: 's', requestBody } } })
+}
+
 describe('requestOf beyond JSON and forms', () => {
   it('makes an undeclared path placeholder a required string', () => {
     const op = one({ '/repos/{owner}/{repo}': { get: { summary: 's' } } })
@@ -586,12 +593,6 @@ describe('requestOf beyond JSON and forms', () => {
   })
 
   const whole = { key: 'body', location: 'body_whole', name: 'body', explode: false }
-
-  function raw(media: string, required: boolean, schema?: Doc): OpenAPIOperation {
-    const content = { [media]: schema === undefined ? {} : { schema } }
-    const requestBody = { content, required, description: 'What to store.' }
-    return one({ '/blob': { put: { summary: 's', requestBody } } })
-  }
 
   it.each([
     ['image/*', 'application/octet-stream'],

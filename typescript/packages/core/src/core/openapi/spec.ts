@@ -25,7 +25,7 @@ import {
   RESERVED_HEADERS,
   STYLES,
 } from './constants.ts'
-import { OpenAPISpecError } from './errors.ts'
+import { OpenAPISelectionError, OpenAPISpecError } from './errors.ts'
 import { isForm } from './form.ts'
 import { baseOf, bodyKind, isText, sentType } from './media.ts'
 import { resolved } from './pointer.ts'
@@ -145,7 +145,7 @@ function isSwagger(document: JsonObject): boolean {
  * which no command then asks for.
  *
  * Throws OpenAPISpecError: not such a document, a selection that is empty,
- * unknown or too large, an operation named in `operations` that cannot become
+ * unknown or too large (OpenAPISelectionError), an operation named in `operations` that cannot become
  * a command, any that cannot under `'refuse'`, no selected operation that can,
  * or selected operations whose schemas together take more than
  * `MAX_SPEC_NODES`.
@@ -166,11 +166,7 @@ export function buildSource(
   const skipped = everything ? broken : []
   if (selected.length === 0 && skipped.length === 0)
     throw new OpenAPISpecError('no operations selected')
-  if (selected.length > MAX_OPERATIONS) {
-    throw new OpenAPISpecError(
-      `more than ${String(MAX_OPERATIONS)} operations selected; narrow them with tags or operations`,
-    )
-  }
+  if (selected.length > MAX_OPERATIONS) throw new OpenAPISelectionError(tagCounts(selected))
   const wanted = new Set(operations ?? [])
   const built: OpenAPIOperation[] = []
   const inputs = { left: MAX_SPEC_NODES }
@@ -202,6 +198,15 @@ export function buildSource(
   }
   for (const [skip, reason] of skipped) logger.debug?.(`skipping operation '${skip}': ${reason}`)
   return { title: textOf(asObject(document.info).title), operations: built }
+}
+
+/** How many of `operations` are under each tag, the most first. */
+function tagCounts(operations: readonly Found[]): Map<string, number> {
+  const counts = new Map<string, number>()
+  for (const { op } of operations)
+    for (const tag of new Set(asArray(op.tags).map(textOf)))
+      counts.set(tag, (counts.get(tag) ?? 0) + 1)
+  return new Map([...counts].sort(([, a], [, b]) => b - a))
 }
 
 /**

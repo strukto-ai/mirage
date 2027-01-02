@@ -23,7 +23,7 @@ import {
   MAX_SPEC_NODES,
   NODE_CHARS,
 } from './constants.ts'
-import { OpenAPISpecError } from './errors.ts'
+import { type OpenAPISelectionError, OpenAPISpecError } from './errors.ts'
 import { requestOf } from './request.ts'
 import { buildSource, commandName, loadDocument } from './spec.ts'
 import type { OpenAPIOperation } from './types.ts'
@@ -389,13 +389,28 @@ describe('buildSource', () => {
     expect(refusal(() => buildSource(items(), null, ['nope']))).toBe("no operation named 'nope'")
   })
 
-  it('refuses more than the limit', () => {
-    const paths: Doc = {}
-    for (let i = 0; i <= MAX_OPERATIONS; i++)
-      paths[`/r${String(i)}`] = { get: { description: 's' } }
-    expect(refusal(() => buildSource({ openapi: '3.0.0', paths }))).toBe(
-      `more than ${String(MAX_OPERATIONS)} operations selected; narrow them with tags or operations`,
+  it('refuses more than the limit, and says which tags there are', () => {
+    const paths = (tags: (i: number) => string[]) => {
+      const gets = Array.from({ length: MAX_OPERATIONS + 1 }, (_, i) => [
+        `/r${String(i)}`,
+        { get: { description: 's', tags: tags(i) } },
+      ])
+      return { openapi: '3.0.0', paths: Object.fromEntries(gets) as Doc }
+    }
+    const refused = `more than ${String(MAX_OPERATIONS)} operations selected; narrow them with tags or operations`
+    expect(refusal(() => buildSource(paths(() => [])))).toBe(refused)
+    const few = paths((i) => [i === 0 ? 'rare' : 'common', 'all', 'all'])
+    expect(refusal(() => buildSource(few))).toBe(
+      `${refused}. Tags: all (1025), common (1024), rare (1)`,
     )
+    let error: unknown
+    try {
+      buildSource(paths((i) => [`t${String(i % 12)}`]))
+    } catch (caught) {
+      error = caught
+    }
+    expect((error as Error).message).toMatch(/Tags: t0 \(86\), .*, t9 \(85\) and 2 more$/)
+    expect([...(error as OpenAPISelectionError).tags].at(-1)).toEqual(['t11', 85])
   })
 })
 

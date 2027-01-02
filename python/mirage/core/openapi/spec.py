@@ -15,7 +15,8 @@
 import json
 import logging
 import re
-from collections.abc import Callable, Mapping, Sequence, Set
+from collections import Counter
+from collections.abc import Callable, Iterable, Mapping, Sequence, Set
 from dataclasses import dataclass, replace
 from typing import Any, Literal
 
@@ -29,7 +30,10 @@ from mirage.core.openapi.constants import (
     RESERVED_HEADERS,
     STYLES,
 )
-from mirage.core.openapi.errors import OpenAPISpecError
+from mirage.core.openapi.errors import (
+    OpenAPISelectionError,
+    OpenAPISpecError,
+)
 from mirage.core.openapi.form import is_form
 from mirage.core.openapi.media import base_of, body_kind, is_text, sent_type
 from mirage.core.openapi.pointer import resolved
@@ -225,10 +229,7 @@ def build_source(
     if not selected and not skipped:
         raise OpenAPISpecError("no operations selected")
     if len(selected) > MAX_OPERATIONS:
-        raise OpenAPISpecError(
-            f"more than {MAX_OPERATIONS} operations selected; narrow them "
-            "with tags or operations"
-        )
+        raise OpenAPISelectionError(_tag_counts(selected))
     wanted = set(operations or ())
     built: list[OpenAPIOperation] = []
     inputs = [MAX_SPEC_NODES]
@@ -266,6 +267,16 @@ def build_source(
         title=str((document.get("info") or {}).get("title") or ""),
         operations=tuple(built),
     )
+
+
+def _tag_counts(operations: Iterable[_Found]) -> dict[str, int]:
+    """How many of ``operations`` are under each tag, the most first."""
+    counts = Counter(
+        tag
+        for one in operations
+        for tag in dict.fromkeys(map(str, as_array(one.op.get("tags"))))
+    )
+    return dict(counts.most_common())
 
 
 def _answer_schema(

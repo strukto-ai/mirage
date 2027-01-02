@@ -16,6 +16,7 @@ from typing import Any
 
 import pytest
 
+from mirage.core.openapi.constants import MAX_SCHEMA_DEPTH
 from mirage.core.openapi.errors import OpenAPISpecError
 from mirage.core.openapi.pointer import decoded_pointer, pointer, resolved
 
@@ -101,3 +102,17 @@ def test_refuses_a_reference_that_ends_at_no_mapping(
     with pytest.raises(OpenAPISpecError) as error:
         resolved(DOCUMENT, node)
     assert str(error.value) == message
+
+
+def test_follows_so_many_references_and_no_more() -> None:
+    chain = [{"$ref": f"#/chain/{i + 1}"} for i in range(300)]
+    document = {"chain": [*chain, {"type": "string"}]}
+    first = 300 - MAX_SCHEMA_DEPTH
+    assert resolved(document, {"$ref": f"#/chain/{first + 1}"}) == {
+        "type": "string"
+    }
+    with pytest.raises(OpenAPISpecError) as error:
+        resolved(document, {"$ref": f"#/chain/{first}"})
+    assert str(error.value) == (
+        "$ref '#/chain/44' goes through more than 256 others"
+    )

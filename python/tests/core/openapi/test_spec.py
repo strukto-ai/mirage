@@ -13,6 +13,8 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import logging
+import re
+from collections.abc import Callable
 from typing import Any
 
 import pytest
@@ -25,7 +27,10 @@ from mirage.core.openapi.constants import (
     MAX_SPEC_NODES,
     NODE_CHARS,
 )
-from mirage.core.openapi.errors import OpenAPISpecError
+from mirage.core.openapi.errors import (
+    OpenAPISelectionError,
+    OpenAPISpecError,
+)
 from mirage.core.openapi.request import request_of
 from mirage.core.openapi.spec import build_source, command_name, load_document
 from mirage.core.openapi.types import OpenAPIBinding
@@ -425,17 +430,28 @@ def test_an_unknown_operation_is_refused(items):
     assert str(caught.value) == "no operation named 'nope'"
 
 
-def test_more_than_the_limit_is_refused():
+def _too_many(tags: Callable[[int], list[str]]) -> OpenAPISelectionError:
+    """What refuses a document of one operation past the limit."""
     paths = {
-        f"/r{i}": {"get": {"description": "s"}}
+        f"/r{i}": {"get": {"description": "s", "tags": tags(i)}}
         for i in range(MAX_OPERATIONS + 1)
     }
-    with pytest.raises(OpenAPISpecError) as caught:
+    with pytest.raises(OpenAPISelectionError) as caught:
         build_source({"openapi": "3.0.0", "paths": paths})
-    assert str(caught.value) == (
+    return caught.value
+
+
+def test_more_than_the_limit_is_refused_with_the_tags_there_are():
+    refused = (
         f"more than {MAX_OPERATIONS} operations selected; narrow them with "
         "tags or operations"
     )
+    assert str(_too_many(lambda i: [])) == refused
+    few = _too_many(lambda i: ["common" if i else "rare", "all", "all"])
+    assert str(few) == f"{refused}. Tags: all (1025), common (1024), rare (1)"
+    many = _too_many(lambda i: [f"t{i % 12}"])
+    assert re.search(r"Tags: t0 \(86\), .*, t9 \(85\) and 2 more$", str(many))
+    assert list(many.tags.items())[-1] == ("t11", 85)
 
 
 @pytest.mark.parametrize(

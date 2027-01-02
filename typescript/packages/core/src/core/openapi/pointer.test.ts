@@ -13,6 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { expect, it } from 'vitest'
+import { MAX_SCHEMA_DEPTH } from './constants.ts'
 import { OpenAPISpecError } from './errors.ts'
 import { decodedPointer, pointer, resolved } from './pointer.ts'
 
@@ -65,6 +66,16 @@ it('follows a chain of references, keeping the keys beside each', () => {
     title: 'A pet',
     description: 'Mine.',
   })
+})
+
+it('follows so many references and no more', () => {
+  const chain = Array.from({ length: 300 }, (_, i) => ({ $ref: `#/chain/${String(i + 1)}` }))
+  const document = { chain: [...chain, { type: 'string' }] }
+  const from = (at: number) => resolved(document, { $ref: `#/chain/${String(at)}` })
+  expect(from(300 - MAX_SCHEMA_DEPTH + 1)).toEqual({ type: 'string' })
+  expect(() => from(300 - MAX_SCHEMA_DEPTH)).toThrow(
+    new OpenAPISpecError("$ref '#/chain/44' goes through more than 256 others"),
+  )
 })
 
 it.each([

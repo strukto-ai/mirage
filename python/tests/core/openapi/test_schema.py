@@ -20,6 +20,7 @@ import pytest
 from mirage.core.openapi.schema import safe_names
 from mirage.core.openapi.spec import build_source
 from mirage.core.openapi.types import OpenAPIOperation
+from mirage.utils.records import as_object
 
 ID = {"type": "string", "readOnly": True}
 SECRET = {"type": "string", "writeOnly": True}
@@ -138,6 +139,30 @@ def test_a_type_kept_under_defs_leaves_them_out():
     left = _object({"name": NAME, "child": {"$ref": "#/$defs/Node"}})
     op = _posted(child, {"Node": node})
     assert op.input_schema == {**left, "$defs": {"Node": left}}
+
+
+def test_the_mark_of_a_type_one_under_defs_refers_to_is_read():
+    child = {"$ref": "#/components/schemas/Node"}
+    node = _object(
+        {
+            "id": {"$ref": "#/components/schemas/Alias"},
+            "key": {"$ref": "#/components/schemas/Id", "readOnly": False},
+            "other": {"$ref": "#/components/schemas/Gone"},
+            "child": child,
+        },
+        "id",
+        "key",
+    )
+    alias = {"$ref": "#/components/schemas/Id"}
+    op = _posted(child, {"Node": node, "Id": ID, "Alias": alias})
+    assert as_object(op.input_schema["$defs"])["Node"] == _object(
+        {
+            "key": {"readOnly": False, "$ref": "#/$defs/Id"},
+            "other": {"title": "Gone"},
+            "child": {"$ref": "#/$defs/Node"},
+        },
+        "key",
+    )
 
 
 PET = {"type": "object", "properties": {"name": NAME}}

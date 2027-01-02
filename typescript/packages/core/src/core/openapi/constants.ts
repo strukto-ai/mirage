@@ -14,6 +14,8 @@
 
 /** Operations one spec may select. */
 export const MAX_OPERATIONS = 1024
+/** Tags the refusal of more names, those with the most operations. */
+export const TAGS_NAMED = 10
 /**
  * Schema nodes one operation's inputs may take with every type written in
  * place, about 50 KB; one past it keeps each type once under `$defs`.

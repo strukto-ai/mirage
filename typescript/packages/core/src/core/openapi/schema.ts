@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { JsonObject } from '../../types.ts'
-import { codePointCount } from '../../stdlib/str.ts'
+import { codePointCount, rstripChars } from '../../stdlib/str.ts'
 import { getLogger } from '../../utils/log.ts'
 import { asArray, asObject, isRecord } from '../../utils/records.ts'
 import {
@@ -25,7 +25,8 @@ import {
   NODE_CHARS,
   SAFE_NAME,
 } from './constants.ts'
-import { decodedPointer, pointer } from './pointer.ts'
+import { OpenAPISpecError } from './errors.ts'
+import { decodedPointer, pointer, resolved } from './pointer.ts'
 
 const logger = getLogger('mirage.core.openapi.schema')
 
@@ -37,7 +38,7 @@ export class TooLarge extends Error {}
 
 /** `name` in the characters every tool API takes, and with a number where `taken` holds it, which then holds the result too. */
 function safeName(name: string, taken: Set<string>): string {
-  const words = name.replace(/[^a-zA-Z0-9_.-]+/g, '_').replace(/^_+|_+$/g, '')
+  const words = rstripChars(name.replace(/[^a-zA-Z0-9_.-]+/g, '_'), '_').replace(/^_+/, '')
   const base = SAFE_NAME.test(name) ? name : words.slice(0, 60) || 'input'
   let other = base
   for (let count = 2; taken.has(other); count += 1) other = `${base.slice(0, 60)}_${String(count)}`
@@ -230,6 +231,17 @@ export class SchemaReader {
     return `#/$defs/${name}`
   }
 
+  /** The mark of a type that is only referred to, which is its property's too. */
+  private markOf(target: unknown): JsonObject {
+    try {
+      return marked(resolved(this.document, target), this.mark) ? { [this.mark]: true } : {}
+    } catch (error) {
+      if (!(error instanceof OpenAPISpecError)) throw error
+      logger.debug?.(`a type has no mark to read: ${error.message}`)
+      return {}
+    }
+  }
+
   /**
    * Charge one node, and one more per `NODE_CHARS` of a string or of a
    * mapping's keys: every operation keeps its own copy.
@@ -290,7 +302,8 @@ export class SchemaReader {
     }
     const open = stack.find(([name]) => name === ref)
     if (open?.[1] === levels) return own
-    if (open !== undefined || levels < 0) return { ...own, $ref: this.keep(ref) }
+    if (open !== undefined || levels < 0)
+      return { ...this.markOf(target), ...own, $ref: this.keep(ref) }
     const inlined = this.expand(target, levels, [...stack, [ref, levels]], depth + 1)
     return isRecord(inlined) ? { ...inlined, ...own } : inlined
   }

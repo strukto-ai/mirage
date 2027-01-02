@@ -81,8 +81,8 @@ mirage shell -w demo -c "github licenses-get --license mit | jq -c '{key, name}'
 
 `source.openapi` is the spec's http(s) URL or, in YAML, a path to a JSON
 or YAML file, read beside the YAML file when relative. A selection of
-more than 1024 operations is refused, so narrow a large spec such as
-GitHub's with `tags`.
+more than 1024 operations is refused, and the error names the spec's largest
+tags. Narrow a large spec such as GitHub's with `tags`.
 
 ## Call an operation without a shell command
 

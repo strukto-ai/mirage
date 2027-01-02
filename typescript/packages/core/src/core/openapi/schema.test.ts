@@ -118,6 +118,28 @@ describe('read-only and write-only properties', () => {
     const left = { type: 'object', properties: { name: NAME, child: { $ref: '#/$defs/Node' } } }
     expect(posted(child, { Node: node }).inputSchema).toEqual({ ...left, $defs: { Node: left } })
   })
+
+  it('reads the mark of a type that one kept under $defs refers to', () => {
+    const child = { $ref: '#/components/schemas/Node' }
+    const properties = {
+      id: { $ref: '#/components/schemas/Alias' },
+      key: { $ref: '#/components/schemas/Id', readOnly: false },
+      other: { $ref: '#/components/schemas/Gone' },
+      child,
+    }
+    const node = { type: 'object', properties, required: ['id', 'key'] }
+    const Alias = { $ref: '#/components/schemas/Id' }
+    const { $defs } = posted(child, { Node: node, Id: ID, Alias }).inputSchema
+    expect(($defs as Doc).Node).toEqual({
+      type: 'object',
+      properties: {
+        key: { readOnly: false, $ref: '#/$defs/Id' },
+        other: { title: 'Gone' },
+        child: { $ref: '#/$defs/Node' },
+      },
+      required: ['key'],
+    })
+  })
 })
 
 describe('values OpenAPI 3.0 lets be null', () => {
