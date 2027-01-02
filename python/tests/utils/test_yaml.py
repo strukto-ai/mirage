@@ -47,6 +47,23 @@ def test_timestamps_stay_strings(text: str):
     assert parse_yaml(f"at: {text}") == {"at": text}
 
 
+@pytest.mark.parametrize("text", ["yes", "No", "on", "OFF", "="])
+def test_words_yaml_1_2_reads_as_text_stay_strings(text: str):
+    assert parse_yaml(f"satisfied: [{text}, unclear]") == {
+        "satisfied": [text, "unclear"]
+    }
+    assert yaml.safe_load(dump_yaml({"at": text})) == {"at": text}
+
+
+def test_only_true_and_false_are_booleans():
+    assert parse_yaml("[true, True, false, FALSE]") == [
+        True,
+        True,
+        False,
+        False,
+    ]
+
+
 @pytest.mark.parametrize("text", ["a: [1, 2", "a: '\ud800'"])
 def test_unreadable_text_raises_yaml_error(text: str):
     with pytest.raises(yaml.YAMLError):

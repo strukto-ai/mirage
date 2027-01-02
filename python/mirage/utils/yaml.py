@@ -19,8 +19,8 @@ import yaml
 
 
 class _YamlLoader(getattr(yaml, "CSafeLoader", yaml.SafeLoader)):  # type: ignore[misc]
-    """Resolve exponent numbers, and leave a timestamp a string, as
-    TypeScript's YAML 1.2 loader does.
+    """Resolve exponent numbers and booleans, and leave a timestamp a
+    string, as TypeScript's YAML 1.2 loader does.
 
     It parses with libyaml when PyYAML ships it, several times faster on
     a large document, and with PyYAML's own parser otherwise; both read
@@ -133,18 +133,22 @@ def check_expansion(root: yaml.Node) -> None:
         raise yaml.YAMLError(_EXPANDS)
 
 
-# YAML 1.2 has no timestamp type: `system_time: 2026-03-02T09:00:00Z`
-# stays the text it was written as.
+# What YAML 1.1 reads as a type of its own and 1.2 as text. A timestamp
+# (`system_time: 2026-03-02T09:00:00Z`) and a lone `=` stay as written, and so
+# does `yes`, `no`, `on` or `off`: only `true` and `false` are booleans.
 _YamlLoader.yaml_implicit_resolvers = {
     first: [
         (tag, regexp)
         for tag, regexp in resolvers
-        if tag != "tag:yaml.org,2002:timestamp"
+        if tag.rpartition(":")[2] not in ("bool", "timestamp", "value")
     ]
     for first, resolvers in yaml.SafeLoader.yaml_implicit_resolvers.items()
 }
-
-
+_YamlLoader.add_implicit_resolver(
+    "tag:yaml.org,2002:bool",
+    re.compile(r"^(?:true|True|TRUE|false|False|FALSE)$"),
+    list("tTfF"),
+)
 _YamlLoader.add_implicit_resolver(
     "tag:yaml.org,2002:float",
     re.compile(r"^[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)[eE][+-]?[0-9]+$"),
@@ -179,7 +183,8 @@ class _YamlDumper(yaml.SafeDumper):
     something else, so YAML written by one reads back the same on both.
 
     The loader's resolvers, plus YAML 1.2's ``0o`` octal, which
-    TypeScript reads as a number.
+    TypeScript reads as a number, and the words a YAML 1.1 reader takes
+    for something else.
     """
 
 
@@ -188,6 +193,11 @@ _YamlDumper.yaml_implicit_resolvers = {
     for first, resolvers in _YamlLoader.yaml_implicit_resolvers.items()
 }
 _YamlDumper.add_implicit_resolver("tag:yaml.org,2002:int", OCTAL, ["0"])
+_YamlDumper.add_implicit_resolver(
+    "tag:yaml.org,2002:bool",
+    re.compile(r"^(?:yes|Yes|YES|no|No|NO|on|On|ON|off|Off|OFF|=)$"),
+    list("yYnNoO="),
+)
 
 
 class _BlockDumper(_YamlDumper):
