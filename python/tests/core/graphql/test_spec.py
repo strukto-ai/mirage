@@ -778,9 +778,18 @@ def test_saved_fields_cannot_end_the_operation_to_add_another() -> None:
         saved_source(GraphQLSource(ENDPOINT, (forged,)))
 
 
+def test_a_saved_source_reads_its_operations_of_a_document_with_more() -> None:
+    queries = [
+        f"query Q{i} {{ item(id: {i}) {{ id }} }}"
+        for i in range(MAX_OPERATIONS + 1)
+    ]
+    own = build_source("\n".join(queries), None, ["q7"])
+    assert saved_source(own) == own
+
+
 def test_a_saved_source_keeps_those_its_config_names() -> None:
     assert saved_source(SAVED, ["item", "wipe"]).operations == (ITEM, WIPE)
     with pytest.raises(GraphQLSpecError, match="no operation named 'wipe'"):
         saved_source(GraphQLSource(ENDPOINT, (ITEM,)), ["wipe"])
-    with pytest.raises(GraphQLSpecError, match="has no operation 'wipe'"):
+    with pytest.raises(GraphQLSpecError, match="no operation named 'wipe'"):
         saved_source(GraphQLSource("query A { a }", (WIPE,)))

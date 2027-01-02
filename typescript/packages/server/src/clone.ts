@@ -204,7 +204,13 @@ async function clone(
   captureTools?.(Object.keys(tools))
   for (const [name, config] of Object.entries(overrideTools(override))) {
     const live = tools[name]
-    tools[name] = Array.isArray(live) ? [live[0], config as Record<string, unknown>] : config
+    // A GraphQL tool is made again from the saved source, as load does, since
+    // its config says which operations it has.
+    const source = Array.isArray(live) ? live[0].source : null
+    tools[name] =
+      Array.isArray(live) && !(source !== null && 'document' in source)
+        ? [live[0], config as Record<string, unknown>]
+        : config
   }
   return host.Workspace.fromState(
     state,

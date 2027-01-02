@@ -18,9 +18,11 @@ import pytest
 from pydantic import BaseModel, ConfigDict, SecretStr
 
 from mirage import Mount, MountMode, Workspace
+from mirage.commands.cli.graphql.build import build_cli
 from mirage.commands.cli.types import CLI, CLIHandler
 from mirage.commands.spec.types import CommandSpec
 from mirage.commands.types import Context
+from mirage.core.graphql.spec import build_source
 from mirage.io import IOResult
 from mirage.policy.constants import ALL_COMMANDS
 from mirage.secrets.errors import SecretsError
@@ -392,6 +394,28 @@ async def test_a_clone_keeps_a_cli_whose_secret_was_redacted():
         finally:
             await kept.close()
             await swapped.close()
+    finally:
+        await src.close()
+
+
+@pytest.mark.asyncio
+async def test_a_clone_has_the_graphql_operations_its_override_keeps():
+    document = "query Version { version } mutation Wipe { wipe }"
+    config = {"base_url": "https://example.invalid/graphql"}
+    src = Workspace({"/": RAMVFS()}, mode=MountMode.EXEC)
+    src.register_cli("api", build_cli(build_source(document)), config=config)
+    try:
+        narrowed = {**config, "operations": ["version"]}
+        kept = await clone_workspace_with_override(src, None)
+        fewer = await clone_workspace_with_override(
+            src, {"tools": {"api": {"config": narrowed}}}
+        )
+        try:
+            assert b"{version,wipe}" in (await kept.shell("api --help")).stdout
+            assert b"{version}" in (await fewer.shell("api --help")).stdout
+        finally:
+            await kept.close()
+            await fewer.close()
     finally:
         await src.close()
 

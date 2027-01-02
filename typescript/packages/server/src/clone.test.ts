@@ -13,6 +13,8 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { describe, expect, it } from 'vitest'
+import { buildCli } from '@struktoai/mirage-core/commands/cli/graphql/build'
+import { buildSource } from '@struktoai/mirage-core/core/graphql/spec'
 import { RAMVFS } from '@struktoai/mirage-core/vfs/ram/ram'
 import { Limit, MountMode } from '@struktoai/mirage-core/types'
 import { ManualClock } from '@struktoai/mirage-core/utils/clock'
@@ -234,6 +236,22 @@ describe('cloneWorkspaceWithOverride', () => {
       }
     } finally {
       await src.close()
+    }
+  })
+
+  it('has the GraphQL operations an override keeps', async () => {
+    const document = 'query Version { version } mutation Wipe { wipe }'
+    const config = { base_url: 'https://example.invalid/graphql' }
+    const src = new Workspace({ '/a': new RAMVFS() }, { mode: MountMode.EXEC })
+    src.registerCli('api', buildCli(buildSource(document)), config)
+    const override = { tools: { api: { config: { ...config, operations: ['version'] } } } }
+    const kept = await cloneWorkspaceWithOverride(src, null, HOST)
+    const fewer = await cloneWorkspaceWithOverride(src, override, HOST)
+    try {
+      expect((await kept.shell('api --help')).stdoutText).toContain('{version,wipe}')
+      expect((await fewer.shell('api --help')).stdoutText).toContain('{version}')
+    } finally {
+      await Promise.all([src.close(), kept.close(), fewer.close()])
     }
   })
 

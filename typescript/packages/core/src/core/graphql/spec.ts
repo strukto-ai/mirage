@@ -388,12 +388,12 @@ function chosen<T>(
   all: readonly (readonly [string, string, T])[],
   selected: readonly string[] | null,
 ): (readonly [string, T])[] {
-  for (const name of selected ?? []) {
-    if (!all.some(([command, own]) => name === command || name === own))
-      throw new GraphQLSpecError(`no operation named '${name}'`)
-  }
+  const known = new Set(all.flatMap(([command, own]) => [command, own]))
+  const wanted = new Set(selected)
+  for (const name of wanted)
+    if (!known.has(name)) throw new GraphQLSpecError(`no operation named '${name}'`)
   const kept = all.filter(
-    ([command, own]) => selected === null || selected.includes(command) || selected.includes(own),
+    ([command, own]) => selected === null || wanted.has(command) || wanted.has(own),
   )
   if (kept.length > MAX_OPERATIONS) {
     throw new GraphQLSpecError(
@@ -558,9 +558,10 @@ export function savedSource(
   { document, operations }: GraphQLSource,
   selected: readonly string[] | null = null,
 ): GraphQLSource {
+  const names = operations.map(({ name }) => name)
   const written = HTTP_URL.test(document)
     ? null
-    : new Map(buildSource(document).operations.map((one) => [one.name, one]))
+    : new Map(buildSource(document, null, names).operations.map((one) => [one.name, one]))
   const read = operations.map((saved): [string, string, GraphQLOperation] => {
     const own = written === null ? generatedAgain(saved) : written.get(saved.name)
     if (own == null) throw new GraphQLSpecError(`the source has no operation '${saved.name}'`)

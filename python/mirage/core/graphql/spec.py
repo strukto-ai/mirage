@@ -547,13 +547,14 @@ def _chosen(
             are kept.
     """
     known = {name for command, own, _ in every for name in (command, own)}
-    for name in selected or ():
+    wanted = dict.fromkeys(selected or ())
+    for name in wanted:
         if name not in known:
             raise GraphQLSpecError(f"no operation named {name!r}")
     kept = [
         (command, one)
         for command, own, one in every
-        if selected is None or command in selected or own in selected
+        if selected is None or command in wanted or own in wanted
     ]
     if len(kept) > MAX_OPERATIONS:
         raise GraphQLSpecError(
@@ -773,11 +774,11 @@ def saved_source(
         GraphQLSpecError: an operation is none of its source's, and as
             ``build_source``.
     """
-    written = (
-        None
-        if HTTP_URL.fullmatch(source.document)
-        else {op.name: op for op in build_source(source.document).operations}
-    )
+    written = None
+    if not HTTP_URL.fullmatch(source.document):
+        names = [one.name for one in source.operations]
+        kept = build_source(source.document, None, names).operations
+        written = {one.name: one for one in kept}
     read: list[tuple[str, str, GraphQLOperation]] = []
     for saved in source.operations:
         own = (

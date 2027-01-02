@@ -16,6 +16,8 @@ from collections.abc import Callable, Iterable, Mapping
 from typing import Any
 
 from mirage import Workspace
+from mirage.commands.cli.types import CLI
+from mirage.core.graphql.types import GraphQLSource
 from mirage.core.history.constants import HISTORY_PREFIX
 from mirage.secrets.config import SecretSource
 from mirage.secrets.sources import resolve_config_secrets, resolve_sources_for
@@ -248,7 +250,18 @@ async def clone(
         capture_tools(tools.keys())
     for name, config in override_tools(override).items():
         live = tools.get(name)
-        tools[name] = (live[0], config) if isinstance(live, tuple) else config
+        # A GraphQL tool is made again from the saved source, as load does,
+        # since its config says which operations it has.
+        graphql = (
+            isinstance(live, tuple)
+            and isinstance(live[0], CLI)
+            and isinstance(live[0].source, GraphQLSource)
+        )
+        tools[name] = (
+            (live[0], config)
+            if isinstance(live, tuple) and not graphql
+            else config
+        )
     # The clone shares the source's remote mounts, whose clients run on
     # the source's clock, so it runs on that clock too.
     return await Workspace._from_state(

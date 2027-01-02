@@ -636,11 +636,17 @@ describe('a saved source', () => {
     )
   })
 
+  it('reads the operations it holds of a document with more than one tool may have', () => {
+    const queries = each(MAX_OPERATIONS + 1, (i) => `query Q${i} { item(id: ${i}) { id } }`)
+    const own = buildSource(queries, null, ['q7'])
+    expect(savedSource(own)).toEqual(own)
+  })
+
   it('keeps those its config names, of a document only those it holds', () => {
     expect(savedSource(made, ['item', 'wipe']).operations).toEqual([item, wipe])
     expect(() => savedSource(saved(item), ['wipe'])).toThrow("no operation named 'wipe'")
     expect(() => savedSource({ document: 'query A { a }', operations: [wipe] })).toThrow(
-      "the source has no operation 'wipe'",
+      "no operation named 'wipe'",
     )
   })
 })
