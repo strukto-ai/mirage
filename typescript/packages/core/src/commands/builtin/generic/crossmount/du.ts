@@ -39,22 +39,22 @@ export const RENDERING: ReadonlySet<string> = new Set(['summarize', 'max_depth']
 // What --inodes takes back, which each mount's du would warn of again.
 export const INEFFECTIVE: ReadonlySet<string> = new Set(['apparent_size', 'bytes'])
 
-/**
- * What one operand's walks met: the files and directories below it, whether it
- * has a row, and whether it is a folder, whose own blocks count with nothing
- * left below it. Mirrors Python's `_Measured`.
- */
-interface Measured {
-  readonly path: PathSpec
-  rows: PathRecord[]
-  shown: boolean
-  folder: boolean
-}
+/** What one operand's walks met. Mirrors Python's `_Measured`. */
+class Measured {
+  // The files and directories below it.
+  rows: PathRecord[] = []
+  // Whether the operand has a row.
+  shown = false
+  // Whether it is a folder, whose own blocks count with nothing left below it.
+  folder = false
 
-/** Each directory an operand's walks met, its own first. */
-function directoriesOf({ path, rows, folder }: Measured): string[] {
-  const below = rows.flatMap((r) => (r.size === undefined ? [r.path.virtual] : []))
-  return folder ? [path.virtual, ...below] : below
+  constructor(readonly path: PathSpec) {}
+
+  /** Each directory among them, the operand's own first. */
+  directories(): string[] {
+    const below = this.rows.flatMap((r) => (r.size === undefined ? [r.path.virtual] : []))
+    return this.folder ? [this.path.virtual, ...below] : below
+  }
 }
 
 /**
@@ -185,7 +185,7 @@ export async function runDu(
     const io = ios[i]
     return kept[i] === true && io !== undefined ? [{ step, io }] : []
   })
-  const operands = paths.map((path): Measured => ({ path, rows: [], shown: false, folder: false }))
+  const operands = paths.map((path) => new Measured(path))
   let merged = new IOResult()
   for (const { step, io } of done) {
     const [index, start] = step
@@ -243,10 +243,7 @@ export async function runDu(
     undefined,
     null,
     undefined,
-    (path) => {
-      const operand = measured.get(path)
-      return operand === undefined ? [] : directoriesOf(operand)
-    },
+    (path) => measured.get(path)?.directories() ?? [],
     undefined,
     undefined,
     () => stamped,

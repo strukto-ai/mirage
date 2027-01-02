@@ -533,10 +533,6 @@ def _listings(found: dict[str, FileStat]) -> dict[str, list[str]]:
     return children
 
 
-def _folder(path: PathSpec) -> str:
-    return path.virtual.rstrip("/") or "/"
-
-
 def _answerable(path: PathSpec) -> bool:
     """Whether an earlier answer may stand for ``path``. A spelling with
     dots or a trailing slash (``dotted``) or one the walk refused
@@ -644,7 +640,7 @@ class FirstRead:
             if await self._waits_for_stat(path):
                 return await stat(path)
             options = self._options(path)
-            self._call = _folder(path), options
+            self._call = _call_key(path, options)
             self._task = asyncio.ensure_future(self._read(path, **options))
             opened = False
             try:
@@ -673,7 +669,7 @@ class FirstRead:
             options (Any): how it is read, which for another call than the
                 one under way asks the mount.
         """
-        if self._task is None or self._call != (_folder(path), options):
+        if self._task is None or self._call != _call_key(path, options):
             return await self._read(path, **options)
         self._call = None
         return await self._task
@@ -722,6 +718,18 @@ class FirstRead:
             and mounts.keeps_stat is not None
             and await mounts.keeps_stat(path.virtual)
         )
+
+
+def _call_key(
+    path: PathSpec, options: dict[str, Any]
+) -> tuple[str, dict[str, Any]]:
+    """One call of a ``read_tree``, to tell it from another.
+
+    Args:
+        path (PathSpec): the directory read.
+        options (dict[str, Any]): how it is read.
+    """
+    return path.virtual.rstrip("/"), options
 
 
 @dataclass

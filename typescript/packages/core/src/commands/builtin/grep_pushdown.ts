@@ -153,21 +153,24 @@ export interface SearchInputs {
 export type BesideSearch = (folders: readonly PathSpec[]) => Promise<void>
 
 /**
- * Select readers and lend the matcher while checking an ordered prefix.
- * `beside` is called with the folder operands as their mounts are asked, for
- * what the walk also needs of each, and waited for with the answers.
+ * Binds one search of the operands. `beside` is called with the folder operands
+ * as their mounts are asked, for what the walk also needs of each, and waited
+ * for with the answers. Mirrors Python's `BindSearch`.
  */
+export type BindSearch = (
+  flags: GrepFlags | RgFlags,
+  hints: CompiledHints | null,
+  fixedPattern: string | null,
+  originals: SearchOriginals | null,
+  stream: OpenStream | null,
+  ignores?: IgnoreRules | null,
+  beside?: BesideSearch,
+) => Promise<SearchInputs>
+
+/** Select readers and lend the matcher while checking an ordered prefix. */
 export interface SearchBinding {
   readonly lookup: SearchLookup
-  readonly inputs: (
-    flags: GrepFlags | RgFlags,
-    hints: CompiledHints | null,
-    fixedPattern: string | null,
-    originals: SearchOriginals | null,
-    stream: OpenStream | null,
-    ignores?: IgnoreRules | null,
-    beside?: BesideSearch,
-  ) => Promise<SearchInputs>
+  readonly inputs: BindSearch
 }
 
 /** Read the command's candidate hints before its first file begins. */

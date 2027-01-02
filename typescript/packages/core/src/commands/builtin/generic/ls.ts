@@ -938,7 +938,7 @@ class DotRows {
       return await listing
     } finally {
       for (const [at, row] of (await rows).entries())
-        this.asked.set(dotKey(directory, this.names[at] ?? ''), row)
+        this.asked.set(this.key(directory, this.names[at] ?? ''), row)
     }
   }
 
@@ -947,7 +947,7 @@ class DotRows {
    * where it was not asked for beside the listing.
    */
   own(directory: PathSpec): FileStat | null {
-    const row = this.asked.get(dotKey(directory, '.'))
+    const row = this.asked.get(this.key(directory, '.'))
     if (row === undefined) return null
     if (row.status === 'rejected') throw row.reason
     if (row.value === null) throw enoent(directory)
@@ -970,6 +970,10 @@ class DotRows {
     return rows
   }
 
+  private key(directory: PathSpec, name: string): string {
+    return `${directory.virtual}/${name}`
+  }
+
   private goesBeside(virtual: string, operand: boolean): boolean {
     if (this.calls === 1 || (this.mounts?.concurrentReads?.(virtual) ?? 1) < this.calls)
       return false
@@ -979,7 +983,7 @@ class DotRows {
 
   private async answer(directory: PathSpec, name: string): Promise<FileStat | null> {
     if (this.calls === 1) return null
-    const key = dotKey(directory, name)
+    const key = this.key(directory, name)
     const row = this.asked.get(key)
     if (row === undefined) return this.look(directory, name)
     this.asked.delete(key)
@@ -1003,10 +1007,6 @@ class DotRows {
     if (!held) return null
     return statPath !== null ? statPath(target) : this.stat(childSpec(target, prefix))
   }
-}
-
-function dotKey(directory: PathSpec, name: string): string {
-  return `${directory.virtual}/${name}`
 }
 
 // List one operand and report whether it turned out to be a directory.
