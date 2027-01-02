@@ -529,6 +529,17 @@ class Limited(Rounds):
 
 
 @pytest.mark.asyncio
+async def test_a_walk_that_prunes_asks_for_a_level_at_a_time():
+    # What lies below a folder it passes over is none of its business.
+    vfs = Leveled()
+    line = "find /m -maxdepth 3 -name x0 -prune -o -print"
+    assert await ran(vfs, line) == await plain(line)
+    listed = [call for call in vfs.calls if call.startswith("readdir")]
+    assert listed[0] == "readdir:1 /m"
+    assert all(call.startswith("readdir:1 ") for call in listed)
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("command", ["du -s", "ls -R", "tree", "find"])
 async def test_a_limited_walk_asks_for_no_more_ahead_of_itself(command):
     vfs = Limited()

@@ -754,9 +754,25 @@ async def test_words_take_no_more_calls_at_once_than_the_mount(width):
         under_way -= 1
         return await fake_readdir(path)
 
-    await resolve_glob_with(
-        readdir,
-        [glob_spec("/notion/pages/*/*.json", "/notion")] * 3,
-        concurrent_reads=lambda _: width,
-    )
-    assert most == width
+    async def stat(path):
+        await readdir(PathSpec.from_str_path("/notion/pages"))
+        return FileStat(name=path.virtual, type=FileType.DIRECTORY)
+
+    # A word that ends in a slash looks at each match too.
+    for words in (
+        ["/notion/pages/*/*.json"],
+        ["/notion/pages/*/", "/notion/*/*"],
+    ):
+        most = 0
+        await resolve_glob_with(
+            readdir,
+            [
+                dataclasses.replace(
+                    glob_spec(word.rstrip("/"), "/notion"), raw_path=word
+                )
+                for word in words * 3
+            ],
+            stat=stat,
+            concurrent_reads=lambda _: width,
+        )
+        assert most == width

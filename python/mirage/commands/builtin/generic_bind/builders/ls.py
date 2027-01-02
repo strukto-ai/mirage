@@ -55,6 +55,7 @@ async def _file_row(
 ) -> FileStat | None:
     """The row of a file operand that needs no listing to tell it from a
     directory: the command's batch holds it, or a listing its mount keeps.
+    None for a link, whose listing says where it leads.
 
     Args:
         files (CommandFiles): the command's files.
@@ -72,7 +73,7 @@ async def _file_row(
     ):
         return row
     row = await files.stat(path)
-    return None if row.type is FileType.DIRECTORY else row
+    return None if row.type in (FileType.DIRECTORY, FileType.SYMLINK) else row
 
 
 def _listed_once(

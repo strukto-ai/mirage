@@ -1735,6 +1735,30 @@ async def test_a_lone_operands_stat_goes_out_with_the_walks_first_read():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("opens", [True, False])
+async def test_what_a_first_read_lists_waits_for_the_operands_stat(opens):
+    levels = _Levels({"/m": ["a/"], "/m/a": ["leaf"]})
+
+    async def settle():
+        for _ in range(9):
+            await asyncio.sleep(0)
+
+    async def stat(_path):
+        # The listing beside it is in long before.
+        await settle()
+        assert levels.asked == ["/m"]
+        return FileStat(name="m", type=DIR)
+
+    operand = PathSpec.from_str_path("/m")
+    first = first_read(levels.read_tree, _VIEW)
+    async with aclosing(SiblingReads(lambda _: 4, first=first)) as reads:
+        stated = reads.stats(stat, [operand], lambda _virtual, _row: opens)
+        await stated(operand)
+        await settle()
+        assert levels.asked == (["/m", "/m/a"] if opens else ["/m"])
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("kind", "kept", "maxdepth", "opens", "asked"),
     [

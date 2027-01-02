@@ -61,7 +61,7 @@ async function fileRow(
   )
     return held
   const row = await files.stat(path)
-  return row.type === FileType.DIRECTORY ? null : row
+  return row.type === FileType.DIRECTORY || row.type === FileType.SYMLINK ? null : row
 }
 
 /**

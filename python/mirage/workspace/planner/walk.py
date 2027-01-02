@@ -662,8 +662,10 @@ class SiblingReads:
     _depth: int = field(default=1, init=False, repr=False)
     # How many subtrees to hold: one until it answers, then twice as many.
     _room: int = field(default=1, init=False, repr=False)
-    # The walk's own first read, asked for beside its operand's stat.
+    # The walk's own first read, asked for beside its operand's stat, and
+    # whether that stat is still out: what the read lists waits for it.
     _own: tuple[int, str] | None = field(default=None, init=False, repr=False)
+    _unsure: bool = field(default=False, init=False, repr=False)
 
     def __post_init__(self) -> None:
         named, self.operands = self.operands, []
@@ -748,7 +750,8 @@ class SiblingReads:
         """``stat`` of a line's one operand, with the walk's first read
         below it asked for at the same time: dropped when the operand turns
         out to be none the walk opens, and never asked where the stat costs
-        no call, which tells first.
+        no call, which tells first. What it lists is read once the stat is
+        in.
 
         Args:
             stat (Callable): the command's stat of an operand.
@@ -783,6 +786,7 @@ class SiblingReads:
                 first.read_tree, key, path, first.depth
             )
             opened = False
+            self._unsure = True
             try:
                 row = await stat(path)
                 opened = (
@@ -791,7 +795,10 @@ class SiblingReads:
                     and (opens is None or opens(path.virtual, row))
                 )
             finally:
-                if not opened and key in self.pending:
+                self._unsure = False
+                if opened:
+                    self._fill(first.read_tree)
+                elif key in self.pending:
                     self._drop([key])
             return row
 
@@ -1007,7 +1014,7 @@ class SiblingReads:
         """Ask for the next directories while the mount reads more at once,
         holding no more listings than the walk soon opens, nor than it may
         still list, and no more subtrees than the mount reads at once."""
-        if self.width is None:
+        if self.width is None or self._unsure:
             return
         passed = [key for key in self.pending if self._place(*key) < self._at]
         waiting = len(self.pending) - len(passed)

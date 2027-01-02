@@ -780,6 +780,8 @@ async def resolve_glob_with(
     if width > 1:
         calls = asyncio.Semaphore(width)
         readdir = _within(calls, readdir)
+        stat = stat and _within(calls, stat)
+        target_stat = target_stat and _within(calls, target_stat)
         exact_stat = exact_stat and _within(calls, exact_stat)
         stat_many = stat_many and _within(calls, stat_many)
 

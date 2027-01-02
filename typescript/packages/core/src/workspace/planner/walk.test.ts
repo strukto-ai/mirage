@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { currentCaller } from '../../context/session_context.ts'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { ROW_BYTES } from '../../cache/index/constants.ts'
 import { eacces, enoent, enotdir, enotsup, walkDeclined } from '../../errors/fs.ts'
 import { MemoryBudget, runWithMemory } from '../../io/memory.ts'
@@ -1679,6 +1679,47 @@ describe('SiblingReads', () => {
     expect((await reads.stats(stat, [operand])(operand)).type).toBe(DIR)
     expect(await levels.walked(reads, '/m')).toEqual(['/m', '/m/a'])
     expect(levels.asked).toEqual(['/m', '/m/a'])
+    await reads.close()
+  })
+
+  it.each([true, false])(
+    "reads what a first read lists once the operand's stat is in (opens %s)",
+    async (opens) => {
+      const levels = new Levels({ '/m': ['a/'], '/m/a': ['leaf'] })
+      const settle = async (): Promise<void> => {
+        for (let turn = 0; turn < 9; turn++) await new Promise((done) => setTimeout(done))
+      }
+      const stat = async (): Promise<FileStat> => {
+        // The listing beside it is in long before.
+        await settle()
+        expect(levels.asked).toEqual(['/m'])
+        return new FileStat({ name: 'm', type: DIR })
+      }
+      const operand = at('/m')
+      const reads = new SiblingReads(() => 4, { first: firstRead(levels.readTree, undefined) })
+      await reads.stats(stat, [operand], () => opens)(operand)
+      await settle()
+      expect(levels.asked).toEqual(opens ? ['/m', '/m/a'] : ['/m'])
+      await reads.close()
+    },
+  )
+
+  it('asks for no stat of a line that ended before it', async () => {
+    const levels = new Levels({ '/m': ['f'] })
+    const ended = new AbortController()
+    const keepsStat = (): Promise<boolean> => {
+      ended.abort()
+      return Promise.resolve(false)
+    }
+    const stat = vi.fn(() => Promise.reject(new Error('unheard')))
+    const operand = at('/m')
+    const reads = new SiblingReads(() => 4, {
+      first: firstRead(levels.readTree, { ...limits({ '/': -1 }), keepsStat }),
+      signal: ended.signal,
+    })
+    await expect(reads.stats(stat, [operand])(operand)).rejects.toThrow('aborted')
+    expect(stat).not.toHaveBeenCalled()
+    expect(levels.asked).toEqual([])
     await reads.close()
   })
 

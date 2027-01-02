@@ -360,7 +360,7 @@ async def find_generic(
         # of.
         first=None
         if read_tree is None or local or streams
-        else first_read(read_tree, mounts, args.maxdepth),
+        else first_read(read_tree, mounts, None if prunes else args.maxdepth),
     )
     if stat_path is not None:
         stat_path = reads.stats(

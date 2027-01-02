@@ -60,7 +60,7 @@ function fakeReaddir(_client: null, path: PathSpec): Promise<string[]> {
   return Promise.resolve(entries)
 }
 
-function globSpec(virtual: string, prefix: string): PathSpec {
+function globSpec(virtual: string, prefix: string, rawPath?: string): PathSpec {
   const lastSlash = virtual.lastIndexOf('/')
   return new PathSpec({
     virtual,
@@ -68,6 +68,7 @@ function globSpec(virtual: string, prefix: string): PathSpec {
     vfsPath: stripSlash(virtual.slice(prefix.length)),
     pattern: virtual.slice(lastSlash + 1),
     resolved: false,
+    ...(rawPath === undefined ? {} : { rawPath }),
   })
 }
 
@@ -633,21 +634,37 @@ it('expands several words side by side', async () => {
 })
 
 // Twin of test_words_take_no_more_calls_at_once_than_the_mount.
-it.each([1, 2, 3])('takes no more than %i calls at once over several words', async (width) => {
+it.each([
+  [1, ['/notion/pages/*/*.json']],
+  [2, ['/notion/pages/*/*.json']],
+  [3, ['/notion/pages/*/*.json']],
+  // A word that ends in a slash looks at each match too.
+  [1, ['/notion/pages/*/', '/notion/*/*']],
+  [2, ['/notion/pages/*/', '/notion/*/*']],
+  [3, ['/notion/pages/*/', '/notion/*/*']],
+])('takes no more than %i calls at once over %j', async (width, words) => {
   let underWay = 0
   let most = 0
+  const call = async (): Promise<void> => {
+    most = Math.max(most, ++underWay)
+    for (let turn = 0; turn < 5; turn++) await Promise.resolve()
+    underWay--
+  }
   await resolveGlobWith(
     async (_: null, path) => {
-      most = Math.max(most, ++underWay)
-      for (let turn = 0; turn < 5; turn++) await Promise.resolve()
-      underWay--
+      await call()
       return fakeReaddir(null, path)
     },
     null,
-    Array.from({ length: 3 }, () => globSpec('/notion/pages/*/*.json', '/notion')),
+    [...words, ...words, ...words].map((word) =>
+      globSpec(word.replace(/\/$/, ''), '/notion', word),
+    ),
     undefined,
     -1,
-    undefined,
+    async (_: null, path) => {
+      await call()
+      return new FileStat({ name: path.virtual, type: FileType.DIRECTORY })
+    },
     undefined,
     undefined,
     undefined,

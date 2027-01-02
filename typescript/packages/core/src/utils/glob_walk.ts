@@ -327,6 +327,8 @@ export async function resolveGlobWith<A, I>(
   if (width > 1) {
     const calls = new ConcurrencyLimiter(width)
     readdir = within(calls, signal, readdir)
+    stat &&= within(calls, signal, stat)
+    targetStat &&= within(calls, signal, targetStat)
     exactStat &&= within(calls, signal, exactStat)
     statMany &&= within(calls, signal, statMany)
   }

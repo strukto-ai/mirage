@@ -461,6 +461,15 @@ class Limited extends Rounds {
   }
 }
 
+it('asks for a level at a time for a walk that prunes', async () => {
+  // What lies below a folder it passes over is none of its business.
+  const vfs = new Leveled()
+  await ran(vfs, 'find /m -maxdepth 3 -name x0 -prune -o -print')
+  const listed = vfs.calls.filter((call) => call.startsWith('readdir'))
+  expect(listed[0]).toBe('readdir:1 /m')
+  expect(listed.every((call) => call.startsWith('readdir:1 '))).toBe(true)
+})
+
 it.each(['du -s', 'ls -R', 'tree', 'find'])(
   '%s asks for no more ahead of itself than a limited walk reads',
   async (command) => {

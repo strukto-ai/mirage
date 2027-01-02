@@ -487,6 +487,9 @@ export class SiblingReads {
   private depth: number | undefined
   // How many subtrees to hold: one until it answers, then twice as many.
   private room = 1
+  // Whether the stat beside the walk's own first read is still out: what the
+  // read lists waits for it.
+  private unsure = false
   private readonly running = new Set<Promise<LevelOutcome>>()
   private readonly maxDepth: number | null
   readonly enters: ((virtual: string, row: FileStat) => boolean) | null
@@ -581,7 +584,8 @@ export class SiblingReads {
   /**
    * `stat` of a line's one operand, with the walk's first read below it asked
    * for at the same time: dropped when the operand turns out to be none the
-   * walk opens, and never asked where the stat costs no call, which tells first.
+   * walk opens, and never asked where the stat costs no call, which tells
+   * first. What it lists is read once the stat is in.
    */
   private besideStat<S extends FileStat | null>(
     stat: (path: PathSpec) => Promise<S>,
@@ -602,19 +606,24 @@ export class SiblingReads {
         return stat(path)
       begun = true
       if (await first.known(path)) return stat(path)
-      const asked = stat(path)
+      // It refuses a line that was ended, which a stat already out would hear
+      // of with nothing waiting for it.
       const place = this.enter(path)
       this.limit = first.limit(path)
       this.depth = first.depth
+      const asked = stat(path)
       const answer = this.ask(first.readTree, place, path, first.depth, true, true)
       this.pending.set(keyOf(place), { place, answer, own: true })
       let opened = false
+      this.unsure = true
       try {
         const row = await asked
         opened = row?.type === FileType.DIRECTORY && (opens === null || opens(path.virtual, row))
         return row
       } finally {
-        if (!opened) this.drop([keyOf(place)])
+        this.unsure = false
+        if (opened) this.fill(first.readTree)
+        else this.drop([keyOf(place)])
       }
     }
   }
@@ -834,7 +843,7 @@ export class SiblingReads {
    * no more subtrees than the mount reads at once.
    */
   private fill(readTree: ReadTree): void {
-    if (this.width === undefined || this.stopped?.aborted === true) return
+    if (this.width === undefined || this.unsure || this.stopped?.aborted === true) return
     const passed: string[] = []
     for (const [key, { place }] of this.pending)
       if (comparePlaces(place, this.at) < 0) passed.push(key)

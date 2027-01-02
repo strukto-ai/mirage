@@ -220,7 +220,11 @@ export function findWalk(
           first:
             local || streamed
               ? null
-              : firstRead(files.readTree, mounts, options.maxDepth ?? undefined),
+              : firstRead(
+                  files.readTree,
+                  mounts,
+                  prunes ? undefined : (options.maxDepth ?? undefined),
+                ),
           signal: files.signal,
         },
       )
