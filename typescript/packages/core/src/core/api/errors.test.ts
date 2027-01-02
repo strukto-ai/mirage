@@ -36,6 +36,12 @@ it.each([
   expect(withoutSecrets(text, ['a/b+c="d"'])).toBe('no *** here')
 })
 
+it('masks each character JSON has a short escape for', () => {
+  const secret = 'a\b\f\n\r\t"/\\z'
+  expect(withoutSecrets(JSON.stringify({ no: secret }), [secret])).toBe('{"no":"***"}')
+  expect(withoutSecrets(`no ${secret}`, [secret])).toBe('no ***')
+})
+
 it('masks one that holds another whole, and nothing for none', () => {
   expect(withoutSecrets('Bearer abc, abc, ab', ['abc', 'Bearer abc', ''])).toBe('***, ***, ab')
   expect(withoutSecrets('.* é', ['.*', 'é'])).toBe('*** ***')

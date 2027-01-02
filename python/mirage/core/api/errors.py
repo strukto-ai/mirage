@@ -98,6 +98,20 @@ def _hex(value: int, width: int) -> str:
     return re.sub("[a-f]", lambda m: f"[{m[0]}{m[0].upper()}]", digits)
 
 
+# What JSON writes after a backslash for the characters it has a short escape
+# for.
+ESCAPES = {
+    '"': '"',
+    "\\": r"\\",
+    "/": "/",
+    "\b": "b",
+    "\f": "f",
+    "\n": "n",
+    "\r": "r",
+    "\t": "t",
+}
+
+
 def _written(char: str) -> str:
     """A pattern for a character as a service may write it: as it is,
     percent-encoded, or as JSON escapes it."""
@@ -107,8 +121,10 @@ def _written(char: str) -> str:
     ]
     escaped = "".join(rf"\\u{_hex(unit, 4)}" for unit in units)
     percent = "".join(f"%{_hex(byte, 2)}" for byte in char.encode())
-    slash = r"\\?" if char in '"/\\' else ""
-    return f"(?:{slash}{re.escape(char)}|{percent}|{escaped})"
+    ways = [re.escape(char), percent, escaped]
+    if char in ESCAPES:
+        ways.insert(0, rf"\\{ESCAPES[char]}")
+    return f"(?:{'|'.join(ways)})"
 
 
 def without_secrets(text: str, secrets: Iterable[str]) -> str:

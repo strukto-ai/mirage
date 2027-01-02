@@ -336,7 +336,7 @@ async def test_a_graphql_reply_as_deep_as_it_may_be_is_written_whole(
     monkeypatch.setattr(
         GraphQLClient,
         "_request",
-        AsyncMock(return_value=ApiResponse(body, 200, {})),
+        AsyncMock(return_value=(ApiResponse(body, 200, {}), ())),
     )
     app = build_app()
     async with AsyncClient(

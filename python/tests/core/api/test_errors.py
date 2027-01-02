@@ -12,6 +12,7 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import json
 import logging
 
 import pytest
@@ -47,6 +48,13 @@ def test_error_body_reads_a_json_object_and_nothing_else(caplog):
 )
 def test_masks_a_credential_however_it_is_written(text):
     assert without_secrets(text, ['a/b+c="d"']) == "no *** here"
+
+
+def test_masks_each_character_json_has_a_short_escape_for():
+    secret = 'a\b\f\n\r\t"/\\z'
+    said = json.dumps({"no": secret})
+    assert without_secrets(said, [secret]) == '{"no": "***"}'
+    assert without_secrets(f"no {secret}", [secret]) == "no ***"
 
 
 def test_masks_one_that_holds_another_whole_and_nothing_for_none():

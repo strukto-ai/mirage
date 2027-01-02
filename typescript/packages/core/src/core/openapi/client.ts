@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { apiRequest } from '../api/client.ts'
-import { ApiError, ResponseTooLargeError } from '../api/errors.ts'
+import { ApiError, headerSecrets, ResponseTooLargeError } from '../api/errors.ts'
 import type { OpenAPIConfig } from './config.ts'
 import { METHODS, MULTIPART_MEDIA, OCTET_MEDIA } from './constants.ts'
 import { MAX_REPLY } from '../api/constants.ts'
@@ -43,7 +43,7 @@ export class OpenAPIClient extends HTTPClient<OpenAPIConfig> {
     const headers = shared ? authHeaders(this.config.headers) : {}
     const carried = Object.keys(headers).length > 0
     const answer = (await apiRequest('GET', this.config.spec, {
-      errorOf: (response, body) => this.answeredError(response, body),
+      errorOf: (response, body) => this.answeredError(response, body, headerSecrets(headers)),
       headers,
       read: 'bytes_response',
       maxBodyBytes: MAX_REPLY,
@@ -162,7 +162,7 @@ export class OpenAPIClient extends HTTPClient<OpenAPIConfig> {
     return operationSpan('api.request', attributes, async (span) => {
       let answer
       try {
-        answer = await this.request(method, raw, query, headers, data, signal)
+        ;[answer] = await this.request(method, raw, query, headers, data, signal)
       } catch (error) {
         if ((error instanceof OpenAPIHTTPError || error instanceof ApiError) && error.status) {
           span.setAttribute('http.response.status_code', error.status)

@@ -74,13 +74,27 @@ function hex(value: number, width: number): string {
   return digits.replace(/[a-f]/g, (digit) => `[${digit}${digit.toUpperCase()}]`)
 }
 
+/** What JSON writes after a backslash for the characters it has a short escape for. */
+const ESCAPES: ReadonlyMap<string, string> = new Map([
+  ['"', '"'],
+  ['\\', '\\\\'],
+  ['/', '/'],
+  ['\b', 'b'],
+  ['\f', 'f'],
+  ['\n', 'n'],
+  ['\r', 'r'],
+  ['\t', 't'],
+])
+
 /** A pattern for a character as a service may write it: as it is, percent-encoded, or as JSON escapes it. */
 function written(char: string): string {
-  const plain = char.replace(/[$()*+./?[\\\]^{|}]/, '\\$&')
+  const plain = char.replace(/[$()*+./?[\\\]^{|}]/g, '\\$&')
   const bytes = Array.from(encodeText(char), (byte) => `%${hex(byte, 2)}`)
   const units = Array.from({ length: char.length }, (_, at) => char.charCodeAt(at))
   const escaped = units.map((unit) => `\\\\u${hex(unit, 4)}`)
-  return `(?:${/["/\\]/.test(char) ? '\\\\?' : ''}${plain}|${bytes.join('')}|${escaped.join('')})`
+  const short = ESCAPES.get(char)
+  const ways = [plain, bytes.join(''), escaped.join('')]
+  return `(?:${[...(short === undefined ? [] : [`\\\\${short}`]), ...ways].join('|')})`
 }
 
 /** What a service said with each of `secrets` replaced by `***`, however it wrote them; the longest first, so one that holds another is masked whole. */

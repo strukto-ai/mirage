@@ -141,7 +141,7 @@ class GraphQLClient(HTTPClient[GraphQLConfig]):
         }
         with operation_span("api.request", attributes) as span:
             try:
-                answer = await self._request(
+                answer, sent = await self._request(
                     "POST",
                     URL(self.config.base_url),
                     (),
@@ -181,7 +181,7 @@ class GraphQLClient(HTTPClient[GraphQLConfig]):
             errors = (
                 None
                 if said is None
-                else f"GraphQL errors: {brief_error(self._masked(said))}"
+                else f"GraphQL errors: {brief_error(self._masked(said, sent))}"
             )
             data = as_object(reply).get("data")
             if isinstance(data, dict):
@@ -191,10 +191,14 @@ class GraphQLClient(HTTPClient[GraphQLConfig]):
             raise GraphQLRequestError(errors or "invalid GraphQL response")
 
     def _http_error(
-        self, status: int, body: str, retry_after: str | None = None
+        self,
+        status: int,
+        body: str,
+        retry_after: str | None = None,
+        sent: tuple[str, ...] = (),
     ) -> _GraphQLHTTPError:
         # Reading JSON undoes its escapes, and so may write a credential out.
-        said = self._masked(_errors_in(error_body(body)) or body)
+        said = self._masked(_errors_in(error_body(body)) or body, sent)
         return _GraphQLHTTPError(
             http_message(status, brief_error(said), retry_after), status
         )

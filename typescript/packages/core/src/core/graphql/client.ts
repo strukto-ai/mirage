@@ -81,9 +81,9 @@ export class GraphQLClient extends HTTPClient<GraphQLConfig> {
   ): Promise<GraphQLAnswer> {
     const attributes = { 'mirage.api.kind': 'graphql', 'http.request.method': 'POST' }
     return operationSpan('api.request', attributes, async (span) => {
-      let answer
+      let answer, sent
       try {
-        answer = await this.request(
+        ;[answer, sent] = await this.request(
           'POST',
           this.config.baseUrl,
           [],
@@ -115,7 +115,7 @@ export class GraphQLClient extends HTTPClient<GraphQLConfig> {
         throw new GraphQLRequestError('invalid GraphQL response')
       }
       const said = errorsIn(reply)
-      const errors = said === null ? null : `GraphQL errors: ${briefError(this.masked(said))}`
+      const errors = said === null ? null : `GraphQL errors: ${briefError(this.masked(said, sent))}`
       const { data } = asObject(reply)
       if (isRecord(data)) {
         if (errors !== null) failOperation(span)
@@ -129,11 +129,12 @@ export class GraphQLClient extends HTTPClient<GraphQLConfig> {
     status: number,
     body: string,
     retryAfter: string | null = null,
+    sent: readonly string[] = [],
   ): GraphQLHTTPError {
     let said = body
     try {
       // Reading JSON undoes its escapes, and so may write a credential out.
-      said = this.masked(errorsIn(JSON.parse(body) as JsonValue) ?? body)
+      said = this.masked(errorsIn(JSON.parse(body) as JsonValue) ?? body, sent)
     } catch {
       logger.debug?.('an error body is not JSON')
     }

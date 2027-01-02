@@ -30,9 +30,6 @@ export abstract class HTTPClient<Config extends HTTPConfig> extends BackendClien
 
   readonly grant: GrantTokenManager | null
 
-  /** What the grant's calls carried, which a reply may echo: a call may still be waiting that carried the token before. */
-  private bearers: readonly string[] = []
-
   constructor(config: Config) {
     super()
     this.config = config
@@ -44,7 +41,8 @@ export abstract class HTTPClient<Config extends HTTPConfig> extends BackendClien
 
   /**
    * Send one request; with `oauth`, carrying the grant's token, renewed and
-   * sent once more when the service answers 401.
+   * sent once more when the service answers 401. Returns what it answered, and
+   * the credentials sent, which it may quote.
    */
   protected async request(
     method: string,
@@ -53,7 +51,7 @@ export abstract class HTTPClient<Config extends HTTPConfig> extends BackendClien
     headers: Readonly<Record<string, string>>,
     data: Uint8Array | null,
     signal?: AbortSignal,
-  ): Promise<ApiResponse> {
+  ): Promise<[ApiResponse, readonly string[]]> {
     const url = new URL(raw)
     if (url.origin !== new URL(this.config.baseUrl).origin)
       throw new Error(`${raw} is outside base_url`)
@@ -62,25 +60,23 @@ export abstract class HTTPClient<Config extends HTTPConfig> extends BackendClien
     url.search = joined([...query.filter(([name]) => !taken.has(name)), ...authPairs])
     const outgoing = merged(headers, authHeaders(this.config.headers, this.config.auth))
     const grant = this.grant
-    if (grant === null) return this.sent(method, url, outgoing, data, signal)
+    if (grant === null) {
+      const sent = headerSecrets(outgoing)
+      return [await this.sent(method, url, outgoing, data, sent, signal), sent]
+    }
     const [bearer, generation] = await grant.bearer(signal)
-    this.carry(bearer)
+    const carried = merged(outgoing, { Authorization: bearer })
+    const sent = headerSecrets(carried)
     try {
-      return await this.sent(
-        method,
-        url,
-        merged(outgoing, { Authorization: bearer }),
-        data,
-        signal,
-        true,
-      )
+      return [await this.sent(method, url, carried, data, sent, signal, true), sent]
     } catch (error) {
       if (!(error instanceof RenewGrant)) throw error
       grant.expire(generation)
     }
     const [renewed] = await grant.bearer(signal)
-    this.carry(renewed)
-    return this.sent(method, url, merged(outgoing, { Authorization: renewed }), data, signal)
+    const again = merged(outgoing, { Authorization: renewed })
+    const both = [...sent, ...headerSecrets(again)]
+    return [await this.sent(method, url, again, data, both, signal), both]
   }
 
   private async sent(
@@ -88,12 +84,15 @@ export abstract class HTTPClient<Config extends HTTPConfig> extends BackendClien
     url: URL,
     headers: Readonly<Record<string, string>>,
     data: Uint8Array | null,
+    sent: readonly string[],
     signal?: AbortSignal,
     renew = false,
   ): Promise<ApiResponse> {
     const answer = (await apiRequest(method, url.toString(), {
       errorOf: (response, body) =>
-        renew && response.status === 401 ? new RenewGrant() : this.answeredError(response, body),
+        renew && response.status === 401
+          ? new RenewGrant()
+          : this.answeredError(response, body, sent),
       headers,
       ...(data !== null ? { body: data as unknown as BodyInit } : {}),
       read: 'bytes_response',
@@ -108,33 +107,31 @@ export abstract class HTTPClient<Config extends HTTPConfig> extends BackendClien
     return answer
   }
 
-  private carry(bearer: string): void {
-    if (!this.bearers.includes(bearer)) this.bearers = [...this.bearers.slice(-1), bearer]
-  }
-
-  /** A service's words without the credentials it may echo: those configured, and those of the grant. */
-  protected masked(text: string): string {
+  /** A service's words without the credentials it may echo: those configured, and those its request carried in `sent`. */
+  protected masked(text: string, sent: readonly string[]): string {
     const { auth, headers } = this.config
     const secrets = Object.values(headers ?? {}).filter((one) => one.length >= MIN_SECRET_CHARS)
     if (auth !== undefined && auth !== null) secrets.push(auth.token)
-    const carried = this.bearers.map((Authorization) => ({ Authorization }))
-    return withoutSecrets(text, [
-      ...secrets,
-      ...[authHeaders(headers, auth), ...carried].flatMap(headerSecrets),
-    ])
+    return withoutSecrets(text, [...secrets, ...headerSecrets(authHeaders(headers, auth)), ...sent])
   }
 
   /** The error a reply with an error status is, in the service's own words. */
-  protected answeredError(response: Response, body: string): Error {
+  protected answeredError(response: Response, body: string, sent: readonly string[]): Error {
     const wait = response.headers.get('retry-after')
     return this.httpError(
       response.status,
-      this.masked(body.replace(/\n+$/, '')),
-      wait === null ? null : this.masked(wait),
+      this.masked(body.replace(/\n+$/, ''), sent),
+      wait === null ? null : this.masked(wait, sent),
+      sent,
     )
   }
 
-  protected httpError(status: number, _body: string, _retryAfter: string | null = null): Error {
+  protected httpError(
+    status: number,
+    _body: string,
+    _retryAfter: string | null = null,
+    _sent: readonly string[] = [],
+  ): Error {
     return new ApiError(`HTTP ${String(status)}`, status)
   }
 }

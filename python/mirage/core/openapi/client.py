@@ -18,7 +18,11 @@ from yarl import URL
 from mirage.auth.http import auth_headers, merged
 from mirage.core.api.client import api_request
 from mirage.core.api.constants import MAX_REPLY
-from mirage.core.api.errors import ApiError, ResponseTooLargeError
+from mirage.core.api.errors import (
+    ApiError,
+    ResponseTooLargeError,
+    header_secrets,
+)
 from mirage.core.api.http import HTTPClient, joined
 from mirage.core.api.types import ApiResponse
 from mirage.core.openapi.config import OpenAPIConfig
@@ -71,7 +75,9 @@ class OpenAPIClient(HTTPClient[OpenAPIConfig]):
         answer: ApiResponse = await api_request(
             "GET",
             self.config.spec,
-            error_of=self._error_of,
+            error_of=lambda response, text: self._error_of(
+                response, text, header_secrets(headers)
+            ),
             headers=headers,
             read="bytes_response",
             max_body_bytes=MAX_REPLY,
@@ -200,7 +206,11 @@ class OpenAPIClient(HTTPClient[OpenAPIConfig]):
         )
 
     def _http_error(
-        self, status: int, body: str, retry_after: str | None = None
+        self,
+        status: int,
+        body: str,
+        retry_after: str | None = None,
+        sent: tuple[str, ...] = (),
     ) -> OpenAPIHTTPError:
         return OpenAPIHTTPError(status, body, retry_after)
 
@@ -217,7 +227,7 @@ class OpenAPIClient(HTTPClient[OpenAPIConfig]):
             attributes["http.request.method"] = method.upper()
         with operation_span("api.request", attributes) as span:
             try:
-                answer = await self._request(
+                answer, _ = await self._request(
                     method, target, query, headers, data
                 )
             except (OpenAPIHTTPError, ApiError) as error:
