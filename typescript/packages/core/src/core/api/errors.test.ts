@@ -37,8 +37,9 @@ it.each([
 })
 
 it('masks each character JSON has a short escape for', () => {
-  const secret = 'a\b\f\n\r\t"/\\z'
-  expect(withoutSecrets(JSON.stringify({ no: secret }), [secret])).toBe('{"no":"***"}')
+  const said = String.raw`"a\b\f\n\r\t\"/\\z"`
+  const secret = JSON.parse(said) as string
+  expect(withoutSecrets(said, [secret])).toBe('"***"')
   expect(withoutSecrets(`no ${secret}`, [secret])).toBe('no ***')
 })
 
