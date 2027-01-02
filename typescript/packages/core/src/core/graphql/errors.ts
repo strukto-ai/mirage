@@ -12,15 +12,15 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-/** The GraphQL document could not be made into commands. */
+/** A GraphQL document or schema could not be made into commands. */
 export class GraphQLSpecError extends Error {
-  constructor(message: string) {
-    super(message)
+  constructor(message: string, options?: ErrorOptions) {
+    super(message, options)
     this.name = 'GraphQLSpecError'
   }
 }
 
-/** A GraphQL query failed. */
+/** A GraphQL operation failed. Its message is safe for the caller. */
 export class GraphQLRequestError extends Error {
   constructor(message: string) {
     super(message)

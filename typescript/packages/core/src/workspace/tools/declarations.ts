@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { JsonObject } from '../../types.ts'
-import { decodedPointer } from '../../core/openapi/spec.ts'
+import { decodedPointer } from '../../core/openapi/pointer.ts'
 import type { Operation } from './search/types.ts'
 import { isRecord } from '../../utils/records.ts'
 import { compareCodePoints } from '../../stdlib/str.ts'
@@ -162,9 +162,8 @@ function typeOf(schema: JsonObject): string {
 /** The description and TypeScript call signature in the JavaScript catalog. */
 export function declaration(fn: Operation): string {
   const args = typeOf(fn.inputSchema)
-  const output = fn.definition?.outputSchema
   let result = 'CallToolResult'
-  if (isRecord(output)) result += `<${typeOf(output)}>`
+  if (fn.resultSchema !== null) result += `<${typeOf(fn.resultSchema)}>`
   const description = fn.description.slice(0, LIMIT).trim()
   return (
     (description ? description + '\n\n' : '') +

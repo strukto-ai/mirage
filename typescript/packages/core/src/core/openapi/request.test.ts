@@ -322,6 +322,13 @@ describe('requestOf', () => {
     [{ sp: ['a b', 'c'] }, [['sp', 'a%20b%20c']]],
     [{ pp: ['a|b', 'c'] }, [['pp', 'a%7Cb%7Cc']]],
     [{ deep: { a: 'x y' } }, [['deep%5Ba%5D', 'x%20y']]],
+    [
+      { deep: ['a b', 'c'] },
+      [
+        ['deep%5B0%5D', 'a%20b'],
+        ['deep%5B1%5D', 'c'],
+      ],
+    ],
     [{ v: '\u00e9' }, [['v', '%C3%A9']]],
     [{ obj: { k: 'a,b' } }, [['obj', 'k,a%2Cb']]],
   ])('encodes a query item by item, then joins: %j', (args, query) => {
@@ -346,10 +353,11 @@ describe('requestOf', () => {
                 'application/x-www-form-urlencoded': {
                   schema: {
                     type: 'object',
-                    properties: { tags: {}, meta: {}, spread: {}, csv: {} },
+                    properties: { tags: {}, meta: {}, lines: {}, spread: {}, csv: {} },
                   },
                   encoding: {
                     meta: { style: 'deepObject', explode: true },
+                    lines: { style: 'deepObject', explode: true },
                     csv: { style: 'form', explode: false },
                   },
                 },
@@ -375,6 +383,7 @@ describe('requestOf', () => {
       requestOf(post, {
         tags: ['a b', 'c'],
         meta: { plan: 'pro' },
+        lines: [{ price: 'p_1', quantity: 2 }],
         spread: { k: 'v' },
         csv: ['a,b', 'c'],
       }).form,
@@ -382,6 +391,8 @@ describe('requestOf', () => {
       ['tags', 'a%20b'],
       ['tags', 'c'],
       ['meta%5Bplan%5D', 'pro'],
+      ['lines%5B0%5D%5Bprice%5D', 'p_1'],
+      ['lines%5B0%5D%5Bquantity%5D', '2'],
       ['k', 'v'],
       ['csv', 'a%2Cb,c'],
     ])
@@ -436,6 +447,13 @@ function one(paths: Doc): OpenAPIOperation {
 }
 
 const bytes = (text: string): Uint8Array => new TextEncoder().encode(text)
+
+/** An operation that takes a body of one media type. */
+function raw(media: string, required: boolean, schema?: Doc): OpenAPIOperation {
+  const content = { [media]: schema === undefined ? {} : { schema } }
+  const requestBody = { content, required, description: 'What to store.' }
+  return one({ '/blob': { put: { summary: 's', requestBody } } })
+}
 
 describe('requestOf beyond JSON and forms', () => {
   it('makes an undeclared path placeholder a required string', () => {
@@ -585,13 +603,90 @@ describe('requestOf beyond JSON and forms', () => {
     expect([request.jsonBody, request.form, request.raw]).toEqual([null, null, null])
   })
 
-  it('sends the raw bytes given for a body of another type', () => {
-    const op = one({
-      '/blob': { put: { summary: 's', requestBody: { content: { 'image/*': {} } } } },
+  it('sends a multipart field in the style its encoding names, as a form would', () => {
+    const properties = {
+      file: { type: 'string', format: 'binary' },
+      expand: { type: 'array', items: { type: 'string' } },
+      link: { type: 'object' },
+      csv: { type: 'array' },
+      piped: { type: 'array' },
+      each: { type: 'array' },
+    }
+    const encoding = {
+      file: { style: 'form', contentType: 'image/png' },
+      expand: { style: 'deepObject', explode: true },
+      link: { style: 'deepObject', explode: true, contentType: 'application/json' },
+      csv: { explode: false },
+      piped: { style: 'pipeDelimited', explode: false },
+      each: { explode: true },
+    }
+    const content = { 'multipart/form-data': { schema: { type: 'object', properties }, encoding } }
+    const op = one({ '/files': { post: { summary: 's', requestBody: { content } } } })
+    const args = {
+      file: '/a.png',
+      expand: ['a b', 'c'],
+      link: { create: true },
+      csv: ['x', 'y'],
+      piped: ['x', 'y'],
+      each: ['x', 'y'],
+    }
+    const { parts } = requestOf(op, args, { file: [['a.png', bytes('P')]] })
+    expect(
+      parts?.map(({ name, data, contentType }) => [
+        name,
+        new TextDecoder().decode(data),
+        contentType,
+      ]),
+    ).toEqual([
+      ['file', 'P', 'image/png'],
+      ['expand[0]', 'a b', null],
+      ['expand[1]', 'c', null],
+      ['link[create]', 'true', null],
+      ['csv', 'x,y', null],
+      ['piped', 'x|y', null],
+      ['each', 'x', null],
+      ['each', 'y', null],
+    ])
+  })
+
+  const whole = { key: 'body', location: 'body_whole', name: 'body', explode: false }
+
+  it.each([
+    ['image/*', 'application/octet-stream'],
+    ['application/pdf', 'application/pdf'],
+  ])('takes a file for a %s body, or standard input', (media, sent) => {
+    const op = raw(media, false, { type: 'string', format: 'binary' })
+    expect([op.body, op.bindings]).toEqual([media, [{ ...whole, style: 'file' }]])
+    expect(op.inputSchema).toEqual({
+      type: 'object',
+      properties: {
+        body: {
+          type: 'string',
+          description: `What to store. Sent as ${sent}. (a workspace file)`,
+        },
+      },
     })
-    expect([op.body, op.bindings]).toEqual(['image/*', []])
+    const files = { body: [['a.png', bytes('PNG')] as const] }
+    expect(requestOf(op, { body: '/a.png' }, files).raw).toEqual(bytes('PNG'))
     expect(requestOf(op, {}, {}, bytes('PNG')).raw).toEqual(bytes('PNG'))
     expect(requestOf(op, {}).raw).toBeNull()
+  })
+
+  it.each([
+    'text/csv',
+    'application/xml',
+    'application/rss+xml; charset=utf-8',
+    'application/yaml',
+  ])('takes the text of a %s body', (media) => {
+    const op = raw(media, true, { type: 'object', properties: { a: {} } })
+    expect([op.body, op.bindings]).toEqual([media, [{ ...whole, style: null }]])
+    expect(op.inputSchema.properties).toEqual({
+      body: { type: 'string', description: `What to store. Sent as ${media}.` },
+    })
+    expect(requestOf(op, { body: 'é,1' }).raw).toEqual(bytes('é,1'))
+    expect(requestOf(op, {}, {}, bytes('a,1')).raw).toEqual(bytes('a,1'))
+    expect(() => requestOf(op, {})).toThrow("missing 'body'")
+    expect(() => requestOf(op, { body: null })).toThrow("missing 'body'")
   })
 
   it('prefers JSON over multipart and multipart over raw', () => {

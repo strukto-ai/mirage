@@ -15,6 +15,7 @@
 import { expect, it } from 'vitest'
 import { loadWorkspaceConfig } from '../../../config.ts'
 import { GraphQLSpecError } from '../../../core/graphql/errors.ts'
+import { schemaFromSdl } from '../../../core/graphql/schema.ts'
 import { buildSource } from '../../../core/graphql/spec.ts'
 import { SessionProfile } from '../../../policy/profile.ts'
 import { toStateDict } from '../../../workspace/snapshot/state.ts'
@@ -23,10 +24,10 @@ import { cliSpecFor, registerCliSpec } from '../specs.ts'
 import { buildCli } from './index.ts'
 
 const DOCUMENT = 'query GetTeam($teamId: ID!) { team(id: $teamId) { name } }'
-const CONFIG = { base_url: 'https://example.invalid/graphql' }
+/** Nothing listens there, so no endpoint describes its schema. */
+const CONFIG = { base_url: 'http://127.0.0.1:9/graphql' }
 
-it.each(['untyped', 'typed', 'embedded'])('restores alias and policy (%s)', async (mode) => {
-  const typed = mode !== 'untyped'
+it.each([false, true])('restores alias and policy (typed: %s)', async (typed) => {
   const schema = 'type Query { team(id: ID!): Team! } type Team { name: String! }'
   const config = typed ? { ...CONFIG, schema_sdl: schema } : CONFIG
   const ws = new Workspace({})
@@ -45,16 +46,11 @@ it.each(['untyped', 'typed', 'embedded'])('restores alias and policy (%s)', asyn
     await ws.close()
   }
   const entry = state.tools[0]
-  if (!entry?.config) throw new Error('missing GraphQL tool')
-  if (mode === 'embedded') {
-    delete entry.schema_sdl
-    entry.config = { baseUrl: CONFIG.base_url, schemaSdl: schema }
-  } else {
-    expect(entry.config.base_url).toBe(CONFIG.base_url)
-    expect(entry.config).not.toHaveProperty('schemaSdl')
-    expect(entry.config).not.toHaveProperty('schema_sdl')
-    expect(entry.schema_sdl).toBe(typed ? schema : undefined)
-  }
+  expect(entry?.config).toEqual({ ...CONFIG, ...(typed ? { schema_sdl: schema } : {}) })
+  expect(entry?.graphql).toMatchObject({
+    document: DOCUMENT,
+    operations: [{ name: 'get-team', operation_id: 'GetTeam', selection: null, write: false }],
+  })
   const restored = await Workspace.fromState(state)
   try {
     expect(await restored.tools.list()).toMatchObject([
@@ -88,39 +84,31 @@ it.each(['untyped', 'typed', 'embedded'])('restores alias and policy (%s)', asyn
   }
 })
 
-it.each([
-  { override: undefined, expected: { type: 'integer' } },
-  {
-    override: { ...CONFIG, schema_sdl: 'type Query { score: String! }' },
-    expected: { type: 'string' },
-  },
-  { override: CONFIG, expected: {} },
-])(
-  'keeps a direct source schema unless config is replaced: $expected',
-  async ({ override, expected }) => {
-    const source = buildSource('query Scores { score }', 'type Query { score: Int! }')
-    const ws = new Workspace({})
-    let state
+it('keeps the types a source was built with, whatever config replaces its own', async () => {
+  const schema = schemaFromSdl('type Query { score: Int! }')
+  const source = buildSource('query Scores { score }', schema)
+  const ws = new Workspace({})
+  let state
+  try {
+    ws.registerCli('tracker', buildCli(source), CONFIG)
+    state = await toStateDict(ws)
+  } finally {
+    await ws.close()
+  }
+  const replaced = { ...CONFIG, schema_sdl: 'type Query { score: String! }' }
+  for (const configs of [{}, { tracker: replaced }]) {
+    const restored = await Workspace.fromState(state, {}, {}, configs)
     try {
-      ws.registerCli('tracker', buildCli(source), CONFIG)
-      const [original] = await ws.tools.search('Scores')
-      expect(original?.outputSchema).toEqual({
+      const [hit] = await restored.tools.search('Scores')
+      expect(hit?.outputSchema).toEqual({
         type: 'object',
         properties: { score: { type: 'integer' } },
       })
-      state = await toStateDict(ws)
-    } finally {
-      await ws.close()
-    }
-    const restored = await Workspace.fromState(state, {}, {}, override ? { tracker: override } : {})
-    try {
-      const [hit] = await restored.tools.search('Scores')
-      expect(hit?.outputSchema).toEqual({ type: 'object', properties: { score: expected } })
     } finally {
       await restored.close()
     }
-  },
-)
+  }
+})
 
 it('copies a direct source schema without a CLI', async () => {
   const ws = new Workspace(
@@ -128,7 +116,7 @@ it('copies a direct source schema without a CLI', async () => {
     {
       tools: {
         tracker: {
-          spec: buildSource('query Scores { score }', 'type Query { score: Int! }'),
+          spec: buildSource('query Scores { score }', schemaFromSdl('type Query { score: Int! }')),
           config: CONFIG,
           interfaces: { alias: 'tracker', shell: false, mcp: true, codeMode: true },
         },
@@ -150,22 +138,6 @@ it('copies a direct source schema without a CLI', async () => {
   } finally {
     await ws.close()
   }
-})
-
-it('refuses an ambiguous GraphQL schema in a snapshot', async () => {
-  const ws = new Workspace({})
-  let state
-  try {
-    const source = buildSource('query Scores { score }', 'type Query { score: Int! }')
-    ws.registerCli('tracker', buildCli(source), CONFIG)
-    state = await toStateDict(ws)
-  } finally {
-    await ws.close()
-  }
-  const entry = state.tools[0]
-  if (!entry?.config) throw new Error('missing GraphQL tool')
-  entry.config.schemaSdl = 'type Query { score: String! }'
-  await expect(Workspace.fromState(state)).rejects.toThrow('duplicate GraphQL schema_sdl')
 })
 
 it('requires a document and usable options', async () => {
@@ -243,4 +215,12 @@ it('rejects conflicting schema spellings even for a shell-disabled query', async
   } finally {
     await ws.close()
   }
+})
+
+it('marks the commands that write', () => {
+  const { handlers } = buildCli(buildSource('query Team { team } mutation AddTeam { add }'))
+  expect(Object.entries(handlers).map(([name, { write }]) => [name, write])).toEqual([
+    ['team', false],
+    ['add-team', true],
+  ])
 })

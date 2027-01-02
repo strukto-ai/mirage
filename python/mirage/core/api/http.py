@@ -23,8 +23,12 @@ from mirage.auth.oauth.grant import GrantTokenManager
 from mirage.core.api.base import SessionClient
 from mirage.core.api.client import api_request
 from mirage.core.api.config import HTTPConfig
-from mirage.core.api.constants import MAX_REPLY
-from mirage.core.api.errors import ApiError
+from mirage.core.api.constants import MAX_REPLY, MIN_SECRET_CHARS
+from mirage.core.api.errors import (
+    ApiError,
+    header_secrets,
+    without_secrets,
+)
 from mirage.core.api.types import ApiResponse
 
 _Config = TypeVar("_Config", bound=HTTPConfig)
@@ -62,9 +66,14 @@ class HTTPClient(SessionClient, Generic[_Config]):
         query: Iterable[tuple[str, str]],
         headers: Mapping[str, str],
         data: bytes | None,
-    ) -> ApiResponse:
+    ) -> tuple[ApiResponse, tuple[str, ...]]:
         """Send one request; with ``oauth``, carrying the grant's token,
-        renewed and sent once more when the service answers 401."""
+        renewed and sent once more when the service answers 401.
+
+        Returns:
+            tuple[ApiResponse, tuple[str, ...]]: what it answered, and the
+                credentials sent, which it may quote.
+        """
         if target.origin() != URL(self.config.base_url).origin():
             raise ValueError(f"{target} is outside base_url")
         auth_pairs = auth_query(self.config.auth)
@@ -76,22 +85,22 @@ class HTTPClient(SessionClient, Generic[_Config]):
         configured = auth_headers(self.config.headers, self.config.auth)
         outgoing = merged(headers, configured)
         if self.grant is None:
-            return await self._sent(method, url, outgoing, data)
+            sent = header_secrets(outgoing)
+            return await self._sent(method, url, outgoing, data, sent), sent
         bearer, generation = await self.grant.bearer()
+        carried = merged(outgoing, {"Authorization": bearer})
+        sent = header_secrets(carried)
         try:
-            return await self._sent(
-                method,
-                url,
-                merged(outgoing, {"Authorization": bearer}),
-                data,
-                renew=True,
+            answer = await self._sent(
+                method, url, carried, data, sent, renew=True
             )
+            return answer, sent
         except _RenewGrant:
             self.grant.expire(generation)
         bearer, _ = await self.grant.bearer()
-        return await self._sent(
-            method, url, merged(outgoing, {"Authorization": bearer}), data
-        )
+        carried = merged(outgoing, {"Authorization": bearer})
+        sent += header_secrets(carried)
+        return await self._sent(method, url, carried, data, sent), sent
 
     async def _sent(
         self,
@@ -99,13 +108,14 @@ class HTTPClient(SessionClient, Generic[_Config]):
         url: URL,
         headers: Mapping[str, str],
         data: bytes | None,
+        sent: tuple[str, ...],
         *,
         renew: bool = False,
     ) -> ApiResponse:
         def error_of(response: aiohttp.ClientResponse, text: str) -> Exception:
             if renew and response.status == 401:
                 return _RenewGrant()
-            return self._error_of(response, text)
+            return self._error_of(response, text, sent)
 
         try:
             answer: ApiResponse = await api_request(
@@ -128,11 +138,48 @@ class HTTPClient(SessionClient, Generic[_Config]):
         return answer
 
     def _error_of(
-        self, response: aiohttp.ClientResponse, text: str
+        self,
+        response: aiohttp.ClientResponse,
+        text: str,
+        sent: tuple[str, ...],
     ) -> Exception:
-        return self._http_error(response.status, text.rstrip("\n"))
+        """The error a reply with an error status is, in the service's own
+        words."""
+        wait = response.headers.get("Retry-After")
+        return self._http_error(
+            response.status,
+            self._masked(text.rstrip("\n"), sent),
+            None if wait is None else self._masked(wait, sent),
+            sent,
+        )
 
-    def _http_error(self, status: int, body: str) -> Exception:
+    def _masked(self, text: str, sent: tuple[str, ...]) -> str:
+        """A service's words without the credentials it may echo: those
+        configured, and those its request carried.
+
+        Args:
+            text (str): what the service said.
+            sent (tuple[str, ...]): what the request it answers carried.
+        """
+        secrets = [
+            value
+            for one in (self.config.headers or {}).values()
+            if len(value := one.get_secret_value()) >= MIN_SECRET_CHARS
+        ]
+        if self.config.auth is not None:
+            secrets.append(self.config.auth.token.get_secret_value())
+        configured = auth_headers(self.config.headers, self.config.auth)
+        return without_secrets(
+            text, [*secrets, *header_secrets(configured), *sent]
+        )
+
+    def _http_error(
+        self,
+        status: int,
+        body: str,
+        retry_after: str | None = None,
+        sent: tuple[str, ...] = (),
+    ) -> Exception:
         return ApiError(f"HTTP {status}", status)
 
 

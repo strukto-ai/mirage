@@ -30,8 +30,8 @@ export interface OpenAPIBinding {
    * How a param's value is written (`form`, `deepObject`, `pipeDelimited`,
    * `spaceDelimited` in the query, `simple` in the path or a header, `form`
    * in a cookie, `json` for a param the spec writes as JSON `content`);
-   * `file` for a multipart part that is a file; null for any other body
-   * property.
+   * `file` for a workspace file, a multipart part or the whole body; null for
+   * any other body input.
    */
   readonly style: string | null
   /** Whether a list or object spreads over several keys (`form`) or values (`simple`). */
@@ -45,8 +45,8 @@ export interface OpenAPIBinding {
  * operationId (null without one), summary then
  * description, upper-case method, path template, the JSON schema of its
  * flattened object, where each key goes, and its body's media type as the
- * spec writes it: JSON, a form, multipart, or any other, whose bytes come
- * from standard input (null for none).
+ * spec writes it: JSON, a form, multipart, or any other, sent as the text or
+ * the file given (null for none).
  */
 export interface OpenAPIOperation {
   readonly name: string
@@ -95,6 +95,13 @@ export interface OpenAPIRequest {
   readonly hasBody: boolean
   readonly parts: readonly OpenAPIPart[] | null
   readonly raw: Uint8Array | null
+}
+
+/** A file a tool call answered with: where it is, its media type and its bytes. */
+export interface OpenAPIFile {
+  readonly url: string
+  readonly mediaType: string
+  readonly data: Uint8Array
 }
 
 /**

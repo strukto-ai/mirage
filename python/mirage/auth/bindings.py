@@ -19,6 +19,7 @@ from mirage.auth.constants import CONNECTION_PROVIDERS
 from mirage.auth.errors import InvalidConnection
 from mirage.auth.types import Connection, ConnectionProvider
 from mirage.auth.validation import validate_connection
+from mirage.core.api.constants import HTTP_URL
 
 
 def infer_vfs(kind: str) -> str:
@@ -42,6 +43,9 @@ def connection_source(kind: str, fields: Mapping[str, Any]) -> dict[str, str]:
     """
     url = fields.get("url")
     spec = fields.get("spec")
+    endpoint = fields.get("base_url")
+    if kind == "graphql" and isinstance(endpoint, str):
+        return {"graphql": endpoint}
     if kind == "mcp" and isinstance(url, str):
         return {"mcp": url}
     if kind == "openapi" and isinstance(spec, str):
@@ -128,7 +132,12 @@ def tool_target(
     if isinstance(source, str):
         source = connection_source(source, fields)
     document = source.get("graphql")
-    if kind == "graphql" and isinstance(document, str) and document.strip():
+    if (
+        kind == "graphql"
+        and isinstance(document, str)
+        and document.strip()
+        and not HTTP_URL.fullmatch(document.strip())
+    ):
         expected = {"graphql": document}
     elif provider.cli is not None:
         expected = {"cli": provider.cli}

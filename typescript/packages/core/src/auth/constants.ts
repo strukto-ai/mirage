@@ -28,7 +28,7 @@ export const CONNECTION_PROVIDERS: ReadonlyMap<string, ConnectionProvider> = new
     {
       credential: 'token',
       endpoints: ['base_url'],
-      tool: ['schema_sdl'],
+      tool: ['schema_sdl', 'operations'],
       authTypes: CONNECTION_AUTH_TYPES,
     },
   ],

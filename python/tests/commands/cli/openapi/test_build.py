@@ -60,23 +60,25 @@ def test_only_a_reading_method_is_not_a_write():
     }
 
 
-def test_two_operations_that_become_one_command_are_refused():
+def test_an_operation_whose_command_is_taken_reads_its_method_and_path():
     spec = copy.deepcopy(SPEC)
     spec["paths"]["/items"]["get"]["operationId"] = "create_item"
-    with pytest.raises(OpenAPISpecError) as caught:
-        build_cli(build_source(spec))
-    assert str(caught.value) == (
-        "operations 'create_item' and 'createItem' both become 'create-item'"
-    )
+    leaves = build_cli(build_source(spec)).spec.subcommands
+    assert [leaf.name for leaf in leaves][:2] == ["create-item", "post-items"]
 
 
-def test_operations_without_an_id_are_named_by_method_and_path():
-    paths = {p: {"get": {"description": "s"}} for p in ("/a-b", "/a/b")}
-    with pytest.raises(OpenAPISpecError) as caught:
-        build_cli(build_source({"openapi": "3.0.0", "paths": paths}))
-    assert str(caught.value) == (
-        "operations 'GET /a-b' and 'GET /a/b' both become 'get-a-b'"
-    )
+def test_operations_whose_method_and_path_read_the_same_are_numbered():
+    paths = {
+        p: {"get": {"description": "s"}} for p in ("/a-b", "/a/b", "/a_b")
+    }
+    leaves = build_cli(
+        build_source({"openapi": "3.0.0", "paths": paths})
+    ).spec.subcommands
+    assert [leaf.name for leaf in leaves] == [
+        "get-a-b",
+        "get-a-b-2",
+        "get-a-b-3",
+    ]
 
 
 def test_a_nullable_file_list_takes_its_option_again_for_each_file():
@@ -214,8 +216,8 @@ async def test_a_given_document_is_used_as_is():
         ({}, None),
         (
             {"unsupported": "refuse"},
-            "operations that cannot become commands: get-health (no "
-            "description)",
+            "operations that cannot become commands: trace-health (TRACE "
+            "method)",
         ),
     ],
 )
@@ -225,7 +227,7 @@ async def test_openapi_cli_passes_base_url_and_unsupported(
     url = "https://api.open-meteo.com/v1"
     get = {"operationId": "getForecast", "description": "s"}
     get["servers"] = [{"url": url}]
-    paths = {"/forecast": {"get": get}, "/health": {"get": {}}}
+    paths = {"/forecast": {"get": get}, "/health": {"trace": {}}}
     document = {"openapi": "3.0.0", "paths": paths}
     config = {"spec": "./m.json", "base_url": url, **unsupported}
     if refusal is None:
@@ -235,6 +237,47 @@ async def test_openapi_cli_passes_base_url_and_unsupported(
     with pytest.raises(OpenAPISpecError) as caught:
         await openapi_cli(config, document)
     assert str(caught.value) == refusal
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "sends, keys",
+    [
+        ({}, ["Api-Version", "key", "X-Api-Key", "q"]),
+        (
+            {"headers": {"api-version": "2026-01-01"}},
+            ["key", "X-Api-Key", "q"],
+        ),
+        (
+            {"auth": {"type": "header", "name": "x-api-key", "token": "t"}},
+            ["Api-Version", "key", "q"],
+        ),
+        (
+            {"auth": {"type": "query", "name": "key", "token": "t"}},
+            ["Api-Version", "X-Api-Key", "q"],
+        ),
+    ],
+)
+async def test_no_command_asks_for_a_value_every_call_carries(sends, keys):
+    required = {"required": True, "schema": {"type": "string"}}
+    parameters = [
+        {"name": "Api-Version", "in": "header", **required},
+        {"name": "key", "in": "query", **required},
+        {"name": "X-Api-Key", "in": "header", **required},
+        {"name": "q", "in": "query", **required},
+    ]
+    document = {
+        "openapi": "3.1.0",
+        "paths": {"/x": {"get": {"parameters": parameters}}},
+    }
+    config = {
+        "spec": "./x.json",
+        "base_url": "https://api.example.org",
+        **sends,
+    }
+    (op,) = (await discover_source(config, document)).operations
+    assert list(op.input_schema["properties"]) == keys
+    assert op.input_schema["required"] == keys
 
 
 @pytest.mark.asyncio
@@ -288,7 +331,9 @@ async def test_a_spec_that_cannot_be_fetched_is_refused():
             await openapi_cli(
                 {"spec": f"{fake.url}/gone/missing", "base_url": fake.url}
             )
-    assert str(caught.value) == "cannot read the spec: HTTP 404"
+    assert str(caught.value) == (
+        'cannot read the spec: HTTP 404: {"error":"no such item"}'
+    )
 
 
 @pytest.mark.asyncio

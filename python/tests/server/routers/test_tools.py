@@ -245,7 +245,7 @@ async def test_http_search_describes_only_installed_graphql_queries():
     async with AsyncClient(
         transport=ASGITransport(app=app), base_url="http://test"
     ) as client:
-        config = {"base_url": "https://example.invalid/graphql"}
+        config = {"base_url": "http://127.0.0.1:9/graphql"}
         query = "query ListTeams($first: Int!) { groups: teams(first: $first) { id } }"
         tracker = {
             "source": {"graphql": query},
@@ -259,15 +259,17 @@ async def test_http_search_describes_only_installed_graphql_queries():
         assert created.status_code == 201, created.text
         wid = created.json()["id"]
         invalid = {
-            "source": {
-                "graphql": query + " mutation RemoveTeam { removeTeam }"
-            },
+            "source": {"graphql": query + " subscription Teams { teams }"},
             "config": config,
         }
         rejected = await client.post(
             f"/v1/workspaces/{wid}/tools", json={"tools": {"invalid": invalid}}
         )
         assert rejected.status_code == 400, rejected.text
+        assert rejected.json()["error"]["message"] == (
+            "tools.invalid: only GraphQL queries, mutations and fragments "
+            "are supported"
+        )
         found = await _tool(client, wid, "search", {"query": "ListTeams"})
         [match] = found["items"]
         assert match["source"] == "tracker"
@@ -288,7 +290,7 @@ async def test_http_search_describes_only_installed_graphql_queries():
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("cli", ["work", False])
-async def test_clone_rebuilds_graphql_results_from_replacement_config(
+async def test_clone_keeps_graphql_operations_whatever_config_it_gives(
     cli: str | bool,
 ) -> None:
     app = build_app()
@@ -297,7 +299,7 @@ async def test_clone_rebuilds_graphql_results_from_replacement_config(
     ) as client:
         wid = await _create_workspace(client)
         root = f"/v1/workspaces/{wid}"
-        endpoint = {"base_url": "https://example.invalid/graphql"}
+        endpoint = {"base_url": "http://127.0.0.1:9/graphql"}
         tracker = {
             "source": {"graphql": "query Scores { score }"},
             "config": {**endpoint, "schema_sdl": "type Query { score: Int! }"},
@@ -307,27 +309,18 @@ async def test_clone_rebuilds_graphql_results_from_replacement_config(
             f"{root}/tools", json={"tools": {"tracker": tracker}}
         )
         assert added.status_code == 204, added.text
-        for config, expected in (
-            (
-                {**endpoint, "schema_sdl": "type Query { score: String! }"},
-                {"type": "string"},
-            ),
-            (endpoint, {}),
-            ({**endpoint, "schema_sdl": "type Query { other: Int }"}, None),
-        ):
-            override = {"tools": {"tracker": {"config": config}}}
+        for override in ({}, {"tools": {"tracker": {"config": endpoint}}}):
             clone = await client.post(
                 f"{root}/clone", json={"override": override}
             )
-            if expected is None:
-                assert clone.status_code == 400, clone.text
-                continue
             assert clone.status_code == 201, clone.text
             found = await _tool(
                 client, clone.json()["id"], "search", {"query": "Scores"}
             )
             (hit,) = found["items"]
-            assert hit["outputSchema"]["properties"]["score"] == expected
+            assert hit["outputSchema"]["properties"]["score"] == {
+                "type": "integer"
+            }
             assert hit.get("cli") == ("work scores" if cli else None)
             assert hit["mcp"] == "mcp__tracker__scores"
     await app.state.registry.close_all()
@@ -343,7 +336,7 @@ async def test_a_graphql_reply_as_deep_as_it_may_be_is_written_whole(
     monkeypatch.setattr(
         GraphQLClient,
         "_request",
-        AsyncMock(return_value=ApiResponse(body, 200, {})),
+        AsyncMock(return_value=(ApiResponse(body, 200, {}), ())),
     )
     app = build_app()
     async with AsyncClient(
@@ -352,7 +345,7 @@ async def test_a_graphql_reply_as_deep_as_it_may_be_is_written_whole(
         wid = await _create_workspace(client)
         tracker = {
             "source": {"graphql": "query Scores { score }"},
-            "config": {"base_url": "https://example.invalid/graphql"},
+            "config": {"base_url": "http://127.0.0.1:9/graphql"},
             "interfaces": {"mcp": True},
         }
         added = await client.post(

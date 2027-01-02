@@ -27,6 +27,13 @@ export const MAX_MEMORY = 96 * 1024 * 1024
 /** The default decoded-byte ceiling for one buffered API reply. */
 export const MAX_BODY_BYTES = 64 * 1024 * 1024
 
+// About what JSON takes in memory beside its text: an object and each key of
+// one, a list and each item of one.
+export const OBJECT_BYTES = 56
+export const KEY_BYTES = 48
+export const LIST_BYTES = 32
+export const ITEM_BYTES = 8
+
 // What a spool keeps in memory before it moves to a file, and the block it
 // reads and writes that file in.
 export const SPOOL_MEMORY_LIMIT = 1024 * 1024

@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { describe, expect, it } from 'vitest'
-import { bodyKind, multipartBody, sentType } from './media.ts'
+import { answerText, bodyKind, multipartBody, sentType, typeOfFile } from './media.ts'
 
 describe('bodyKind', () => {
   it.each([
@@ -39,6 +39,37 @@ describe('sentType', () => {
     ['*/*', 'application/octet-stream'],
   ])('sends %s as %s', (media, sent) => {
     expect(sentType(media)).toBe(sent)
+  })
+})
+
+describe('answerText', () => {
+  it.each([
+    ['application/pdf', '%PDF-1.4\n', null],
+    ['Image/PNG; q=1', 'text', null],
+    ['font/woff2', 'text', null],
+    ['image/png', '', ''],
+    ['image/svg+xml', '<svg/>\n', '<svg/>'],
+    ['text/csv', 'a,b\n', 'a,b'],
+    ['application/octet-stream', 'text', 'text'],
+    ['', '%PDF-1.4', '%PDF-1.4'],
+  ])('reads %j holding %j as %j', (media, body, text) => {
+    expect(answerText(media, new TextEncoder().encode(body))).toBe(text)
+  })
+})
+
+describe('typeOfFile', () => {
+  it.each([
+    ['\x89PNG\r\n', 'image/png'],
+    ['\xff\xd8\xff\xe0', 'image/jpeg'],
+    ['GIF89a', 'image/gif'],
+    ['RIFF\n\x00\xff\x00WEBPVP8 ', 'image/webp'],
+    ['%PDF-1.7', 'application/pdf'],
+    ['RIFF\n\x00\xff\x00WAVE', 'application/octet-stream'],
+    [' %PDF-1.7', 'application/octet-stream'],
+    ['', 'application/octet-stream'],
+  ])('names a file that begins with %j %s', (head, media) => {
+    const bytes = Uint8Array.from(head, (char) => char.charCodeAt(0))
+    expect(typeOfFile(bytes)).toBe(media)
   })
 })
 

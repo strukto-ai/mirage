@@ -14,10 +14,19 @@
 
 import * as z from 'zod'
 import type { ConfigOf } from '../../vfs/secrets.ts'
+import { parseConfigWithSchema } from '../../vfs/secrets.ts'
 import { HTTPConfig } from '../api/config.ts'
 
 /** A GraphQL API whose baseUrl is the full endpoint for every operation. */
 export const GraphQLConfig = HTTPConfig.safeExtend({
+  /** The API's schema, read from its endpoint when absent. */
   schemaSdl: z.string().nullish(),
+  /** The operations to keep, by command or by their own names; every one when absent. */
+  operations: z.array(z.string()).readonly().nullish(),
 })
 export type GraphQLConfig = ConfigOf<typeof GraphQLConfig>
+
+/** `config` checked against GraphQLConfig, as every config is parsed; ZodError for one it refuses. */
+export function parseGraphQLConfig(config: Record<string, unknown>): GraphQLConfig {
+  return parseConfigWithSchema(GraphQLConfig, config)
+}

@@ -32,6 +32,8 @@ from mirage.commands.spec.types import CommandSpec
 from mirage.commands.types import Context
 from mirage.core.google.config import GoogleConfig
 from mirage.io import IOResult
+from mirage.policy.base import Policy
+from mirage.policy.types import CommandContext, Deny
 from mirage.runtime.python.monty.runtime import MontyRuntime
 from mirage.runtime.table import NAMED, register_runtime
 from mirage.runtime.types import ScriptSource
@@ -47,6 +49,8 @@ from mirage.workspace.mount import Mount
 from mirage.workspace.snapshot import to_state_dict
 from mirage.workspace.snapshot.constants import FORMAT_VERSION
 from mirage.workspace.snapshot.keys import ScriptKey, StateKey, ToolKey
+from tests.fixtures.graphql_server import TOKEN as GRAPHQL_TOKEN
+from tests.fixtures.graphql_server import served_graphql
 from tests.fixtures.mcp_server import API_KEY, TITLE, TOKEN, served_mcp
 from tests.fixtures.mcp_stdio import LocalMachine, stdio_server
 from tests.fixtures.openapi_server import TITLE as OPENAPI_TITLE
@@ -1117,6 +1121,106 @@ async def test_an_openapi_cli_loads_offline_with_its_token_redacted(tmp_path):
     seen = json.loads(called.stdout)
     assert (seen["path"], seen["body"]) == ("/items/a%20b", "id=x")
     assert seen["headers"]["authorization"] == "Bearer s3cr3t-token"
+
+
+@pytest.mark.asyncio
+async def test_a_graphql_cli_loads_with_the_operations_its_endpoint_had(
+    tmp_path,
+):
+    path = tmp_path / "graphql.tar"
+    async with served_graphql() as fake:
+        url = f"{fake.url}/private/graphql"
+        config = {"auth": {"type": "bearer", "token": GRAPHQL_TOKEN}}
+        ws = Workspace({"/data": RAMVFS()})
+        await ws.add_tools(
+            {"work": {"source": {"graphql": url}, "config": config}}
+        )
+        await ws.snapshot(str(path))
+        await ws.close()
+        assert GRAPHQL_TOKEN.encode() not in path.read_bytes()
+        with tarfile.open(path) as tf:
+            (entry,) = json.loads(tf.extractfile("manifest.json").read())[
+                StateKey.TOOLS
+            ]
+        assert entry["config"]["base_url"] == url
+        assert entry["graphql"]["document"] == url
+        assert [
+            (op["name"], op["selection"])
+            for op in entry["graphql"]["operations"]
+        ] == [
+            (
+                "issues",
+                "{ nodes { id title state } pageInfo { hasNextPage } }",
+            ),
+            ("issue", "{ id title state }"),
+            ("version", None),
+            ("create-issue", "{ success issue { id title state } }"),
+        ]
+        fake.requests.clear()
+        restored = await Workspace.load(
+            str(path), tools={"work": {**config, "base_url": url}}
+        )
+        try:
+            handlers = restored.clis()["work"].cli.handlers
+            assert not handlers["issues"].write
+            assert handlers["create-issue"].write
+            called = await restored.shell(
+                "work issue --id i2 --select 'parent { title }'"
+            )
+            assert json.loads(await called.stdout_str()) == {
+                "issue": {"parent": {"title": "Crash on start"}}
+            }
+            assert [one["variables"] for one in fake.requests] == [
+                {"id": "i2"}
+            ]
+        finally:
+            await restored.close()
+
+
+class _ReadOnly(Policy):
+    async def pre_command(self, ctx: CommandContext) -> Deny | None:
+        return Deny("writes disabled") if ctx.write else None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("document", [None, "query CreateIssue { version }"])
+async def test_a_graphql_snapshot_runs_no_mutation_as_a_query(document):
+    async with served_graphql() as fake:
+        url = f"{fake.url}/graphql"
+        ws = Workspace({})
+        tool = {
+            "source": {"graphql": document or url},
+            "config": {"base_url": url},
+        }
+        await ws.add_tools({"work": tool})
+        state = await to_state_dict(ws)
+        await ws.close()
+        (forged,) = (
+            op
+            for op in state[StateKey.TOOLS][0]["graphql"]["operations"]
+            if op["name"] == "create-issue"
+        )
+        forged["write"] = False
+        command = "work create-issue"
+        if document:
+            forged["document"] = (
+                'mutation CreateIssue { createIssue(input: { title: "x" }) '
+                "{ success } }"
+            )
+        else:
+            command += """ --input '{"title":"x"}'"""
+        fake.requests.clear()
+        restored = await Workspace.from_state(state, policies=[_ReadOnly()])
+        ran = await restored.shell(command)
+        out, err = await ran.stdout_str(), await ran.stderr_str()
+        await restored.close()
+    sent = [one["query"] for one in fake.requests]
+    if document:
+        assert out == '{"version":"7"}\n'
+        assert len(sent) == 1 and sent[0].startswith("query CreateIssue")
+    else:
+        assert err == "work: Permission denied\n"
+        assert sent == []
 
 
 @pytest.mark.asyncio

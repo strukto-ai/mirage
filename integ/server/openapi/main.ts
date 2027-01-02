@@ -14,6 +14,7 @@
 
 import { createServer } from 'node:http'
 import type { IncomingMessage, ServerResponse } from 'node:http'
+import { buildSchema, graphqlSync } from 'graphql'
 
 // The token both doors authenticate with: the code door as a bearer, the
 // YAML door as an X-Api-Key header. A call without it answers 401.
@@ -74,9 +75,13 @@ const SPEC = {
                 properties: {
                   name: { type: 'string', description: 'The new name.' },
                   metadata: { type: 'object' },
+                  expand: { type: 'array', items: { type: 'string' } },
                 },
               },
-              encoding: { metadata: { style: 'deepObject', explode: true } },
+              encoding: {
+                metadata: { style: 'deepObject', explode: true },
+                expand: { style: 'deepObject', explode: true },
+              },
             },
           },
         },
@@ -143,8 +148,10 @@ const SPEC = {
                   file: { type: 'string', format: 'binary', description: 'The file.' },
                   title: { type: 'string' },
                   tags: { type: 'array', items: { type: 'string' } },
+                  link: { type: 'object', description: 'A link to make.' },
                 },
               },
+              encoding: { link: { style: 'deepObject', explode: true } },
             },
           },
         },
@@ -158,8 +165,145 @@ const SPEC = {
         requestBody: { content: { 'application/octet-stream': {} } },
       },
     },
+    '/reports': {
+      post: {
+        operationId: 'importReport',
+        summary: 'Import a CSV report.',
+        requestBody: { required: true, content: { 'text/csv': { schema: { type: 'string' } } } },
+      },
+    },
+    '/pictures/{name}': {
+      get: {
+        operationId: 'getPicture',
+        summary: 'Read a picture.',
+        parameters: [{ name: 'name', in: 'path', required: true, schema: { type: 'string' } }],
+        responses: { 200: { description: 'The picture.', content: { 'image/png': {} } } },
+      },
+    },
     ...pagedPaths(),
   },
+}
+
+// The same kind of API as Swagger 2.0 describes one: its base path, a body
+// whose id is the service's own, a type that holds itself, and a query
+// parameter no tool input may be named after.
+const SWAGGER = {
+  swagger: '2.0',
+  info: { title: 'Integ Orders API', version: '1' },
+  basePath: '/v1',
+  consumes: ['application/json'],
+  paths: {
+    '/orders': {
+      get: {
+        operationId: 'listOrders',
+        summary: 'List the orders.',
+        parameters: [
+          {
+            name: 'filter[state]',
+            in: 'query',
+            description: 'Keep these.',
+            type: 'string',
+            enum: ['open', 'paid'],
+          },
+          {
+            name: 'ids',
+            in: 'query',
+            type: 'array',
+            items: { type: 'string' },
+            collectionFormat: 'multi',
+          },
+        ],
+      },
+      post: {
+        operationId: 'createOrder',
+        summary: 'Create an order.',
+        parameters: [
+          { name: 'order', in: 'body', required: true, schema: { $ref: '#/definitions/Order' } },
+        ],
+      },
+    },
+  },
+  definitions: {
+    Order: {
+      type: 'object',
+      required: ['id', 'total'],
+      properties: {
+        id: { type: 'string', readOnly: true },
+        total: { type: 'integer', description: 'In cents.' },
+        note: { type: 'string', 'x-nullable': true },
+        parent: { $ref: '#/definitions/Order' },
+      },
+    },
+  },
+}
+
+// A GraphQL API that describes itself, at /graphql.
+const BOARD = buildSchema(`
+  type Query {
+    "Find issues."
+    issues("How many." first: Int = 2, filter: IssueFilter): IssueConnection!
+    issue(id: ID!): Issue
+  }
+  type Mutation {
+    "Create an issue."
+    createIssue(input: CreateIssue!): IssuePayload!
+  }
+  type IssueConnection { nodes: [Issue!]! hasMore: Boolean! }
+  type Issue { id: ID! title: String! state: State! parent: Issue }
+  type IssuePayload { success: Boolean! issue: Issue }
+  enum State { OPEN DONE }
+  input IssueFilter { state: State "Part of the title." title: String }
+  input CreateIssue { title: String! state: State! = OPEN }
+`)
+
+interface Issue {
+  id: string
+  title: string
+  state: string
+  parent?: Issue
+}
+
+const CRASH: Issue = { id: 'i1', title: 'Crash on start', state: 'OPEN' }
+const ISSUES: readonly Issue[] = [
+  CRASH,
+  { id: 'i2', title: 'Slow search', state: 'DONE', parent: CRASH },
+  { id: 'i3', title: 'Crash on exit', state: 'OPEN' },
+]
+
+// What each query and mutation of BOARD answers. Nothing is kept: a created
+// issue is only in its own answer.
+const RESOLVED = {
+  issues: ({ first, filter }: { first: number; filter?: { state?: string; title?: string } }) => {
+    const found = ISSUES.filter(
+      (issue) =>
+        (filter?.state ?? issue.state) === issue.state && issue.title.includes(filter?.title ?? ''),
+    )
+    return { nodes: found.slice(0, first), hasMore: found.length > first }
+  },
+  issue: ({ id }: { id: string }) => {
+    const found = ISSUES.find((issue) => issue.id === id)
+    if (found === undefined) throw new Error(`no issue ${id}`)
+    return found
+  },
+  createIssue: ({ input }: { input: { title: string; state: string } }) => ({
+    success: true,
+    issue: { id: 'i4', ...input },
+  }),
+}
+
+function queried(text: string): unknown {
+  const { query, operationName, variables } = JSON.parse(text) as {
+    query: string
+    operationName: string
+    variables: Record<string, unknown>
+  }
+  return graphqlSync({
+    schema: BOARD,
+    source: query,
+    rootValue: RESOLVED,
+    operationName,
+    variableValues: variables,
+  })
 }
 
 // The records every /pages/ path serves, PAGE_SIZE a page unless a limit
@@ -263,13 +407,18 @@ function authorized(req: IncomingMessage): boolean {
 
 // Every call answers with what it received, its query and Content-Type as
 // sent; a name `missing` answers 404, a name `gone` 404 with no body, a
-// name `moved` a 301 to `/items/moved/` with its query.
+// name `moved` a 301 to `/items/moved/` with its query, a name `limited` a
+// 429 that quotes the token it was sent.
 async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
   const raw = req.url ?? '/'
   const cut = raw.indexOf('?')
   const path = cut === -1 ? raw : raw.slice(0, cut)
   if (path === '/openapi.json') {
     res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(SPEC))
+    return
+  }
+  if (path === '/swagger.json') {
+    res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(SWAGGER))
     return
   }
   // A client-credentials token endpoint for the integ OAuth client, issuing
@@ -307,6 +456,21 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
   }
   if (/\/gone(\/|$)/.test(path)) {
     res.writeHead(404).end()
+    return
+  }
+  if (/\/limited(\/|$)/.test(path)) {
+    const said = { error: 'slow down', token: TOKEN }
+    res.writeHead(429, { 'retry-after': '30' }).end(JSON.stringify(said))
+    return
+  }
+  if (path === '/graphql') {
+    res
+      .writeHead(200, { 'content-type': 'application/json' })
+      .end(JSON.stringify(queried(seen.body)))
+    return
+  }
+  if (path.startsWith('/pictures/')) {
+    res.writeHead(200, { 'content-type': 'image/png' }).end(Buffer.from('89504e470d0a', 'hex'))
     return
   }
   if (/\/moved$/.test(path)) {

@@ -26,7 +26,6 @@ from mirage.types import PathSpec
 
 
 async def call_operation(
-    document: str,
     operation: GraphQLOperation,
     inputs: tuple[FlagInput, ...],
     client: GraphQLClient,
@@ -34,29 +33,32 @@ async def call_operation(
     texts: list[str],
     ctx: Context,
 ) -> tuple[bytes | None, IOResult]:
-    """Send an installed query with only its variables supplied by the caller.
+    """Call one operation with the object its options describe. Its data is
+    printed even where the service says something went wrong beside it, which
+    fails the command.
 
     Args:
-        document (str): the host's fixed query document.
-        operation (GraphQLOperation): the selected query.
-        inputs (tuple[FlagInput, ...]): variable options.
+        operation (GraphQLOperation): the selected operation.
+        inputs (tuple[FlagInput, ...]): its options.
         client (GraphQLClient): the installed account.
         paths (list[PathSpec]): unused.
         texts (list[str]): unexpected operands.
         ctx (Context): flags and the selected subcommand.
     """
     try:
-        variables = flag_object(inputs, FlagView(ctx.flags, ctx.spec), texts)
+        arguments = flag_object(inputs, FlagView(ctx.flags, ctx.spec), texts)
     except ValueError as error:
         return None, IOResult(
             exit_code=2, stderr=encode_text(f"{operation.name}: {error}\n")
         )
     try:
-        data = await client.execute(
-            document, operation.operation_id, variables
-        )
+        answer = await client.execute(operation, arguments)
     except GraphQLRequestError as error:
         return None, IOResult(
             exit_code=1, stderr=encode_text(f"{operation.name}: {error}\n")
         )
-    return (compact_json_text(data) + "\n").encode(), IOResult()
+    printed = (compact_json_text(answer.data) + "\n").encode()
+    if answer.errors is None:
+        return printed, IOResult()
+    stderr = encode_text(f"{operation.name}: {answer.errors}\n")
+    return printed, IOResult(exit_code=1, stderr=stderr)

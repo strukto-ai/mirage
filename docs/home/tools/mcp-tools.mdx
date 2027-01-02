@@ -22,7 +22,7 @@ can take the source's name as a prefix.
 
 ## Operations of other sources
 
-For a [GraphQL document](/home/tools/graphql), an OpenAPI spec, a CLI, a script or a
+For a [GraphQL API](/home/tools/graphql), an OpenAPI spec, a CLI, a script or a
 [functions file](/home/tools/custom#function-files), set `interfaces.mcp`:
 
 ```yaml
@@ -38,7 +38,7 @@ a Python runtime, `orders quote --weight 2` becomes the tool
 the tool's keys, with underscores for dashes. Git's tools also take
 `directory`, the folder they run in.
 
-For a GraphQL query, use its variable names as keys. A variable declared
+For a GraphQL operation, use its variable names as keys. A variable declared
 as `$teamIds: [ID]` accepts `{"teamIds": ["a", null]}`. Omitting the key
 lets the server apply any default. Sending `{"teamIds": null}` gives it
 an explicit null value.

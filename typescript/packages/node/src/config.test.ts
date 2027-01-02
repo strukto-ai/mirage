@@ -2745,25 +2745,79 @@ describe('MCP sources', () => {
   })
 })
 
-// Mirrors test_loader.py's openapi entries.
-it('parses a GraphQL source without discovery', async () => {
-  const document = 'query ListTeams { teams { id } }'
-  const cfg = loadWorkspaceConfig({
-    mounts: {},
-    tools: {
-      tracker: {
-        source: { graphql: document },
-        config: { base_url: 'https://example.test/graphql' },
-      },
-    },
+// Mirrors test_loader.py's graphql entries.
+/** A GraphQL tool in a workspace with no network, as it is built. */
+function closedGraphQL(source: string, config: Record<string, unknown> = {}) {
+  return configToWorkspaceArgs(
+    loadWorkspaceConfig({
+      mounts: {},
+      network: false,
+      tools: { work: { source: { graphql: source }, config } },
+    }),
+  )
+}
+
+describe('a GraphQL source', () => {
+  interface Fixture {
+    servedGraphQL: () => Promise<{
+      url: string
+      requests: unknown[]
+      close: () => Promise<void>
+    }>
+  }
+  const FIXTURE = pathToFileURL(
+    resolve(fileURLToPath(import.meta.url), '../../../core/tests/fixtures/graphql_server.ts'),
+  ).href
+  const FIND = 'query Find($filter: IssueFilter) { issues(filter: $filter) { nodes { id } } }'
+
+  it('reads what its endpoint has, or a document typed by it', async () => {
+    const { servedGraphQL } = (await import(FIXTURE)) as Fixture
+    const fake = await servedGraphQL()
+    const url = `${fake.url}/graphql`
+    try {
+      const cfg = loadWorkspaceConfig({
+        mounts: {},
+        tools: {
+          work: { source: { graphql: url }, config: { operations: ['version'] } },
+          finds: { source: { graphql: FIND }, config: { base_url: url } },
+        },
+      })
+      const args = await configToWorkspaceArgs(cfg)
+      expect(args.options.tools?.work?.config).toMatchObject({ base_url: url })
+      const ws = new Workspace(args.mounts, args.options)
+      try {
+        expect((await ws.shell('work version')).stdoutText).toBe('{"version":"7"}\n')
+        const bad = await ws.shell('finds find --filter \'{"state":"GONE"}\'')
+        expect(bad.exitCode).toBe(1)
+        const found = await ws.shell('finds find --filter \'{"state":"DONE"}\'')
+        expect(found.stdoutText).toBe('{"issues":{"nodes":[{"id":"i2"}]}}\n')
+      } finally {
+        await ws.close()
+      }
+    } finally {
+      await fake.close()
+    }
   })
-  const args = await configToWorkspaceArgs(cfg)
-  expect(args.options.tools?.tracker?.spec).toMatchObject({
-    document,
-    operations: [{ operationId: 'ListTeams' }],
+
+  it('reads its schema only where its network lets it', async () => {
+    const { servedGraphQL } = (await import(FIXTURE)) as Fixture
+    const fake = await servedGraphQL()
+    const url = `${fake.url}/graphql`
+    try {
+      await expect(closedGraphQL(url)).rejects.toThrow(/^tools\.work: cannot read the schema/)
+      const args = await closedGraphQL(FIND, { base_url: url })
+      expect(args.options.tools?.work?.spec).toMatchObject({
+        document: FIND,
+        operations: [{ operationId: 'Find', inputSchema: { properties: { filter: {} } } }],
+      })
+      expect(fake.requests).toEqual([])
+    } finally {
+      await fake.close()
+    }
   })
 })
 
+// Mirrors test_loader.py's openapi entries.
 function block(config: Record<string, unknown>): Record<string, unknown> {
   const { spec, ...settings } = config
   return { mounts: {}, tools: { items: { source: { openapi: spec }, config: settings } } }
@@ -2824,6 +2878,22 @@ describe('an OpenAPI source', () => {
       await fake.close()
       rmSync(dir, { recursive: true, force: true })
     }
+  })
+
+  it('names an entry with too many operations, and its tags', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'openapi-'))
+    const spec = join(dir, 'big.json')
+    const paths = Object.fromEntries(
+      Array.from({ length: 1025 }, (_, i) => [`/p${String(i)}`, { get: { tags: ['all'] } }]),
+    )
+    writeFileSync(spec, JSON.stringify({ openapi: '3.1.0', paths }))
+    const cfg = loadWorkspaceConfig(block({ spec, base_url: 'http://x' }))
+    await expect(configToWorkspaceArgs(cfg)).rejects.toMatchObject({
+      name: 'OpenAPISpecError',
+      message:
+        'tools.items: more than 1024 operations selected; narrow them with tags or operations. Tags: all (1025)',
+    })
+    rmSync(dir, { recursive: true, force: true })
   })
 
   it('reads a spec path written in YAML', async () => {

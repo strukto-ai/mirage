@@ -245,22 +245,23 @@ async def clone(
         src_ws, state, skip=set(override_mounts)
     )
     merged = {**existing, **override_mounts}
-    # A replacement GraphQL config defines the result types. Rebuild
-    # from the saved document as load does, keeping other CLIs live.
     tools = reusable_tools(src_ws)
     if capture_tools is not None:
         capture_tools(tools.keys())
     for name, config in override_tools(override).items():
         live = tools.get(name)
-        if isinstance(live, tuple):
-            spec = live[0]
-            if not (
-                isinstance(spec, CLI)
-                and isinstance(spec.source, GraphQLSource)
-            ):
-                tools[name] = (spec, config)
-                continue
-        tools[name] = config
+        # A GraphQL tool is made again from the saved source, as load does,
+        # since its config says which operations it has.
+        graphql = (
+            isinstance(live, tuple)
+            and isinstance(live[0], CLI)
+            and isinstance(live[0].source, GraphQLSource)
+        )
+        tools[name] = (
+            (live[0], config)
+            if isinstance(live, tuple) and not graphql
+            else config
+        )
     # The clone shares the source's remote mounts, whose clients run on
     # the source's clock, so it runs on that clock too.
     return await Workspace._from_state(

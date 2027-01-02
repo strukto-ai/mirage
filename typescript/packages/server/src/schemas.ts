@@ -182,7 +182,7 @@ export const AddToolsRequest = z.strictObject({
     .record(
       z.string(),
       z.looseObject({
-        source: z.union([z.record(z.string(), z.unknown()), z.enum(['mcp', 'openapi'])]),
+        source: z.union([z.record(z.string(), z.unknown()), z.enum(['mcp', 'openapi', 'graphql'])]),
       }),
     )
     .refine((tools) => Object.keys(tools).length > 0),

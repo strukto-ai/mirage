@@ -254,7 +254,7 @@ Pass the settings listed below in the mount's or tool's `config`. Omit
 | `notion` | `api_key` | [`notion`](/home/setup/notion) | [`{cli: ntn}`](/home/setup/cli/ntn) |
 | `slack` | `token` | [`slack`](/home/setup/slack) with `start_time`, `end_time` | [`{cli: slack}`](/home/setup/cli/slack) |
 | `mcp` | `url`, `token`, optional HTTP auth settings | [`mcp`](/home/tools/mcp#read-resources-as-files) with `view` | [`mcp`](/home/tools/mcp) |
-| `graphql` | `base_url`, `token`, optional HTTP auth settings | No mount | [`{graphql: document}`](/home/tools/graphql) with optional `schema_sdl` |
+| `graphql` | `base_url`, `token`, optional HTTP auth settings | No mount | [`graphql`](/home/tools/graphql#share-an-endpoint) or `{graphql: document}`, with `operations`, `schema_sdl` |
 | `openapi` | `spec`, `base_url`, `token`, optional HTTP auth settings | No mount | [`openapi`](/home/tools/openapi) with `tags`, `operations`, `unsupported` |
 
 For a GitHub App, save `app.app_id`, `app.installation_id` and
@@ -262,14 +262,14 @@ For a GitHub App, save `app.app_id`, `app.installation_id` and
 
 Built-in account providers use fixed endpoints. For GraphQL, MCP and OpenAPI, save
 HTTPS URLs without embedded credentials, query strings or fragments.
-Use `source: mcp` or `source: openapi` with a matching `connection` to
-read the destination from the saved account. Mirage checks the public
-URL against workspace policy before reading the credential. If you
-provide an explicit source URL, it must match the saved `url` or `spec` exactly.
+Use `source: mcp`, `source: openapi` or `source: graphql` with a matching
+`connection` to read the destination from the saved account. Mirage checks
+the public URL against workspace policy before reading the credential. If you
+provide an explicit source URL, it must match the saved `url`, `spec` or
+`base_url` exactly.
 
-For GraphQL, put named queries in `source.graphql`. The connection provides
-the full endpoint and credentials. A host can reuse it for several documents.
-The only tool setting it accepts is the optional public `schema_sdl`.
+A GraphQL connection also serves documents: put named queries and mutations in
+`source.graphql`, and the connection provides the endpoint and credentials.
 
 A script or function cannot bind a connection. Only the host can attach
 one, including when an agent has permission to add tools over MCP.
@@ -407,7 +407,7 @@ settings into `interfaces`. For a standalone MCP server, put its URL in `source.
 
 Without `interfaces`, an [MCP server](/home/tools/mcp)'s tools become MCP
 tools and Code Mode functions. A [CLI](/home/setup/clis), an
-[OpenAPI spec](/home/tools/openapi), a [GraphQL document](/home/tools/graphql), a
+[OpenAPI spec](/home/tools/openapi), a [GraphQL API](/home/tools/graphql), a
 [functions file](/home/tools/custom#function-files) or a
 [script](/home/tools/custom#script-clis) becomes a shell command and Code
 Mode functions, and a `program` a shell command. Under `interfaces`, set

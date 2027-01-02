@@ -23,7 +23,7 @@ import type { OpenAPIOperation, OpenAPISource } from '../../../core/openapi/type
 import { MemoryExhausted } from '../../../io/errors.ts'
 import { flagKwargName } from '../../spec/constants.ts'
 import { Argument, CommandSpec } from '../../spec/types.ts'
-import { commandClash, flagLeaf, inputsNote } from '../source.ts'
+import { flagLeaf, inputsNote } from '../source.ts'
 import { CLI, CLIHandler, type FlagInput } from '../types.ts'
 import { callOperation } from './call.ts'
 import {
@@ -46,19 +46,21 @@ function noOptionName(operation: OpenAPIOperation): string | null {
   return null
 }
 
-/** An operation's flag leaf: a multipart file field takes a workspace path, and a body of any other type says it comes from stdin. */
+/**
+ * An operation's flag leaf: a file input takes a workspace path, and a body
+ * that is no object, form or multipart may come from standard input in place
+ * of its option.
+ */
 function operationLeaf(operation: OpenAPIOperation): [CommandSpec, FlagInput[]] {
-  const description =
-    bodyKind(operation.body) === 'raw'
-      ? `${operation.description}\n\nThe request body (${operation.body ?? ''}) is read from standard input.`
-      : operation.description
-  return flagLeaf(
-    operation.name,
-    description,
-    operation.inputSchema,
-    HELP_LIMIT,
-    new Set(operation.bindings.filter((b) => b.style === 'file').map((b) => b.key)),
-  )
+  let { description, inputSchema: schema } = operation
+  const body = operation.bindings.find((b) => b.location === 'body_whole')
+  if (body !== undefined && bodyKind(operation.body) === 'raw') {
+    description += `\n\nThe request body (${operation.body ?? ''}) is read from standard input where --body is not given.`
+    const required = Array.isArray(schema.required) ? schema.required : []
+    schema = { ...schema, required: required.filter((key) => key !== body.key) }
+  }
+  const files = operation.bindings.filter((b) => b.style === 'file').map((b) => b.key)
+  return flagLeaf(operation.name, description, schema, HELP_LIMIT, new Set(files))
 }
 
 /**
@@ -113,21 +115,11 @@ export function leaf(operation: OpenAPIOperation): [CommandSpec, FlagInput[], bo
   ]
 }
 
-function checkNames(source: OpenAPISource): void {
-  const clash = commandClash(
-    source.operations.map((op) => [op.operationId ?? `${op.method} ${op.path}`, op.name] as const),
-    'operation',
-  )
-  if (clash !== null) throw new OpenAPISpecError(clash)
-}
-
 /**
  * The CLI a spec's operations become, one subcommand an operation. Throws
- * OpenAPISpecError when two become one subcommand, or an argument has no
- * usable option name.
+ * OpenAPISpecError when an argument has no usable option name.
  */
 export function buildCli(source: OpenAPISource, shell = true): CLI {
-  checkNames(source)
   const operations = shell ? source.operations : source.operations.filter(requiresCli)
   const leaves = operations.map((op) => leaf(op))
   return new CLI({
@@ -159,9 +151,18 @@ export function buildCli(source: OpenAPISource, shell = true): CLI {
   })
 }
 
+/** What every call already carries, as `buildSource` reads it: the configured headers, and a credential sent in a header or the query. */
+function suppliedBy({ headers, auth }: OpenAPIConfig): Set<string> {
+  const names = Object.keys(headers ?? {})
+  if (auth?.type === 'header') names.push(auth.name ?? '')
+  const supplied = new Set(names.map((name) => `header ${name.toLowerCase()}`))
+  if (auth?.type === 'query') supplied.add(`query ${auth.name ?? ''}`)
+  return supplied
+}
+
 /**
- * Read the spec and select operations. Only operations that take files or
- * stdin require command options when the shell interface is disabled.
+ * Read the spec and select operations. Only operations that take files
+ * require command options when the shell interface is disabled.
  */
 export async function discoverSource(
   config: OpenAPIConfig | Record<string, unknown>,
@@ -184,22 +185,21 @@ export async function discoverSource(
     } catch (error) {
       if (signal?.aborted || error instanceof MemoryExhausted) throw error
       let reason = 'request failed'
-      if (error instanceof OpenAPIHTTPError) reason = `HTTP ${String(error.status)}`
+      if (error instanceof OpenAPIHTTPError) reason = error.brief
       else if (error instanceof ResponseTooLargeError) reason = 'response too large'
       throw new OpenAPISpecError(`cannot read the spec: ${reason}`)
     }
     parsed = loadDocument(text)
   }
-  const source = buildSource(
+  return buildSource(
     parsed,
     validated.tags ?? null,
     validated.operations ?? null,
     validated.baseUrl,
     validated.unsupported,
     (op) => (shell || requiresCli(op) ? noOptionName(op) : null),
+    suppliedBy(validated),
   )
-  checkNames(source)
-  return source
 }
 
 /**

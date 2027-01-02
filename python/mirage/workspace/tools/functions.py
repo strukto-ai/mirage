@@ -12,6 +12,7 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import base64
 import copy
 import functools
 import logging
@@ -25,6 +26,7 @@ from opentelemetry.trace import Span
 
 from mirage.commands.builtin.utils.limit import guard_output, run_with_timeout
 from mirage.commands.cli import mcp
+from mirage.commands.cli.graphql.options import option_schema
 from mirage.commands.cli.mcp.annotations import tool_read_only
 from mirage.commands.cli.mcp.types import MCPTool
 from mirage.commands.cli.openapi.constants import READ_METHODS
@@ -38,8 +40,13 @@ from mirage.core.graphql.errors import GraphQLRequestError
 from mirage.core.graphql.types import GraphQLOperation, GraphQLSource
 from mirage.core.openapi.constants import LITERAL_KEYS, MAP_KEYS
 from mirage.core.openapi.errors import OpenAPIRequestError
+from mirage.core.openapi.media import answer_text, type_of_file
 from mirage.core.openapi.request import requires_cli
-from mirage.core.openapi.types import OpenAPIOperation, OpenAPISource
+from mirage.core.openapi.types import (
+    OpenAPIFile,
+    OpenAPIOperation,
+    OpenAPISource,
+)
 from mirage.core.render.json import compact_json_text
 from mirage.errors.types import CommandTimeoutError
 from mirage.io.errors import MemoryExhausted
@@ -67,6 +74,7 @@ from mirage.utils.activity import Activity
 from mirage.utils.ids import IdSource
 from mirage.utils.json import strict_json
 from mirage.utils.naming import command_word
+from mirage.utils.records import as_array
 from mirage.utils.sanitize import byte_length
 from mirage.workspace.documentation.entry import entry_node, leaves
 from mirage.workspace.documentation.render import allowed
@@ -107,6 +115,9 @@ DIRECTORY_KEY = "directory"
 
 # Prefix for generated names and disambiguated MCP tools.
 PREFIX = "mcp"
+
+# The longest first line of a description that is a title too.
+TITLE_CHARS = 60
 
 _WORDS_SCHEMA: dict[str, JsonValue] = {
     "type": "object",
@@ -179,6 +190,21 @@ def _object_schema(schema: Mapping[str, JsonValue]) -> dict[str, JsonValue]:
     }
 
 
+def _title_of(description: str, command: str) -> str:
+    """An operation's title: its description's first line where that is
+    short, else its command in words.
+
+    Args:
+        description (str): what it does.
+        command (str): its subcommand.
+    """
+    first = description.strip().split("\n")[0].strip().removesuffix(".")
+    if 0 < len(first) <= TITLE_CHARS:
+        return first
+    words = command.replace("-", " ")
+    return words[:1].upper() + words[1:]
+
+
 @dataclass(frozen=True)
 class ToolFunction:
     """One installed operation shared across tool interfaces.
@@ -248,20 +274,40 @@ class ToolFunction:
         return self.operation if isinstance(self.operation, MCPTool) else None
 
     @property
+    def _from_api(self) -> bool:
+        """Whether an API answers it: what its answer is declared to be
+        describes it, and is no promise a call is held to."""
+        return self.kind in ("openapi", "graphql")
+
+    @property
+    def result_schema(self) -> dict[str, JsonValue] | None:
+        """What a program reads in a result's ``structuredContent``; None
+        when nothing says."""
+        schema: JsonValue = self.output_schema  # type: ignore[assignment]
+        if self.mcp_tool is not None:
+            schema = (self.mcp_tool.definition or {}).get("outputSchema")
+        return _object_schema(schema) if isinstance(schema, Mapping) else None
+
+    @property
     def definition(self) -> dict[str, JsonValue] | None:
         """The MCP definition for discovery, preserving native provider metadata."""
         if self.mcp_tool is None:
-            if not self.read_only and self.output_schema is None:
-                return None
             entry: dict[str, JsonValue] = {
                 "name": self.name,
                 "description": self.description,
                 "inputSchema": dict(self.input_schema),
                 "annotations": {"readOnlyHint": self.read_only},
             }
-            if self.output_schema is not None:
-                entry["outputSchema"] = _object_schema(self.output_schema)
-            return entry
+            if self._from_api:
+                title = _title_of(self.description, self.words[-1])
+                hint = "readOnlyHint" if self.read_only else "destructiveHint"
+                return {**entry, "annotations": {"title": title, hint: True}}
+            result = self.result_schema
+            if not self.read_only and result is None:
+                return None
+            return (
+                entry if result is None else {**entry, "outputSchema": result}
+            )
         native: dict[str, JsonValue] = {
             **(
                 self.mcp_tool.definition
@@ -273,9 +319,8 @@ class ToolFunction:
             ),
             "name": self.name,
         }
-        schema = native.get("outputSchema")
-        if isinstance(schema, dict):
-            native["outputSchema"] = _object_schema(schema)
+        if self.result_schema is not None:
+            native["outputSchema"] = self.result_schema
         hints = native.get("annotations")
         if (
             not self.read_only
@@ -368,6 +413,8 @@ class ToolFunction:
 
         def _invalid(error: Exception) -> dict[str, JsonValue]:
             logger.debug("invalid tool result: %s", type(error).__name__)
+            if self._from_api:
+                return result
             return _failure(
                 "The command completed, but its output could not be validated. "
                 "Check the outcome before retrying.\n" + text
@@ -382,7 +429,7 @@ class ToolFunction:
             )
         except (ValueError, RecursionError) as error:
             return _invalid(error)
-        if schema is not None:
+        if schema is not None and not self._from_api:
             import jsonschema  # noqa: PLC0415 - cold start
             from referencing.exceptions import (  # noqa: PLC0415 - cold start
                 Unresolvable,
@@ -876,7 +923,7 @@ def _flag_inputs(
     operation: MCPTool | GraphQLOperation | OpenAPIOperation | None,
 ) -> tuple[FlagInput, ...]:
     if isinstance(operation, GraphQLOperation):
-        schema = operation.flag_schema
+        schema = option_schema(schema)
     return flag_leaf("", "", schema)[1]
 
 
@@ -972,7 +1019,7 @@ def _source_description(install: ToolInstall) -> str:
     if isinstance(source, (mcp.MCPSource, OpenAPISource)):
         return source.title
     if isinstance(source, GraphQLSource):
-        return "GraphQL queries"
+        return "GraphQL operations"
     assert isinstance(install, CLIInstall)
     return install.cli.spec.description or ""
 
@@ -1001,8 +1048,9 @@ def functions_of(install: ToolInstall) -> list[ToolFunction]:
         elif isinstance(fn.operation, (GraphQLOperation, OpenAPIOperation)):
             output = fn.operation.output_schema
             read_only = (
-                isinstance(fn.operation, GraphQLOperation)
-                or fn.operation.method in READ_METHODS
+                not fn.operation.write
+                if isinstance(fn.operation, GraphQLOperation)
+                else fn.operation.method in READ_METHODS
             )
         else:
             assert isinstance(install, CLIInstall)
@@ -1390,6 +1438,8 @@ async def call_function(
         FunctionError: the call failed, under ``claude_code``.
     """
     text, failed = await invoke_function(function, arguments, shell)
+    if not isinstance(text, str):
+        return text if mode == "codex" else _file_of(function, text)
     if mode == "codex":
         return function.mcp_result(text, failed)
     if failed:
@@ -1490,8 +1540,9 @@ async def invoke_function(
     function: ToolFunction,
     arguments: Mapping[str, JsonValue],
     shell: CLIShell,
-) -> tuple[str, bool]:
-    """Run one operation and return its text and failure flag.
+) -> tuple[str | dict[str, JsonValue], bool]:
+    """Run one operation and return its text, or an MCP result that holds
+    the file it is, and its failure flag.
 
     Args:
         function (ToolFunction): the installed operation.
@@ -1506,9 +1557,66 @@ async def invoke_function(
         return said, True
     call = CLIInvocation(function.owner, argv) if function.owner else None
     io = await shell(shell_join(argv), call)
-    out, err = await io.stdout_str(), await io.stderr_str()
     failed = io.exit_code != 0
+    if function.kind == "openapi" and not failed:
+        printed = await io.materialize_stdout()
+        if answer_text("", printed) is None:
+            url, media = f"tool:{function.name}", type_of_file(printed)
+            return _file_result(OpenAPIFile(url, media, printed)), False
+    out, err = await io.stdout_str(), await io.stderr_str()
     return ((err or out) if failed else out).removesuffix("\n"), failed
+
+
+def _file_result(file: OpenAPIFile) -> dict[str, JsonValue]:
+    """A file an API answered with, as an MCP result carries one.
+
+    Args:
+        file (OpenAPIFile): the answer.
+    """
+    blob = base64.b64encode(file.data).decode()
+    kind = file.media_type.split("/")[0]
+    block: dict[str, JsonValue] = (
+        {"type": kind, "data": blob, "mimeType": file.media_type}
+        if kind in ("image", "audio")
+        else {
+            "type": "resource",
+            "resource": {
+                "uri": file.url,
+                "mimeType": file.media_type,
+                "blob": blob,
+            },
+        }
+    )
+    return {"content": [block], "isError": False}
+
+
+def _file_of(
+    function: ToolFunction, result: Mapping[str, JsonValue]
+) -> dict[str, JsonValue] | None:
+    """The block of a file an API answered with; None for any other
+    result."""
+    content = result.get("content")
+    block = content[0] if isinstance(content, list) and content else None
+    if function.mcp_tool is not None or not isinstance(block, dict):
+        return None
+    return None if block.get("type") == "text" else block
+
+
+def _block_text(block: JsonValue) -> str | None:
+    """What a content block reads as text: its own text, or for a file its
+    type and size."""
+    if not isinstance(block, dict):
+        return None
+    resource = block.get("resource")
+    held = resource if isinstance(resource, dict) else block
+    if isinstance(text := held.get("text"), str):
+        return text
+    data = held.get("blob", held.get("data"))
+    if not isinstance(data, str):
+        return None
+    media = held.get("mimeType")
+    size = len(data.rstrip("=")) * 3 // 4
+    return f"{media if isinstance(media, str) else 'file'}, {size} bytes"
 
 
 def mcp_text(result: Mapping[str, JsonValue]) -> str:
@@ -1518,17 +1626,8 @@ def mcp_text(result: Mapping[str, JsonValue]) -> str:
         result (Mapping[str, JsonValue]): the upstream MCP response.
     """
     content = result.get("content")
-    parts = (
-        [
-            value
-            for item in content
-            if isinstance(item, dict)
-            and item.get("type") == "text"
-            and isinstance(value := item.get("text"), str)
-        ]
-        if isinstance(content, list)
-        else []
-    )
+    blocks = content if isinstance(content, list) else []
+    parts = [text for b in blocks if (text := _block_text(b)) is not None]
     if not parts and "structuredContent" in result:
         return compact_json_text(result["structuredContent"])
     return "\n".join(parts).removesuffix("\n")
@@ -1602,10 +1701,17 @@ async def _invoke_structured(
                 and isinstance(op, GraphQLOperation)
                 and any(item is op for item in source.operations)
             ):
-                data = await client.execute(
-                    source.document, op.operation_id, payload
-                )
-                return function.mcp_result(data, False)
+                said = await client.execute(op, payload)
+                result = function.mcp_result(said.data, False)
+                if said.errors is None:
+                    return result
+                content = as_array(result["content"])
+                text: JsonValue = {"type": "text", "text": said.errors}
+                return {
+                    **result,
+                    "content": [*content, text],
+                    "isError": True,
+                }
         if isinstance(source, OpenAPISource):
             from mirage.core.openapi.client import (  # noqa: PLC0415 - cold start
                 OpenAPIClient,
@@ -1616,9 +1722,10 @@ async def _invoke_structured(
                 and isinstance(op, OpenAPIOperation)
                 and any(item is op for item in source.operations)
             ):
-                return function.mcp_result(
-                    await client.execute(op, payload, ids=ids), False
-                )
+                reply = await client.execute(op, payload, ids=ids)
+                if isinstance(reply, OpenAPIFile):
+                    return _file_result(reply)
+                return function.mcp_result(reply, False)
     except (GraphQLRequestError, OpenAPIRequestError) as error:
         return _failure(f"{function.words[-1]}: {error}")
     return _failure(f"{function.name}: tool unavailable")
@@ -1950,7 +2057,8 @@ async def _bound(
             ):
                 answer = result["structuredContent"]
             else:
-                answer = _parsed(mcp_text(result))
+                file = _file_of(function, result)
+                answer = _parsed(mcp_text(result)) if file is None else file
         if (
             mode == "codex"
             and isinstance(answer, dict)

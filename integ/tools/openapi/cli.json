@@ -10,7 +10,7 @@
       "command": "items --help",
       "expect": {
         "exit": 0,
-        "stdout": "usage: items [-h] {list-items,create-item,rename-item,delete-item,tag-item,get-health,read-cookies,search-items,get-repo,upload-file,put-blob,list-by-cursor,list-by-page,list-by-offset,list-after,list-by-link,list-by-next-url,list-by-nested-cursor} ...\n\nInteg Items API\n\ncommands:\n  list-items             List the items.\n  create-item            Create an item.\n  rename-item            Rename an item.\n  delete-item            Delete an item.\n  tag-item               Tag an item.\n  get-health             Check health.\n  read-cookies           Read the cookies sent.\n  search-items           Search with a JSON filter.\n  get-repo               Read a repository.\n  upload-file            Upload a file.\n  put-blob               Store bytes under a name.\n  list-by-cursor         List records (listByCursor).\n  list-by-page           List records (listByPage).\n  list-by-offset         List records (listByOffset).\n  list-after             List records (listAfter).\n  list-by-link           List records (listByLink).\n  list-by-next-url       List records (listByNextUrl).\n  list-by-nested-cursor  List records (listByNestedCursor).\n\noptions:\n  -h, --help  Show this help and exit\n\nEach subcommand takes its arguments as flags; its --help lists them.\n",
+        "stdout": "usage: items [-h] {list-items,create-item,rename-item,delete-item,tag-item,get-health,get-version,read-cookies,search-items,get-repo,upload-file,put-blob,import-report,get-picture,list-by-cursor,list-by-page,list-by-offset,list-after,list-by-link,list-by-next-url,list-by-nested-cursor} ...\n\nInteg Items API\n\ncommands:\n  list-items             List the items.\n  create-item            Create an item.\n  rename-item            Rename an item.\n  delete-item            Delete an item.\n  tag-item               Tag an item.\n  get-health             Check health.\n  get-version            GET /version\n  read-cookies           Read the cookies sent.\n  search-items           Search with a JSON filter.\n  get-repo               Read a repository.\n  upload-file            Upload a file.\n  put-blob               Store bytes under a name.\n  import-report          Import a CSV report.\n  get-picture            Read a picture.\n  list-by-cursor         List records (listByCursor).\n  list-by-page           List records (listByPage).\n  list-by-offset         List records (listByOffset).\n  list-after             List records (listAfter).\n  list-by-link           List records (listByLink).\n  list-by-next-url       List records (listByNextUrl).\n  list-by-nested-cursor  List records (listByNestedCursor).\n\noptions:\n  -h, --help  Show this help and exit\n\nEach subcommand takes its arguments as flags; its --help lists them.\n",
         "stderr": ""
       }
     },
@@ -192,6 +192,19 @@
       }
     },
     {
+      "id": "openapi_form_list_in_deep_object_style",
+      "seq": 573107,
+      "targets": [
+        "cli-openapi"
+      ],
+      "command": "items rename-item --name-path one --expand owner --expand 'tag s'",
+      "expect": {
+        "exit": 0,
+        "stdout": "{\"method\":\"PUT\",\"path\":\"/items/one\",\"query\":\"\",\"trace\":null,\"type\":\"application/x-www-form-urlencoded\",\"body\":\"expand%5B0%5D=owner&expand%5B1%5D=tag%20s\"}\n",
+        "stderr": ""
+      }
+    },
+    {
       "id": "openapi_flags_whole_body",
       "seq": 573104,
       "targets": [
@@ -302,6 +315,20 @@
       }
     },
     {
+      "id": "openapi_multipart_field_in_deep_object_style",
+      "seq": 573108,
+      "targets": [
+        "cli-openapi",
+        "cli-openapi-yaml"
+      ],
+      "command": "printf 'hello' > /scratch/a.txt && items upload-file --file /scratch/a.txt --link '{\"create\": true}'",
+      "expect": {
+        "exit": 0,
+        "stdout": "{\"type\":\"multipart/form-data\",\"parts\":[{\"name\":\"file\",\"filename\":\"a.txt\",\"type\":\"application/octet-stream\",\"body\":\"hello\"},{\"name\":\"link[create]\",\"filename\":null,\"type\":null,\"body\":\"true\"}]}\n",
+        "stderr": ""
+      }
+    },
+    {
       "id": "openapi_multipart_missing_file_exits_2",
       "seq": 573035,
       "targets": [
@@ -325,7 +352,7 @@
       "command": "items upload-file --help",
       "expect": {
         "exit": 0,
-        "stdout": "usage: items upload-file --file PATH [--title TITLE] [--tags TAGS] [--no-tags] [-h]\n\nUpload a file.\n\noptions:\n  --file PATH    The file. (a workspace file) (required)\n  --title TITLE\n  --tags TAGS    (repeatable)\n  --no-tags      set --tags to an empty list\n  -h, --help     Show this help and exit\n",
+        "stdout": "usage: items upload-file --file PATH [--title TITLE] [--tags TAGS] [--no-tags] [--link JSON] [-h]\n\nUpload a file.\n\noptions:\n  --file PATH    The file. (a workspace file) (required)\n  --title TITLE\n  --tags TAGS    (repeatable)\n  --no-tags      set --tags to an empty list\n  --link JSON    A link to make.\n  -h, --help     Show this help and exit\n\nJSON options (schema):\n{\"--link\":{\"type\":\"object\",\"description\":\"A link to make.\"}}\n",
         "stderr": ""
       }
     },
@@ -353,7 +380,7 @@
       "command": "items put-blob --help",
       "expect": {
         "exit": 0,
-        "stdout": "usage: items put-blob --name NAME [-h]\n\nStore bytes under a name.\n\noptions:\n  --name NAME  (required)\n  -h, --help   Show this help and exit\n\nThe request body (application/octet-stream) is read from standard input.\n",
+        "stdout": "usage: items put-blob --name NAME [--body PATH] [-h]\n\nStore bytes under a name.\n\noptions:\n  --name NAME  (required)\n  --body PATH  Sent as application/octet-stream. (a workspace file)\n  -h, --help   Show this help and exit\n\nThe request body (application/octet-stream) is read from standard input where --body is not given.\n",
         "stderr": ""
       }
     },
@@ -604,6 +631,71 @@
       "expect": {
         "exit": 0,
         "stdout": "{\"name\":\"pear�\",\"tags\":[\"a�\"]}\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "openapi_rate_limit_says_when_to_retry_without_the_key",
+      "seq": 573300,
+      "targets": [
+        "cli-openapi"
+      ],
+      "command": "items delete-item --name limited",
+      "expect": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "delete-item: HTTP 429 (Retry-After: 30): {\"error\":\"slow down\",\"token\":\"***\"}\n"
+      }
+    },
+    {
+      "id": "openapi_raw_text_body_from_an_option",
+      "seq": 573301,
+      "targets": [
+        "cli-openapi"
+      ],
+      "command": "items import-report --body 'a,b'",
+      "expect": {
+        "exit": 0,
+        "stdout": "{\"method\":\"POST\",\"path\":\"/reports\",\"query\":\"\",\"trace\":null,\"type\":\"text/csv\",\"body\":\"a,b\"}\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "openapi_raw_text_body_from_stdin",
+      "seq": 573302,
+      "targets": [
+        "cli-openapi"
+      ],
+      "command": "printf 'a,b\\n1,2\\n' | items import-report",
+      "expect": {
+        "exit": 0,
+        "stdout": "{\"method\":\"POST\",\"path\":\"/reports\",\"query\":\"\",\"trace\":null,\"type\":\"text/csv\",\"body\":\"a,b\\n1,2\\n\"}\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "openapi_raw_body_missing_exits_2",
+      "seq": 573303,
+      "targets": [
+        "cli-openapi"
+      ],
+      "command": "items import-report",
+      "expect": {
+        "exit": 2,
+        "stdout": "",
+        "stderr": "import-report: missing 'body'\n"
+      }
+    },
+    {
+      "id": "openapi_picture_is_written_as_its_bytes",
+      "seq": 573304,
+      "targets": [
+        "cli-openapi"
+      ],
+      "command": "items get-picture --name p | od -An -tx1",
+      "expect": {
+        "exit": 0,
+        "stdout": " 89 50 4e 47 0d 0a\n",
         "stderr": ""
       }
     }

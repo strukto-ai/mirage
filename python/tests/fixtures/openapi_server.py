@@ -35,6 +35,8 @@ MALFORMED = (
 ).encode()
 # What a path ending in /binary answers: bytes that are not UTF-8.
 BINARY = b"%PDF\xff\xfe\x00"
+# What a path ending in /picture answers, as image/png.
+PICTURE = b"\x89PNG\r\n"
 # What a path ending in /utf16 answers, as application/xml in UTF-16.
 UTF16 = b"\xff\xfe" + "<x/>".encode("utf-16-le")
 # What a path ending in /cjk answers: UTF-16LE text with no NUL byte.
@@ -293,6 +295,7 @@ async def served_openapi(
 ) -> AsyncIterator[FakeAPI]:
     """A fake API on a free local port, its spec at ``/openapi.json``; a
     path ending in ``/missing`` answers 404, ``/gone`` 404 with no body,
+    ``/refused`` a 422 quoting the headers sent, ``/down`` a 502 web page,
     ``/items/slash`` a 301 to ``/items/slash/`` keeping ``SECRET``.
 
     Args:
@@ -401,6 +404,18 @@ async def served_openapi(
             return web.Response(status=204)
         if seen["path"].endswith("/missing"):
             return web.Response(status=404, text='{"error":"no such item"}')
+        if seen["path"].endswith("/refused"):
+            said = {"error": "name taken", "sent": seen["headers"]}
+            return web.Response(
+                status=422,
+                text=json.dumps(said, separators=(",", ":")),
+                headers={"Retry-After": "30"},
+            )
+        if seen["path"].endswith("/down"):
+            page = "<!DOCTYPE html>\n<html><body>Bad gateway</body></html>"
+            return web.Response(status=502, text=page)
+        if seen["path"].endswith("/picture"):
+            return web.Response(body=PICTURE, content_type="image/png")
         if seen["path"].endswith("/gone"):
             return web.Response(status=404)
         return web.Response(text=json.dumps(seen, separators=(",", ":")))

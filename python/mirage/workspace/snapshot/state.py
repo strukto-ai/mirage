@@ -40,7 +40,7 @@ from mirage.commands.cli.types import CLI, StructuredSource
 from mirage.commands.spec.types import CommandSpec
 from mirage.concurrency.limiter import run_blocking
 from mirage.core.disk.utils import open_regular
-from mirage.core.graphql.types import GraphQLSource
+from mirage.core.graphql.types import GraphQLOperation, GraphQLSource
 from mirage.core.history.constants import HISTORY_PREFIX
 from mirage.core.openapi.types import (
     OpenAPIBinding,
@@ -161,6 +161,7 @@ from mirage.workspace.snapshot.drift import (
 )
 from mirage.workspace.snapshot.keys import (
     CacheKey,
+    GraphQLKey,
     JobKey,
     MCPKey,
     MountKey,
@@ -346,11 +347,26 @@ def cli_snapshot(install: ToolInstall) -> dict[str, Any]:
             ),
         }
     elif isinstance(source, GraphQLSource):
-        entry[ToolKey.GRAPHQL] = source.document
-        if entry[ToolKey.CONFIG] is not None:
-            entry[ToolKey.CONFIG].pop("schema_sdl", None)
-        if source.schema_sdl is not None:
-            entry[ToolKey.SCHEMA_SDL] = source.schema_sdl
+        entry[ToolKey.GRAPHQL] = {
+            GraphQLKey.DOCUMENT: source.document,
+            GraphQLKey.OPERATIONS: [
+                {
+                    GraphQLKey.NAME: op.name,
+                    GraphQLKey.OPERATION_ID: op.operation_id,
+                    GraphQLKey.DESCRIPTION: op.description,
+                    GraphQLKey.DOCUMENT: op.document,
+                    GraphQLKey.SELECTION: op.selection,
+                    GraphQLKey.WRITE: op.write,
+                    GraphQLKey.INPUT_SCHEMA: dict(op.input_schema),
+                    **(
+                        {GraphQLKey.OUTPUT_SCHEMA: dict(op.output_schema)}
+                        if op.output_schema is not None
+                        else {}
+                    ),
+                }
+                for op in source.operations
+            ],
+        }
     elif isinstance(source, OpenAPISource):
         entry[ToolKey.OPENAPI] = {
             OpenAPIKey.TITLE: source.title,
@@ -402,28 +418,6 @@ def cli_snapshot(install: ToolInstall) -> dict[str, Any]:
     return entry
 
 
-def saved_tool_config(entry: dict[str, Any]) -> dict[str, Any] | None:
-    """The config a saved tool is built with when no override replaces it.
-
-    Args:
-        entry (dict[str, Any]): one captured ``tools`` entry.
-    """
-    config: dict[str, Any] | None = entry.get(ToolKey.CONFIG)
-    if ToolKey.GRAPHQL not in entry or config is None:
-        return config
-    config = dict(config)
-    for local, key in (("baseUrl", "base_url"), ("schemaSdl", "schema_sdl")):
-        if local in config:
-            if key in config:
-                raise ValueError(f"duplicate GraphQL {key} in snapshot")
-            config[key] = config.pop(local)
-    if ToolKey.SCHEMA_SDL in entry:
-        if "schema_sdl" in config:
-            raise ValueError("duplicate GraphQL schema_sdl in snapshot")
-        config["schema_sdl"] = entry[ToolKey.SCHEMA_SDL]
-    return config
-
-
 def cli_spec_from_entry(
     entry: dict[str, Any],
     config: dict[str, Any] | None = None,
@@ -432,7 +426,8 @@ def cli_spec_from_entry(
 
     Args:
         entry (dict[str, Any]): one captured ``tools`` entry.
-        config (dict[str, Any] | None): the replacement configuration, if any.
+        config (dict[str, Any] | None): what it is built with, if not the
+            saved one.
 
     Raises:
         ValueError: the captured script names a language no runtime can
@@ -464,16 +459,31 @@ def cli_spec_from_entry(
         ):
             return command_for(server, entry[ToolKey.NAME], True) or server
         return server
-    if ToolKey.GRAPHQL in entry:
-        if config is None:
-            config = saved_tool_config(entry)
+    queried = entry.get(ToolKey.GRAPHQL)
+    if isinstance(queried, dict):
         from mirage.core.graphql.spec import (  # noqa: PLC0415 - cold start
-            build_source,
+            saved_source,
         )
 
-        return build_source(
-            entry[ToolKey.GRAPHQL], (config or {}).get("schema_sdl")
+        if config is None:
+            config = entry.get(ToolKey.CONFIG)
+        saved = GraphQLSource(
+            document=str(queried[GraphQLKey.DOCUMENT]),
+            operations=tuple(
+                GraphQLOperation(
+                    name=str(op[GraphQLKey.NAME]),
+                    operation_id=str(op[GraphQLKey.OPERATION_ID]),
+                    description=str(op[GraphQLKey.DESCRIPTION]),
+                    document=str(op[GraphQLKey.DOCUMENT]),
+                    selection=op[GraphQLKey.SELECTION],
+                    write=op[GraphQLKey.WRITE] is True,
+                    input_schema=op[GraphQLKey.INPUT_SCHEMA],
+                    output_schema=op.get(GraphQLKey.OUTPUT_SCHEMA),
+                )
+                for op in queried[GraphQLKey.OPERATIONS]
+            ),
         )
+        return saved_source(saved, (config or {}).get("operations"))
     described = entry.get(ToolKey.OPENAPI)
     if isinstance(described, dict):
         return OpenAPISource(
@@ -1069,7 +1079,9 @@ def build_mount_args(
             # survives the round trip like a shared live VFS.
             spec, config = override
         else:
-            config = override if override is not None else saved_tool_config(e)
+            config = (
+                override if override is not None else e.get(ToolKey.CONFIG)
+            )
             spec = cli_spec_from_entry(e, config)
         if (
             isinstance(spec, (str, CLI))
@@ -1697,10 +1709,7 @@ def reusable_tools(ws: WorkspaceLike) -> ToolOverrides:
     for install in ws.registry.tools.registrations().values():
         name = tool_name(install)
         if isinstance(install, StructuredInstall):
-            config = revealed_config_dump(install.config)
-            if isinstance(install.source, GraphQLSource):
-                config["schema_sdl"] = install.source.schema_sdl
-            overrides[name] = config
+            overrides[name] = revealed_config_dump(install.config)
         else:
             overrides[name] = (
                 install.cli,

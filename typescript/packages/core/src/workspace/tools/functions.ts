@@ -19,8 +19,10 @@ import { OpenAPIClient } from '../../core/openapi/client.ts'
 import { GraphQLRequestError } from '../../core/graphql/errors.ts'
 import { OpenAPIRequestError } from '../../core/openapi/errors.ts'
 import type { GraphQLOperation } from '../../core/graphql/types.ts'
-import type { OpenAPIOperation } from '../../core/openapi/types.ts'
+import type { OpenAPIFile, OpenAPIOperation } from '../../core/openapi/types.ts'
+import { answerText, typeOfFile } from '../../core/openapi/media.ts'
 import { requiresCli } from '../../core/openapi/request.ts'
+import { optionSchema } from '../../commands/cli/graphql/options.ts'
 import { READ_METHODS } from '../../commands/cli/openapi/constants.ts'
 import { MCPClient } from '../../core/mcp/client.ts'
 import { bindCaller, currentCaller } from '../../context/session_context.ts'
@@ -72,7 +74,8 @@ import type { Activity } from '../../utils/activity.ts'
 import type { IdSource } from '../../utils/ids.ts'
 import type { CLIInstall, CLIInvocation, CLIShell, ToolInstall } from './types.ts'
 import { LINE_NAME } from '../../policy/constants.ts'
-import { compareCodePoints } from '../../stdlib/str.ts'
+import { encodeBase64 } from '../../stdlib/base64.ts'
+import { codePointCount, compareCodePoints } from '../../stdlib/str.ts'
 import { atDeadline, hasAborted, makeAbortError } from '../../stdlib/asyncio.ts'
 
 const logger = getLogger('mirage.workspace.tools.functions')
@@ -86,6 +89,9 @@ export const DIRECTORY_KEY = 'directory'
 
 /** Prefix for generated names and disambiguated MCP tools. */
 export const PREFIX = 'mcp'
+
+/** The longest first line of a description that is a title too. */
+const TITLE_CHARS = 60
 
 const WORDS_SCHEMA: Readonly<Record<string, JsonValue>> = {
   type: 'object',
@@ -140,6 +146,14 @@ function objectSchema(schema: Readonly<Record<string, JsonValue>>): Record<strin
     properties: { result: nestedResult(schema) },
     required: ['result'],
   }
+}
+
+/** An operation's title: its description's first line where that is short, else its command in words. */
+function titleOf(description: string, command: string): string {
+  const first = (description.trim().split('\n')[0] ?? '').trim().replace(/\.$/, '')
+  if (first !== '' && codePointCount(first) <= TITLE_CHARS) return first
+  const words = command.replaceAll('-', ' ')
+  return words.charAt(0).toUpperCase() + words.slice(1)
 }
 
 /**
@@ -263,18 +277,29 @@ export class ToolFunction {
     )
   }
 
+  /** Whether an API answers it: what its answer is declared to be describes it, and is no promise a call is held to. */
+  private get fromApi(): boolean {
+    return this.kind === 'openapi' || this.kind === 'graphql'
+  }
+
+  /** What a program reads in a result's `structuredContent`; null when nothing says. */
+  get resultSchema(): Readonly<Record<string, JsonValue>> | null {
+    const schema = this.mcpTool ? this.mcpTool.definition?.outputSchema : this.outputSchema
+    return isRecord(schema) ? objectSchema(schema) : null
+  }
+
   get definition(): Readonly<Record<string, JsonValue>> | undefined {
     if (!this.mcpTool) {
-      const schema = this.outputSchema
-      if (!this.readOnly && schema === null) return undefined
-      const entry: Record<string, JsonValue> = {
-        name: this.name,
-        description: this.description,
-        inputSchema: this.inputSchema,
-        annotations: { readOnlyHint: this.readOnly },
+      const { name, description, inputSchema, readOnly } = this
+      if (this.fromApi) {
+        const title = titleOf(description, this.words.at(-1) ?? name)
+        const hints = readOnly ? { readOnlyHint: true } : { destructiveHint: true }
+        return { name, description, inputSchema, annotations: { title, ...hints } }
       }
-      if (schema !== null) entry.outputSchema = objectSchema(schema)
-      return entry
+      const outputSchema = this.resultSchema
+      if (!readOnly && outputSchema === null) return undefined
+      const entry = { name, description, inputSchema, annotations: { readOnlyHint: readOnly } }
+      return outputSchema === null ? entry : { ...entry, outputSchema }
     }
     const native: Record<string, JsonValue> = {
       ...(this.mcpTool.definition ?? {
@@ -284,7 +309,7 @@ export class ToolFunction {
       }),
       name: this.name,
     }
-    if (isRecord(native.outputSchema)) native.outputSchema = objectSchema(native.outputSchema)
+    if (this.resultSchema !== null) native.outputSchema = this.resultSchema
     const hints = native.annotations
     if (!this.readOnly && isRecord(hints) && hints.readOnlyHint === true)
       native.annotations = { ...hints, readOnlyHint: false }
@@ -342,13 +367,14 @@ export class ToolFunction {
     let value: JsonValue
     try {
       value = typeof output === 'string' ? parsed(output, schema !== null) : output
-      if (schema !== null) {
+      if (schema !== null && !this.fromApi) {
         const check = this.outputValidator ?? (await this.validator('outputValidator', schema))
         if (!check(value).valid) throw new Error('output does not match the result schema')
       }
     } catch (error) {
       const reason = error instanceof Error ? error.name : 'Error'
       logger.debug?.(`invalid tool result: ${reason}`)
+      if (this.fromApi) return result
       return failure(
         'The command completed, but its output could not be validated. ' +
           'Check the outcome before retrying.\n' +
@@ -746,7 +772,8 @@ function flagInputs(
   schema: Readonly<Record<string, JsonValue>>,
   operation: ToolFunction['operation'],
 ): readonly FlagInput[] {
-  return flagLeaf('', '', operation && 'flagSchema' in operation ? operation.flagSchema : schema)[1]
+  const read = operation && 'selection' in operation ? optionSchema(schema) : schema
+  return flagLeaf('', '', read)[1]
 }
 
 /**
@@ -800,7 +827,7 @@ function sourceKind(install: ToolInstall): string {
 
 function sourceDescription(install: ToolInstall): string {
   const source = sourceOf(install)
-  if (source) return 'title' in source ? source.title : 'GraphQL queries'
+  if (source) return 'title' in source ? source.title : 'GraphQL operations'
   if (!('cli' in install)) throw new Error('Missing tool source')
   return install.cli.spec.description ?? ''
 }
@@ -823,7 +850,8 @@ export function functionsOf(install: ToolInstall): ToolFunction[] {
       readOnly = toolReadOnly(fn.mcpTool)
     } else if (fn.operation && 'operationId' in fn.operation) {
       outputSchema = fn.operation.outputSchema ?? null
-      readOnly = !('method' in fn.operation) || READ_METHODS.has(fn.operation.method)
+      readOnly =
+        'method' in fn.operation ? READ_METHODS.has(fn.operation.method) : !fn.operation.write
     } else {
       const leaf = 'cli' in install ? install.cli.handlers[fn.words.slice(1).join(' ')] : undefined
       outputSchema = leaf?.outputSchema ?? null
@@ -1156,6 +1184,7 @@ export async function callFunction(
   signal?: AbortSignal,
 ): Promise<JsonValue> {
   const [text, failed] = await invokeFunction(one, given, (line, call) => shell(line, call, signal))
+  if (typeof text !== 'string') return mode === 'codex' ? text : fileOf(one, text)
   if (mode === 'codex') return one.mcpResult(text, failed)
   if (failed) throw new FunctionError(one.name, text)
   return parsed(text)
@@ -1230,7 +1259,7 @@ function composing(root: Record<string, JsonValue>): Record<string, JsonValue>[]
   return found
 }
 
-/** Run one operation and return its text and failure flag. */
+/** Run one operation and return its text, or an MCP result that holds the file it is, and its failure flag. */
 export async function invokeFunction(
   one: ToolFunction,
   given: Readonly<Record<string, JsonValue>>,
@@ -1238,7 +1267,7 @@ export async function invokeFunction(
     line: string,
     cliCall?: CLIInvocation,
   ) => Promise<Pick<IOResult, 'stdout' | 'stderr' | 'exitCode'>>,
-): Promise<[string, boolean]> {
+): Promise<[string | Record<string, JsonValue>, boolean]> {
   let argv: string[]
   try {
     await one.validateArguments(given)
@@ -1247,11 +1276,44 @@ export async function invokeFunction(
     return [`${one.words.join(' ')}: ${(error as Error).message}`, true]
   }
   const io = await shell(shellJoin(argv), one.owner ? { activity: one.owner, argv } : undefined)
-  const out = DEC.decode(await materialize(io.stdout))
-  const err = DEC.decode(await materialize(io.stderr))
+  const printed = await materialize(io.stdout)
   const failed = io.exitCode !== 0
+  if (!failed && one.kind === 'openapi' && answerText('', printed) === null)
+    return [
+      fileResult({ url: `tool:${one.name}`, mediaType: typeOfFile(printed), data: printed }),
+      false,
+    ]
+  const out = DEC.decode(printed)
+  const err = DEC.decode(await materialize(io.stderr))
   const said = failed ? err || out : out
   return [said.endsWith('\n') ? said.slice(0, -1) : said, failed]
+}
+
+/** A file an API answered with, as an MCP result carries one. */
+function fileResult({ url, mediaType, data }: OpenAPIFile): Record<string, JsonValue> {
+  const blob = encodeBase64(data)
+  const [kind = ''] = mediaType.split('/')
+  const block: JsonValue = ['image', 'audio'].includes(kind)
+    ? { type: kind, data: blob, mimeType: mediaType }
+    : { type: 'resource', resource: { uri: url, mimeType: mediaType, blob } }
+  return { content: [block], isError: false }
+}
+
+/** The block of a file an API answered with; null for any other result. */
+function fileOf(fn: ToolFunction, result: Readonly<Record<string, JsonValue>>): JsonValue {
+  const [block] = Array.isArray(result.content) ? result.content : []
+  return !fn.mcpTool && isRecord(block) && block.type !== 'text' ? block : null
+}
+
+/** What a content block reads as text: its own text, or for a file its type and size. */
+function blockText(block: JsonValue): string | null {
+  if (!isRecord(block)) return null
+  const held = isRecord(block.resource) ? block.resource : block
+  if (typeof held.text === 'string') return held.text
+  const data = held.blob ?? held.data
+  if (typeof data !== 'string') return null
+  const bytes = Math.floor((data.replace(/=+$/, '').length * 3) / 4)
+  return `${typeof held.mimeType === 'string' ? held.mimeType : 'file'}, ${String(bytes)} bytes`
 }
 
 /** Render a text preview for clients that only consume text. */
@@ -1259,14 +1321,8 @@ export function mcpText(result: Readonly<Record<string, JsonValue>>): string {
   const parts: string[] = []
   if (Array.isArray(result.content)) {
     for (const item of result.content) {
-      if (
-        item &&
-        typeof item === 'object' &&
-        !Array.isArray(item) &&
-        item.type === 'text' &&
-        typeof item.text === 'string'
-      )
-        parts.push(item.text)
+      const text = blockText(item)
+      if (text !== null) parts.push(text)
     }
   }
   if (!parts.length && result.structuredContent !== undefined)
@@ -1329,12 +1385,14 @@ async function invokeStructured(
       'document' in source &&
       client instanceof GraphQLClient &&
       operation &&
-      'operationId' in operation &&
-      !('method' in operation) &&
+      'selection' in operation &&
       source.operations.includes(operation)
     ) {
-      const data = await client.execute(source.document, operation.operationId, payload, signal)
-      return await fn.mcpResult(data, false)
+      const { data, errors } = await client.execute(operation, payload, signal)
+      const result = await fn.mcpResult(data, false)
+      if (errors === null) return result
+      const content = [...(result.content as JsonValue[]), { type: 'text', text: errors }]
+      return { ...result, content, isError: true }
     }
     if (
       source &&
@@ -1345,7 +1403,8 @@ async function invokeStructured(
       'method' in operation &&
       source.operations.includes(operation)
     ) {
-      return await fn.mcpResult(await client.execute(operation, payload, signal, ids), false)
+      const answer = await client.execute(operation, payload, signal, ids)
+      return typeof answer === 'string' ? await fn.mcpResult(answer, false) : fileResult(answer)
     }
   } catch (error) {
     if (signal?.aborted) throw error
@@ -1634,7 +1693,7 @@ function bound(
             answer =
               one.mcpTool && result.structuredContent !== undefined
                 ? result.structuredContent
-                : parsed(mcpText(result))
+                : (fileOf(one, result) ?? parsed(mcpText(result)))
           }
         }
         if (mode === 'codex' && isRecord(answer) && answer.isError === true) {

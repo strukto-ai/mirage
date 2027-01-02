@@ -31,7 +31,7 @@ from mirage.commands.cli.specs import (
     register_cli_spec,
     unregister_cli_spec,
 )
-from mirage.commands.cli.types import CLI
+from mirage.commands.cli.types import CLI, StructuredSource
 from mirage.commands.spec.types import CommandSpec
 from mirage.config import (
     DiskStoreBlock,
@@ -45,6 +45,7 @@ from mirage.config import (
     machine_tools,
     resolve_secrets,
 )
+from mirage.core.graphql.errors import GraphQLSpecError
 from mirage.core.graphql.types import GraphQLSource
 from mirage.core.openapi.errors import OpenAPISpecError
 from mirage.core.openapi.types import OpenAPISource
@@ -77,6 +78,7 @@ from mirage.workspace.store import (
     RAMWorkspaceStateStore,
     RedisWorkspaceStateStore,
 )
+from tests.fixtures.graphql_server import served_graphql
 from tests.fixtures.mcp_server import TOKEN, served_mcp
 from tests.fixtures.mcp_stdio import LocalMachine, stdio_server
 from tests.fixtures.openapi_server import SPEC as OPENAPI_SPEC
@@ -2744,26 +2746,70 @@ def test_a_profile_mounts_key_that_is_a_mount_or_under_none_loads():
     )
 
 
+FIND = "query Find($filter: IssueFilter) { issues(filter: $filter) { nodes { id } } }"
+
+
 @pytest.mark.asyncio
-async def test_graphql_source_parses_without_discovery() -> None:
-    document = "query ListTeams { teams { id } }"
+async def test_graphql_reads_its_endpoint_or_a_document_typed_by_it() -> None:
+    async with served_graphql() as fake:
+        url = f"{fake.url}/graphql"
+        cfg = load_config(
+            {
+                "mounts": {},
+                "tools": {
+                    "work": {
+                        "source": {"graphql": url},
+                        "config": {"operations": ["version"]},
+                    },
+                    "finds": {
+                        "source": {"graphql": FIND},
+                        "config": {"base_url": url},
+                    },
+                },
+            }
+        )
+        with pytest.raises(ValueError, match="needs discovery"):
+            cfg.to_workspace_kwargs()
+        kwargs = cfg.to_workspace_kwargs(await discover_tools(cfg))
+        assert kwargs["tools"]["work"]["config"]["base_url"] == url
+        ws = Workspace(**kwargs)
+        try:
+            version = await ws.shell("work version")
+            bad = await ws.shell("""finds find --filter '{"state":"GONE"}'""")
+            found = await ws.shell(
+                """finds find --filter '{"state":"DONE"}'"""
+            )
+        finally:
+            await ws.close()
+    assert await version.stdout_str() == '{"version":"7"}\n'
+    assert bad.exit_code == 1
+    assert await found.stdout_str() == '{"issues":{"nodes":[{"id":"i2"}]}}\n'
+
+
+async def _closed(source: str, config: dict[str, str]) -> StructuredSource:
+    """A GraphQL tool's source in a workspace with no network."""
+    tool = {"source": {"graphql": source}, "config": config}
     cfg = load_config(
-        {
-            "mounts": {},
-            "tools": {
-                "tracker": {
-                    "source": {"graphql": document},
-                    "config": {"base_url": "https://example.test/graphql"},
-                }
-            },
-        }
+        {"mounts": {}, "network": False, "tools": {"work": tool}}
     )
-    assert await discover_tools(cfg) == {}
-    kwargs = cfg.to_workspace_kwargs()
-    source = kwargs["tools"]["tracker"]["spec"]
+    return (await discover_tools(cfg))["work"]
+
+
+@pytest.mark.asyncio
+async def test_graphql_reads_its_schema_only_where_its_network_lets_it() -> (
+    None
+):
+    async with served_graphql() as fake:
+        url = f"{fake.url}/graphql"
+        with pytest.raises(
+            GraphQLSpecError, match=r"^tools\.work: cannot read the schema"
+        ):
+            await _closed(url, {})
+        source = await _closed(FIND, {"base_url": url})
     assert isinstance(source, GraphQLSource)
-    assert source.document == document
-    assert source.operations[0].operation_id == "ListTeams"
+    assert source.document == FIND
+    assert source.operations[0].input_schema["properties"] == {"filter": {}}
+    assert fake.requests == []
 
 
 def _openapi_block(config):
@@ -2798,6 +2844,24 @@ async def test_an_openapi_entry_builds_from_its_url():
             await ws.close()
     assert result.exit_code == 0
     assert json.loads(result.stdout)["query"] == "limit=1"
+
+
+@pytest.mark.asyncio
+async def test_an_entry_with_too_many_operations_is_named_with_its_tags(
+    tmp_path,
+):
+    spec = tmp_path / "big.json"
+    paths = {f"/p{i}": {"get": {"tags": ["all"]}} for i in range(1025)}
+    spec.write_text(json.dumps({"openapi": "3.1.0", "paths": paths}))
+    cfg = load_config(
+        _openapi_block({"spec": str(spec), "base_url": "http://x"})
+    )
+    with pytest.raises(OpenAPISpecError) as caught:
+        await discover_tools(cfg)
+    assert str(caught.value) == (
+        "tools.items: more than 1024 operations selected; narrow them with "
+        "tags or operations. Tags: all (1025)"
+    )
 
 
 @pytest.mark.asyncio

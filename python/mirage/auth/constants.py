@@ -28,7 +28,7 @@ CONNECTION_PROVIDERS = {
     "graphql": ConnectionProvider(
         "token",
         endpoints=("base_url",),
-        tool=("schema_sdl",),
+        tool=("schema_sdl", "operations"),
         auth_types=CONNECTION_AUTH_TYPES,
     ),
     "linear": ConnectionProvider("api_key", "linear", tool=("team_ids",)),

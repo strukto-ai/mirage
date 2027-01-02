@@ -84,8 +84,9 @@ function definition(fn: Operation, detach = true): JsonValue {
       inputSchema: detach ? structuredClone(fn.inputSchema) : { ...fn.inputSchema },
     }
   }
+  const known = fn.resultSchema === null ? original : { ...original, outputSchema: fn.resultSchema }
   return {
-    ...(detach ? structuredClone(original) : original),
+    ...(detach ? structuredClone(known) : known),
     description: original.description ?? fn.description,
   }
 }

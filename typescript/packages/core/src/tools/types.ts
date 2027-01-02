@@ -19,6 +19,7 @@ export interface ToolSource {
   script?: string
   functions?: string
   mcp?: string | Record<string, unknown>
+  /** A document of named operations, or the endpoint whose queries and mutations each become one. */
   graphql?: string
   openapi?: string | Record<string, unknown>
   program?: string
@@ -40,5 +41,5 @@ export interface ToolOptions {
 }
 
 export interface ToolSpec extends ToolOptions {
-  source: ToolSource | 'mcp' | 'openapi'
+  source: ToolSource | 'mcp' | 'openapi' | 'graphql'
 }

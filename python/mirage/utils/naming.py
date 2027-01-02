@@ -136,6 +136,39 @@ def slug(text: str) -> str:
     return re.sub(r"[^A-Za-z0-9]+", "-", text).strip("-").lower()
 
 
+class UniqueNames:
+    """Names, no two alike."""
+
+    def __init__(self, taken: set[str], joint: str) -> None:
+        """Args:
+        taken (set[str]): the names in use, to which each one given is
+            added.
+        joint (str): what goes between a name and its number.
+        """
+        self._taken = taken
+        self._joint = joint
+        self._counts: dict[str, int] = {}
+
+    def give(self, name: str, stem: str | None = None) -> str:
+        """``name``, or where another has it, ``stem`` and the first number
+        that none has.
+
+        Args:
+            name (str): the name to give.
+            stem (str | None): what a number is added to, ``name`` when
+                None.
+        """
+        stem = name if stem is None else stem
+        count = self._counts.get(stem, 1)
+        given = name
+        while given in self._taken:
+            count += 1
+            given = f"{stem}{self._joint}{count}"
+        self._counts[stem] = count
+        self._taken.add(given)
+        return given
+
+
 def command_word(name: str) -> str:
     """The subcommand an MCP tool becomes: its name as :func:`slug`
     spells it, as an OpenAPI operation's (``listObservations`` reads

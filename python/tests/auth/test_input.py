@@ -33,6 +33,12 @@ TOKEN = "private-test-credential"
 AUTH: Auth = {"type": "token", "token": TOKEN}
 GH = {"source": {"cli": "gh"}, "auth": AUTH}
 URL = "https://example.org/api"
+# A GraphQL API's settings, its schema among them, so an install asks the
+# endpoint nothing.
+GRAPH = {
+    "base_url": URL,
+    "schema_sdl": "type Query { orders: Order items: Int } type Order { total: Int }",
+}
 
 
 @pytest.mark.parametrize("backend", [SlackVFS, DiscordVFS])
@@ -73,7 +79,7 @@ async def test_none_leaves_credentials_to_the_source_schema():
     block = {
         "source": {"graphql": "query Orders { orders { total } }"},
         "auth": None,
-        "config": {"base_url": URL},
+        "config": GRAPH,
     }
     with Workspace({}) as ws:
         await ws.add_tools({"api": block})
@@ -159,9 +165,7 @@ async def test_basic_password_is_encoded_after_secret_resolution(monkeypatch):
     with pytest.raises(ValueError, match="invalid connection token"):
         MCPVFS(url=URL, auth=basic)
     with Workspace({}) as ws:
-        tool = GraphQLTool(
-            "query List { items }", auth=basic, config={"base_url": URL}
-        )
+        tool = GraphQLTool("query List { items }", auth=basic, config=GRAPH)
         await ws.add_tools({"api": tool})
         assert ws.clis()["api"].config.auth.token.get_secret_value() == "päss"
         with pytest.raises(ValueError, match="invalid connection token"):
@@ -241,7 +245,7 @@ async def test_live_graphql_with_oauth_uses_public_query(monkeypatch):
     block = {
         "source": {"graphql": "query Orders { orders { total } }"},
         "auth": grant,
-        "config": {"base_url": URL},
+        "config": dict(GRAPH),
     }
     with Workspace({}) as ws:
         await ws.add_tools({"api": block})
@@ -250,7 +254,7 @@ async def test_live_graphql_with_oauth_uses_public_query(monkeypatch):
             == TOKEN
         )
         assert TOKEN not in str(await ws.tools.search("Orders"))
-    assert block["config"] == {"base_url": URL}
+    assert block["config"] == GRAPH
 
 
 @pytest.mark.asyncio

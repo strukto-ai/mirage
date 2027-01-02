@@ -91,7 +91,7 @@
       "command": "tracker --help",
       "expect": {
         "exit": 0,
-        "stdout": "usage: tracker [-h] {team-issues} ...\n\nRun a named GraphQL query\n\ncommands:\n  team-issues  GraphQL query TeamIssues\n\noptions:\n  -h, --help  Show this help and exit\n\nEach subcommand takes its arguments as flags; its --help lists them.\n",
+        "stdout": "usage: tracker [-h] {team-issues} ...\n\nRun a named GraphQL operation\n\ncommands:\n  team-issues  GraphQL query TeamIssues\n\noptions:\n  -h, --help  Show this help and exit\n\nEach subcommand takes its arguments as flags; its --help lists them.\n",
         "stderr": ""
       }
     },

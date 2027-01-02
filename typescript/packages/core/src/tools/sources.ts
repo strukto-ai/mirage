@@ -45,12 +45,12 @@ export class OpenAPITool extends Tool {
   }
 }
 
-/** A GraphQL operation document. */
+/** A GraphQL document of named operations, or an endpoint whose queries and mutations each become one. */
 export class GraphQLTool extends Tool {
   override readonly source: { graphql: string }
 
-  constructor(document: string, options: ToolOptions = {}) {
+  constructor(source: string, options: ToolOptions = {}) {
     super(options)
-    this.source = { graphql: document }
+    this.source = { graphql: source }
   }
 }

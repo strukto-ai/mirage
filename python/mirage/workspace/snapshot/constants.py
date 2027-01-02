@@ -18,14 +18,14 @@ from mirage.workspace.snapshot.keys import ToolKey
 # it in; an entry with none names a CLI.
 TOOL_SOURCES: dict[ToolKey, type] = {
     ToolKey.MCP: dict,
-    ToolKey.GRAPHQL: str,
+    ToolKey.GRAPHQL: dict,
     ToolKey.OPENAPI: dict,
     ToolKey.FUNCTIONS: str,
     ToolKey.PROGRAM: str,
     ToolKey.SCRIPT: dict,
 }
 
-FORMAT_VERSION = 11
+FORMAT_VERSION = 12
 
 # How long a capture (a snapshot, a copy, a clone) waits for the lines
 # already running to end before it answers EBUSY.

@@ -13,25 +13,53 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 
+from collections.abc import Mapping
+
+from mirage.core.api.errors import brief_error, http_message
+from mirage.core.openapi.constants import TAGS_NAMED
+
+
 class OpenAPISpecError(ValueError):
     """The spec could not be read or made into a CLI."""
 
 
+class OpenAPISelectionError(OpenAPISpecError):
+    """More is selected than one tool may hold.
+
+    Args:
+        problem (str): of what.
+        tags (Mapping[str, int]): how many operations are under each tag,
+            the most first.
+    """
+
+    def __init__(self, problem: str, tags: Mapping[str, int]) -> None:
+        named = [f"{tag} ({count})" for tag, count in tags.items()]
+        shown = ", ".join(named[:TAGS_NAMED])
+        if len(named) > TAGS_NAMED:
+            shown += f" and {len(named) - TAGS_NAMED} more"
+        super().__init__(
+            f"{problem}; narrow them with tags or operations"
+            + (f". Tags: {shown}" if shown else "")
+        )
+        self.tags = tags
+
+
 class OpenAPIHTTPError(Exception):
-    """The service answered a call with an error status or a redirect;
-    an empty body reads ``HTTP <status>`` alone.
+    """The service answered a call with an error status or a redirect. Its
+    message quotes the whole body, ``brief`` as much as a tool's answer does.
 
     Args:
         status (int): the HTTP status.
         body (str): the answer's body.
+        retry_after (str | None): how long the service asks to wait.
     """
 
-    def __init__(self, status: int, body: str) -> None:
-        super().__init__(
-            f"HTTP {status}: {body}" if body else f"HTTP {status}"
-        )
+    def __init__(
+        self, status: int, body: str, retry_after: str | None = None
+    ) -> None:
+        super().__init__(http_message(status, body, retry_after))
         self.status = status
-        self.body = body
+        self.brief = http_message(status, brief_error(body), retry_after)
 
 
 class OpenAPIRequestError(Exception):

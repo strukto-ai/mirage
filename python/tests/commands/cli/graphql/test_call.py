@@ -13,9 +13,13 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import asyncio
+import json
+from collections.abc import AsyncIterator
+from typing import Any
 from unittest.mock import AsyncMock
 
 import pytest
+import pytest_asyncio
 
 from mirage import Workspace
 from mirage.commands.cli.graphql.call import call_operation
@@ -24,8 +28,10 @@ from mirage.core.graphql.client import GraphQLClient
 from mirage.core.graphql.config import GraphQLConfig
 from mirage.core.graphql.errors import GraphQLRequestError
 from mirage.core.graphql.spec import build_source
+from mirage.core.graphql.types import GraphQLAnswer
 from mirage.policy.base import Policy
 from mirage.policy.types import CommandContext, Deny, FlagFact
+from tests.fixtures.graphql_server import FakeGraphQL, served_graphql
 
 DOCUMENT = """
 query Viewer { viewer { id } }
@@ -33,7 +39,8 @@ query ListTeams($first: Int! = 5, $teamIds: [ID], $filter: Filter, $active: Bool
   teams(first: $first, ids: $teamIds, filter: $filter, active: $active) { nodes { id } }
 }
 """
-CONFIG = {"base_url": "https://example.invalid/graphql"}
+# Nothing listens there, so no endpoint describes its schema.
+CONFIG = {"base_url": "http://127.0.0.1:9/graphql"}
 TOOLS = {
     "work": {
         "source": {"graphql": DOCUMENT},
@@ -43,11 +50,23 @@ TOOLS = {
 }
 
 
+def sent(execute: AsyncMock) -> list[tuple[str, dict[str, Any]]]:
+    """The operation and variables each call sent."""
+    return [
+        (operation.operation_id, arguments)
+        for operation, arguments in (
+            call.args for call in execute.await_args_list
+        )
+    ]
+
+
 @pytest.mark.asyncio
 async def test_calls_share_the_fixed_document_and_typed_inputs(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    execute = AsyncMock(return_value={"teams": {"nodes": []}})
+    execute = AsyncMock(
+        return_value=GraphQLAnswer({"teams": {"nodes": []}}, None)
+    )
     monkeypatch.setattr(GraphQLClient, "execute", execute)
     with Workspace({}) as ws:
         await ws.add_tools(TOOLS)
@@ -57,19 +76,20 @@ async def test_calls_share_the_fixed_document_and_typed_inputs(
         )
         assert result.exit_code == 0
         assert await result.stdout_str() == '{"teams":{"nodes":[]}}\n'
-        execute.assert_awaited_once_with(
-            DOCUMENT,
-            "ListTeams",
-            {
-                "teamIds": ["a", "b"],
-                "active": False,
-                "filter": {"name": None},
-            },
-        )
+        assert sent(execute) == [
+            (
+                "ListTeams",
+                {
+                    "teamIds": ["a", "b"],
+                    "active": False,
+                    "filter": {"name": None},
+                },
+            )
+        ]
         name = "mcp__work__list_teams"
         response = await ws.tools.call(name, {"first": 2})
         assert not response.is_error
-        execute.assert_awaited_with(DOCUMENT, "ListTeams", {"first": 2})
+        assert sent(execute)[-1] == ("ListTeams", {"first": 2})
         assert (await ws.tools.call(name, {"first": None})).is_error
         assert execute.await_count == 2
         for variables in (
@@ -77,7 +97,7 @@ async def test_calls_share_the_fixed_document_and_typed_inputs(
             {"teamIds": ["a", 123, None]},
         ):
             assert not (await ws.tools.call(name, variables)).is_error
-            execute.assert_awaited_with(DOCUMENT, "ListTeams", variables)
+            assert sent(execute)[-1] == ("ListTeams", variables)
         assert execute.await_count == 4
 
 
@@ -86,7 +106,9 @@ async def test_id_inputs_accept_strings_and_integers_and_keep_shell_text(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     document = "query Team($id: ID!) { team(id: $id) { name } }"
-    execute = AsyncMock(return_value={"team": {"name": "Work"}})
+    execute = AsyncMock(
+        return_value=GraphQLAnswer({"team": {"name": "Work"}}, None)
+    )
     monkeypatch.setattr(GraphQLClient, "execute", execute)
     with Workspace({}) as ws:
         await ws.add_tools(
@@ -95,9 +117,9 @@ async def test_id_inputs_accept_strings_and_integers_and_keep_shell_text(
         name = "mcp__work__team"
         for value in ("007", 123):
             assert not (await ws.tools.call(name, {"id": value})).is_error
-            execute.assert_awaited_with(document, "Team", {"id": value})
+            assert sent(execute)[-1] == ("Team", {"id": value})
         assert (await ws.shell("work team --id 007")).exit_code == 0
-        execute.assert_awaited_with(document, "Team", {"id": "007"})
+        assert sent(execute)[-1] == ("Team", {"id": "007"})
         for invalid in (1.5, True, None):
             assert (await ws.tools.call(name, {"id": invalid})).is_error
         assert execute.await_count == 3
@@ -121,7 +143,9 @@ class ActivePolicy(Policy):
 async def test_policy_distinguishes_null_from_boolean_switches(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    execute = AsyncMock(return_value={"teams": {"nodes": []}})
+    execute = AsyncMock(
+        return_value=GraphQLAnswer({"teams": {"nodes": []}}, None)
+    )
     monkeypatch.setattr(GraphQLClient, "execute", execute)
     policy = ActivePolicy()
     with Workspace({}, policies=[policy]) as ws:
@@ -159,7 +183,7 @@ async def test_native_queries_need_no_command_and_expire_on_removal(
             "config": CONFIG,
         }
     }
-    execute = AsyncMock(return_value={"items": []})
+    execute = AsyncMock(return_value=GraphQLAnswer({"items": []}, None))
     monkeypatch.setattr(GraphQLClient, "execute", execute)
     with Workspace({}) as ws:
         await ws.add_tools(tools)
@@ -170,7 +194,7 @@ async def test_native_queries_need_no_command_and_expire_on_removal(
             assert result.mcp and result.mcp["structuredContent"] == {
                 "items": []
             }
-            execute.assert_awaited_with(document, "Items", variables)
+            assert sent(execute)[-1] == ("Items", variables)
         await ws.remove_tool("work")
         await ws.add_tools(tools)
         assert (await operation.execute({})).is_error
@@ -195,28 +219,129 @@ async def test_bad_input_and_denied_commands_never_reach_the_service(
 
 
 @pytest.mark.asyncio
-async def test_request_errors_have_no_partial_output(
+async def test_says_why_a_request_failed(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    execute = AsyncMock(
-        side_effect=GraphQLRequestError("GraphQL response contains errors")
-    )
+    execute = AsyncMock(side_effect=GraphQLRequestError("HTTP 403: no access"))
     monkeypatch.setattr(GraphQLClient, "execute", execute)
     with Workspace({}) as ws:
         await ws.add_tools(TOOLS)
         result = await ws.shell("work viewer")
-        execute.assert_awaited_once_with(DOCUMENT, "Viewer", {})
+        assert sent(execute) == [("Viewer", {})]
         assert result.exit_code == 1
         assert await result.stdout_str() == ""
-        assert (
-            await result.stderr_str()
-            == "viewer: GraphQL response contains errors\n"
-        )
+        assert await result.stderr_str() == "viewer: HTTP 403: no access\n"
         direct = await ws.tools.call("mcp__work__viewer", {})
+        assert direct.is_error
+        assert direct.text == "viewer: HTTP 403: no access"
+
+
+@pytest_asyncio.fixture
+async def installed() -> AsyncIterator[tuple[FakeGraphQL, Workspace]]:
+    """An API, and a workspace with every operation it has."""
+    async with served_graphql() as api:
+        with Workspace({}) as ws:
+            await ws.add_tools(
+                {
+                    "work": {
+                        "source": {"graphql": f"{api.url}/graphql"},
+                        "interfaces": {"mcp": True, "code_mode": True},
+                    }
+                }
+            )
+            yield api, ws
+
+
+@pytest.mark.asyncio
+async def test_runs_every_query_and_mutation_the_api_has(
+    installed: tuple[FakeGraphQL, Workspace],
+) -> None:
+    _, ws = installed
+    text = await (await ws.shell("work --help")).stdout_str()
+    for name in ("issues", "issue", "version", "create-issue"):
+        assert name in text
+    found = await ws.shell(
+        """work issues --filter '{"title":"Crash"}' --first 1"""
+    )
+    assert json.loads(await found.stdout_str()) == {
+        "issues": {
+            "nodes": [
+                {"id": "i1", "title": "Crash on start", "state": "OPEN"}
+            ],
+            "pageInfo": {"hasNextPage": True},
+        }
+    }
+    chosen = await ws.tools.call(
+        "mcp__work__issue", {"id": "i2", "select": "title parent { id }"}
+    )
+    assert chosen.mcp and chosen.mcp["structuredContent"] == {
+        "issue": {"title": "Slow search", "parent": {"id": "i1"}}
+    }
+    made = await ws.tools.call(
+        "mcp__work__create_issue", {"input": {"title": "New"}}
+    )
+    assert made.mcp and made.mcp["structuredContent"] == {
+        "createIssue": {
+            "success": True,
+            "issue": {"id": "i4", "title": "New", "state": "OPEN"},
+        }
+    }
+    version = await ws.shell("work version")
+    assert await version.stdout_str() == '{"version":"7"}\n'
+
+
+@pytest.mark.asyncio
+async def test_says_what_its_tools_do_to_the_api(
+    installed: tuple[FakeGraphQL, Workspace],
+) -> None:
+    _, ws = installed
+    definitions = [
+        ws.tools.mcp[f"mcp__work__{name}"].definition
+        for name in ("issues", "create_issue")
+    ]
+    assert [one and one["annotations"] for one in definitions] == [
+        {"title": "Find issues", "readOnlyHint": True},
+        {"title": "Create an issue", "destructiveHint": True},
+    ]
+
+
+@pytest.mark.asyncio
+async def test_gives_the_data_beside_what_went_wrong_and_fails(
+    installed: tuple[FakeGraphQL, Workspace],
+) -> None:
+    _, ws = installed
+    said = 'GraphQL errors: [{"message":"no issue gone","path":["issue"]}]'
+    result = await ws.shell("work issue --id gone")
+    assert result.exit_code == 1
+    assert await result.stdout_str() == '{"issue":null}\n'
+    assert await result.stderr_str() == f"issue: {said}\n"
+    direct = await ws.tools.call("mcp__work__issue", {"id": "gone"})
+    assert direct.is_error and direct.mcp
+    assert direct.mcp["content"] == [
+        {"type": "text", "text": '{"issue":null}'},
+        {"type": "text", "text": said},
+    ]
+    assert direct.mcp["structuredContent"] == {"issue": None}
+
+
+@pytest.mark.asyncio
+async def test_refuses_inputs_the_schema_does_not_take_before_sending(
+    installed: tuple[FakeGraphQL, Workspace],
+) -> None:
+    api, ws = installed
+    before = len(api.requests)
+    for arguments in (
+        {"input": {}},
+        {"input": {"title": "a", "state": "GONE"}},
+        {},
+    ):
         assert (
-            direct.is_error
-            and direct.text == "viewer: GraphQL response contains errors"
-        )
+            await ws.tools.call("mcp__work__create_issue", arguments)
+        ).is_error
+    broken = await ws.shell("work issues --select 'nodes {'")
+    assert broken.exit_code == 1
+    assert (await broken.stderr_str()).startswith("issues: select: Syntax")
+    assert len(api.requests) == before
 
 
 @pytest.mark.asyncio
@@ -229,9 +354,7 @@ async def test_cancellation_propagates_out_of_a_query(
     viewer = build_source(DOCUMENT).operations[0]
     try:
         with pytest.raises(asyncio.CancelledError):
-            await call_operation(
-                DOCUMENT, viewer, (), account, [], [], Context()
-            )
-        execute.assert_awaited_once_with(DOCUMENT, "Viewer", {})
+            await call_operation(viewer, (), account, [], [], Context())
+        execute.assert_awaited_once_with(viewer, {})
     finally:
         await account.close()

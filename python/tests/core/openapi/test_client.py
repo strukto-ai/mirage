@@ -24,14 +24,24 @@ from opentelemetry.sdk.trace.export.in_memory_span_exporter import (
     InMemorySpanExporter,
 )
 
+from mirage.core.api.constants import ERROR_CHARS
 from mirage.core.api.errors import ApiError
 from mirage.core.openapi.client import OpenAPIClient
 from mirage.core.openapi.config import OpenAPIConfig
 from mirage.core.openapi.errors import OpenAPIHTTPError, OpenAPIRequestError
 from mirage.core.openapi.request import request_of
 from mirage.core.openapi.spec import build_source
-from mirage.core.openapi.types import OpenAPIAnswer, OpenAPIOperation
-from tests.fixtures.openapi_server import SPEC, served_openapi
+from mirage.core.openapi.types import (
+    OpenAPIAnswer,
+    OpenAPIFile,
+    OpenAPIOperation,
+)
+from tests.fixtures.openapi_server import (
+    BINARY,
+    PICTURE,
+    SPEC,
+    served_openapi,
+)
 
 
 @pytest.mark.parametrize(
@@ -412,32 +422,120 @@ async def test_traces_calls_and_pages_without_spec_or_payload(monkeypatch):
     assert not failed.events
 
 
+_REPLACE = next(
+    op for op in build_source(SPEC).operations if op.name == "replace-item"
+)
+
+
 @pytest.mark.asyncio
-async def test_execute_preserves_only_the_status_of_a_remote_failure():
-    op = next(
-        op for op in build_source(SPEC).operations if op.name == "replace-item"
-    )
+@pytest.mark.parametrize(
+    "item, message",
+    [
+        ("missing", 'HTTP 404: {"error":"no such item"}'),
+        ("gone", "HTTP 404"),
+        ("down", "HTTP 502"),
+        ("moved", "HTTP 302: redirect not followed"),
+    ],
+)
+async def test_execute_answers_with_what_the_service_said(item, message):
     async with served_openapi() as fake:
         config = OpenAPIConfig(spec=fake.spec_url, base_url=fake.url)
         async with OpenAPIClient(config) as client:
             with pytest.raises(OpenAPIRequestError) as caught:
-                await client.execute(op, {"id__path": "missing"})
-    assert str(caught.value) == "HTTP 404"
+                await client.execute(_REPLACE, {"id__path": item})
+    assert str(caught.value) == message
 
 
 @pytest.mark.asyncio
-async def test_execute_refuses_unknown_arguments_files_and_stdin_before_io():
+@pytest.mark.parametrize(
+    "auth, quoted",
+    [
+        ({"type": "bearer", "token": "sk-live-1"}, '"authorization":"***"'),
+        (
+            {"type": "basic", "username": "ada", "token": "sk-live-1"},
+            '"authorization":"***"',
+        ),
+        (
+            {"type": "header", "name": "X-Trace", "token": "sk-live-1"},
+            '"x-trace":"***"',
+        ),
+    ],
+)
+async def test_a_refusal_quotes_no_credentials(auth, quoted):
+    async with served_openapi() as fake:
+        config = OpenAPIConfig(
+            spec=fake.spec_url,
+            base_url=fake.url,
+            auth=auth,
+            headers={"X-Api-Key": "configured-key", "X-Tenant": "eu"},
+        )
+        async with OpenAPIClient(config) as client:
+            with pytest.raises(OpenAPIRequestError) as caught:
+                await client.execute(_REPLACE, {"id__path": "refused"})
+    message = str(caught.value)
+    start = 'HTTP 422 (Retry-After: 30): {"error":"name taken"'
+    assert message.startswith(start)
+    assert quoted in message
+    assert '"x-api-key":"***"' in message
+    assert '"x-tenant":"eu"' in message
+    for secret in ("sk-live-1", "configured-key", "YWRhOnNrLWxpdmUtMQ"):
+        assert secret not in message
+
+
+def test_a_structured_call_quotes_a_refusal_up_to_the_limit():
+    error = OpenAPIHTTPError(400, "\U0001f600" * (ERROR_CHARS + 1))
+    assert error.brief == f"HTTP 400: {'\U0001f600' * ERROR_CHARS}…"
+    assert str(error) == f"HTTP 400: {'\U0001f600' * (ERROR_CHARS + 1)}"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "item, media, data",
+    [
+        ("picture", "image/png", PICTURE),
+        ("octets", "application/octet-stream", b"\x00\x01"),
+        ("binary", "application/octet-stream", BINARY),
+    ],
+)
+async def test_execute_answers_with_the_file_the_service_sent(
+    item, media, data
+):
+    async with served_openapi() as fake:
+        config = OpenAPIConfig(
+            spec=fake.spec_url,
+            base_url=f"{fake.url}/",
+            auth={"type": "query", "name": "key", "token": "sk-live-1"},
+        )
+        async with OpenAPIClient(config) as client:
+            answer = await client.execute(_REPLACE, {"id__path": item})
+    assert answer == OpenAPIFile(f"{fake.url}/items/{item}", media, data)
+
+
+@pytest.mark.asyncio
+async def test_execute_reads_text_whatever_its_type_says():
+    async with served_openapi() as fake:
+        config = OpenAPIConfig(spec=fake.spec_url, base_url=fake.url)
+        async with OpenAPIClient(config) as client:
+            latin = await client.execute(_REPLACE, {"id__path": "latin1"})
+            untyped = await client.execute(_REPLACE, {"id__path": "x"})
+    assert latin == "caf\ufffd"
+    assert isinstance(untyped, str)
+    assert json.loads(untyped)["path"] == "/items/x"
+
+
+@pytest.mark.asyncio
+async def test_execute_refuses_unknown_arguments_and_files_before_io():
     ops = {op.name: op for op in build_source(SPEC).operations}
     async with served_openapi() as fake:
         config = OpenAPIConfig(spec=fake.spec_url, base_url=fake.url)
         async with OpenAPIClient(config) as client:
             with pytest.raises(OpenAPIRequestError) as caught:
-                await client.execute(ops["list-items"], {"secret-key": 1})
-            assert str(caught.value) == "invalid OpenAPI arguments"
+                await client.execute(ops["list-items"], {"page": 1})
+            assert str(caught.value) == "unknown argument 'page'"
             with pytest.raises(OpenAPIRequestError, match="require the CLI"):
                 await client.execute(ops["upload"], {"file": "/data/item"})
             with pytest.raises(OpenAPIRequestError, match="require the CLI"):
-                await client.execute(ops["put-blob"], {})
+                await client.execute(ops["put-blob"], {"body": "/data/item"})
     assert fake.requests == []
 
 

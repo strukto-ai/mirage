@@ -75,7 +75,7 @@ describe('nextPage', () => {
     [
       ['page[cursor]', 'page[limit]'],
       { data: [1], meta: { page: { after: 'a2' } } },
-      'page[cursor]',
+      'page_cursor',
       'a2',
     ],
     [['cursor'], { data: [1], next: 'opaque' }, 'cursor', 'opaque'],

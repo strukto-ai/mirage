@@ -12,6 +12,9 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import { briefError, httpMessage } from '../api/errors.ts'
+import { TAGS_NAMED } from './constants.ts'
+
 /** The spec could not be read or made into a CLI. */
 export class OpenAPISpecError extends Error {
   constructor(message: string, options?: ErrorOptions) {
@@ -20,16 +23,34 @@ export class OpenAPISpecError extends Error {
   }
 }
 
-/** The service answered a call with an error status or a redirect; an empty body reads `HTTP <status>` alone. */
-export class OpenAPIHTTPError extends Error {
-  readonly status: number
-  readonly body: string
+/** More is selected than one tool may hold, of what `problem` says. `tags` counts the operations under each tag, the most first. */
+export class OpenAPISelectionError extends OpenAPISpecError {
+  constructor(
+    problem: string,
+    readonly tags: ReadonlyMap<string, number>,
+  ) {
+    const named = [...tags].slice(0, TAGS_NAMED).map(([tag, count]) => `${tag} (${String(count)})`)
+    const more = tags.size > named.length ? ` and ${String(tags.size - named.length)} more` : ''
+    super(
+      `${problem}; narrow them with tags or operations` +
+        (named.length > 0 ? `. Tags: ${named.join(', ')}${more}` : ''),
+    )
+    this.name = 'OpenAPISelectionError'
+  }
+}
 
-  constructor(status: number, body: string) {
-    super(body === '' ? `HTTP ${String(status)}` : `HTTP ${String(status)}: ${body}`)
+/** The service answered a call with an error status or a redirect. Its message quotes the whole body, `brief` as much as a tool's answer does. */
+export class OpenAPIHTTPError extends Error {
+  readonly brief: string
+
+  constructor(
+    readonly status: number,
+    body: string,
+    retryAfter: string | null = null,
+  ) {
+    super(httpMessage(status, body, retryAfter))
     this.name = 'OpenAPIHTTPError'
-    this.status = status
-    this.body = body
+    this.brief = httpMessage(status, briefError(body), retryAfter)
   }
 }
 

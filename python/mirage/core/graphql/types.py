@@ -11,6 +11,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
+
 from collections.abc import Mapping
 from dataclasses import dataclass
 
@@ -19,36 +20,56 @@ from mirage.types import JsonValue
 
 @dataclass(frozen=True)
 class GraphQLOperation:
-    """One named query as a command.
+    """One operation as a command.
 
     Args:
         name (str): the subcommand.
-        operation_id (str): the query's exact name for operationName.
+        operation_id (str): its exact name, for ``operationName``.
         description (str): the command's help text.
-        input_schema (Mapping[str, JsonValue]): the query variables.
-        flag_schema (Mapping[str, JsonValue]): the same variables with IDs read as text.
-        output_schema (Mapping[str, JsonValue] | None): the known keys of
-            the response data, if any.
+        document (str): all a call sends: the operation and the fragments it
+            uses. A generated operation's ends where the fields it asks for
+            begin.
+        selection (str | None): the fields a call to a generated operation
+            gets unless its ``select`` input names others; None for an
+            operation the host wrote.
+        write (bool): whether it is a mutation.
+        input_schema (Mapping[str, JsonValue]): its variables.
+        output_schema (Mapping[str, JsonValue] | None): what its answer's
+            data holds, for whoever reads the tool's types.
     """
 
     name: str
     operation_id: str
     description: str
+    document: str
+    selection: str | None
+    write: bool
     input_schema: Mapping[str, JsonValue]
-    flag_schema: Mapping[str, JsonValue]
     output_schema: Mapping[str, JsonValue] | None = None
 
 
 @dataclass(frozen=True)
 class GraphQLSource:
-    """The fixed document and the queries it exposes.
+    """What a CLI is built from.
 
     Args:
-        document (str): the original text, including fragments.
-        operations (tuple[GraphQLOperation, ...]): queries in document order.
-        schema_sdl (str | None): public schema used to type the results.
+        document (str): the document its operations come from, or the
+            endpoint they were generated from.
+        operations (tuple[GraphQLOperation, ...]): those operations, in order.
     """
 
     document: str
     operations: tuple[GraphQLOperation, ...]
-    schema_sdl: str | None = None
+
+
+@dataclass(frozen=True)
+class GraphQLAnswer:
+    """What one call answered.
+
+    Args:
+        data (dict[str, JsonValue]): its data.
+        errors (str | None): what the service said went wrong beside it.
+    """
+
+    data: dict[str, JsonValue]
+    errors: str | None

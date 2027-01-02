@@ -35,8 +35,18 @@ LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
 HEADER_NAME = re.compile(r"[!#$%&'*+\-.^_`|~0-9A-Za-z]+")
 HEADER_VALUE = re.compile(r"[\x21-\x7e](?:[\x20-\x7e]*[\x21-\x7e])?")
 
+# An http(s) URL, where a tool's source may be a document instead.
+HTTP_URL = re.compile(r"https?://\S+", re.IGNORECASE)
+
 # Decoded bytes one OpenAPI or GraphQL response may carry.
 MAX_REPLY = 16 * 1024 * 1024
 
 # The most of an error reply a client reads for its message.
 ERROR_BODY_BYTES = 64 * 1024
+
+# The most characters of an error reply a tool's answer quotes.
+ERROR_CHARS = 1000
+
+# A configured header this short is a setting, as a version is, and no
+# credential to mask wherever its characters appear in an error.
+MIN_SECRET_CHARS = 8

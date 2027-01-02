@@ -48,6 +48,7 @@ from mirage.workspace.session.validate import BUILTIN_GRAMMARS
 from mirage.workspace.snapshot.constants import TOOL_SOURCES
 from mirage.workspace.snapshot.keys import (
     CacheKey,
+    GraphQLKey,
     MountKey,
     ScriptKey,
     StateKey,
@@ -57,7 +58,6 @@ from mirage.workspace.snapshot.keys import (
 from mirage.workspace.snapshot.state import (
     check_format_version,
     check_saved_entries,
-    saved_tool_config,
     saved_vfs,
 )
 
@@ -149,7 +149,7 @@ def restored_config(
     for entry in state[StateKey.TOOLS]:
         config = configs.get(entry[ToolKey.NAME])
         if config is None:
-            config = saved_tool_config(entry)
+            config = entry.get(ToolKey.CONFIG)
         tools[entry[ToolKey.NAME]] = _tool_of(entry, config)
     if tools:
         view["tools"] = tools
@@ -282,17 +282,15 @@ def _tool_of(
         source = {"mcp": command or url}
     elif ToolKey.OPENAPI in entry:
         source = {"openapi": config.pop("spec", None)}
+    elif ToolKey.GRAPHQL in entry:
+        source = {"graphql": entry[ToolKey.GRAPHQL][GraphQLKey.DOCUMENT]}
     elif ToolKey.SCRIPT in entry:
         source = {"script": entry[ToolKey.SCRIPT][ScriptKey.SOURCE]}
     else:
         source = next(
             (
                 {key.value: entry[key]}
-                for key in (
-                    ToolKey.GRAPHQL,
-                    ToolKey.FUNCTIONS,
-                    ToolKey.PROGRAM,
-                )
+                for key in (ToolKey.FUNCTIONS, ToolKey.PROGRAM)
                 if key in entry
             ),
             {"cli": entry[ToolKey.SPEC]},

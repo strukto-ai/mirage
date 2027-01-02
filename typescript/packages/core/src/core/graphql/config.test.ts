@@ -32,7 +32,7 @@ describe('GraphQLConfig', () => {
 
   it.each([
     { document: 'query NotInstalled { user }' },
-    { operations: ['NotInstalled'] },
+    { operations: 'GetUser' },
     { base_url: 'https://example.org:/graphql' },
     { base_url: 'https://example.org:0/graphql' },
     { base_url: 'https://example.org:65536/graphql' },

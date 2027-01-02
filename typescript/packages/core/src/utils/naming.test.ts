@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { describe, expect, it } from 'vitest'
-import { SEPARATOR, fileIdName, fitIdName, makeIdName } from './naming.ts'
+import { SEPARATOR, fileIdName, fitIdName, makeIdName, UniqueNames } from './naming.ts'
 import { byteLength } from './sanitize.ts'
 import { NAME_MAX_BYTES } from './constants.ts'
 
@@ -106,5 +106,28 @@ describe('fileIdName', () => {
     expect(byteLength(name)).toBeLessThanOrEqual(NAME_MAX_BYTES)
     expect(name.endsWith(`${SLACK_ID}${ext}`)).toBe(true)
     expect(name).not.toContain('\uFFFD')
+  })
+})
+
+describe('UniqueNames', () => {
+  it('numbers a name another has, and holds each it gives', () => {
+    const taken = new Set(['a', 'a-3'])
+    const names = new UniqueNames(taken, '-')
+    expect(['a', 'a', 'b', 'b', 'a-2'].map((name) => names.give(name))).toEqual([
+      'a-2',
+      'a-4',
+      'b',
+      'b-2',
+      'a-2-2',
+    ])
+    expect(names.give('long', 'lo')).toBe('long')
+    expect(names.give('long', 'lo')).toBe('lo-2')
+    expect(taken.has('lo-2')).toBe(true)
+  })
+
+  it('numbers thousands alike without going over them again', () => {
+    const names = new UniqueNames(new Set(), '_')
+    for (let index = 1; index < 200_000; index += 1) names.give('x')
+    expect(names.give('x')).toBe('x_200000')
   })
 })

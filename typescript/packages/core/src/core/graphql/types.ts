@@ -14,22 +14,34 @@
 
 import type { JsonValue } from '../../types.ts'
 
-/** One named query as a command, with its variables and known response keys. */
+/**
+ * One operation as a command. `document` is all a call sends: the operation
+ * and the fragments it uses. A generated operation's ends where the fields it
+ * asks for begin: `selection` is those a call gets unless its `select` input
+ * names others, and null for an operation the host wrote.
+ */
 export interface GraphQLOperation {
   readonly name: string
-  /** The query's exact name for operationName. */
+  /** Its exact name, for `operationName`. */
   readonly operationId: string
   readonly description: string
+  readonly document: string
+  readonly selection: string | null
+  /** Whether it is a mutation. */
+  readonly write: boolean
   readonly inputSchema: Readonly<Record<string, JsonValue>>
-  /** The same variables with IDs read as text. */
-  readonly flagSchema: Readonly<Record<string, JsonValue>>
+  /** What its answer's data holds, for whoever reads the tool's types. */
   readonly outputSchema: Readonly<Record<string, JsonValue>> | null
 }
 
-/** The original document including fragments, with queries in document order. */
+/** What a CLI is built from: the document its operations come from, or the endpoint they were generated from, and those operations in order. */
 export interface GraphQLSource {
   readonly document: string
   readonly operations: readonly GraphQLOperation[]
-  /** Public schema used to type the results. */
-  readonly schemaSdl?: string
+}
+
+/** What one call answered: its data, and what the service said went wrong beside it. */
+export interface GraphQLAnswer {
+  readonly data: Record<string, JsonValue>
+  readonly errors: string | null
 }

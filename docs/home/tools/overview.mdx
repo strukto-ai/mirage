@@ -2,18 +2,18 @@
 title: "Tools for AI Agents: MCP Servers, APIs and CLIs"
 sidebarTitle: Overview
 icon: toolbox
-description: "Register MCP servers, OpenAPI specs, GraphQL queries, CLIs and functions in Mirage. Call them from the shell, over MCP or in Code Mode."
+description: "Register MCP servers, OpenAPI specs, GraphQL APIs, CLIs and functions in Mirage. Call them from the shell, over MCP or in Code Mode."
 ---
 
-An agent can call an MCP server's tools, named GraphQL queries, OpenAPI
-operations, CLI subcommands or the functions in a Python file.
+An agent can call an MCP server's tools, GraphQL queries and mutations,
+OpenAPI operations, CLI subcommands or the functions in a Python file.
 Each tool is one entry under `tools` in `workspace.yaml`, and its
 `source` says where the operations come from:
 
 | Source | Entry |
 | --- | --- |
 | [MCP server](/home/tools/mcp) | `source: {mcp: https://mcp.deepwiki.com/mcp}` |
-| [GraphQL queries](/home/tools/graphql) | `source: {graphql: "query Me { viewer { id } }"}` |
+| [GraphQL API](/home/tools/graphql) | `source: {graphql: https://api.linear.app/graphql}` |
 | [OpenAPI spec](/home/tools/openapi) | `source: {openapi: ./spec.yaml}` |
 | [Built-in CLI](/home/setup/clis), such as `gh` or `slack` | `source: {cli: gh}` |
 | [Functions file](/home/tools/custom#function-files) | `source: {functions: ./orders.py}` |
@@ -34,7 +34,7 @@ use `CLITool`, `MCPTool`, `OpenAPITool` or `GraphQLTool`. For an
 and override `execute`.
 
 A CLI is a tool source. Its subcommands become operations in the same
-registry as GraphQL queries, OpenAPI operations and MCP tools. Each operation
+registry as GraphQL and OpenAPI operations and MCP tools. Each operation
 has one input schema and one set of permissions across its enabled interfaces.
 
 For example, an agent can reach the same DeepWiki operation three ways.
@@ -48,7 +48,7 @@ For example, an agent can reach the same DeepWiki operation three ways.
 The source determines the defaults.
 
 - An MCP server's tools become MCP tools and Code Mode functions.
-- A GraphQL document, an OpenAPI spec, a CLI, a functions file or a script becomes a shell
+- A GraphQL API, an OpenAPI spec, a CLI, a functions file or a script becomes a shell
   command and Code Mode functions.
 - A program on a machine becomes a shell command.
 
@@ -67,7 +67,7 @@ tools:
 To offer an API without a shell command, set `interfaces: {cli: false, mcp: true}`.
 MCP and Code Mode pass structured arguments directly to the service client.
 A JSON `null` stays distinct from an omitted argument. CLI tools keep their
-argument grammar, and OpenAPI calls that need workspace files or standard input
+argument grammar, and OpenAPI calls that need workspace files
 use the workspace command handler. Disabling `cli` keeps the command out of
 shell lookup and help.
 

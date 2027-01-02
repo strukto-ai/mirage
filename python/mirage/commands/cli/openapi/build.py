@@ -24,7 +24,7 @@ from mirage.commands.cli.openapi.constants import (
     PAGE_ALL,
     READ_METHODS,
 )
-from mirage.commands.cli.source import command_clash, flag_leaf, inputs_note
+from mirage.commands.cli.source import flag_leaf, inputs_note
 from mirage.commands.cli.types import CLI, CLIHandler, FlagInput
 from mirage.commands.spec.constants import flag_kwarg_name
 from mirage.commands.spec.types import Argument, CommandSpec
@@ -38,6 +38,7 @@ from mirage.core.openapi.spec import build_source, load_document
 from mirage.core.openapi.types import OpenAPIOperation, OpenAPISource
 from mirage.io.errors import MemoryExhausted
 from mirage.types import JsonValue
+from mirage.utils.records import as_array
 
 
 def _no_option_name(operation: OpenAPIOperation) -> str | None:
@@ -56,18 +57,26 @@ def _no_option_name(operation: OpenAPIOperation) -> str | None:
 def _operation_leaf(
     operation: OpenAPIOperation,
 ) -> tuple[CommandSpec, tuple[FlagInput, ...]]:
-    """An operation's flag leaf: a multipart file field takes a workspace
-    path, and a body of any other type says it comes from stdin."""
+    """An operation's flag leaf: a file input takes a workspace path, and a
+    body that is no object, form or multipart may come from standard input
+    in place of its option."""
     description = operation.description
+    schema = operation.input_schema
     if body_kind(operation.body) == "raw":
         description = (
             f"{description}\n\nThe request body ({operation.body}) is read "
-            "from standard input."
+            "from standard input where --body is not given."
         )
+        whole = [
+            b.key for b in operation.bindings if b.location == "body_whole"
+        ]
+        required = as_array(schema.get("required"))
+        needed = [key for key in required if key not in whole]
+        schema = {**schema, "required": needed}
     return flag_leaf(
         operation.name,
         description,
-        operation.input_schema,
+        schema,
         HELP_LIMIT,
         frozenset(b.key for b in operation.bindings if b.style == "file"),
     )
@@ -141,18 +150,6 @@ def leaf(
     )
 
 
-def _check_names(source: OpenAPISource) -> None:
-    clash = command_clash(
-        [
-            (op.operation_id or f"{op.method} {op.path}", op.name)
-            for op in source.operations
-        ],
-        "operation",
-    )
-    if clash is not None:
-        raise OpenAPISpecError(clash)
-
-
 def build_cli(source: OpenAPISource, *, shell: bool = True) -> CLI:
     """The CLI a spec's operations become, one subcommand an operation.
 
@@ -161,10 +158,8 @@ def build_cli(source: OpenAPISource, *, shell: bool = True) -> CLI:
         shell (bool): build all commands, or only those that need files or stdin.
 
     Raises:
-        OpenAPISpecError: two operations become the same subcommand, or
-            an argument has no usable option name.
+        OpenAPISpecError: an argument has no usable option name.
     """
-    _check_names(source)
     operations = [op for op in source.operations if shell or requires_cli(op)]
     leaves = [leaf(op) for op in operations]
     return CLI(
@@ -188,6 +183,23 @@ def build_cli(source: OpenAPISource, *, shell: bool = True) -> CLI:
     )
 
 
+def _supplied_by(config: OpenAPIConfig) -> set[str]:
+    """What every call already carries, as ``build_source`` reads it: the
+    configured headers, and a credential sent in a header or the query.
+
+    Args:
+        config (OpenAPIConfig): the API's settings.
+    """
+    names = list(config.headers or ())
+    auth = config.auth
+    if auth is not None and auth.type == "header":
+        names.append(str(auth.name))
+    supplied = {f"header {name.lower()}" for name in names}
+    if auth is not None and auth.type == "query":
+        supplied.add(f"query {auth.name}")
+    return supplied
+
+
 async def discover_source(
     config: OpenAPIConfig | Mapping[str, JsonValue],
     document: Mapping[str, JsonValue] | None = None,
@@ -202,7 +214,7 @@ async def discover_source(
         document (Mapping[str, JsonValue] | None): an already parsed spec.
             When absent, fetch the configured spec URL.
         shell (bool): require command options for every operation. File
-            and stdin inputs always require the CLI.
+            inputs always require the CLI.
 
     Raises:
         ValidationError: the configuration is invalid.
@@ -223,21 +235,20 @@ async def discover_source(
         except Exception as error:
             reason = "request failed"
             if isinstance(error, OpenAPIHTTPError):
-                reason = f"HTTP {error.status}"
+                reason = error.brief
             elif isinstance(error, ResponseTooLargeError):
                 reason = "response too large"
             raise OpenAPISpecError(f"cannot read the spec: {reason}") from None
         document = load_document(text)
-    source = build_source(
+    return build_source(
         document,
         validated.tags,
         validated.operations,
         validated.base_url,
         validated.unsupported,
         lambda op: _no_option_name(op) if shell or requires_cli(op) else None,
+        _supplied_by(validated),
     )
-    _check_names(source)
-    return source
 
 
 async def openapi_cli(

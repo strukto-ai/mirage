@@ -12,6 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import { HTTP_URL } from '../core/api/constants.ts'
 import { CONNECTION_PROVIDERS } from './constants.ts'
 import { InvalidConnection } from './errors.ts'
 import type { Connection, ConnectionProvider } from './types.ts'
@@ -28,7 +29,8 @@ export function inferVfs(kind: string): string {
 function connectionSource(
   kind: string,
   fields: Readonly<Record<string, unknown>>,
-): { mcp: string } | { openapi: string } {
+): { mcp: string } | { openapi: string } | { graphql: string } {
+  if (kind === 'graphql' && typeof fields.base_url === 'string') return { graphql: fields.base_url }
   if (kind === 'mcp' && typeof fields.url === 'string') return { mcp: fields.url }
   if (kind === 'openapi' && typeof fields.spec === 'string') return { openapi: fields.spec }
   throw new InvalidConnection('connection does not match this source')
@@ -100,7 +102,10 @@ export function toolTarget<T>(
     typeof source === 'string' ? connectionSource(source, fields) : source
   const document = target.graphql
   const expected =
-    kind === 'graphql' && typeof document === 'string' && document.trim()
+    kind === 'graphql' &&
+    typeof document === 'string' &&
+    document.trim() &&
+    !HTTP_URL.test(document.trim())
       ? { graphql: document }
       : provider.cli === undefined
         ? connectionSource(kind, fields)

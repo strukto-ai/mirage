@@ -14,7 +14,7 @@
 
 import { createAsyncContext } from '../stdlib/contextvars.ts'
 import { MemoryExhausted } from './errors.ts'
-import { MAX_BODY_BYTES } from './constants.ts'
+import { ITEM_BYTES, KEY_BYTES, LIST_BYTES, MAX_BODY_BYTES, OBJECT_BYTES } from './constants.ts'
 
 /**
  * A workspace's `max_memory` and the bytes its stores hold.
@@ -83,4 +83,27 @@ export function memoryRoom(): number | null {
 export function checkMemory(size: number): void {
   const room = memoryRoom()
   if (room !== null && size > room) throw new MemoryExhausted()
+}
+
+/** JSON values made one after another, counted against the running workspace's budget. Mirrors Python's `JsonMemory`. */
+export class JsonMemory {
+  private size = 0
+
+  /** Whether the next of them fit beside those before. */
+  fits(...values: readonly unknown[]): boolean {
+    const room = memoryRoom()
+    if (room === null) return true
+    const rest = [...values]
+    while (rest.length > 0) {
+      const value = rest.pop()
+      if (typeof value === 'string') this.size += value.length
+      if (typeof value !== 'object' || value === null) continue
+      const items: unknown[] = Object.values(value)
+      this.size += Array.isArray(value)
+        ? LIST_BYTES + ITEM_BYTES * items.length
+        : OBJECT_BYTES + KEY_BYTES * items.length
+      for (const item of items) rest.push(item)
+    }
+    return this.size <= room
+  }
 }

@@ -1,0 +1,108 @@
+{
+  "targets": [
+    "cli-graphql-endpoint"
+  ],
+  "cases": [
+    {
+      "id": "graphql_endpoint_help_lists_what_the_api_has",
+      "seq": 578100,
+      "command": "board --help",
+      "expect": {
+        "exit": 0,
+        "stdout": "usage: board [-h] {issues,issue,create-issue} ...\n\nRun a named GraphQL operation\n\ncommands:\n  issues        Find issues.\n  issue         GraphQL query issue\n  create-issue  Create an issue.\n\noptions:\n  -h, --help  Show this help and exit\n\nEach subcommand takes its arguments as flags; its --help lists them.\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "graphql_endpoint_help_says_what_an_operation_takes",
+      "seq": 578101,
+      "command": "board create-issue --help",
+      "expect": {
+        "exit": 0,
+        "stdout": "usage: board create-issue --input JSON [--select SELECT] [-h]\n\nCreate an issue.\n\noptions:\n  --input JSON     (required)\n  --select SELECT  Fields to return, as GraphQL writes them: `id owner { name }`. Without it, `{ success issue { id title state } }`. Issue also has parent.\n  -h, --help       Show this help and exit\n\nJSON options (schema):\n{\"--input\":{\"type\":\"object\",\"properties\":{\"title\":{\"type\":\"string\"},\"state\":{\"type\":\"string\",\"enum\":[\"OPEN\",\"DONE\"],\"default\":\"OPEN\"}},\"required\":[\"title\"]}}\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "graphql_endpoint_runs_a_query",
+      "seq": 578102,
+      "command": "board issues --filter '{\"title\":\"Crash\"}' --first 1",
+      "expect": {
+        "exit": 0,
+        "stdout": "{\"issues\":{\"nodes\":[{\"id\":\"i1\",\"title\":\"Crash on start\",\"state\":\"OPEN\"}],\"hasMore\":true}}\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "graphql_endpoint_returns_the_fields_asked_for",
+      "seq": 578103,
+      "command": "board issue --id i2 --select 'title parent { id }'",
+      "expect": {
+        "exit": 0,
+        "stdout": "{\"issue\":{\"title\":\"Slow search\",\"parent\":{\"id\":\"i1\"}}}\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "graphql_endpoint_runs_a_mutation",
+      "seq": 578104,
+      "command": "board create-issue --input '{\"title\":\"New\"}'",
+      "expect": {
+        "exit": 0,
+        "stdout": "{\"createIssue\":{\"success\":true,\"issue\":{\"id\":\"i4\",\"title\":\"New\",\"state\":\"OPEN\"}}}\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "graphql_endpoint_prints_data_beside_its_errors_and_exits_1",
+      "seq": 578105,
+      "command": "board issue --id gone",
+      "expect": {
+        "exit": 1,
+        "stdout": "{\"issue\":null}\n",
+        "stderr": "issue: GraphQL errors: [{\"message\":\"no issue gone\",\"path\":[\"issue\"]}]\n"
+      }
+    },
+    {
+      "id": "graphql_endpoint_says_why_a_variable_is_refused",
+      "seq": 578106,
+      "command": "board issues --filter '{\"state\":\"GONE\"}' 2>&1 | grep -c 'got invalid value .*GONE.* at .*filter.state'",
+      "expect": {
+        "exit": 0,
+        "stdout": "1\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "graphql_endpoint_session_denies_a_mutation",
+      "seq": 578107,
+      "session": "guarded",
+      "command": "board create-issue --input '{\"title\":\"New\"}'",
+      "expect": {
+        "exit": 126,
+        "stdout": "",
+        "stderr": "board: Permission denied\n"
+      }
+    },
+    {
+      "id": "graphql_endpoint_code_mode_types_an_input",
+      "seq": 578108,
+      "command": "python3 -c 'hits = (await tool_search(query=\"create issue\"))[\"tools\"]\nhit = [t for t in hits if t[\"name\"] == \"mcp__board__create_issue\"][0]\nprint(hit[\"annotations\"])\nprint(hit[\"inputSchema\"][\"properties\"][\"input\"])'",
+      "expect": {
+        "exit": 0,
+        "stdout": "{'title': 'Create an issue', 'destructiveHint': True}\n{'type': 'object', 'properties': {'title': {'type': 'string'}, 'state': {'type': 'string', 'enum': ['OPEN', 'DONE'], 'default': 'OPEN'}}, 'required': ['title']}\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "graphql_endpoint_code_mode_answers_partial_data",
+      "seq": 578109,
+      "command": "python3 -c 'r = await mcp__board__issue(id=\"gone\")\nprint(r[\"isError\"], r[\"structuredContent\"])\nprint(r[\"content\"][1][\"text\"])'",
+      "expect": {
+        "exit": 0,
+        "stdout": "True {'issue': None}\nGraphQL errors: [{\"message\":\"no issue gone\",\"path\":[\"issue\"]}]\n",
+        "stderr": ""
+      }
+    }
+  ]
+}

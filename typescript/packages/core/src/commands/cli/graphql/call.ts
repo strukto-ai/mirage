@@ -24,9 +24,8 @@ import { flagObject } from '../operand.ts'
 import type { FlagInput } from '../types.ts'
 import { encodeText } from '../../../shell/bytes.ts'
 
-/** Only the variables come from the caller. The document belongs to the install. */
+/** Call one operation with the object its options describe. Its data is printed even where the service says something went wrong beside it, which fails the command. */
 export async function callOperation(
-  document: string,
   operation: GraphQLOperation,
   inputs: readonly FlagInput[],
   client: GraphQLClient,
@@ -35,9 +34,9 @@ export async function callOperation(
   ctx: Context,
 ): Promise<CommandOutput> {
   ctx.signal?.throwIfAborted()
-  let variables
+  let args
   try {
-    variables = flagObject(inputs, new FlagView(ctx.flags, ctx.spec), texts)
+    args = flagObject(inputs, new FlagView(ctx.flags, ctx.spec), texts)
   } catch (error) {
     return [
       null,
@@ -48,8 +47,11 @@ export async function callOperation(
     ]
   }
   try {
-    const data = await client.execute(document, operation.operationId, variables, ctx.signal)
-    return [encodeText(compactJsonText(data) + '\n'), new IOResult()]
+    const { data, errors } = await client.execute(operation, args, ctx.signal)
+    const printed = encodeText(compactJsonText(data) + '\n')
+    if (errors === null) return [printed, new IOResult()]
+    const stderr = encodeText(`${operation.name}: ${errors}\n`)
+    return [printed, new IOResult({ exitCode: 1, stderr })]
   } catch (error) {
     if (!(error instanceof GraphQLRequestError) || ctx.signal?.aborted) throw error
     return [

@@ -22,6 +22,8 @@ import { MCPToolsError } from './commands/cli/mcp/errors.ts'
 import { parseMCPConfig, type MCPConfig } from './core/mcp/config.ts'
 import { discoverSource as discoverOpenAPISource } from './commands/cli/openapi/index.ts'
 import type { OpenAPISource } from './core/openapi/types.ts'
+import { HTTP_URL } from './core/api/constants.ts'
+import { GraphQLSpecError } from './core/graphql/errors.ts'
 import { OpenAPISpecError } from './core/openapi/errors.ts'
 import { loadDocument } from './core/openapi/spec.ts'
 import { cliSpecFor } from './commands/cli/specs.ts'
@@ -753,7 +755,7 @@ export function checkTools(tools: unknown, machines: ReadonlySet<string>): void 
     checkConnectionName(block.connection)
     const { interfaces: requested = {}, config = {}, machine = IN_PROCESS, runtime = null } = block
     let source = block.source
-    if (source === 'mcp' || source === 'openapi') {
+    if (source === 'mcp' || source === 'openapi' || source === 'graphql') {
       if (block.connection == null) throw new Error(`${at}: source shorthand requires a connection`)
       source = { [source]: block.connection }
     }
@@ -1313,6 +1315,8 @@ function toolSettings({
   if (stdio !== null) return { ...config, ...stdio, machine }
   if (source.mcp !== undefined) return { ...config, url: source.mcp }
   if (source.openapi !== undefined) return { ...config, spec: source.openapi }
+  if (source.graphql !== undefined && HTTP_URL.test(source.graphql.trim()))
+    return { ...('baseUrl' in config ? {} : { base_url: source.graphql.trim() }), ...config }
   return config
 }
 
@@ -1356,6 +1360,11 @@ function discoverTools(
   return discover(listed, sources, network, new Map(), host)
 }
 
+/** Whether a tool's operations are read from its service. */
+function discoverable({ source }: ToolBlock<ToolSource>): boolean {
+  return source.mcp !== undefined || source.openapi !== undefined || source.graphql !== undefined
+}
+
 async function discover(
   tools: Readonly<Record<string, ToolBlock<ToolSource>>>,
   sources: Readonly<Record<string, ResolvedSource>> | undefined,
@@ -1366,9 +1375,7 @@ async function discover(
   admit?: (name: string, server: MCPConfig) => Promise<void>,
   sdk?: ToolInput,
 ): Promise<Record<string, ToolRegistration>> {
-  const discovery = Object.values(tools).some(
-    ({ source }) => source.mcp !== undefined || source.openapi !== undefined,
-  )
+  const discovery = Object.values(tools).some(discoverable)
   const bound = networkBound()
   const rule = discovery ? narrowed(bound, network) : bound
   if (rule !== null) host?.watchNetwork()
@@ -1426,11 +1433,15 @@ async function registrations(
         throw named(name, error)
       }
     } else if (source.graphql !== undefined) {
-      const { buildSource: buildGraphQLSource } = await abortable(
-        import('./core/graphql/spec.ts'),
+      const { discoverSource: discoverGraphQLSource } = await abortable(
+        import('./commands/cli/graphql/discover.ts'),
         signal,
       )
-      spec = buildGraphQLSource(source.graphql, config.schema_sdl ?? config.schemaSdl)
+      try {
+        spec = await discoverGraphQLSource(config, source.graphql, signal)
+      } catch (error) {
+        throw named(name, error)
+      }
     } else {
       spec = await cliEntry(key, block, host)
     }
@@ -1450,6 +1461,8 @@ async function registrations(
 function named(name: string, error: unknown): unknown {
   if (error instanceof OpenAPISpecError)
     return new OpenAPISpecError(`tools.${name}: ${error.message}`, { cause: error })
+  if (error instanceof GraphQLSpecError)
+    return new GraphQLSpecError(`tools.${name}: ${error.message}`, { cause: error })
   if (error instanceof MCPToolsError)
     return new MCPToolsError(`tools.${name}: ${error.message}`, { cause: error })
   return error

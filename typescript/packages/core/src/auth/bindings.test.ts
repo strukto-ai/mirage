@@ -12,10 +12,15 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import { graphqlSync } from 'graphql/graphql.js'
+import { buildSchema } from 'graphql/utilities/buildASTSchema.js'
+import { getIntrospectionQuery } from 'graphql/utilities/getIntrospectionQuery.js'
 import { expect, it, vi } from 'vitest'
+import { GraphQLClient } from '../core/graphql/client.ts'
 import { OpenAPIClient } from '../core/openapi/client.ts'
 import '../clis/gh.ts'
 import { loadWorkspaceConfig } from '../config.ts'
+import type { JsonValue } from '../types.ts'
 import { Workspace } from '../workspace/workspace/workspace.ts'
 import { bindMount, bindTool, inferVfs } from './bindings.ts'
 import { connectionRefs } from '../resources/refs.ts'
@@ -141,18 +146,22 @@ it('binds an MCP mount and two tools without changing the document', () => {
   expect(JSON.stringify(cfg)).not.toContain(token)
 })
 
-it.each([{ source: 'mcp' }, { source: 'openapi' }, { source: 'gh', connection: 'work' }])(
-  'requires a named remote connection for source shorthand %j',
-  (block) => {
-    expect(() => loadWorkspaceConfig({ mounts: {}, tools: { api: block } })).toThrow(/source/)
-  },
-)
+it.each([
+  { source: 'mcp' },
+  { source: 'openapi' },
+  { source: 'graphql' },
+  { source: 'gh', connection: 'work' },
+])('requires a named remote connection for source shorthand %j', (block) => {
+  expect(() => loadWorkspaceConfig({ mounts: {}, tools: { api: block } })).toThrow(/source/)
+})
 
 it.each([
   { source: 'mcp', connection: 'work' },
   { source: 'openapi', connection: 'wiki' },
+  { source: 'graphql', connection: 'wiki' },
   { source: 'mcp', connection: 'wiki', config: { headers: { Host: 'other' } } },
   { source: 'openapi', connection: 'orders', config: { base_url: mcp } },
+  { source: 'graphql', connection: 'reports', config: { base_url: mcp } },
 ] as const)('keeps connection restrictions for source shorthand %j', async (block) => {
   const ws = new Workspace({})
   try {
@@ -180,6 +189,27 @@ it('installs live OpenAPI shorthand with the approved spec', async () => {
     expect(tool).toEqual({ source: 'openapi', connection: 'orders' })
   } finally {
     fetch.mockRestore()
+    await ws.close()
+  }
+})
+
+it('installs live GraphQL shorthand with the operations its endpoint has', async () => {
+  const { data } = graphqlSync({ schema: buildSchema(schema), source: getIntrospectionQuery() })
+  const query = vi
+    .spyOn(GraphQLClient.prototype, 'query')
+    .mockResolvedValue({ data: { ...data } as Record<string, JsonValue>, errors: null })
+  const ws = new Workspace({})
+  const tool = { source: 'graphql', connection: 'reports' } as const
+  try {
+    expect(bindTool('reports', connections, { graphql: base }).source).toEqual({ graphql: base })
+    await ws.addTools({ api: tool }, { connections })
+    expect(query).toHaveBeenCalledOnce()
+    const api = ws.clis().get('api')
+    expect(api?.config).toMatchObject({ baseUrl: base })
+    expect(Object.keys(api?.cli.handlers ?? {})).toEqual(['orders'])
+    expect(tool).toEqual({ source: 'graphql', connection: 'reports' })
+  } finally {
+    query.mockRestore()
     await ws.close()
   }
 })
@@ -237,6 +267,7 @@ it.each([
   ['reports', { graphql: query }, { headers: { Host: 'other' } }],
   ['reports', { graphql: query, cli: 'gh' }, {}],
   ['reports', { graphql: ' ' }, {}],
+  ['reports', { graphql: mcp }, {}],
   ['reports', { openapi: spec }, {}],
   ['orders', { graphql: query }, {}],
   ['notes', { cli: 'ntn' }, { api_key: 'other' }],

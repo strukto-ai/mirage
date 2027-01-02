@@ -13,6 +13,7 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import asyncio
+import base64
 import copy
 import json
 import os
@@ -72,8 +73,8 @@ from mirage.workspace.tools.registry import ToolRegistry
 from mirage.workspace.tools.search.code_mode import definitions, listing
 from mirage.workspace.tools.types import CLIInstall, CLIInvocation, CLIShell
 from tests.fixtures.mcp_server import TOKEN, TOOLS, served_mcp
+from tests.fixtures.openapi_server import PICTURE, served_openapi
 from tests.fixtures.openapi_server import SPEC as OPENAPI_SPEC
-from tests.fixtures.openapi_server import served_openapi
 
 
 async def acknowledge(
@@ -2042,17 +2043,19 @@ async def test_openapi_search_describes_the_structured_result() -> None:
         "properties": {"result": rows},
         "required": ["result"],
     }
-    for fn, output in ((pages, page), (items, wrapped)):
+    for fn, output, title in (
+        (pages, page, "List records a page at a time"),
+        (items, wrapped, "List the items"),
+    ):
+        known = {
+            "name": fn.name,
+            "description": fn.description,
+            "inputSchema": fn.input_schema,
+            "annotations": {"title": title, "readOnlyHint": True},
+        }
+        assert fn.definition == known
         assert definitions(table, {"query": fn.name}) == {
-            "tools": [
-                {
-                    "name": fn.name,
-                    "description": fn.description,
-                    "inputSchema": fn.input_schema,
-                    "outputSchema": output,
-                    "annotations": {"readOnlyHint": True},
-                }
-            ]
+            "tools": [{**known, "outputSchema": output}]
         }
     shell = _shell_of(0, "[1,2]\n", "")
     result = await call_function(items, {}, shell, "codex")
@@ -2060,6 +2063,148 @@ async def test_openapi_search_describes_the_structured_result() -> None:
     assert result["isError"] is False
     assert result["structuredContent"] == {"result": [1, 2]}
     assert await call_function(items, {}, shell, "claude_code") == [1, 2]
+
+
+def test_an_api_operation_has_a_title_and_the_hint_that_fits_it() -> None:
+    spec = copy.deepcopy(OPENAPI_SPEC)
+    spec["paths"]["/uploads"]["post"]["summary"] = f"Upload {'x' * 60}."
+    cli = openapi_cli_of(build_source(spec))
+    hints = {
+        fn.words[1]: (fn.definition or {})["annotations"]
+        for fn in functions_of(CLIInstall("items", cli))
+    }
+    assert hints["list-items"] == {
+        "title": "List the items",
+        "readOnlyHint": True,
+    }
+    for name, title in (
+        ("create-item", "Create an item"),
+        ("upload", "Upload"),
+        ("put-blob", "Store bytes"),
+    ):
+        assert hints[name] == {"title": title, "destructiveHint": True}
+
+
+@pytest.mark.parametrize(
+    "text, structured",
+    [
+        ('{"id":7,"at":null}', {"id": 7, "at": None}),
+        ("{}", {}),
+        ("[1]", None),
+        ("gone for lunch", None),
+        ("", None),
+    ],
+)
+def test_an_api_answer_may_stray_from_what_its_spec_declares(
+    text: str, structured: dict[str, JsonValue] | None
+) -> None:
+    spec = copy.deepcopy(OPENAPI_SPEC)
+    schema = {
+        "type": "object",
+        "properties": {"id": {"type": "string"}, "at": {"type": "string"}},
+        "required": ["id", "at"],
+    }
+    spec["paths"]["/items"]["get"]["responses"] = {
+        "200": {"content": {"application/json": {"schema": schema}}}
+    }
+    cli = openapi_cli_of(build_source(spec))
+    items = functions_of(CLIInstall("items", cli))[0]
+    answer = {"content": [{"type": "text", "text": text}], "isError": False}
+    if structured is not None:
+        answer["structuredContent"] = structured
+    assert items.mcp_result(text, False) == answer
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("code_mode", ["claude_code", "codex"])
+async def test_a_file_an_api_sends_is_answered_as_one(
+    code_mode: CodeMode,
+) -> None:
+    spec = copy.deepcopy(OPENAPI_SPEC)
+    spec["paths"]["/uploads/picture"] = spec["paths"].pop("/uploads")
+    async with served_openapi(spec) as api:
+        ws = Workspace(
+            {"/data": RAMVFS()},
+            mode=MountMode.EXEC,
+            machines=[MontyRuntime()],
+            code_mode=code_mode,
+        )
+        try:
+            config = {"spec": api.spec_url, "base_url": api.url}
+            cli = await openapi_cli(config)
+            ws.register_cli("items", cli, config, shell=False, mcp=True)
+            await ws.shell("printf 'raw' > /data/a.bin")
+            replace_item = ws.tools.mcp["mcp__items__replace_item"]
+            upload = ws.tools.mcp["mcp__items__upload"]
+            picture = {
+                "type": "image",
+                "data": base64.b64encode(PICTURE).decode(),
+                "mimeType": "image/png",
+            }
+            for shown in (
+                await replace_item.execute({"id__path": "picture"}),
+                await upload.execute({"file": "/data/a.bin"}),
+            ):
+                assert shown.mcp == {"content": [picture], "isError": False}
+                assert shown.text == f"image/png, {len(PICTURE)} bytes"
+            file = await replace_item.execute({"id__path": "octets"})
+            resource = {
+                "uri": f"{api.url}/items/octets",
+                "mimeType": "application/octet-stream",
+                "blob": "AAE=",
+            }
+            assert file.mcp is not None
+            assert file.mcp["content"] == [
+                {"type": "resource", "resource": resource}
+            ]
+            block = 'reply["content"][0]' if code_mode == "codex" else "reply"
+            for call in (
+                'mcp__items__replace_item(id__path="picture")',
+                'mcp__items__upload(file="/data/a.bin")',
+            ):
+                program = await ws.tools.code_execute(
+                    "monty", f'reply = await {call}\nprint({block}["data"])'
+                )
+                assert program.text == f"{picture['data']}\n"
+        finally:
+            await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_a_text_body_is_sent_as_given_and_bytes_from_a_file() -> None:
+    spec = copy.deepcopy(OPENAPI_SPEC)
+    spec["paths"]["/rows"] = {
+        "put": {
+            "operationId": "putRows",
+            "requestBody": {
+                "required": True,
+                "content": {"text/csv": {"schema": {"type": "string"}}},
+            },
+        }
+    }
+    async with served_openapi(spec) as api:
+        ws = Workspace({"/data": RAMVFS()}, mode=MountMode.EXEC)
+        try:
+            config = {"spec": api.spec_url, "base_url": api.url}
+            cli = await openapi_cli(config)
+            ws.register_cli("items", cli, config, shell=False, mcp=True)
+            await ws.shell("printf 'raw' > /data/a.bin")
+            rows = ws.tools.mcp["mcp__items__put_rows"]
+            blob = ws.tools.mcp["mcp__items__put_blob"]
+            assert (await rows.execute({})).is_error
+            sent = await rows.execute({"body": "a,b\n1,2\n"})
+            assert not sent.is_error
+            assert not (await blob.execute({"body": "/data/a.bin"})).is_error
+            assert (await blob.execute({"body": "/data/none.bin"})).is_error
+        finally:
+            await ws.close()
+    assert [
+        (one["path"], one["headers"]["content-type"], one["body"])
+        for one in api.requests
+    ] == [
+        ("/rows", "text/csv", "a,b\n1,2\n"),
+        ("/blobs", "application/octet-stream", "raw"),
+    ]
 
 
 @pytest.mark.asyncio

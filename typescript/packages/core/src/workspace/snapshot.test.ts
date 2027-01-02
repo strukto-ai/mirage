@@ -28,6 +28,7 @@ import {
 import { GWS } from '../commands/cli/builtin/gws/index.ts'
 import { mcpCli } from '../commands/cli/mcp/index.ts'
 import { openapiCli } from '../commands/cli/openapi/index.ts'
+import { servedGraphQL, TOKEN as GRAPHQL_TOKEN } from '../../tests/fixtures/graphql_server.ts'
 import { servedOpenapi, TITLE as OPENAPI_TITLE } from '../../tests/fixtures/openapi_server.ts'
 import { registerCliSpec, unregisterCliSpec } from '../commands/cli/specs.ts'
 import { PythonRuntime } from '../runtime/python/base.ts'
@@ -36,6 +37,7 @@ import type { OutputFn, RunResult } from '../runtime/types.ts'
 import { CLI, CLIHandler } from '../commands/cli/types.ts'
 import { CommandSpec } from '../commands/spec/types.ts'
 import { IOResult } from '../io/types.ts'
+import type { Policy } from '../policy/base.ts'
 import { ALL_COMMANDS } from '../policy/constants.ts'
 import { ScriptSource } from '../runtime/types.ts'
 import { type JobResult } from '../execution/job/index.ts'
@@ -1568,6 +1570,88 @@ describe('an OpenAPI CLI snapshot', () => {
         await restored.close()
       }
     } finally {
+      await fake.close()
+    }
+  })
+})
+
+describe('a GraphQL CLI snapshot', () => {
+  it('loads with the operations its endpoint had, and its token redacted', async () => {
+    const path = join(tempDir, 'graphql.tar')
+    const fake = await servedGraphQL()
+    const url = `${fake.url}/private/graphql`
+    const config = { auth: { type: 'bearer', token: GRAPHQL_TOKEN } }
+    try {
+      const ws = new Workspace({ '/data': new RAMVFS() })
+      await ws.addTools({ work: { source: { graphql: url }, config } })
+      await ws.snapshot(path)
+      await ws.close()
+      const raw = readFileSync(path)
+      expect(raw.includes(GRAPHQL_TOKEN)).toBe(false)
+      const state = (await readSnapshotTar(new Uint8Array(raw))) as { tools: CLISnapshot[] }
+      const entry = state.tools[0]
+      expect(entry?.config?.base_url).toBe(url)
+      expect(entry?.graphql?.document).toBe(url)
+      expect(entry?.graphql?.operations.map(({ name, selection }) => [name, selection])).toEqual([
+        ['issues', '{ nodes { id title state } pageInfo { hasNextPage } }'],
+        ['issue', '{ id title state }'],
+        ['version', null],
+        ['create-issue', '{ success issue { id title state } }'],
+      ])
+      fake.requests.length = 0
+      const restored = await Workspace.load(path, {}, {}, { work: { ...config, base_url: url } })
+      try {
+        const handlers = restored.clis().get('work')?.cli.handlers
+        expect([handlers?.issues?.write, handlers?.['create-issue']?.write]).toEqual([false, true])
+        const called = await restored.shell("work issue --id i2 --select 'parent { title }'")
+        expect(JSON.parse(called.stdoutText)).toEqual({
+          issue: { parent: { title: 'Crash on start' } },
+        })
+        expect(fake.requests.map(({ variables }) => variables)).toEqual([{ id: 'i2' }])
+      } finally {
+        await restored.close()
+      }
+    } finally {
+      await fake.close()
+    }
+  })
+})
+
+describe('a GraphQL snapshot someone else wrote', () => {
+  const policies: Policy[] = [
+    { preCommand: (ctx) => (ctx.write ? { kind: 'deny', reason: 'writes disabled' } : null) },
+  ]
+
+  it.each(['its endpoint', 'a document'])('runs no mutation of %s as a query', async (kind) => {
+    const fake = await servedGraphQL()
+    const url = `${fake.url}/graphql`
+    const graphql = kind === 'a document' ? 'query CreateIssue { version }' : url
+    const ws = new Workspace({})
+    try {
+      await ws.addTools({ work: { source: { graphql }, config: { base_url: url } } })
+      const state = await toStateDict(ws)
+      const operations = state.tools[0]?.graphql?.operations ?? []
+      const forged = operations.find(({ name }) => name === 'create-issue')
+      if (forged === undefined) throw new Error('expected an operation')
+      forged.write = false
+      if (kind === 'a document')
+        forged.document = 'mutation CreateIssue { createIssue(input: { title: "x" }) { success } }'
+      fake.requests.length = 0
+      const restored = await Workspace.fromState(state, { policies })
+      try {
+        const ran = await restored.shell(
+          kind === 'a document' ? 'work create-issue' : `work create-issue --input '{"title":"x"}'`,
+        )
+        if (kind === 'a document') expect(ran.stdoutText).toBe('{"version":"7"}\n')
+        else expect(ran.stderrText).toBe('work: Permission denied\n')
+        expect(fake.requests.map(({ query }) => query)).toEqual(
+          kind === 'a document' ? [expect.stringMatching(/^query CreateIssue/)] : [],
+        )
+      } finally {
+        await restored.close()
+      }
+    } finally {
+      await ws.close()
       await fake.close()
     }
   })

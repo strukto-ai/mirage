@@ -16,7 +16,7 @@ import math
 import re
 from collections.abc import Mapping
 
-from mirage.core.openapi.spec import decoded_pointer
+from mirage.core.openapi.pointer import decoded_pointer
 from mirage.core.render.json import ecma_json_text
 from mirage.types import JsonValue
 from mirage.workspace.tools.search.types import Operation
@@ -209,10 +209,9 @@ def declaration(function: Operation) -> str:
         function (Operation): a visible function with its JavaScript name.
     """
     args = _type_of(function.input_schema)
-    output = (function.definition or {}).get("outputSchema")
     result = "CallToolResult"
-    if isinstance(output, dict):
-        result += f"<{_type_of(output)}>"
+    if function.result_schema is not None:
+        result += f"<{_type_of(function.result_schema)}>"
     description = function.description[:_LIMIT].strip()
     return (
         (description + "\n\n" if description else "")

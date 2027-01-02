@@ -14,9 +14,17 @@
 
 /** Operations one spec may select. */
 export const MAX_OPERATIONS = 1024
-/** Schema nodes one operation's params and body may expand to. */
-export const MAX_SCHEMA_NODES = 100_000
-/** Schema nodes all selected operations together may expand to. */
+/** Tags the refusal of more names, those with the most operations. */
+export const TAGS_NAMED = 10
+/**
+ * Schema nodes one operation's inputs may take with every type written in
+ * place, about 50 KB; one past it keeps each type once under `$defs`.
+ */
+export const MAX_INLINE_NODES = 2_000
+/** Schema nodes one operation's inputs may take in all, and its answer's types. */
+export const MAX_SCHEMA_NODES = 10_000
+export const MAX_ANSWER_NODES = 500
+/** Schema nodes all selected operations' inputs may take together, and their answers. */
 export const MAX_SPEC_NODES = 1_000_000
 /** Characters of a string that count as one more schema node. */
 export const NODE_CHARS = 64
@@ -29,6 +37,17 @@ export const LITERAL_KEYS: ReadonlySet<string> = new Set([
   'default',
   'const',
   'enum',
+])
+/** Schema keys that describe a value rather than constrain it. */
+export const ANNOTATION_KEYS: ReadonlySet<string> = new Set([
+  'title',
+  'description',
+  'default',
+  'example',
+  'examples',
+  'deprecated',
+  'readOnly',
+  'writeOnly',
 ])
 /** Schema keys whose values map names to schemas, any name allowed. */
 export const MAP_KEYS: ReadonlySet<string> = new Set([
@@ -67,6 +86,19 @@ export const STYLES: Readonly<Record<string, ReadonlySet<string>>> = {
 export const JSON_MEDIA = 'application/json'
 export const FORM_MEDIA = 'application/x-www-form-urlencoded'
 export const MULTIPART_MEDIA = 'multipart/form-data'
+/** The types of text that are not `text/`, besides those ending `+xml` or `+yaml`. */
+export const TEXT_MEDIA: ReadonlySet<string> = new Set([
+  'application/xml',
+  'application/yaml',
+  'application/x-yaml',
+  'application/ndjson',
+  'application/x-ndjson',
+  'application/jsonl',
+  'application/json-seq',
+  'application/javascript',
+  'application/graphql',
+  'application/sql',
+])
 /** What a raw body whose media type is a range (any type, or `image/` with any subtype) is sent as. */
 export const OCTET_MEDIA = 'application/octet-stream'
 /**
@@ -167,3 +199,5 @@ export const TOTAL_KEYS: ReadonlySet<string> = new Set([
 ])
 /** A cookie's name: an RFC 6265 token. */
 export const COOKIE_NAME = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/
+/** A property name every tool API takes: Claude's allows no other, and Claude Code drops a tool that has one. */
+export const SAFE_NAME = /^[a-zA-Z0-9_.-]{1,64}$/

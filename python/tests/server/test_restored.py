@@ -158,7 +158,7 @@ def _unseen(
                 MountKey.TTL,
             },
         ),
-        (("tools", 0), ToolKey, None, {ToolKey.SCHEMA_SDL}),
+        (("tools", 0), ToolKey, None, set()),
     ],
     ids=["state", "cache", "mount", "overridden-mount", "tool"],
 )
@@ -236,21 +236,24 @@ async def test_a_tool_s_interfaces_show_where_a_config_must_name_them(
 
 
 @pytest.mark.asyncio
-async def test_a_graphql_tool_shows_its_own_schema():
+@pytest.mark.parametrize("source", ["query Q { a }", "https://h/q"])
+async def test_a_graphql_tool_shows_its_source(source):
     state = await _saved()
+    config = {
+        "base_url": "https://h/q",
+        "schema_sdl": "type Query { a: Int }",
+    }
     state[StateKey.TOOLS] = [
         {
             "name": "x",
             "spec": "graphql",
-            "config": {"base_url": "https://h/q"},
-            "graphql": "query Q { a }",
-            "schema_sdl": "type Query { a: Int }",
+            "config": config,
+            "graphql": {"document": source, "operations": []},
         }
     ]
-    assert _view(state)["tools"]["x"]["config"] == {
-        "base_url": "https://h/q",
-        "schema_sdl": "type Query { a: Int }",
-    }
+    shown = _view(state)["tools"]["x"]
+    assert shown["source"] == {"graphql": source}
+    assert shown["config"] == config
 
 
 @pytest.mark.asyncio

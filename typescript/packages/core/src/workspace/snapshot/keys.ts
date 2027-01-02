@@ -102,6 +102,19 @@ export const MCPKey = Object.freeze({
   DISCOVER: 'discover',
 } as const)
 
+/** A GraphQL CLI's operations as a snapshot carries them, spelled as Python's. */
+export const GraphQLKey = Object.freeze({
+  DOCUMENT: 'document',
+  OPERATIONS: 'operations',
+  NAME: 'name',
+  OPERATION_ID: 'operation_id',
+  DESCRIPTION: 'description',
+  SELECTION: 'selection',
+  WRITE: 'write',
+  INPUT_SCHEMA: 'input_schema',
+  OUTPUT_SCHEMA: 'output_schema',
+} as const)
+
 /** An OpenAPI CLI's operations as a snapshot carries them, spelled as Python's. */
 export const OpenAPIKey = Object.freeze({
   TITLE: 'title',
@@ -148,7 +161,6 @@ export const ToolKey = Object.freeze({
   RUNTIME: 'runtime',
   MCP: 'mcp',
   GRAPHQL: 'graphql',
-  SCHEMA_SDL: 'schema_sdl',
   OPENAPI: 'openapi',
   FUNCTIONS: 'functions',
 } as const)

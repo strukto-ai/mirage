@@ -432,7 +432,7 @@ export function flagLeaf(
           action: many ? 'append' : 'store',
           required: required.has(key),
           metavar: 'PATH',
-          help: `${flagHelp(prop) ?? ''} (a workspace file)`.trim(),
+          help: flagHelp(prop),
         }),
       )
       inputs.push({

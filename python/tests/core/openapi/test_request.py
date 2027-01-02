@@ -13,11 +13,13 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import copy
+from typing import Any
 
 import pytest
 
 from mirage.core.openapi.request import request_of
 from mirage.core.openapi.spec import build_source
+from mirage.core.openapi.types import OpenAPIBinding, OpenAPIOperation
 
 
 def _operation(document, name):
@@ -373,6 +375,10 @@ ASCII = "".join(chr(code) for code in range(0x20, 0x7F))
         ({"sp": ["a b", "c"]}, (("sp", "a%20b%20c"),)),
         ({"pp": ["a|b", "c"]}, (("pp", "a%7Cb%7Cc"),)),
         ({"deep": {"a": "x y"}}, (("deep%5Ba%5D", "x%20y"),)),
+        (
+            {"deep": ["a b", "c"]},
+            (("deep%5B0%5D", "a%20b"), ("deep%5B1%5D", "c")),
+        ),
         ({"v": "\u00e9"}, (("v", "%C3%A9"),)),
         ({"obj": {"k": "a,b"}}, (("obj", "k,a%2Cb"),)),
     ],
@@ -401,12 +407,17 @@ FORMED = {
                                 "properties": {
                                     "tags": {},
                                     "meta": {},
+                                    "lines": {},
                                     "spread": {},
                                     "csv": {},
                                 },
                             },
                             "encoding": {
                                 "meta": {
+                                    "style": "deepObject",
+                                    "explode": True,
+                                },
+                                "lines": {
                                     "style": "deepObject",
                                     "explode": True,
                                 },
@@ -441,6 +452,7 @@ def test_form_fields_follow_their_encoding():
         {
             "tags": ["a b", "c"],
             "meta": {"plan": "pro"},
+            "lines": [{"price": "p_1", "quantity": 2}],
             "spread": {"k": "v"},
             "csv": ["a,b", "c"],
         },
@@ -449,6 +461,8 @@ def test_form_fields_follow_their_encoding():
         ("tags", "a%20b"),
         ("tags", "c"),
         ("meta%5Bplan%5D", "pro"),
+        ("lines%5B0%5D%5Bprice%5D", "p_1"),
+        ("lines%5B0%5D%5Bquantity%5D", "2"),
         ("k", "v"),
         ("csv", "a%2Cb,c"),
     )
@@ -688,20 +702,106 @@ def test_a_multipart_body_sends_files_and_fields_as_parts():
     assert (request.json_body, request.form, request.raw) == (None, None, None)
 
 
-def test_a_body_of_another_type_sends_the_raw_bytes_given():
-    op = _one(
+def test_a_multipart_field_follows_its_encodings_style_as_in_a_form():
+    properties = {
+        "file": {"type": "string", "format": "binary"},
+        "expand": {"type": "array", "items": {"type": "string"}},
+        "link": {"type": "object"},
+        "csv": {"type": "array"},
+        "piped": {"type": "array"},
+        "each": {"type": "array"},
+    }
+    deep = {"style": "deepObject", "explode": True}
+    encoding = {
+        "file": {"style": "form", "contentType": "image/png"},
+        "expand": deep,
+        "link": {**deep, "contentType": "application/json"},
+        "csv": {"explode": False},
+        "piped": {"style": "pipeDelimited", "explode": False},
+        "each": {"explode": True},
+    }
+    schema = {"type": "object", "properties": properties}
+    media = {"multipart/form-data": {"schema": schema, "encoding": encoding}}
+    post = {"summary": "s", "requestBody": {"content": media}}
+    request = request_of(
+        _one({"/files": {"post": post}}),
         {
-            "/blob": {
-                "put": {
-                    "summary": "s",
-                    "requestBody": {"content": {"image/*": {}}},
-                }
-            }
-        }
+            "file": "/a.png",
+            "expand": ["a b", "c"],
+            "link": {"create": True},
+            "csv": ["x", "y"],
+            "piped": ["x", "y"],
+            "each": ["x", "y"],
+        },
+        {"file": [("a.png", b"P")]},
     )
-    assert (op.body, op.bindings) == ("image/*", ())
-    assert request_of(op, {}, raw=b"\x89PNG").raw == b"\x89PNG"
+    assert [(p.name, p.data, p.content_type) for p in request.parts or ()] == [
+        ("file", b"P", "image/png"),
+        ("expand[0]", b"a b", None),
+        ("expand[1]", b"c", None),
+        ("link[create]", b"true", None),
+        ("csv", b"x,y", None),
+        ("piped", b"x|y", None),
+        ("each", b"x", None),
+        ("each", b"y", None),
+    ]
+
+
+def _raw(
+    media: str, required: bool, schema: dict[str, Any]
+) -> OpenAPIOperation:
+    body = {
+        "content": {media: {"schema": schema}},
+        "required": required,
+        "description": "What to store.",
+    }
+    return _one({"/blob": {"put": {"summary": "s", "requestBody": body}}})
+
+
+@pytest.mark.parametrize(
+    "media, sent",
+    [
+        ("image/*", "application/octet-stream"),
+        ("application/pdf", "application/pdf"),
+    ],
+)
+def test_a_body_of_bytes_takes_a_file_or_standard_input(media, sent):
+    op = _raw(media, False, {"type": "string", "format": "binary"})
+    binding = OpenAPIBinding("body", "body_whole", "body", "file")
+    assert (op.body, op.bindings) == (media, (binding,))
+    note = f"What to store. Sent as {sent}. (a workspace file)"
+    assert op.input_schema == {
+        "type": "object",
+        "properties": {"body": {"type": "string", "description": note}},
+    }
+    files = {"body": [("a.png", b"PNG")]}
+    assert request_of(op, {"body": "/a.png"}, files).raw == b"PNG"
+    assert request_of(op, {}, stdin=b"PNG").raw == b"PNG"
     assert request_of(op, {}).raw is None
+
+
+@pytest.mark.parametrize(
+    "media",
+    [
+        "text/csv",
+        "application/xml",
+        "application/rss+xml; charset=utf-8",
+        "application/yaml",
+    ],
+)
+def test_a_body_of_text_takes_its_text(media):
+    op = _raw(media, True, {"type": "object", "properties": {"a": {}}})
+    binding = OpenAPIBinding("body", "body_whole", "body")
+    assert (op.body, op.bindings) == (media, (binding,))
+    note = f"What to store. Sent as {media}."
+    assert op.input_schema["properties"] == {
+        "body": {"type": "string", "description": note}
+    }
+    assert request_of(op, {"body": "é,1"}).raw == "é,1".encode()
+    assert request_of(op, {}, stdin=b"a,1").raw == b"a,1"
+    for given in ({}, {"body": None}):
+        with pytest.raises(ValueError, match="missing 'body'"):
+            request_of(op, given)
 
 
 def test_json_is_preferred_over_multipart_and_multipart_over_raw():

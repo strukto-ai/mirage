@@ -95,7 +95,7 @@ def test_a_next_page_url_in_the_body_is_followed(page, url):
         (
             ("page[cursor]", "page[limit]"),
             {"data": [1], "meta": {"page": {"after": "a2"}}},
-            "page[cursor]",
+            "page_cursor",
             "a2",
         ),
         (("cursor",), {"data": [1], "next": "opaque"}, "cursor", "opaque"),

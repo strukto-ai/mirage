@@ -13,9 +13,11 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { JsonObject } from '../../types.ts'
+import { encodeText } from '../../shell/bytes.ts'
 import { getLogger } from '../../utils/log.ts'
 import { maskValues } from '../../secrets/summary.ts'
 import { asObject, isRecord } from '../../utils/records.ts'
+import { ERROR_CHARS } from './constants.ts'
 
 const logger = getLogger('mirage.core.api.errors')
 
@@ -38,18 +40,70 @@ export class ApiError extends Error {
   }
 }
 
+/** A failed call as one line: its status, how long the service asks to wait, and what it said. */
+export function httpMessage(status: number, body: string, retryAfter: string | null): string {
+  const wait = retryAfter === null ? '' : ` (Retry-After: ${retryAfter})`
+  return `HTTP ${String(status)}${wait}${body === '' ? '' : `: ${body}`}`
+}
+
+/** As much of an error's text as a tool's answer quotes: none of a web page, and `ERROR_CHARS` of anything else. */
+export function briefError(text: string): string {
+  if (/^\s*<(?:!doctype html|html)\b/i.test(text)) return ''
+  const points = Array.from(text)
+  return points.length > ERROR_CHARS ? `${points.slice(0, ERROR_CHARS).join('')}…` : text
+}
+
+/** The name of a header that holds a credential. */
+const CREDENTIAL = /auth|cookie|key|password|secret|token/i
+
 /** Credentials a service might echo, with or without a scheme. */
 export function headerSecrets(headers: Readonly<Record<string, string>>): string[] {
   const values: string[] = []
   for (const [name, value] of Object.entries(headers)) {
-    const lower = name.toLowerCase()
-    if (lower === 'authorization' || lower === 'proxy-authorization') {
-      values.push(value)
-      const at = value.indexOf(' ')
-      if (at >= 0) values.push(value.slice(at + 1).trim())
-    } else if (lower === 'x-api-key' || lower === 'cookie') values.push(value)
+    if (!CREDENTIAL.test(name)) continue
+    values.push(value)
+    const at = value.indexOf(' ')
+    if (/authorization$/i.test(name) && at >= 0) values.push(value.slice(at + 1).trim())
   }
   return values
+}
+
+/** A number in hex digits of either case, for a pattern. */
+function hex(value: number, width: number): string {
+  const digits = value.toString(16).padStart(width, '0')
+  return digits.replace(/[a-f]/g, (digit) => `[${digit}${digit.toUpperCase()}]`)
+}
+
+/** What JSON writes after a backslash for the characters it has a short escape for. */
+const ESCAPES: ReadonlyMap<string, string> = new Map([
+  ['"', '"'],
+  ['\\', '\\\\'],
+  ['/', '/'],
+  ['\b', 'b'],
+  ['\f', 'f'],
+  ['\n', 'n'],
+  ['\r', 'r'],
+  ['\t', 't'],
+])
+
+/** A pattern for a character as a service may write it: as it is, percent-encoded, or as JSON escapes it. */
+function written(char: string): string {
+  const plain = char.replace(/[$()*+./?[\\\]^{|}]/g, '\\$&')
+  const bytes = Array.from(encodeText(char), (byte) => `%${hex(byte, 2)}`)
+  const units = Array.from({ length: char.length }, (_, at) => char.charCodeAt(at))
+  const escaped = units.map((unit) => `\\\\u${hex(unit, 4)}`)
+  const short = ESCAPES.get(char)
+  const ways = [plain, bytes.join(''), escaped.join('')]
+  return `(?:${[...(short === undefined ? [] : [`\\\\${short}`]), ...ways].join('|')})`
+}
+
+/** What a service said with each of `secrets` replaced by `***`, however it wrote them; the longest first, so one that holds another is masked whole. */
+export function withoutSecrets(text: string, secrets: Iterable<string>): string {
+  const patterns = [...new Set(secrets)]
+    .filter((secret) => secret !== '')
+    .sort((a, b) => b.length - a.length)
+    .map((secret) => Array.from(secret, written).join(''))
+  return patterns.length === 0 ? text : text.replace(new RegExp(patterns.join('|'), 'g'), '***')
 }
 
 /** Remove credentials from a decoded service error, including details. */

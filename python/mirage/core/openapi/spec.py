@@ -15,41 +15,106 @@
 import json
 import logging
 import re
-from collections.abc import Callable, Mapping, Sequence
-from dataclasses import replace
+from collections import Counter
+from collections.abc import Callable, Iterable, Mapping, Sequence, Set
+from dataclasses import dataclass, replace
 from typing import Any, Literal
-from urllib.parse import unquote
 
 from mirage.core.openapi.constants import (
     COOKIE_NAME,
-    LITERAL_KEYS,
-    MAP_KEYS,
+    MAX_ANSWER_NODES,
     MAX_OPERATIONS,
-    MAX_SCHEMA_DEPTH,
     MAX_SCHEMA_NODES,
     MAX_SPEC_NODES,
     METHODS,
-    NODE_CHARS,
     RESERVED_HEADERS,
     STYLES,
 )
-from mirage.core.openapi.errors import OpenAPISpecError
+from mirage.core.openapi.errors import (
+    OpenAPISelectionError,
+    OpenAPISpecError,
+)
 from mirage.core.openapi.form import is_form
-from mirage.core.openapi.media import base_of, body_kind
+from mirage.core.openapi.media import base_of, body_kind, is_text, sent_type
+from mirage.core.openapi.pointer import resolved
+from mirage.core.openapi.schema import (
+    SchemaReader,
+    TooLarge,
+    read_schemas,
+    safe_names,
+)
+from mirage.core.openapi.swagger import answer_content, upgraded
 from mirage.core.openapi.types import (
     Location,
     OpenAPIBinding,
     OpenAPIOperation,
     OpenAPISource,
 )
+from mirage.io.memory import JsonMemory
 from mirage.types import JsonValue
-from mirage.utils.naming import slug
-from mirage.utils.records import as_object, pick_string
+from mirage.utils.naming import UniqueNames, slug
+from mirage.utils.records import as_array, as_object, pick_string
 
 logger = logging.getLogger(__name__)
 
-_Found = tuple[str, str, Mapping[str, Any], Mapping[str, Any]]
-_Entry = tuple[str, Location, str, Any, bool]
+
+@dataclass(frozen=True)
+class _Found:
+    """One operation the document holds.
+
+    Args:
+        name (str): the command name it gets.
+        path (str): its path template.
+        method (str): its method, lower case.
+        item (Mapping[str, Any]): its path item, references followed.
+        op (Mapping[str, Any]): the operation as written.
+    """
+
+    name: str
+    path: str
+    method: str
+    item: Mapping[str, Any]
+    op: Mapping[str, Any]
+
+
+@dataclass(frozen=True)
+class _Body:
+    """The body an operation sends.
+
+    Args:
+        media (str): its media type.
+        schema (dict[str, Any]): that type's schema, as read.
+        encoding (Mapping[str, Any]): how each field is encoded.
+        required (bool): whether a call must send one.
+    """
+
+    media: str
+    schema: dict[str, Any]
+    encoding: Mapping[str, Any]
+    required: bool
+
+
+@dataclass(frozen=True)
+class _Entry:
+    """One input of a command: where it goes, and its schema.
+
+    Args:
+        name (str): what the service calls it.
+        location (Location): where it goes.
+        schema (dict[str, Any]): its schema, as read.
+        required (bool): whether a call must give it.
+        style (str | None): how its value is written.
+        explode (bool): whether a list or object spreads.
+        content_type (str | None): a multipart part's media type.
+    """
+
+    name: str
+    location: Location
+    schema: dict[str, Any]
+    required: bool
+    style: str | None = None
+    explode: bool = False
+    content_type: str | None = None
 
 
 def load_document(text: str) -> dict[str, Any]:
@@ -97,6 +162,24 @@ def command_name(operation_id: str | None, method: str, path: str) -> str:
     return name or slug(f"{method} {path}")
 
 
+def _is_swagger(document: Mapping[str, Any]) -> bool:
+    """Whether a document is Swagger 2.0, whose version YAML may read as a
+    number.
+
+    Args:
+        document (Mapping[str, Any]): the spec.
+
+    Raises:
+        OpenAPISpecError: it is not OpenAPI 3 either.
+    """
+    version = document.get("openapi")
+    if isinstance(version, str) and version.startswith("3."):
+        return False
+    if re.fullmatch(r"2(?:\.0)?", str(document.get("swagger"))):
+        return True
+    raise OpenAPISpecError("not an OpenAPI 3 or Swagger 2.0 document")
+
+
 def build_source(
     document: Mapping[str, Any],
     tags: Sequence[str] | None = None,
@@ -104,8 +187,9 @@ def build_source(
     base_url: str | None = None,
     unsupported: Literal["skip", "refuse"] = "skip",
     check: Callable[[OpenAPIOperation], str | None] | None = None,
+    supplied: Set[str] = frozenset(),
 ) -> OpenAPISource:
-    """The operations of an OpenAPI 3 document as commands.
+    """The operations of an OpenAPI 3 or Swagger 2.0 document as commands.
 
     With neither ``tags`` nor ``operations`` every operation is selected;
     with either, the union of what they select.
@@ -119,71 +203,67 @@ def build_source(
         base_url (str | None): where every call goes; an operation whose
             own servers include it is not left out for naming them.
         unsupported (Literal["skip", "refuse"]): ``skip`` leaves out an
-            operation that cannot become a command (no description,
-            servers of its own, a body or parameter the CLI cannot send,
+            operation that cannot become a command (servers of its own, a
+            body or parameter the CLI cannot send, a ``$ref`` to nothing,
             or one ``check`` turns down) and logs why; ``refuse`` refuses
             the spec over it.
         check (Callable[[OpenAPIOperation], str | None] | None): why an
             operation still cannot become a command, such as an input
             with no option name of its own; None takes every one.
+        supplied (Set[str]): what every call already carries, each as its
+            place and lower-case name (``header x-api-key``), which no
+            command then asks for.
 
     Raises:
-        OpenAPISpecError: not an OpenAPI 3 document, a selection that is
-            empty, unknown or too large, a ``$ref`` outside the document
-            or to nothing, an operation named in ``operations`` that
-            cannot become a command, any that cannot under ``refuse``,
-            no selected operation that can, or selected operations whose
-            schemas together expand past ``MAX_SPEC_NODES``.
+        OpenAPISpecError: not such a document, a selection that is empty or
+            unknown, an operation named in ``operations`` that cannot
+            become a command, any that cannot under ``refuse``, or no
+            selected operation that can.
+        OpenAPISelectionError: more operations than ``MAX_OPERATIONS``, or
+            ones that take more than ``MAX_SPEC_NODES`` or the running
+            workspace's budget has left.
     """
-    version = document.get("openapi")
-    if not isinstance(version, str) or not version.startswith("3."):
-        if "swagger" in document:
-            raise OpenAPISpecError(
-                "Swagger 2.0 is not supported; convert the spec to OpenAPI 3"
-            )
-        raise OpenAPISpecError("not an OpenAPI 3 document")
-    selected = _select(_found(document), tags, operations)
-    if not selected:
+    swagger = _is_swagger(document)
+    every, broken = _found(document)
+    everything = tags is None and operations is None
+    selected = every if everything else _select(every, tags, operations)
+    skipped = broken if everything else []
+    if not selected and not skipped:
         raise OpenAPISpecError("no operations selected")
     if len(selected) > MAX_OPERATIONS:
-        raise OpenAPISpecError(
-            f"more than {MAX_OPERATIONS} operations selected; narrow them "
-            "with tags or operations"
+        raise OpenAPISelectionError(
+            f"more than {MAX_OPERATIONS} operations selected",
+            _tag_counts(selected),
         )
     wanted = set(operations or ())
     built: list[OpenAPIOperation] = []
-    skipped: list[tuple[str, str]] = []
-    spent = 0
-    output_budget = MAX_SPEC_NODES
-    for path, method, item, op in selected:
-        name = command_name(pick_string(op, "operationId"), method, path)
-        budget = [MAX_SCHEMA_NODES]
-        made = _command_of(
-            document, base_url, name, path, method, item, op, budget
-        )
-        spent += MAX_SCHEMA_NODES - budget[0]
+    inputs = [MAX_SPEC_NODES]
+    answers = [MAX_SPEC_NODES]
+    memory = JsonMemory()
+    for one in selected:
+        made = _command_of(document, swagger, base_url, supplied, one, inputs)
+        if inputs[0] < 0:
+            raise OpenAPISelectionError(
+                "the selected operations' schemas expand past "
+                f"{MAX_SPEC_NODES} nodes",
+                _tag_counts(selected),
+            )
         if isinstance(made, OpenAPIOperation) and check is not None:
             made = check(made) or made
-        if spent > MAX_SPEC_NODES:
-            raise OpenAPISpecError(
-                f"the selected operations' schemas expand past "
-                f"{MAX_SPEC_NODES} nodes; narrow them with tags or operations"
-            )
         if isinstance(made, OpenAPIOperation):
-            if output_budget > 0:
-                budget = [min(output_budget, MAX_SCHEMA_NODES)]
-                before = budget[0]
-                output = _response_schema(document, op, budget)
-                output_budget -= before - budget[0]
-                if output is not None:
-                    made = replace(made, output_schema=output)
-            built.append(made)
+            output = _answer_schema(document, swagger, one.op, answers)
+            if not memory.fits(made.input_schema, output):
+                raise OpenAPISelectionError(
+                    "the selected operations take more memory than is left",
+                    _tag_counts(selected),
+                )
+            built.append(replace(made, output_schema=output))
             continue
-        if _names_of(op, method, path) & wanted:
+        if not wanted.isdisjoint(_names_of(one)):
             raise OpenAPISpecError(
-                f"operation {name!r} cannot become a command: {made}"
+                f"operation {one.name!r} cannot become a command: {made}"
             )
-        skipped.append((name, made))
+        skipped.append((one.name, made))
     problems = ", ".join(f"{name} ({reason})" for name, reason in skipped)
     if not built:
         raise OpenAPISpecError(
@@ -201,132 +281,106 @@ def build_source(
     )
 
 
-def _response_schema(
-    document: Mapping[str, Any], op: Mapping[str, Any], budget: list[int]
+def _tag_counts(operations: Iterable[_Found]) -> dict[str, int]:
+    """How many of ``operations`` are under each tag, the most first."""
+    counts = Counter(
+        tag
+        for one in operations
+        for tag in dict.fromkeys(map(str, as_array(one.op.get("tags"))))
+    )
+    return dict(counts.most_common())
+
+
+def _answer_schema(
+    document: Mapping[str, Any],
+    swagger: bool,
+    op: Mapping[str, Any],
+    budget: list[int],
 ) -> dict[str, JsonValue] | None:
-    """Read one unambiguous JSON success schema without requiring it for CLI use."""
-    replies = [
+    """The schema of an operation's one JSON success answer, for whoever
+    reads the tool's types; None for an answer that is ambiguous, or whose
+    type the document does not hold."""
+    answers = [
         value
         for key, value in as_object(op.get("responses")).items()
         if re.fullmatch(r"2(?:[0-9]{2}|XX)", str(key))
     ]
-    if len(replies) != 1:
+    if len(answers) != 1:
         return None
     try:
-        reply = as_object(_expand(document, replies[0], (), budget))
-    except (OpenAPISpecError, _TooLarge):
-        logger.debug("skipping unsupported OpenAPI response schema")
+        answer = resolved(document, answers[0])
+        content = (
+            answer_content(document, op, answer)
+            if swagger
+            else as_object(answer.get("content"))
+        )
+        if len(content) != 1:
+            return None
+        media, value = next(iter(content.items()))
+        schema = as_object(value).get("schema")
+        if body_kind(str(media)) != "json" or not isinstance(schema, dict):
+            return None
+        resolved(document, schema)
+        return read_schemas(
+            document,
+            "writeOnly",
+            budget,
+            min(MAX_ANSWER_NODES, budget[0]),
+            lambda reader: _with_definitions(reader.read(schema, 1), reader),
+        )
+    except (OpenAPISpecError, TooLarge) as error:
+        logger.debug("leaving out the schema of an answer: %s", error)
         return None
-    content = as_object(reply.get("content"))
-    if len(content) != 1:
-        return None
-    media, value = next(iter(content.items()))
-    if not isinstance(media, str) or body_kind(media) != "json":
-        return None
-    schema = as_object(value).get("schema")
-    if not isinstance(schema, dict):
-        return None
-    if document["openapi"].startswith("3.0."):
-        _normalize_v30(schema, False)
-    return schema
 
 
-def _normalize_v30(schema: Any, json_body: bool) -> None:
-    """Translate OpenAPI 3.0 keywords on the expanded schema only.
-
-    Args:
-        schema (Any): a generated schema, independent of the source document.
-        json_body (bool): use a JSON option to send an explicit null.
-    """
-    if not isinstance(schema, dict):
-        return
-    kind = schema.get("type")
-    if schema.pop("nullable", False) is True and isinstance(kind, str):
-        if json_body and "anyOf" not in schema:
-            del schema["type"]
-            schema["anyOf"] = [{"type": kind}, {"const": None}]
-        else:
-            schema["type"] = [kind, "null"]
-    for bound, exclusive in (
-        ("minimum", "exclusiveMinimum"),
-        ("maximum", "exclusiveMaximum"),
-    ):
-        if isinstance(schema.get(exclusive), bool):
-            if schema.pop(exclusive) and bound in schema:
-                schema[exclusive] = schema.pop(bound)
-    properties = schema.get("properties")
-    if isinstance(properties, dict):
-        for child in properties.values():
-            _normalize_v30(child, json_body)
-    for key in ("items", "additionalProperties", "not"):
-        if key in schema:
-            _normalize_v30(schema[key], json_body)
-    for key in ("allOf", "oneOf", "anyOf"):
-        branches = schema.get(key)
-        if isinstance(branches, list):
-            for child in branches:
-                _normalize_v30(child, json_body)
+def _with_definitions(
+    schema: dict[str, Any], reader: SchemaReader
+) -> dict[str, JsonValue]:
+    """A schema with the types it refers to under ``$defs``."""
+    defs = reader.definitions()
+    return {**schema, "$defs": {**defs}} if defs else schema
 
 
 def _command_of(
     document: Mapping[str, Any],
+    swagger: bool,
     base_url: str | None,
-    name: str,
-    path: str,
-    method: str,
-    item: Mapping[str, Any],
-    op: Mapping[str, Any],
+    supplied: Set[str],
+    one: _Found,
     budget: list[int],
 ) -> OpenAPIOperation | str:
-    """The command an operation becomes, or why it cannot become one;
-    expanding its schemas spends ``budget``."""
-    text = "\n".join(
-        part
-        for part in (
-            str(op.get("summary") or "").strip(),
-            str(op.get("description") or "").strip(),
-        )
-        if part
-    )
-    if not text:
-        return "no description"
-    if _own_servers(document, item, op, base_url):
+    """The command an operation becomes, or why it cannot become one; its
+    schemas are charged to ``budget``."""
+    verb = one.method.upper()
+    if _own_servers(document, one.item, one.op, base_url):
         return "names its own servers"
     try:
-        params = _params_of(document, item, op, budget)
-        body = _expand(document, op.get("requestBody") or {}, (), budget)
-    except _TooLarge as error:
-        return str(error)
-    params += _undeclared(path, params)
-    content = body.get("content") or {}
-    if (
-        method.upper() in ("GET", "HEAD")
-        and body.get("required") is not True
-        and not any(
-            isinstance(media, Mapping) and "schema" in media
-            for media in content.values()
+        op = upgraded(document, one.item, one.op) if swagger else one.op
+        item = {} if swagger else one.item
+        params = _params_of(document, item, op, supplied)
+        params += _undeclared(one.path, params)
+        request = resolved(document, op.get("requestBody") or {})
+
+        def make(reader: SchemaReader) -> OpenAPIOperation | str:
+            body = _body_of(verb, request, reader)
+            reason = _unsendable(verb, one.path, params, body)
+            if reason is not None:
+                return reason
+            entries = _inputs_of(params, body, reader)
+            return _operation_of(one, entries, body, reader)
+
+        return read_schemas(
+            document, "readOnly", budget, MAX_SCHEMA_NODES, make
         )
-    ):
-        content = {}
-    unsendable = _unsendable(method, path, params, content)
-    if unsendable is not None:
-        return unsendable
-    operation = _operation(
-        name,
-        pick_string(op, "operationId"),
-        text,
-        method,
-        path,
-        params,
-        body,
-        content,
-        document["openapi"].startswith("3.0."),
-    )
-    keys = [binding.key for binding in operation.bindings]
-    doubled = next((key for key in keys if keys.count(key) > 1), None)
-    if doubled is not None:
-        return f"two inputs become {doubled!r}"
-    return operation
+    except (TooLarge, OpenAPISpecError) as error:
+        return str(error)
+
+
+def _names_of(one: _Found) -> set[str]:
+    """What ``operations`` may call an operation: its command name, and its
+    operationId when it has one."""
+    operation_id = pick_string(one.op, "operationId")
+    return {one.name} if operation_id is None else {one.name, operation_id}
 
 
 def _own_servers(
@@ -356,47 +410,41 @@ def _own_servers(
     )
 
 
-def _found(document: Mapping[str, Any]) -> list[_Found]:
-    found: list[_Found] = []
-    for path, item in (document.get("paths") or {}).items():
+def _found(
+    document: Mapping[str, Any],
+) -> tuple[list[_Found], list[tuple[str, str]]]:
+    """Every operation of a document in its order, and each path it cannot
+    read, with why. An operation whose command name another already took is
+    named by its method and path instead."""
+    out: list[tuple[str, str, dict[str, Any], dict[str, Any]]] = []
+    broken: list[tuple[str, str]] = []
+    for path, raw in as_object(document.get("paths")).items():
         if path.startswith("x-"):
             continue
-        if not isinstance(item, dict):
-            raise OpenAPISpecError(f"path {path!r} is not a mapping")
-        if "$ref" in item:
-            item = _path_item(document, item)
+        try:
+            item = resolved(document, raw)
+        except OpenAPISpecError as error:
+            broken.append((path, str(error)))
+            continue
         for method in METHODS:
             op = item.get(method)
-            if op is None:
-                continue
-            if not isinstance(op, dict):
-                raise OpenAPISpecError(
-                    f"{method.upper()} {path} is not an operation"
-                )
-            found.append((path, method, item, op))
-    return found
-
-
-def _path_item(
-    document: Mapping[str, Any],
-    item: Mapping[str, Any],
-    seen: tuple[str, ...] = (),
-) -> dict[str, Any]:
-    """A referenced path item, its chain of references followed and its
-    operations left as written so only the selected ones are expanded."""
-    ref = item["$ref"]
-    if not isinstance(ref, str) or not ref.startswith("#/"):
-        raise OpenAPISpecError(f"only local $ref is supported: {ref!r}")
-    if ref in seen:
-        raise OpenAPISpecError(
-            f"path item $ref {seen[0]!r} refers back to itself"
-        )
-    target = _pointer(document, ref)
-    if not isinstance(target, dict):
-        raise OpenAPISpecError(f"$ref {ref!r} is not a path item")
-    if "$ref" in target:
-        target = _path_item(document, target, (*seen, ref))
-    return {**target, **{k: v for k, v in item.items() if k != "$ref"}}
+            if isinstance(op, dict):
+                out.append((path, method, item, op))
+            elif op is not None:
+                broken.append((f"{method.upper()} {path}", "not a mapping"))
+    names = [
+        command_name(pick_string(op, "operationId"), method, path)
+        for path, method, _, op in out
+    ]
+    others = UniqueNames(set(names), "-")
+    given: set[str] = set()
+    found: list[_Found] = []
+    for name, (path, method, item, op) in zip(names, out, strict=True):
+        if name in given:
+            name = others.give(slug(f"{method} {path}"))
+        given.add(name)
+        found.append(_Found(name, path, method, item, op))
+    return found, broken
 
 
 def _select(
@@ -404,18 +452,15 @@ def _select(
     tags: Sequence[str] | None,
     operations: Sequence[str] | None,
 ) -> list[_Found]:
-    if tags is None and operations is None:
-        return found
     wanted = set(operations or ())
     tagged = set(tags or ())
     known: set[str] = set()
     seen_tags: set[str] = set()
     selected: list[_Found] = []
     for entry in found:
-        path, method, _, op = entry
-        names = _names_of(op, method, path)
+        names = _names_of(entry)
         known |= names
-        op_tags = {str(tag) for tag in op.get("tags") or ()}
+        op_tags = {str(tag) for tag in as_array(entry.op.get("tags"))}
         seen_tags |= op_tags
         if names & wanted or tagged & op_tags:
             selected.append(entry)
@@ -428,37 +473,29 @@ def _select(
     return selected
 
 
-def _names_of(op: Mapping[str, Any], method: str, path: str) -> set[str]:
-    """What ``operations`` may call an operation: its command name, and
-    its operationId when it has one."""
-    operation_id = pick_string(op, "operationId")
-    names = {command_name(operation_id, method, path)}
-    if operation_id is not None:
-        names.add(operation_id)
-    return names
-
-
 def _params_of(
     document: Mapping[str, Any],
     item: Mapping[str, Any],
     op: Mapping[str, Any],
-    budget: list[int],
+    supplied: Set[str],
 ) -> list[dict[str, Any]]:
+    """An operation's parameters and its path's, references followed, less
+    the headers a client sets itself and what every call already carries."""
     merged: dict[tuple[str, str], dict[str, Any]] = {}
     for raw in [
-        *(item.get("parameters") or ()),
-        *(op.get("parameters") or ()),
+        *as_array(item.get("parameters")),
+        *as_array(op.get("parameters")),
     ]:
-        param = _expand(document, raw, (), budget)
+        param = resolved(document, raw)
         merged[(str(param.get("in")), str(param.get("name")))] = param
-    return [
-        param
-        for param in merged.values()
-        if not (
-            param.get("in") == "header"
-            and str(param.get("name")).lower() in RESERVED_HEADERS
-        )
-    ]
+    kept: list[dict[str, Any]] = []
+    for (location, name), param in merged.items():
+        name = name.lower() if location == "header" else name
+        if location == "header" and name in RESERVED_HEADERS:
+            continue
+        if f"{location} {name}" not in supplied:
+            kept.append(param)
+    return kept
 
 
 def _undeclared(
@@ -486,14 +523,38 @@ def _undeclared(
     ]
 
 
-def _media_of(content: Mapping[str, Any]) -> tuple[str, Any] | None:
-    """The body media type the CLI sends: JSON or a form first, then
-    multipart, then the first of any other type, whose bytes come from
-    standard input."""
+def _body_of(
+    verb: str, request: Mapping[str, Any], reader: SchemaReader
+) -> _Body | None:
+    """The body an operation sends, its schema read: JSON or a form first,
+    then multipart, then the first of any other type. None for none, as is
+    an optional one on GET or HEAD with no schema (GitHub's
+    ``repos-get-content``)."""
+    content = [
+        (str(media), as_object(value))
+        for media, value in as_object(request.get("content")).items()
+    ]
+    required = request.get("required") is True
+    if (
+        verb in ("GET", "HEAD")
+        and not required
+        and not any("schema" in value for _, value in content)
+    ):
+        return None
     for wanted in (("json", "form"), ("multipart",), ("raw",)):
-        for media, value in content.items():
-            if body_kind(media) in wanted:
-                return media, value
+        for media, value in content:
+            kind = body_kind(media)
+            if kind not in wanted:
+                continue
+            schema = value.get("schema")
+            about = {"description": request.get("description")}
+            read = (
+                {**about, **as_object(schema)}
+                if kind == "raw"
+                else reader.read(schema, 1, kind == "json")
+            )
+            encoding = as_object(value.get("encoding"))
+            return _Body(media, read, encoding, required)
     return None
 
 
@@ -539,19 +600,17 @@ def _is_file(schema: Any) -> bool:
 
 
 def _unsendable(
-    method: str,
+    verb: str,
     path: str,
-    params: list[dict[str, Any]],
-    content: Mapping[str, Any],
+    params: Sequence[Mapping[str, Any]],
+    body: _Body | None,
 ) -> str | None:
     """Why an operation cannot be sent as written, or None; TypeScript's
     fetch sends neither TRACE nor a body on GET or HEAD, so neither host
     does, unless that body is a form that can carry no field: no
     properties and ``additionalProperties: false``, as Stripe declares on
-    every GET, which sends nothing. An optional GET or HEAD body with no
-    schema (GitHub's ``repos-get-content``) is read as none before this
-    check."""
-    if method.upper() == "TRACE":
+    every GET, which sends nothing."""
+    if verb == "TRACE":
         return "TRACE method"
     if not path.startswith("/"):
         return f"path {path!r} does not start with /"
@@ -583,29 +642,32 @@ def _unsendable(
         style, _ = _style_of(param)
         if style not in STYLES[param["in"]]:
             return f"parameter {name!r} in {param['in']} uses style {style!r}"
-    media = _media_of(content)
-    if media is not None and method.upper() in ("GET", "HEAD"):
-        schema = as_object((media[1] or {}).get("schema"))
-        if not (
-            is_form(media[0])
-            and _flattens(schema)
-            and not schema["properties"]
-            and schema.get("additionalProperties") is False
-        ):
-            return f"body on {method.upper()}"
-    if media is not None and body_kind(media[0]) == "multipart":
-        if not _flattens(as_object((media[1] or {}).get("schema"))):
-            return "multipart body that is not an object of named fields"
-    if media is not None and is_form(media[0]):
-        schema = as_object((media[1] or {}).get("schema"))
-        if schema.get("type", "object") != "object":
-            return "form body that is not an object"
-        for prop, encoding in ((media[1] or {}).get("encoding") or {}).items():
-            style, explode = _style_of({"in": "query", **encoding})
-            if style not in STYLES["query"]:
-                return f"form field {prop!r} uses style {style!r}"
-            if (style, explode) != ("form", True) and not _flattens(schema):
-                return f"form field {prop!r} sets an encoding on a body taken whole"
+    if body is None:
+        return None
+    schema = body.schema
+    if verb in ("GET", "HEAD") and not (
+        is_form(body.media)
+        and _flattens(schema)
+        and not schema["properties"]
+        and schema.get("additionalProperties") is False
+    ):
+        return f"body on {verb}"
+    multipart = body_kind(body.media) == "multipart"
+    if multipart and not _flattens(schema):
+        return "multipart body that is not an object of named fields"
+    if not multipart and not is_form(body.media):
+        return None
+    if schema.get("type", "object") != "object":
+        return "form body that is not an object"
+    for prop, encoding in body.encoding.items():
+        style, explode = _style_of({"in": "query", **as_object(encoding)})
+        if style not in STYLES["query"]:
+            return f"form field {prop!r} uses style {style!r}"
+        plain = multipart or (style, explode) == ("form", True)
+        if not plain and not _flattens(schema):
+            return (
+                f"form field {prop!r} sets an encoding on a body taken whole"
+            )
     return None
 
 
@@ -642,257 +704,164 @@ def _style_of(param: Mapping[str, Any]) -> tuple[str, bool]:
     return style, bool(param.get("explode", style == "form"))
 
 
-def _operation(
-    name: str,
-    operation_id: str | None,
-    text: str,
-    method: str,
-    path: str,
-    params: list[dict[str, Any]],
-    body: Mapping[str, Any],
-    content: Mapping[str, Any],
-    openapi_30: bool,
-) -> OpenAPIOperation:
-    styles = {
-        (param["in"], str(param["name"])): _style_of(param) for param in params
-    }
+def _inputs_of(
+    params: Sequence[Mapping[str, Any]],
+    body: _Body | None,
+    reader: SchemaReader,
+) -> list[_Entry]:
+    """What an operation takes: each parameter, then each property of a body
+    that has its own, or else the whole body."""
     entries: list[_Entry] = []
     for param in params:
         written = _param_content(param)
-        schema = as_object(
-            param.get("schema")
-            if written is None
-            else (written[1] or {}).get("schema")
-        )
         if written is not None and body_kind(written[0]) != "json":
-            schema = {"type": "string"}
+            schema: dict[str, Any] = {"type": "string"}
+        elif written is not None:
+            schema = reader.read(as_object(written[1]).get("schema"))
+        else:
+            schema = reader.read(param.get("schema"))
         if param.get("description"):
             schema["description"] = param["description"]
+        location = param["in"]
+        required = param.get("required") is True or location == "path"
         entries.append(
-            (
+            _Entry(
                 str(param["name"]),
-                param["in"],
-                str(param["name"]),
+                location,
                 schema,
-                bool(param.get("required")) or param["in"] == "path",
+                required,
+                *_style_of(param),
             )
         )
-    media = _media_of(content)
-    kind = media[0] if media is not None else None
-    if media is not None and is_form(media[0]):
-        for prop, encoding in ((media[1] or {}).get("encoding") or {}).items():
-            styles[("body", prop)] = _style_of({"in": "query", **encoding})
-    part_types: dict[str, str] = {}
-    if media is not None and body_kind(media[0]) == "multipart":
-        schema = as_object((media[1] or {}).get("schema"))
-        encodings = as_object((media[1] or {}).get("encoding"))
-        for prop, value in schema["properties"].items():
-            if _is_file(value):
-                styles[("body", prop)] = ("file", False)
-            part_type = _part_type(encodings.get(prop))
-            if part_type is not None:
-                part_types[prop] = part_type
-    if media is not None and body_kind(media[0]) != "raw":
-        schema = as_object((media[1] or {}).get("schema"))
-        needed = bool(body.get("required"))
-        if _flattens(schema):
-            wanted = set(schema.get("required") or ()) if needed else set()
-            entries += [
-                (prop, "body", prop, value, prop in wanted)
-                for prop, value in schema["properties"].items()
-            ]
-        else:
-            entries.append(("body", "body_whole", "body", schema, needed))
-    if openapi_30:
-        for _, location, own, prop, _ in entries:
-            if styles.get((location, own), (None, False))[0] == "file":
-                prop.pop("nullable", None)
-                continue
-            _normalize_v30(
-                prop, location in ("body", "body_whole") and not is_form(kind)
-            )
-    counts: dict[str, int] = {}
-    for key, *_ in entries:
-        counts[key] = counts.get(key, 0) + 1
-    entries = [
-        (
-            f"{key}__{location}"
-            if counts[key] > 1 and location not in ("body", "body_whole")
-            else key,
-            location,
-            own,
-            schema,
-            required,
+    if body is None:
+        return entries
+    kind = body_kind(body.media)
+    if kind == "raw":
+        style = None if is_text(body.media) else "file"
+        raw = _raw_input(body)
+        entries.append(_Entry("body", "body_whole", raw, body.required, style))
+        return entries
+    if not _flattens(body.schema):
+        entries.append(
+            _Entry("body", "body_whole", body.schema, body.required)
         )
-        for key, location, own, schema, required in entries
+        return entries
+    named = as_array(body.schema.get("required")) if body.required else []
+    for prop, value in body.schema["properties"].items():
+        schema = as_object(value)
+        needed = prop in named
+        written_as = as_object(body.encoding.get(prop))
+        if kind == "form":
+            form_style = _style_of({"in": "query", **written_as})
+            entries.append(_Entry(prop, "body", schema, needed, *form_style))
+            continue
+        if kind != "multipart":
+            entries.append(_Entry(prop, "body", schema, needed))
+            continue
+        part_style, explode = _part_style(schema, written_as)
+        if part_style == "file":
+            note = _file_note(schema.get("description"))
+            schema = {**schema, "description": note}
+        part_type = (
+            _part_type(written_as) if part_style in (None, "file") else None
+        )
+        entries.append(
+            _Entry(
+                prop, "body", schema, needed, part_style, explode, part_type
+            )
+        )
+    return entries
+
+
+def _part_style(
+    schema: Mapping[str, Any], encoding: Mapping[str, Any]
+) -> tuple[str | None, bool]:
+    """How a multipart field is written, and whether a list of it spreads: as
+    a file, in the style its ``encoding`` names, which counts over a type
+    beside it, or, for None, by what its value is."""
+    if _is_file(schema):
+        return "file", False
+    if {"style", "explode"} & encoding.keys():
+        return _style_of({"in": "query", **encoding})
+    return None, False
+
+
+def _file_note(description: Any) -> str:
+    """A file input's description, which says the value is a path."""
+    return f"{description or ''} (a workspace file)".strip()
+
+
+def _raw_input(body: _Body) -> dict[str, Any]:
+    """The input a body of any other type becomes: its text, or the workspace
+    file that holds its bytes."""
+    own = body.schema.get("description") or ""
+    about = f"{own} Sent as {sent_type(body.media)}.".strip()
+    description = about if is_text(body.media) else _file_note(about)
+    return {"type": "string", "description": description}
+
+
+def _operation_of(
+    one: _Found,
+    entries: Sequence[_Entry],
+    body: _Body | None,
+    reader: SchemaReader,
+) -> OpenAPIOperation | str:
+    """The command an operation's inputs make. Each input is keyed by its own
+    name, or one that names its place, or that every tool API takes, where
+    that will not do."""
+    verb = one.method.upper()
+    text = "\n".join(
+        part
+        for part in (
+            str(one.op.get("summary") or "").strip(),
+            str(one.op.get("description") or "").strip(),
+        )
+        if part
+    )
+    names = Counter(entry.name for entry in entries)
+    keys = [
+        f"{entry.name}__{entry.location}"
+        if names[entry.name] > 1
+        and entry.location not in ("body", "body_whole")
+        else entry.name
+        for entry in entries
     ]
-    input_schema: dict[str, JsonValue] = {
-        "type": "object",
-        "properties": {key: schema for key, _, _, schema, _ in entries},
-    }
-    required_keys: list[JsonValue] = [
-        key for key, *_, required in entries if required
-    ]
-    if required_keys:
-        input_schema["required"] = required_keys
+    doubled = next((key for key, n in Counter(keys).items() if n > 1), None)
+    if doubled is not None:
+        return f"two inputs become {doubled!r}"
+    properties: dict[str, Any] = {}
+    required: list[JsonValue] = []
     bindings: list[OpenAPIBinding] = []
-    for key, location, own, _, _ in entries:
-        style, explode = styles.get(
-            (location, own),
-            ("form", True)
-            if location == "body" and is_form(kind)
-            else (None, False),
-        )
-        content_type = part_types.get(own) if location == "body" else None
+    for entry, own, key in zip(entries, keys, safe_names(keys), strict=True):
+        schema = entry.schema
+        if key != own:
+            told = f"{schema.get('description') or ''} Sent as `{entry.name}`."
+            schema = {**schema, "description": told.strip()}
+        properties[key] = schema
+        if entry.required:
+            required.append(key)
         bindings.append(
-            OpenAPIBinding(key, location, own, style, explode, content_type)
+            OpenAPIBinding(
+                key,
+                entry.location,
+                entry.name,
+                entry.style,
+                entry.explode,
+                entry.content_type,
+            )
         )
-    return OpenAPIOperation(
-        name=name,
-        operation_id=operation_id,
-        description=text,
-        method=method.upper(),
-        path=path,
-        input_schema=input_schema,
-        bindings=tuple(bindings),
-        body=kind,
-    )
-
-
-class _TooLarge(Exception):
-    """An operation's schemas expanded past ``MAX_SCHEMA_NODES`` or nested
-    past ``MAX_SCHEMA_DEPTH``; its text says which."""
-
-
-def _spend(budget: list[int], node: Any) -> None:
-    """Charge one node, and one more per ``NODE_CHARS`` of a string or of
-    a mapping's keys: every operation keeps its own expansion.
-
-    Args:
-        budget (list[int]): the nodes the operation has left.
-        node (Any): the value expanded or kept.
-
-    Raises:
-        _TooLarge: the budget is spent.
-    """
-    if isinstance(node, str):
-        budget[0] -= 1 + len(node) // NODE_CHARS
-    elif isinstance(node, dict):
-        budget[0] -= 1 + sum(len(str(key)) for key in node) // NODE_CHARS
-    else:
-        budget[0] -= 1
-    if budget[0] < 0:
-        raise _TooLarge(f"its schemas expand past {MAX_SCHEMA_NODES} nodes")
-
-
-def _spend_all(budget: list[int], value: Any) -> None:
-    """Charge every node of instance data kept as written.
-
-    Args:
-        budget (list[int]): the nodes the operation has left.
-        value (Any): the instance data.
-
-    Raises:
-        _TooLarge: the budget is spent.
-    """
-    stack = [value]
-    while stack:
-        node = stack.pop()
-        _spend(budget, node)
-        if isinstance(node, dict):
-            stack.extend(node.values())
-        elif isinstance(node, list):
-            stack.extend(node)
-
-
-def _expand(
-    document: Mapping[str, Any],
-    node: Any,
-    stack: tuple[str, ...],
-    budget: list[int],
-    depth: int = 0,
-) -> Any:
-    """``node`` with every local ``$ref`` replaced by what it points at; a
-    ref already being expanded (a cycle) keeps only its sibling keys.
-    Instance data (``example``, ``default``, ...) is kept as written, and a
-    property map's names are names, never references; both are charged.
-    """
-    _spend(budget, node)
-    if depth > MAX_SCHEMA_DEPTH:
-        raise _TooLarge(f"its schemas nest past {MAX_SCHEMA_DEPTH} levels")
-    if isinstance(node, list):
-        return [
-            _expand(document, item, stack, budget, depth + 1) for item in node
-        ]
-    if not isinstance(node, dict):
-        return node
-    ref = node.get("$ref")
-    siblings = {
-        key: _child(document, key, value, stack, budget, depth)
-        for key, value in node.items()
-        if ref is None or key != "$ref"
+    input_schema: dict[str, Any] = {
+        "type": "object",
+        "properties": properties,
+        **({"required": required} if required else {}),
     }
-    if ref is None:
-        return siblings
-    if not isinstance(ref, str) or not ref.startswith("#/"):
-        raise OpenAPISpecError(f"only local $ref is supported: {ref!r}")
-    if ref in stack:
-        return siblings
-    target = _expand(
-        document, _pointer(document, ref), (*stack, ref), budget, depth + 1
+    return OpenAPIOperation(
+        name=one.name,
+        operation_id=pick_string(one.op, "operationId"),
+        description=text or f"{verb} {one.path}",
+        method=verb,
+        path=one.path,
+        input_schema=_with_definitions(input_schema, reader),
+        bindings=tuple(bindings),
+        body=None if body is None else body.media,
     )
-    return {**target, **siblings} if isinstance(target, dict) else target
-
-
-def _child(
-    document: Mapping[str, Any],
-    key: str,
-    value: Any,
-    stack: tuple[str, ...],
-    budget: list[int],
-    depth: int,
-) -> Any:
-    if key in LITERAL_KEYS or key.startswith("x-"):
-        _spend_all(budget, value)
-        return value
-    if key in MAP_KEYS and isinstance(value, dict):
-        _spend(budget, value)
-        return {
-            name: _expand(document, schema, stack, budget, depth + 1)
-            for name, schema in value.items()
-        }
-    return _expand(document, value, stack, budget, depth + 1)
-
-
-def decoded_pointer(pointer: str) -> str:
-    """A JSON pointer percent-decoded (RFC 6901 in a URI fragment); one that
-    is not valid UTF-8, or holds a stray ``%``, stays as written.
-
-    Args:
-        pointer (str): the pointer as the ``$ref`` spells it.
-    """
-    if re.search(r"%(?![0-9A-Fa-f]{2})", pointer):
-        return pointer
-    try:
-        return unquote(pointer, errors="strict")
-    except UnicodeDecodeError as error:
-        logger.debug("keeping $ref %s as written: %s", pointer, error)
-        return pointer
-
-
-def _pointer(document: Mapping[str, Any], ref: str) -> Any:
-    current: Any = document
-    for part in decoded_pointer(ref[2:]).split("/"):
-        key = part.replace("~1", "/").replace("~0", "~")
-        if isinstance(current, dict) and key in current:
-            current = current[key]
-        elif (
-            isinstance(current, list)
-            and len(key) <= len(str(len(current)))
-            and re.fullmatch(r"0|[1-9][0-9]*", key)
-            and (index := int(key)) < len(current)
-        ):
-            current = current[index]
-        else:
-            raise OpenAPISpecError(f"$ref {ref!r} points at nothing")
-    return current

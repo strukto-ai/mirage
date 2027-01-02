@@ -50,20 +50,19 @@ from mirage.auth.input import (
 from mirage.auth.types import Connection
 from mirage.cache.file.config import CacheConfig, RedisCacheConfig
 from mirage.cache.index.config import IndexConfig, RedisIndexConfig
-from mirage.commands.cli import mcp, openapi
+from mirage.commands.cli import graphql, mcp, openapi
 from mirage.commands.cli.functions.build import functions_cli
 from mirage.commands.cli.mcp.errors import MCPToolsError
-from mirage.commands.cli.mcp.types import MCPSource
 from mirage.commands.cli.specs import cli_spec_for
 from mirage.commands.cli.types import CLI, StructuredSource
 from mirage.commands.spec.types import CommandSpec
 from mirage.core.api.base import BackendClient
-from mirage.core.graphql.spec import build_source as build_graphql_source
+from mirage.core.api.constants import HTTP_URL
+from mirage.core.graphql.errors import GraphQLSpecError
 from mirage.core.history.constants import HISTORY_PREFIX
 from mirage.core.mcp.config import MCPConfig
 from mirage.core.openapi.errors import OpenAPISpecError
 from mirage.core.openapi.spec import load_document
-from mirage.core.openapi.types import OpenAPISource
 from mirage.execution.process.config import ProcessPermissions
 from mirage.io.config import IOConfig
 from mirage.io.network import (
@@ -329,6 +328,15 @@ def _machine_run(block: ToolBlock) -> bool:
     return stdio_command(block.source) is not None
 
 
+def _discoverable(block: ToolBlock) -> bool:
+    """Whether a tool's operations are read from its service.
+
+    Args:
+        block (ToolBlock): one tool registration.
+    """
+    return any(kind in block.source for kind in ("mcp", "openapi", "graphql"))
+
+
 def tool_settings(block: ToolBlock) -> dict[str, Any]:
     """Return provider settings, including the endpoint or spec.
 
@@ -359,6 +367,9 @@ def tool_settings(block: ToolBlock) -> dict[str, Any]:
         return {**block.config, "url": block.source["mcp"]}
     if "openapi" in block.source:
         return {**block.config, "spec": block.source["openapi"]}
+    endpoint = block.source.get("graphql", "").strip()
+    if HTTP_URL.fullmatch(endpoint):
+        return {"base_url": endpoint, **block.config}
     return dict(block.config)
 
 
@@ -758,29 +769,24 @@ def _tool_interfaces(name: str, block: ToolBlock) -> ResolvedToolInterfaces:
 
 def _registrations(
     blocks: Mapping[str, ToolBlock],
-    built: Mapping[str, MCPSource | OpenAPISource],
+    built: Mapping[str, StructuredSource],
     sdk: ToolInput | None = None,
 ) -> dict[str, ToolRegistration]:
     entries: dict[str, ToolRegistration] = {}
     for name, block in blocks.items():
         interfaces = _tool_interfaces(name, block)
         key = interfaces.alias
-        source = block.source
         spec: CLI | StructuredSource
         value = sdk.get(name) if sdk is not None else None
         if isinstance(value, Tool) and value.source is None:
             spec = host_cli(key, value)
-        elif "mcp" in source or "openapi" in source:
+        elif _discoverable(block):
             if name not in built:
                 raise ValueError(
                     f"tools entry {name!r} needs discovery: "
                     "pass discovered=await discover_tools(config)"
                 )
             spec = built[name]
-        elif not isinstance(source, str) and "graphql" in source:
-            spec = build_graphql_source(
-                source["graphql"], block.config.get("schema_sdl")
-            )
         else:
             spec = _cli_entry(key, block)
         if isinstance(spec, CLI) and spec.program is not None:
@@ -1114,7 +1120,7 @@ class WorkspaceConfig(BaseModel):
             validate_sync_profile(name, profile, roots)
 
     def to_workspace_kwargs(
-        self, discovered: Mapping[str, MCPSource | OpenAPISource] | None = None
+        self, discovered: Mapping[str, StructuredSource] | None = None
     ) -> dict[str, Any]:
         """Produce kwargs ready to splat into ``Workspace(**kwargs)``.
 
@@ -1126,11 +1132,11 @@ class WorkspaceConfig(BaseModel):
         the TypeScript ``configToWorkspaceArgs``, which is async.
 
         Args:
-            discovered (Mapping[str, MCPSource | OpenAPISource] | None): the discovered
-                MCP and OpenAPI sources from :func:`discover_tools`.
+            discovered (Mapping[str, StructuredSource] | None): the MCP,
+                OpenAPI and GraphQL sources from :func:`discover_tools`.
 
         Raises:
-            ValueError: an MCP server or OpenAPI entry needs discovery.
+            ValueError: an MCP, OpenAPI or GraphQL entry needs discovery.
 
         Returns:
             dict[str, Any]: VFS instances, cache config, and
@@ -1477,8 +1483,9 @@ async def resolve_secrets(
 
 async def discover_tools(
     config: "WorkspaceConfig",
-) -> dict[str, MCPSource | OpenAPISource]:
-    """Discover MCP tools and parse OpenAPI specifications.
+) -> dict[str, StructuredSource]:
+    """Discover MCP tools, and read OpenAPI specifications and GraphQL
+    schemas.
 
     Call after :func:`resolve_secrets`. Network access honors the workspace
     and caller rules. An OpenAPI spec given as a path is read from disk.
@@ -1494,6 +1501,7 @@ async def discover_tools(
         ValidationError: a source has invalid settings.
         MCPToolsError: a server could not be listed.
         OpenAPISpecError: a spec could not be read or parsed.
+        GraphQLSpecError: a document or an endpoint's schema could not be.
     """
     tools = {
         name: block
@@ -1580,37 +1588,41 @@ async def _discover(
     network: NetworkSetting,
     machines: Mapping[str, MachineHandle],
     admit: Callable[[str, MCPConfig], Awaitable[None]] | None = None,
-) -> dict[str, MCPSource | OpenAPISource]:
+) -> dict[str, StructuredSource]:
     blocks = {
-        name: block
-        for name, block in tools.items()
-        if "mcp" in block.source or "openapi" in block.source
+        name: block for name, block in tools.items() if _discoverable(block)
     }
     if not blocks:
         return {}
     rule = narrowed(network_bound(), network)
-    built: dict[str, MCPSource | OpenAPISource] = {}
+    built: dict[str, StructuredSource] = {}
     for name, block in blocks.items():
         try:
             built[name] = await run_with_network(
                 rule, _discover_source(name, block, machines, admit)
             )
-        except (MCPToolsError, OpenAPISpecError) as error:
+        except (GraphQLSpecError, MCPToolsError, OpenAPISpecError) as error:
             raise _named(name, error) from error
     return built
 
 
 def _named(
-    name: str, error: MCPToolsError | OpenAPISpecError
-) -> MCPToolsError | OpenAPISpecError:
+    name: str, error: GraphQLSpecError | MCPToolsError | OpenAPISpecError
+) -> GraphQLSpecError | MCPToolsError | OpenAPISpecError:
     """The same error, its message led by the tool entry it is about, so
     a workspace with several sources says which one failed.
 
     Args:
         name (str): the entry's name under ``tools``.
-        error (MCPToolsError | OpenAPISpecError): what building it raised.
+        error (GraphQLSpecError | MCPToolsError | OpenAPISpecError): what
+            building it raised.
     """
-    return type(error)(f"tools.{name}: {error}")
+    said = f"tools.{name}: {error}"
+    if isinstance(error, OpenAPISpecError):
+        return OpenAPISpecError(said)
+    if isinstance(error, GraphQLSpecError):
+        return GraphQLSpecError(said)
+    return MCPToolsError(said)
 
 
 async def _discover_source(
@@ -1618,13 +1630,16 @@ async def _discover_source(
     block: ToolBlock,
     machines: Mapping[str, MachineHandle],
     admit: Callable[[str, MCPConfig], Awaitable[None]] | None = None,
-) -> MCPSource | OpenAPISource:
+) -> StructuredSource:
     config = tool_settings(block)
     if "mcp" in block.source:
         server = MCPConfig.model_validate(config)
         if admit is not None:
             await admit(f"tools.{name}", server)
         return await mcp.mcp_source(server, machines.get(block.machine))
+    source = block.source
+    if not isinstance(source, str) and "graphql" in source:
+        return await graphql.discover_source(config, source["graphql"])
     spec = config["spec"]
     if spec.startswith(("http://", "https://")):
         return await openapi.discover_source(config, shell=bool(block.shell))

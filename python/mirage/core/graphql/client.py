@@ -14,18 +14,28 @@
 
 import json
 import re
+from collections.abc import Mapping
 
 from yarl import URL
 
-from mirage.core.api.errors import ApiError, ResponseTooLargeError
+from mirage.core.api.errors import (
+    ApiError,
+    ResponseTooLargeError,
+    brief_error,
+    error_body,
+    http_message,
+)
 from mirage.core.api.http import HTTPClient
 from mirage.core.graphql.config import GraphQLConfig
 from mirage.core.graphql.errors import GraphQLRequestError
-from mirage.core.render.json import compact_json_bytes
+from mirage.core.graphql.request import request_of
+from mirage.core.graphql.types import GraphQLAnswer, GraphQLOperation
+from mirage.core.render.json import compact_json_bytes, compact_json_text
 from mirage.io.errors import MemoryExhausted
-from mirage.observe.trace import operation_span
+from mirage.observe.trace import fail_operation, operation_span
 from mirage.types import JsonValue
 from mirage.utils.json import strict_json
+from mirage.utils.records import as_object
 
 # Pydantic, which writes the server's answers, stops at 255 levels, a few of
 # them the answer's own.
@@ -64,25 +74,66 @@ def _parsed(body: bytes) -> JsonValue:
     raise ValueError("the reply nests too deep")
 
 
+class _GraphQLHTTPError(ApiError):
+    """The endpoint answered with an error status; its message quotes as
+    much of the reply as a tool's answer does."""
+
+
+def _errors_in(reply: JsonValue) -> str | None:
+    """What a reply says went wrong, its places in a document the caller
+    never sees left out; None when it says nothing did."""
+    errors = as_object(reply).get("errors")
+    if not isinstance(errors, list) or not errors:
+        return None
+    return compact_json_text(
+        [
+            {key: value for key, value in error.items() if key != "locations"}
+            if isinstance(error, dict)
+            else error
+            for error in errors
+        ]
+    )
+
+
 class GraphQLClient(HTTPClient[GraphQLConfig]):
-    """Send a named operation to the account's fixed GraphQL endpoint."""
+    """Send operations to the account's fixed GraphQL endpoint."""
 
     async def execute(
         self,
-        document: str,
-        operation_id: str,
-        variables: dict[str, JsonValue],
-    ) -> dict[str, JsonValue]:
-        """Return only a complete GraphQL data object.
+        operation: GraphQLOperation,
+        arguments: Mapping[str, JsonValue],
+    ) -> GraphQLAnswer:
+        """Run one operation and return its data, with what the service said
+        went wrong beside it.
 
         Args:
-            document (str): the installed query document.
-            operation_id (str): the operation selected in that document.
-            variables (dict[str, JsonValue]): the caller's inputs.
+            operation (GraphQLOperation): the installed operation.
+            arguments (Mapping[str, JsonValue]): the validated inputs.
 
         Raises:
-            GraphQLRequestError: the call failed or returned errors,
-                partial data or an invalid response.
+            GraphQLRequestError: the reply holds no data; says why.
+        """
+        try:
+            document, variables = request_of(operation, arguments)
+        except ValueError as error:
+            raise GraphQLRequestError(str(error)) from None
+        return await self.query(document, operation.operation_id, variables)
+
+    async def query(
+        self,
+        document: str,
+        operation_name: str,
+        variables: Mapping[str, JsonValue],
+    ) -> GraphQLAnswer:
+        """Send one GraphQL document.
+
+        Args:
+            document (str): the GraphQL text.
+            operation_name (str): the operation of it to run.
+            variables (Mapping[str, JsonValue]): that operation's variables.
+
+        Raises:
+            GraphQLRequestError: as ``execute``.
         """
         attributes = {
             "mirage.api.kind": "graphql",
@@ -90,7 +141,7 @@ class GraphQLClient(HTTPClient[GraphQLConfig]):
         }
         with operation_span("api.request", attributes) as span:
             try:
-                answer = await self._request(
+                answer, sent = await self._request(
                     "POST",
                     URL(self.config.base_url),
                     (),
@@ -101,25 +152,23 @@ class GraphQLClient(HTTPClient[GraphQLConfig]):
                     compact_json_bytes(
                         {
                             "query": document,
-                            "operationName": operation_id,
+                            "operationName": operation_name,
                             "variables": variables,
                         }
                     ),
                 )
             except MemoryExhausted:
                 raise
+            except _GraphQLHTTPError as error:
+                if error.status:
+                    span.set_attribute(
+                        "http.response.status_code", error.status
+                    )
+                raise GraphQLRequestError(str(error)) from None
             except ResponseTooLargeError:
                 raise GraphQLRequestError(
                     "GraphQL response too large"
                 ) from None
-            except ApiError as error:
-                if error.status is not None:
-                    if error.status:
-                        span.set_attribute(
-                            "http.response.status_code", error.status
-                        )
-                    raise GraphQLRequestError(f"HTTP {error.status}") from None
-                raise GraphQLRequestError("GraphQL request failed") from None
             except Exception:
                 raise GraphQLRequestError("GraphQL request failed") from None
 
@@ -128,18 +177,28 @@ class GraphQLClient(HTTPClient[GraphQLConfig]):
                 reply = _parsed(answer.data)
             except (ValueError, RecursionError):
                 raise GraphQLRequestError("invalid GraphQL response") from None
-            if not isinstance(reply, dict):
-                raise GraphQLRequestError("invalid GraphQL response")
-            if "errors" in reply:
-                raise GraphQLRequestError("GraphQL response contains errors")
-            data = reply.get("data")
-            if (
-                not isinstance(data, dict)
-                or (
-                    "extensions" in reply
-                    and not isinstance(reply["extensions"], dict)
-                )
-                or reply.keys() - {"data", "extensions"}
-            ):
-                raise GraphQLRequestError("invalid GraphQL response")
-            return data
+            said = _errors_in(reply)
+            errors = (
+                None
+                if said is None
+                else f"GraphQL errors: {brief_error(self._masked(said, sent))}"
+            )
+            data = as_object(reply).get("data")
+            if isinstance(data, dict):
+                if errors is not None:
+                    fail_operation(span)
+                return GraphQLAnswer(data, errors)
+            raise GraphQLRequestError(errors or "invalid GraphQL response")
+
+    def _http_error(
+        self,
+        status: int,
+        body: str,
+        retry_after: str | None = None,
+        sent: tuple[str, ...] = (),
+    ) -> _GraphQLHTTPError:
+        # Reading JSON undoes its escapes, and so may write a credential out.
+        said = self._masked(_errors_in(error_body(body)) or body, sent)
+        return _GraphQLHTTPError(
+            http_message(status, brief_error(said), retry_after), status
+        )
