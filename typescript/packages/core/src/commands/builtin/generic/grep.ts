@@ -300,10 +300,10 @@ export function afterWarnings<T>(fl: FlagView, settle: () => T): T {
 }
 
 export function parseFlags(fl: FlagView): GrepFlags {
-  return afterWarnings(fl, () => settled(fl))
+  return afterWarnings(fl, () => flagsOf(fl))
 }
 
-function settled(fl: FlagView): GrepFlags {
+function flagsOf(fl: FlagView): GrepFlags {
   const values = scanValues(fl)
   const mode = values.binary_mode
   const filename = filenameMode(fl)

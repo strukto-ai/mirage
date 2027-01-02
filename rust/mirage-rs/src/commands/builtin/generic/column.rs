@@ -900,17 +900,16 @@ const EMPTY: Cell = Cell {
 /// After a cell that sticks out of its column the row goes on below it, unless
 /// the column is aligned to the right (util-linux 2.41.5). Without `maxout`
 /// nothing pads the last column but for what aligns its text.
-#[allow(clippy::too_many_arguments)]
 async fn write_row(
     writer: &mut Writer,
     meter: &mut Meter,
+    config: &Config,
     text: &[u8],
     slots: &[Slot],
     shown: &[usize],
     cells: &mut [Cell],
-    separator: &[u8],
-    maxout: bool,
 ) -> u64 {
+    let separator = &config.output_separator;
     let mut lines = 0;
     let mut first = true;
     loop {
@@ -931,7 +930,7 @@ async fn write_row(
             cells[*at] = kept.unwrap_or(EMPTY);
             let last = position + 1 == shown.len();
             let right = slot.right && first;
-            let pad = if last && !maxout && (!right || part.start == part.end) {
+            let pad = if last && !config.maxout && (!right || part.start == part.end) {
                 0
             } else {
                 slot.width.saturating_sub(part.width)
@@ -965,33 +964,21 @@ async fn write_row(
     }
 }
 
-/// Lay a table out, or print it as JSON. What it refuses is the message.
-#[allow(clippy::too_many_arguments)]
-async fn table(
+/// The columns of a text, as wide as their cells, and how many lines it has.
+/// `names` columns have one, which every column of a JSON table needs.
+async fn measured_slots(
     config: &Config,
-    width: u64,
+    names: usize,
     limit: Option<usize>,
-    specs: Vec<Spec>,
     text: &[u8],
     separator: Option<&Separator>,
     meter: &mut Meter,
-    writer: &mut Writer,
-) -> Result<(), Vec<u8>> {
-    let mut named: Vec<Option<Vec<u8>>> = match &config.names {
-        Some(names) => names
-            .split(|b| *b == b',')
-            .filter(|name| !name.is_empty())
-            .map(|name| Some(name.to_vec()))
-            .collect(),
-        None => specs.iter().map(|spec| spec.name.clone()).collect(),
-    };
-    let mut heads = (config.names.is_some() || !specs.is_empty()) && !config.no_headings;
-    let names = named.iter().filter(|name| name.is_some()).count();
+) -> Result<(Vec<Slot>, u64), Vec<u8>> {
     let mut slots: Vec<Slot> = Vec::new();
     let mut reader = Cells::default();
-    let mut rows = Lines::default();
-    let mut row = 0;
-    while let Some(line) = rows.next(text, true, meter).await {
+    let mut lines = Lines::default();
+    let mut rows = 0;
+    while let Some(line) = lines.next(text, true, meter).await {
         reader.reset(line);
         let mut index = 0;
         loop {
@@ -1006,7 +993,7 @@ async fn table(
             if config.json && index >= names {
                 return Err(format!(
                     "column: line {}: for JSON the name of the column {} is required",
-                    row + 2,
+                    rows + 2,
                     index + 1
                 )
                 .into_bytes());
@@ -1024,60 +1011,178 @@ async fn table(
             index += 1;
             meter.spend(1).await;
         }
-        row += 1;
+        rows += 1;
     }
-    if row == 0 {
-        return Ok(());
-    }
+    Ok((slots, rows))
+}
+
+/// Give the columns their names, which count toward the widths where they head
+/// the table, and what `--table-column` says of each.
+fn name_slots(
+    slots: &mut Vec<Slot>,
+    mut named: Vec<Option<Vec<u8>>>,
+    specs: Vec<Spec>,
+    headed: bool,
+) {
     while slots.len() < named.len() {
         slots.push(Slot::default());
     }
     named.resize(slots.len(), None);
-    for ((slot, name), spec) in slots
-        .iter_mut()
-        .zip(named)
-        .zip(specs.iter().map(Some).chain(std::iter::repeat(None)))
-    {
-        if let Some(name) = &name {
-            if heads {
-                slot.width = slot.width.max(self::width(name));
-            }
+    for (slot, name) in slots.iter_mut().zip(named) {
+        if let Some(name) = name.as_ref().filter(|_| headed) {
+            slot.width = slot.width.max(width(name));
         }
         slot.name = name;
-        if let Some(spec) = spec {
-            slot.right = spec.right;
-            slot.hidden = spec.hidden;
-            slot.trunc = spec.trunc;
-            slot.wrap = spec.wrap;
-            slot.raw_json = spec.raw_json;
-        }
     }
+    for (slot, spec) in slots.iter_mut().zip(specs) {
+        slot.right = spec.right;
+        slot.hidden = spec.hidden;
+        slot.trunc = spec.trunc;
+        slot.wrap = spec.wrap;
+        slot.raw_json = spec.raw_json;
+    }
+}
+
+/// Mark the columns the lists of columns name, and answer `--table-noextreme`'s.
+/// The first list with a name no column has is the one refused.
+fn mark_slots(config: &Config, slots: &mut [Slot]) -> Result<Vec<usize>, Vec<u8>> {
     let picks = |list: &Option<Vec<u8>>, slots: &[Slot]| match list {
         Some(list) => listed(list, slots, true),
         None => Ok(Vec::new()),
     };
-    // The first list with a name no column has is the one refused.
-    for at in picks(&config.hide, &slots)? {
+    for at in picks(&config.hide, slots)? {
         slots[at].hidden = true;
     }
-    for at in picks(&config.right, &slots)? {
+    for at in picks(&config.right, slots)? {
         slots[at].right = true;
     }
-    for at in picks(&config.truncate, &slots)? {
+    for at in picks(&config.truncate, slots)? {
         slots[at].trunc = true;
     }
-    let noextreme = picks(&config.noextreme, &slots)?;
-    for at in picks(&config.wrap, &slots)? {
+    let noextreme = picks(&config.noextreme, slots)?;
+    for at in picks(&config.wrap, slots)? {
         slots[at].wrap = true;
     }
+    Ok(noextreme)
+}
+
+/// The columns that print, those `--table-order` names first.
+fn shown_slots(config: &Config, slots: &[Slot]) -> Result<Vec<usize>, Vec<u8>> {
     let mut order = match &config.order {
-        Some(list) => listed(list, &slots, false)?,
+        Some(list) => listed(list, slots, false)?,
         None => Vec::new(),
     };
     let mut seen = vec![false; slots.len()];
     order.retain(|at| !std::mem::replace(&mut seen[*at], true));
     order.extend((0..slots.len()).filter(|at| !seen[*at]));
-    let shown: Vec<usize> = order.into_iter().filter(|at| !slots[*at].hidden).collect();
+    order.retain(|at| !slots[*at].hidden);
+    Ok(order)
+}
+
+/// Fit the columns to a page `width` wide: a table too wide takes from those
+/// that give, and under `maxout` one too narrow spreads what is spare.
+fn fit(
+    config: &Config,
+    slots: &mut [Slot],
+    shown: &[usize],
+    noextreme: &[usize],
+    rows: u64,
+    width: u64,
+    headed: bool,
+) {
+    let gaps = self::width(&config.output_separator) * (shown.len() as u64).saturating_sub(1);
+    let used = shown.iter().map(|at| slots[*at].width).sum::<u64>() + gaps;
+    if shown.is_empty() || (used <= width && !config.maxout) {
+        return;
+    }
+    let last = shown.iter().max();
+    let mut fitted: Vec<Fitted> = shown
+        .iter()
+        .map(|at| {
+            let slot = &slots[*at];
+            let (mean, deviation) = slot.spread(rows);
+            let heading = slot.name.as_ref().filter(|_| headed);
+            let loose = match config.noextreme {
+                Some(_) => noextreme.contains(at),
+                None => Some(at) == last,
+            };
+            Fitted {
+                at: *at,
+                mean,
+                deviation,
+                width: slot.width,
+                full: slot.width,
+                least: heading.map_or(0, |name| self::width(name)).max(1),
+                gives: slot.trunc || slot.wrap || loose,
+                loose,
+            }
+        })
+        .collect();
+    rank(&mut fitted);
+    let spare = if used > width {
+        narrow(&mut fitted, used - width)
+    } else {
+        width - used
+    };
+    if config.maxout {
+        enlarge(&mut fitted, spare);
+    }
+    for column in fitted {
+        let slot = &mut slots[column.at];
+        slot.width = column.width;
+        // The text at the end of a line may take the room left there.
+        if Some(&column.at) == shown.last() && !slot.right && !config.maxout {
+            slot.width = column.full.min(column.width + spare);
+        }
+    }
+}
+
+/// The header's text, every name in a row, and the cell of each column in it.
+fn header(slots: &[Slot]) -> (Vec<u8>, Vec<Cell>) {
+    let mut joined = Vec::new();
+    let mut cells = vec![EMPTY; slots.len()];
+    for (cell, slot) in cells.iter_mut().zip(slots) {
+        if let Some(name) = &slot.name {
+            *cell = Cell {
+                start: joined.len(),
+                end: joined.len() + name.len(),
+                width: width(name),
+            };
+            joined.extend_from_slice(name);
+        }
+    }
+    (joined, cells)
+}
+
+/// Lay a table out, or print it as JSON. What it refuses is the message.
+#[allow(clippy::too_many_arguments)]
+async fn table(
+    config: &Config,
+    width: u64,
+    limit: Option<usize>,
+    specs: Vec<Spec>,
+    text: &[u8],
+    separator: Option<&Separator>,
+    meter: &mut Meter,
+    writer: &mut Writer,
+) -> Result<(), Vec<u8>> {
+    let named: Vec<Option<Vec<u8>>> = match &config.names {
+        Some(names) => names
+            .split(|b| *b == b',')
+            .filter(|name| !name.is_empty())
+            .map(|name| Some(name.to_vec()))
+            .collect(),
+        None => specs.iter().map(|spec| spec.name.clone()).collect(),
+    };
+    let headed = (config.names.is_some() || !specs.is_empty()) && !config.no_headings;
+    let names = named.iter().flatten().count();
+    let (mut slots, rows) = measured_slots(config, names, limit, text, separator, meter).await?;
+    if rows == 0 {
+        return Ok(());
+    }
+    name_slots(&mut slots, named, specs, headed);
+    let noextreme = mark_slots(config, &mut slots)?;
+    let shown = shown_slots(config, &slots)?;
     let mut cells = vec![EMPTY; slots.len()];
     if config.json {
         return json_table(
@@ -1085,104 +1190,29 @@ async fn table(
         )
         .await;
     }
-    let gap = self::width(&config.output_separator);
-    if !shown.is_empty() && width > 0 {
-        let used =
-            shown.iter().map(|at| slots[*at].width).sum::<u64>() + gap * (shown.len() as u64 - 1);
-        if used > width || config.maxout {
-            let last = shown.iter().max();
-            let mut fitted: Vec<Fitted> = shown
-                .iter()
-                .map(|at| {
-                    let slot = &slots[*at];
-                    let (mean, deviation) = slot.spread(row);
-                    let heading = slot.name.as_ref().filter(|_| heads);
-                    let loose = match config.noextreme {
-                        Some(_) => noextreme.contains(at),
-                        None => Some(at) == last,
-                    };
-                    Fitted {
-                        at: *at,
-                        mean,
-                        deviation,
-                        width: slot.width,
-                        full: slot.width,
-                        least: heading.map_or(0, |name| self::width(name)).max(1),
-                        gives: slot.trunc || slot.wrap || loose,
-                        loose,
-                    }
-                })
-                .collect();
-            rank(&mut fitted);
-            let spare = if used > width {
-                narrow(&mut fitted, used - width)
-            } else {
-                width - used
-            };
-            if config.maxout {
-                enlarge(&mut fitted, spare);
-            }
-            for column in fitted {
-                let slot = &mut slots[column.at];
-                slot.width = column.width;
-                // The text at the end of a line may take the room left there.
-                if Some(&column.at) == shown.last() && !slot.right && !config.maxout {
-                    slot.width = column.full.min(column.width + spare);
-                }
-            }
-        }
+    if width > 0 {
+        fit(config, &mut slots, &shown, &noextreme, rows, width, headed);
     }
-    let mut joined = Vec::new();
-    let mut spans = vec![EMPTY; slots.len()];
-    if heads {
-        for (at, slot) in slots.iter().enumerate() {
-            if let Some(name) = &slot.name {
-                spans[at] = Cell {
-                    start: joined.len(),
-                    end: joined.len() + name.len(),
-                    width: self::width(name),
-                };
-                joined.extend_from_slice(name);
-            }
-        }
-    }
-    let repeats = heads && config.header_repeat;
     let page = config
         .lines
         .as_deref()
         .and_then(|lines| digits(lines.as_bytes()))
         .filter(|lines| *lines > 0)
         .unwrap_or(PAGE);
-    let mut lines = 0;
-    let mut rows = Lines::default();
-    while let Some(line) = rows.next(text, true, meter).await {
-        if heads {
-            write_row(
-                writer,
-                meter,
-                &joined,
-                &slots,
-                &shown,
-                &mut spans.clone(),
-                &config.output_separator,
-                config.maxout,
-            )
-            .await;
-            lines = 0;
+    let (joined, heads) = header(&slots);
+    let mut due = headed;
+    let mut printed = 0;
+    let mut reader = Cells::default();
+    let mut lines = Lines::default();
+    while let Some(line) = lines.next(text, true, meter).await {
+        if due {
+            let mut heads = heads.clone();
+            write_row(writer, meter, config, &joined, &slots, &shown, &mut heads).await;
+            printed = 0;
         }
         read_row(&mut reader, line, limit, text, separator, meter, &mut cells).await;
-        lines += write_row(
-            writer,
-            meter,
-            text,
-            &slots,
-            &shown,
-            &mut cells,
-            &config.output_separator,
-            config.maxout,
-        )
-        .await;
-        heads = repeats && lines >= page;
+        printed += write_row(writer, meter, config, text, &slots, &shown, &mut cells).await;
+        due = headed && config.header_repeat && printed >= page;
     }
     Ok(())
 }

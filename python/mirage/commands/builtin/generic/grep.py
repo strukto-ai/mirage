@@ -379,10 +379,10 @@ def parse_flags(fl: FlagView, never_match: bool) -> GrepFlags:
             a regex, so it suppresses -F.
     """
     with after_warnings(fl):
-        return _settled(fl, never_match)
+        return _flags_of(fl, never_match)
 
 
-def _settled(fl: FlagView, never_match: bool) -> GrepFlags:
+def _flags_of(fl: FlagView, never_match: bool) -> GrepFlags:
     values = scan_values(fl)
     mode = values["binary_mode"]
     filename = filename_mode(fl)
