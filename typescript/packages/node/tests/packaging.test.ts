@@ -43,7 +43,7 @@ const HAS_BUILT_DIST =
   existsSync(join(NODE_DIST, 'index.js')) &&
   existsSync(join(CORE_NODE, 'index.js')) &&
   existsSync(join(CORE_DIST, 'index.js'))
-const HAS_PI_DURABLE_DIST = existsSync(join(PI_DURABLE_ROOT, 'dist/remote/index.js'))
+const HAS_PI_DURABLE_DIST = existsSync(join(PI_DURABLE_ROOT, 'dist'))
 const HAS_SERVER_DIST = existsSync(join(SERVER_ROOT, 'dist/errors.js'))
 
 // Matches both formatted (`from '...'`) and minified (`from"..."`, `import"..."`, `import("...")`) relative specs.
@@ -149,12 +149,13 @@ function listFiles(dir: string, skipDir?: string, suffix = '.js'): string[] {
 function measureClosure(
   specs: string[],
   rootMarker: string,
+  cwd?: string,
 ): {
   files: number
   bytes: number
   urls: string[]
 } {
-  return runNodeJson(`
+  const script = `
     import { registerHooks } from 'node:module'
     import { statSync } from 'node:fs'
     import { fileURLToPath } from 'node:url'
@@ -172,7 +173,8 @@ function measureClosure(
     let bytes = 0
     for (const u of matched) bytes += statSync(fileURLToPath(u)).size
     console.log(JSON.stringify({ files: matched.length, bytes, urls: [...seen] }))
-  `) as { files: number; bytes: number; urls: string[] }
+  `
+  return runNodeJson(script, cwd) as { files: number; bytes: number; urls: string[] }
 }
 
 function assertPureAscii(filePath: string): void {
@@ -477,7 +479,7 @@ describe.skipIf(!HAS_BUILT_DIST && !REQUIRE_PACKAGED_DIST)('eager-bundle ESM pac
     expect(voiceIsolation.defaultVoice).toBe('bash: ')
     expect(voiceIsolation.badUrls).toEqual([])
 
-    // Verify pure core utilities (like utils/normalize and stdlib/base64) land in
+    // Verify pure core utilities (like utils/ascii and utils/mode) land in
     // the pure stratum chunk: never overwrite a configured voice, never load Wasm,
     // zod, snapshot/fs, or stdlib/contextvars (so a host can still install a custom
     // globalThis.AsyncLocalStorage before importing stdlib/contextvars).
@@ -795,14 +797,16 @@ describe.skipIf(!HAS_BUILT_DIST && !REQUIRE_PACKAGED_DIST)('eager-bundle ESM pac
   it('keeps @struktoai/mirage-pi-durable/remote isolated from eager chunks and workspace code', () => {
     if (!HAS_PI_DURABLE_DIST) {
       if (REQUIRE_PACKAGED_DIST) {
-        throw new Error(
-          'packages/pi-durable/dist/remote/index.js is required when MIRAGE_REQUIRE_PACKAGED_DIST=1',
-        )
+        throw new Error('packages/pi-durable/dist is required when MIRAGE_REQUIRE_PACKAGED_DIST=1')
       }
       return
     }
-    const piRemoteSpec = pathToFileURL(join(PI_DURABLE_ROOT, 'dist/remote/index.js')).href
-    const res = measureClosure([piRemoteSpec], '/packages/core/dist-node/')
+    // Resolve the package's own export without adding a dependency from node back to pi-durable.
+    const res = measureClosure(
+      ['@struktoai/mirage-pi-durable/remote'],
+      '/packages/core/dist-node/',
+      PI_DURABLE_ROOT,
+    )
     expect(
       res.files,
       '@struktoai/mirage-pi-durable/remote measured zero core files',
