@@ -23,7 +23,7 @@ from mirage.workspace.tools.search.query import checked, rank
 from mirage.workspace.tools.search.types import Operation
 
 SEARCH_DESCRIPTION = """Search by source, operation or parameter with
-`const matches = await tools.tool_search({ query: "linear create issue", limit: 8 })`.
+`const matches = await tools.tool_search({ query: "...", limit: 8 })`.
 Choose a match from `matches.tools`. Read its TypeScript declaration
 in `match.description`. Use the exact name in `await tools[match.name](args)`
 with one plain JSON object.

@@ -414,7 +414,7 @@ const CODEX_PYTHON = `Run Python in a fresh interpreter with Pydantic Monty to c
 
 ### \`tool_search\`
 Search by source, operation or parameter with
-\`matches = await tool_search(query="linear create issue", limit=8)\`.
+\`matches = await tool_search(query="...", limit=8)\`.
 Choose a match from \`matches["tools"]\`. Read its JSON schema
 in \`match["inputSchema"]\`. Use the exact name in \`await tools[match["name"]](args)\`
 with one dictionary.
@@ -533,12 +533,12 @@ export function codeExecuteDescription(
   }
   if (runtimes.includes('monty')) {
     lines.push(
-      'Python: await NAME(key=value). Use asyncio.gather for independent calls after import asyncio. Find tools with await tool_search(query="linear create issue", limit=8).',
+      'Python: await NAME(key=value). Use asyncio.gather for independent calls after import asyncio. Find tools with await tool_search(query="...", limit=8).',
     )
   }
   if (runtimes.includes('quickjs')) {
     let javascript =
-      'JavaScript: await tools.NAME({key: value}). Use Promise.all for independent calls. Find tools with await tools.tool_search({query: "linear create issue", limit: 8}).'
+      'JavaScript: await tools.NAME({key: value}). Use Promise.all for independent calls. Find tools with await tools.tool_search({query: "...", limit: 8}).'
     javascript += ' You can also call NAME directly.'
     lines.push(javascript)
   }

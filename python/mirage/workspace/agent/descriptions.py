@@ -437,7 +437,7 @@ _CODEX_PYTHON = (
 
 ### `tool_search`
 Search by source, operation or parameter with
-`matches = await tool_search(query="linear create issue", limit=8)`.
+`matches = await tool_search(query="...", limit=8)`.
 Choose a match from `matches["tools"]`. Read its JSON schema
 in `match["inputSchema"]`. Use the exact name in `await tools[match["name"]](args)`
 with one dictionary."""
@@ -571,14 +571,13 @@ def code_execute_description(
         lines.append(
             "Python: await NAME(key=value). "
             "Use asyncio.gather for independent calls after import asyncio. "
-            'Find tools with await tool_search(query="linear create issue", limit=8).'
+            'Find tools with await tool_search(query="...", limit=8).'
         )
     if "quickjs" in runtimes:
         javascript = (
             "JavaScript: await tools.NAME({key: value}). "
             "Use Promise.all for independent calls. "
-            "Find tools with "
-            'await tools.tool_search({query: "linear create issue", limit: 8}).'
+            'Find tools with await tools.tool_search({query: "...", limit: 8}).'
         )
         javascript += " You can also call NAME directly."
         lines.append(javascript)
