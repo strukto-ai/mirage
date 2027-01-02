@@ -19,6 +19,8 @@ import {
   type SqlValue,
   type SyncSqlDriver,
 } from '@struktoai/mirage-core/vfs/sql/types'
+import type { SpoolFactory } from '@struktoai/mirage-core/io/memory'
+import { objectScratch, type ScratchDriver } from '../io/spool.ts'
 import type { DurableObjectStorageLike } from '../sql.ts'
 import { PagedDatabase } from './database.ts'
 import { DEFAULT_PAGE_LOG_TABLE, pageLogTableName, type PageStorage } from './log.ts'
@@ -105,7 +107,9 @@ function stateOf(
  * The driver is a `DurableObjectStorageLike` as well: `sql.exec` and
  * `transactionSync` run in the database inside, for tables of the host's own.
  */
-export class DurableObjectPagedSqlDriver implements SyncSqlDriver, DurableObjectStorageLike {
+export class DurableObjectPagedSqlDriver
+  implements SyncSqlDriver, DurableObjectStorageLike, ScratchDriver
+{
   readonly dialect = SqlDialect.SQLITE
   readonly sql = {
     exec: (
@@ -139,7 +143,13 @@ export class DurableObjectPagedSqlDriver implements SyncSqlDriver, DurableObject
     private readonly table: string,
     readonly location: string,
     private readonly confirm: () => Promise<void>,
+    private readonly storage: DurableObjectStorageLike,
   ) {}
+
+  /** In the storage itself: the database inside keeps what it is given until a flush. */
+  scratch(): SpoolFactory {
+    return objectScratch(this.storage)
+  }
 
   /**
    * Open the database a Durable Object's storage holds, made when it holds none.
@@ -182,7 +192,7 @@ export class DurableObjectPagedSqlDriver implements SyncSqlDriver, DurableObject
     try {
       const wasm = wasmOption ?? (await import('./wasm.ts')).default
       const database = await PagedDatabase.open(pinnedStorage, wasm, snapshot)
-      return new DurableObjectPagedSqlDriver(database, state, table, location, confirm)
+      return new DurableObjectPagedSqlDriver(database, state, table, location, confirm, storage)
     } catch (e) {
       state.tables.delete(table)
       throw e

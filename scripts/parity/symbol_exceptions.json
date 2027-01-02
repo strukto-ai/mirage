@@ -1137,6 +1137,11 @@
     "createStore": "Node and browser install host-specific scratch storage; Python owns tempfile directly.",
     "factory": "Installed host scratch factory; Python uses stdlib tempfile.",
     "setSpoolFactory": "Installs Node/browser scratch storage without importing host APIs in core.",
+    "spoolFactory": "Picks the host's scratch storage or the running workspace's own; Python's tempfile serves every workspace."
+   }
+  },
+  "io/memory": {
+   "typescript_only": {
     "SpoolFactory": "Typed host scratch factory; Python uses stdlib tempfile directly.",
     "SpoolStore": "Host scratch storage interface; Python uses a BinaryIO tempfile."
    }

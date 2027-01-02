@@ -136,6 +136,41 @@ it('answers concurrent reads of a spilled spool each from its own window', async
   }
 })
 
+it("spills into the running workspace's own scratch storage, and into no other's", async () => {
+  const text = (bytes: Uint8Array): string => new TextDecoder().decode(bytes)
+  const kept = new Map<string, Uint8Array>()
+  const run = (name: string): Promise<string> => {
+    const budget = new MemoryBudget(8, () => 0)
+    budget.scratch = () =>
+      Promise.resolve({
+        write: (at, part) => {
+          kept.set(name, placed(kept.get(name) ?? new Uint8Array(), at, part))
+          return Promise.resolve()
+        },
+        read: (at, size) =>
+          Promise.resolve((kept.get(name) ?? new Uint8Array()).slice(at, at + size)),
+        close: () => Promise.resolve(),
+      })
+    return runWithMemory(budget, async () => {
+      const spool = new ByteSpool(4, 1)
+      for (const part of [name, ' past ', 'its memory'])
+        await spool.append(new TextEncoder().encode(part))
+      const all = text(await spool.read(0, spool.size))
+      await spool.close()
+      return all
+    })
+  }
+  expect(await Promise.all([run('one'), run('two')])).toEqual([
+    'one past its memory',
+    'two past its memory',
+  ])
+  expect([...kept].map(([name, bytes]) => [name, text(bytes)])).toEqual([
+    ['one', 'one past its memory'],
+    ['two', 'two past its memory'],
+  ])
+  expect(new ByteSpool().memoryOnly).toBe(true)
+})
+
 it('closes its source when spilling fails', async () => {
   let closed = false
   setSpoolFactory(() => Promise.reject(new Error('scratch full')))

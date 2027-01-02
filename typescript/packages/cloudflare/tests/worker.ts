@@ -56,6 +56,7 @@ interface SqlRun {
   readonly walkLimit?: number
   // The workspace's sessions, and on `object` its Durable Object.
   readonly id: string
+  readonly maxMemory?: string
 }
 
 type CellCall =
@@ -246,7 +247,7 @@ async function sqlLines(driver: SqlDriver, run: SqlRun): Promise<Response> {
     {
       mode: MountMode.EXEC,
       workspaceId: run.id,
-      maxMemory: 100 * 1024 * 1024,
+      maxMemory: run.maxMemory ?? 100 * 1024 * 1024,
       tools: {
         'ast-grep': { spec: 'ast-grep' },
         'sg-large': { spec: 'ast-grep', config: { max_memory: '32MB' } },
@@ -352,25 +353,24 @@ export class SqlObject extends DurableObject<Env> {
       return this.cell(url.searchParams.get('session') ?? 'agent', call)
     }
     const run = (await request.json()) as SqlRun
-    if (run.on !== 'paged') return sqlLines(new DurableObjectSqlDriver(this.ctx.storage), run)
-    const driver = await DurableObjectPagedSqlDriver.open(this.ctx.storage)
+    const { sql } = this.ctx.storage
+    const driver =
+      run.on === 'paged'
+        ? await DurableObjectPagedSqlDriver.open(this.ctx.storage)
+        : new DurableObjectSqlDriver(this.ctx.storage)
     let answer: Response
     try {
       answer = await sqlLines(driver, run)
     } finally {
       await driver.close()
     }
-    answer.headers.set('x-stored-bytes', String(this.ctx.storage.sql.databaseSize))
+    answer.headers.set('x-stored-bytes', String(sql.databaseSize))
+    const spools = sql.exec("SELECT name FROM sqlite_master WHERE name GLOB 'mirage_spool_*'")
+    answer.headers.set('x-spools', String(spools.toArray().length))
     return answer
   }
 }
 
-/**
- * A container that echoes: each exec copies its stdin to stdout, writes its
- * argv to stderr and exits 7.
- */
-function echoContainer(): RelayedContainer {
-  let running = false
 interface BucketLine {
   readonly endpoint: string
   readonly line: string
@@ -417,6 +417,12 @@ async function bucketLine(call: BucketLine): Promise<Response> {
   }
 }
 
+/**
+ * A container that echoes: each exec copies its stdin to stdout, writes its
+ * argv to stderr and exits 7.
+ */
+function echoContainer(): RelayedContainer {
+  let running = false
   return {
     get running() {
       return running
@@ -477,13 +483,13 @@ export default {
     const { pathname } = new URL(request.url)
     if (pathname.startsWith('/relay/')) return relayFetch(request, env.RELAY)
     if (pathname === '/follow') return follow((await request.json()) as Follow)
+    if (pathname === '/bucket') return bucketLine((await request.json()) as BucketLine)
     if (pathname === '/sftp') return sftpRead()
     if (pathname === '/machines') return Response.json(knownProviders())
     if (pathname === '/flood-notifications') return floodNotifications()
     if (pathname === '/add-machine') return addRemoteMonty()
     if (pathname.startsWith('/cells/')) {
       const stub = env.SQL_OBJECTS.get(env.SQL_OBJECTS.idFromName(pathname))
-    if (pathname === '/bucket') return bucketLine((await request.json()) as BucketLine)
       try {
         return await stub.fetch(request)
       } catch (error) {

@@ -584,6 +584,37 @@ describe('mirage in workerd', () => {
     })
   }
 
+  // Two objects at once: both run in one isolate, and neither may touch the
+  // other's storage.
+  it.each(['object', 'paged'])(
+    'spills a command past max_memory into the storage of its own object on %s',
+    async (on) => {
+      const reversed = async (last: number): Promise<[Result[], string | null]> => {
+        const id = `t-spill-${crypto.randomUUID()}`
+        const response = await worker.fetch('http://cloudflare.test/sql', {
+          method: 'POST',
+          body: JSON.stringify({
+            lines: [
+              `seq 1 ${String(last)} > /s/n`,
+              'sort -rn /s/n -o /s/r',
+              'head -1 /s/r && tail -1 /s/r && wc -c < /s/r',
+            ],
+            on,
+            id,
+            maxMemory: '16MB',
+          }),
+        })
+        return [(await response.json()) as Result[], response.headers.get('x-spools')]
+      }
+      const ok = { exit: 0, stdout: '', stderr: '' }
+      expect(await Promise.all([reversed(3_000_000), reversed(3_000_001)])).toEqual([
+        [[ok, ok, { ...ok, stdout: '3000000\n1\n22888896\n' }], '0'],
+        [[ok, ok, { ...ok, stdout: '3000001\n1\n22888904\n' }], '0'],
+      ])
+    },
+    180_000,
+  )
+
   it('gives a Durable Object back the storage a delete freed on paged', async () => {
     const id = `t-freed-${crypto.randomUUID()}`
     const stored = async (lines: readonly string[]): Promise<number> => {

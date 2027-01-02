@@ -213,6 +213,11 @@ we plan to fix them: if you hit one, please
     storage. A `tar` member of unknown size is staged before its header is
     written. `zip` copies unchanged members but reads the whole archive to
     update it.
+  - Scratch storage is a temporary file, or a blob in a browser. In a
+    Durable Object it is the object's own database, when the workspace's
+    [store](/typescript/cloudflare-quickstart#keep-files-and-sessions) is
+    there. Any other Worker has none: what would spill counts against
+    `max_memory`.
   - A single large record, archive metadata, `awk` arrays, `tac` with a
     regex, `diff`, `patch` and `jq --slurp` keep their working data in
     memory, and a whole-result API call collects its output.

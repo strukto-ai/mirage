@@ -168,6 +168,10 @@ Set both options in a Durable Object:
 - **`daemonId`** tells Mirage it is the same object when it wakes up. Without
   it, the object can't take its workspace back.
 
+A command that sets aside more than 1 MiB, such as `sort` or `>>` on a large
+file, keeps it in the object's database until it ends, so the file can be larger
+than the object's memory. Each 1 MiB set aside is one row written.
+
 Monty's `store()` writes to the object's SQLite database. After a restart,
 reopen the same workspace, store scope and session to `load()` saved values.
 Closing the session or restoring a snapshot clears them. RAM and D1
