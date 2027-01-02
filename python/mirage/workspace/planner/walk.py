@@ -669,10 +669,12 @@ class FirstRead:
             options (Any): how it is read, which for another call than the
                 one under way asks the mount.
         """
-        if self._task is None or self._call != _call_key(path, options):
+        task = self._task
+        if task is None or self._call != _call_key(path, options):
             return await self._read(path, **options)
-        self._call = None
-        return await self._task
+        # The rows are the walk's from here on.
+        self._task = self._call = None
+        return await task
 
     async def aclose(self) -> None:
         """End a read still under way."""

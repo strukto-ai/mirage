@@ -15,6 +15,7 @@
 import asyncio
 import gc
 import logging
+import weakref
 from collections.abc import Awaitable, Callable
 from contextlib import aclosing
 from dataclasses import replace
@@ -1842,6 +1843,23 @@ async def test_a_first_read_answers_the_call_the_walk_makes(
     assert calls == [call, {"limit": 1}]
     await first.read_tree(operand, **call)
     assert calls == [call, {"limit": 1}, call]
+
+
+@pytest.mark.asyncio
+async def test_a_first_read_is_let_go_of_once_the_walk_has_it():
+    class Rows(dict):
+        pass
+
+    async def read_tree(path, **options):
+        return Rows()
+
+    operand = PathSpec.from_str_path("/m")
+    first = FirstRead(read_tree, _VIEW, whole=True)
+    row = FileStat(name="m", type=DIR)
+    await first.beside(_answers(row), operand)(operand)
+    held = weakref.ref(await first.read_tree(operand))
+    gc.collect()
+    assert held() is None
 
 
 @pytest.mark.asyncio

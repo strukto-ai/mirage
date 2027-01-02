@@ -501,9 +501,11 @@ export class FirstRead {
 
   /** The walk's `readTree`. Another call than the one under way asks the mount. */
   readonly readTree: ReadTree = (...call) => {
-    if (this.read === null || this.call !== callKey(...call)) return this.ask(...call)
-    this.call = null
-    return this.read
+    const { read } = this
+    if (read === null || this.call !== callKey(...call)) return this.ask(...call)
+    // The rows are the walk's from here on.
+    this.read = this.call = null
+    return read
   }
 
   /** End a read still under way, and wait for it. */
