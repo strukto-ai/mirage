@@ -152,7 +152,7 @@ a `null` optional query or header value is left out.
 | A parameter written as JSON `content` | A flag holding the value, sent as compact JSON text. |
 | A path placeholder no parameter declares, such as `{owner}` | A required string flag of that name. |
 | A `multipart/form-data` body | One flag per field; a file field (`format: binary`) takes the path of a workspace file. |
-| A form body (`application/x-www-form-urlencoded`) | One flag per field, each written as its `encoding` says (`deepObject` writes `metadata[plan]=pro`). |
+| A form body (`application/x-www-form-urlencoded`) | One flag per field, each written as its `encoding` says (`deepObject` writes `metadata[plan]=pro` and `expand[0]=customer`). |
 | A text body, such as `text/csv` or `application/xml` | Its text under `--body`, or standard input without it. |
 | A body of any other type, such as `application/octet-stream` | The path of a workspace file under `--body`, or standard input without it. |
 

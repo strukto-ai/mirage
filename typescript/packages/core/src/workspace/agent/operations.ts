@@ -470,6 +470,7 @@ export class MirageToolOperations {
           ...(cliCall ? { cliCall } : {}),
         }),
     )
+    if (typeof text !== 'string') return { ...textResult(mcpText(text)), mcp: text }
     if (current.outputSchema === null) return failed ? errorResult(text) : textResult(text)
     const mcp = await current.mcpResult(text, failed)
     const output = mcpText(mcp)

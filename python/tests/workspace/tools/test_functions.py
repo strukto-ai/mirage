@@ -2120,9 +2120,11 @@ def test_an_api_answer_may_stray_from_what_its_spec_declares(
 async def test_a_file_an_api_sends_is_answered_as_one(
     code_mode: CodeMode,
 ) -> None:
-    async with served_openapi() as api:
+    spec = copy.deepcopy(OPENAPI_SPEC)
+    spec["paths"]["/uploads/picture"] = spec["paths"].pop("/uploads")
+    async with served_openapi(spec) as api:
         ws = Workspace(
-            {},
+            {"/data": RAMVFS()},
             mode=MountMode.EXEC,
             machines=[MontyRuntime()],
             code_mode=code_mode,
@@ -2131,15 +2133,20 @@ async def test_a_file_an_api_sends_is_answered_as_one(
             config = {"spec": api.spec_url, "base_url": api.url}
             cli = await openapi_cli(config)
             ws.register_cli("items", cli, config, shell=False, mcp=True)
+            await ws.shell("printf 'raw' > /data/a.bin")
             replace_item = ws.tools.mcp["mcp__items__replace_item"]
+            upload = ws.tools.mcp["mcp__items__upload"]
             picture = {
                 "type": "image",
                 "data": base64.b64encode(PICTURE).decode(),
                 "mimeType": "image/png",
             }
-            shown = await replace_item.execute({"id__path": "picture"})
-            assert shown.mcp == {"content": [picture], "isError": False}
-            assert shown.text == f"image/png, {len(PICTURE)} bytes"
+            for shown in (
+                await replace_item.execute({"id__path": "picture"}),
+                await upload.execute({"file": "/data/a.bin"}),
+            ):
+                assert shown.mcp == {"content": [picture], "isError": False}
+                assert shown.text == f"image/png, {len(PICTURE)} bytes"
             file = await replace_item.execute({"id__path": "octets"})
             resource = {
                 "uri": f"{api.url}/items/octets",
@@ -2151,12 +2158,14 @@ async def test_a_file_an_api_sends_is_answered_as_one(
                 {"type": "resource", "resource": resource}
             ]
             block = 'reply["content"][0]' if code_mode == "codex" else "reply"
-            program = await ws.tools.code_execute(
-                "monty",
-                "reply = await mcp__items__replace_item("
-                f'id__path="picture")\nprint({block}["data"])',
-            )
-            assert program.text == f"{picture['data']}\n"
+            for call in (
+                'mcp__items__replace_item(id__path="picture")',
+                'mcp__items__upload(file="/data/a.bin")',
+            ):
+                program = await ws.tools.code_execute(
+                    "monty", f'reply = await {call}\nprint({block}["data"])'
+                )
+                assert program.text == f"{picture['data']}\n"
         finally:
             await ws.close()
 

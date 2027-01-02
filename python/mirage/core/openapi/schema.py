@@ -14,7 +14,7 @@
 
 import logging
 import re
-from collections.abc import Callable, Mapping, Sequence, Set
+from collections.abc import Callable, Iterator, Mapping, Sequence, Set
 from typing import Any, Literal, TypeVar
 
 from mirage.core.openapi.constants import (
@@ -23,11 +23,13 @@ from mirage.core.openapi.constants import (
     MAP_KEYS,
     MAX_INLINE_NODES,
     MAX_SCHEMA_DEPTH,
+    MAX_SCHEMA_NODES,
     NODE_CHARS,
     SAFE_NAME,
 )
 from mirage.core.openapi.errors import OpenAPISpecError
-from mirage.core.openapi.pointer import decoded_pointer, pointer, resolved
+from mirage.core.openapi.pointer import decoded_pointer, pointer
+from mirage.utils.naming import UniqueNames
 from mirage.utils.records import as_array, as_object, is_record
 
 logger = logging.getLogger(__name__)
@@ -42,23 +44,17 @@ class TooLarge(Exception):
     its text says which."""
 
 
-def _safe_name(name: str, taken: set[str]) -> str:
+def _safe_name(name: str, names: UniqueNames) -> str:
     """``name`` in the characters every tool API takes, and with a number
-    where ``taken`` holds it, which then holds the result too.
+    where another has it.
 
     Args:
         name (str): the name as the spec writes it.
-        taken (set[str]): the names in use.
+        names (UniqueNames): the names in use.
     """
     words = re.sub(r"[^a-zA-Z0-9_.-]+", "_", name).strip("_")
     base = name if re.fullmatch(SAFE_NAME, name) else words[:60] or "input"
-    other = base
-    count = 2
-    while other in taken:
-        other = f"{base[:60]}_{count}"
-        count += 1
-    taken.add(other)
-    return other
+    return names.give(base, base[:60])
 
 
 def safe_names(names: Sequence[str]) -> list[str]:
@@ -70,9 +66,9 @@ def safe_names(names: Sequence[str]) -> list[str]:
         names (Sequence[str]): the names as the spec writes them.
     """
     taken = {name for name in names if re.fullmatch(SAFE_NAME, name)}
+    others = UniqueNames(set(taken), "_")
     return [
-        name if re.fullmatch(SAFE_NAME, name) else _safe_name(name, taken)
-        for name in names
+        name if name in taken else _safe_name(name, others) for name in names
     ]
 
 
@@ -227,14 +223,17 @@ class SchemaReader:
         shared (bool): whether to keep every nested type under ``$defs``.
         limit (int): the nodes the schemas may take.
         """
-        # The nodes read so far.
+        # The nodes read so far, and the steps taken to see what is marked
+        # in types that are only referred to.
         self.spent = 0
+        self.looked = 0
         self._document = document
         self._mark = mark
         self._shared = shared
         self._limit = limit
         self._kept: list[tuple[str, str]] = []
-        self._taken: set[str] = set()
+        self._known: dict[str, tuple[str, bool]] = {}
+        self._names = UniqueNames(set(), "_")
         # Whether the document writes OpenAPI 3.0's keywords, which are
         # Swagger's too.
         version = str(document.get("openapi"))
@@ -295,23 +294,82 @@ class SchemaReader:
             _normalize_v30(read, json_levels)
         return read
 
-    def _keep(self, ref: str) -> str:
-        """The reference to a type kept under ``$defs``."""
-        name = next((name for known, name in self._kept if known == ref), None)
-        if name is None:
-            name = _safe_name(_name_of(ref), self._taken)
+    def _keep(self, ref: str, schema: Any) -> tuple[str, bool]:
+        """The name of a type kept under ``$defs``, and whether it has the
+        mark, which is then its property's too."""
+        known = self._known.get(ref)
+        if known is None:
+            name = _safe_name(_name_of(ref), self._names)
+            known = (name, self._has_mark(schema))
+            self._known[ref] = known
             self._kept.append((ref, name))
-        return f"#/$defs/{name}"
+        return known
 
-    def _mark_of(self, target: Any) -> dict[str, Any]:
-        """The mark of a type that is only referred to, which is its
-        property's too."""
-        try:
-            read = resolved(self._document, target)
-        except OpenAPISpecError as error:
-            logger.debug("a type has no mark to read: %s", error)
-            return {}
-        return {self._mark: True} if _marked(read, self._mark) else {}
+    def _made_of(self, schema: Any) -> Iterator[dict[str, Any]]:
+        """What a type is made of, as the document writes it: itself, what
+        it refers to and every member of an ``allOf``. Each is a step, and
+        past ``MAX_SCHEMA_NODES`` of them it raises TooLarge."""
+        parts = [schema]
+        seen: set[int] = set()
+        for part in parts:
+            self.looked += 1
+            if self.looked > MAX_SCHEMA_NODES:
+                raise TooLarge(
+                    "its schemas are made of more than "
+                    f"{MAX_SCHEMA_NODES} others"
+                )
+            if not isinstance(part, dict) or id(part) in seen:
+                continue
+            seen.add(id(part))
+            yield part
+            if "$ref" in part:
+                try:
+                    parts.append(pointer(self._document, part["$ref"]))
+                except OpenAPISpecError as error:
+                    logger.debug(
+                        "a type is made of one the document lacks: %s", error
+                    )
+            parts.extend(as_array(part.get("allOf")))
+
+    def _has_mark(self, schema: Any) -> bool:
+        """Whether a type has the mark. What it says beside its ``$ref``
+        counts over what it refers to."""
+        for part in self._made_of(schema):
+            if part.get(self._mark) is True:
+                return True
+            if part.get(self._mark) is False and "$ref" in part:
+                return False
+        return False
+
+    def _leaves_out(self, schema: Any, name: str) -> bool:
+        """Whether a type has a property of this name only with the mark."""
+        marked = False
+        for part in self._made_of(schema):
+            properties = as_object(part.get("properties"))
+            if name not in properties:
+                continue
+            if not self._has_mark(properties[name]):
+                return False
+            marked = True
+        return marked
+
+    def _asked(self, schema: Any, read: dict[str, Any]) -> dict[str, Any]:
+        """``read``, a type as read, without what it requires that one it
+        only refers to leaves out."""
+        parts = _parts_of(read)
+        if not any("$ref" in part for part in parts):
+            return read
+        for part in parts:
+            if not isinstance(part.get("required"), list):
+                continue
+            part["required"] = [
+                name
+                for name in part["required"]
+                if not self._leaves_out(schema, str(name))
+            ]
+            if not part["required"]:
+                del part["required"]
+        return read
 
     def _spend(self, node: Any) -> None:
         """Charge one node, and one more per ``NODE_CHARS`` of a string or of
@@ -363,7 +421,7 @@ class SchemaReader:
             if key != "$ref"
         }
         if "$ref" not in node:
-            return own
+            return self._asked(node, own)
         ref = node["$ref"]
         try:
             target = pointer(self._document, ref)
@@ -374,11 +432,17 @@ class SchemaReader:
         if met == levels:
             return own
         if met is not None or levels < 0:
-            return {**self._mark_of(target), **own, "$ref": self._keep(ref)}
+            name, marked = self._keep(ref, target)
+            mark: dict[str, Any] = {self._mark: True} if marked else {}
+            return self._asked(
+                node, {**mark, **own, "$ref": f"#/$defs/{name}"}
+            )
         inlined = self._expand(
             target, levels, (*stack, (ref, levels)), depth + 1
         )
-        return {**inlined, **own} if isinstance(inlined, dict) else inlined
+        if not isinstance(inlined, dict):
+            return inlined
+        return self._asked(node, {**inlined, **own})
 
     def _child(
         self,
@@ -432,4 +496,4 @@ def read_schemas(
         reader = SchemaReader(document, mark, True, limit)
         return make(reader)
     finally:
-        budget[0] -= reader.spent
+        budget[0] -= reader.spent + reader.looked

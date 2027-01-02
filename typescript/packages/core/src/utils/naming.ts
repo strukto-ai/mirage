@@ -95,6 +95,30 @@ export function slug(text: string): string {
     .toLowerCase()
 }
 
+/** Names, no two alike. */
+export class UniqueNames {
+  private readonly counts = new Map<string, number>()
+
+  /**
+   * @param taken - the names in use, to which each one given is added.
+   * @param joint - what goes between a name and its number.
+   */
+  constructor(
+    private readonly taken: Set<string>,
+    private readonly joint: string,
+  ) {}
+
+  /** `name`, or where another has it, `stem` and the first number that none has. */
+  give(name: string, stem = name): string {
+    let count = this.counts.get(stem) ?? 1
+    let given = name
+    while (this.taken.has(given)) given = `${stem}${this.joint}${String((count += 1))}`
+    this.counts.set(stem, count)
+    this.taken.add(given)
+    return given
+  }
+}
+
 /**
  * The subcommand an MCP tool becomes: its name as `slug` spells it, as an
  * OpenAPI operation's (`listObservations` reads `list-observations`); a name

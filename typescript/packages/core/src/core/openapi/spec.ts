@@ -14,7 +14,7 @@
 
 import type { JsonObject, JsonValue } from '../../types.ts'
 import { asArray, isRecord, pickString, asObject } from '../../utils/records.ts'
-import { slug } from '../../utils/naming.ts'
+import { slug, UniqueNames } from '../../utils/naming.ts'
 import {
   COOKIE_NAME,
   MAX_ANSWER_NODES,
@@ -200,13 +200,17 @@ export function buildSource(
   return { title: textOf(asObject(document.info).title), operations: built }
 }
 
+/** How many times each name is given. */
+function tally(names: readonly string[]): Map<string, number> {
+  const counts = new Map<string, number>()
+  for (const name of names) counts.set(name, (counts.get(name) ?? 0) + 1)
+  return counts
+}
+
 /** How many of `operations` are under each tag, the most first. */
 function tagCounts(operations: readonly Found[]): Map<string, number> {
-  const counts = new Map<string, number>()
-  for (const { op } of operations)
-    for (const tag of new Set(asArray(op.tags).map(textOf)))
-      counts.set(tag, (counts.get(tag) ?? 0) + 1)
-  return new Map([...counts].sort(([, a], [, b]) => b - a))
+  const tags = operations.flatMap(({ op }) => [...new Set(asArray(op.tags).map(textOf))])
+  return new Map([...tally(tags)].sort(([, a], [, b]) => b - a))
 }
 
 /**
@@ -333,16 +337,11 @@ function found(document: JsonObject): [Found[], [string, string][]] {
   const names = out.map(({ op, method, path }) =>
     commandName(pickString(op, 'operationId'), method, path),
   )
-  const taken = new Set(names)
+  const others = new UniqueNames(new Set(names), '-')
   const given = new Set<string>()
   const all = out.map((one, index): Found => {
-    let name = names[index] ?? ''
-    if (given.has(name)) {
-      const own = slug(`${one.method} ${one.path}`)
-      name = own
-      for (let count = 2; taken.has(name); count += 1) name = `${own}-${String(count)}`
-      taken.add(name)
-    }
+    const own = names[index] ?? ''
+    const name = given.has(own) ? others.give(slug(`${one.method} ${one.path}`)) : own
     given.add(name)
     return { ...one, name }
   })
@@ -530,15 +529,16 @@ function unsendable(
       Object.keys(asObject(schema.properties)).length === 0 && schema.additionalProperties === false
     if (!(isForm(media) && flattens(schema) && empty)) return `body on ${verb}`
   }
-  if (bodyKind(media) === 'multipart' && !flattens(schema)) {
+  const multipart = bodyKind(media) === 'multipart'
+  if (multipart && !flattens(schema)) {
     return 'multipart body that is not an object of named fields'
   }
-  if (!isForm(media)) return null
+  if (!multipart && !isForm(media)) return null
   if ((schema.type ?? 'object') !== 'object') return 'form body that is not an object'
   for (const [prop, written] of Object.entries(encoding)) {
     const [style, explode] = styleOf({ in: 'query', ...asObject(written) })
     if (STYLES.query?.has(style) !== true) return `form field '${prop}' uses style '${style}'`
-    if ((style !== 'form' || !explode) && !flattens(schema)) {
+    if (!multipart && (style !== 'form' || !explode) && !flattens(schema)) {
       return `form field '${prop}' sets an encoding on a body taken whole`
     }
   }
@@ -608,13 +608,25 @@ function inputsOf(params: readonly JsonObject[], body: Body | null, reader: Sche
       entries.push({ ...own, schema: prop, style, explode })
       continue
     }
-    const contentType = kind === 'multipart' ? partType(encoding[name]) : null
+    if (kind !== 'multipart') {
+      entries.push({ ...own, schema: prop, style: null, explode: false })
+      continue
+    }
+    const written = asObject(encoding[name])
+    const [style, explode] = partStyle(prop, written)
+    const contentType = style === null || style === 'file' ? partType(written) : null
     const typed = contentType === null ? {} : { contentType }
-    const file = kind === 'multipart' && isFile(prop)
-    const schema = file ? { ...prop, description: fileNote(prop.description) } : prop
-    entries.push({ ...own, schema, style: file ? 'file' : null, explode: false, ...typed })
+    const schema = style === 'file' ? { ...prop, description: fileNote(prop.description) } : prop
+    entries.push({ ...own, schema, style, explode, ...typed })
   }
   return entries
+}
+
+/** How a multipart field is written, and whether a list of it spreads: as a file, in the style its `encoding` names, which counts over a type beside it, or, for null, by what its value is. */
+function partStyle(schema: JsonObject, encoding: JsonObject): [string | null, boolean] {
+  if (isFile(schema)) return ['file', false]
+  if ('style' in encoding || 'explode' in encoding) return styleOf({ in: 'query', ...encoding })
+  return [null, false]
 }
 
 /** A file input's description, which says the value is a path. */
@@ -641,14 +653,14 @@ function operationOf(
     .join('\n')
   const inBody = (entry: Entry): boolean =>
     entry.location === 'body' || entry.location === 'body_whole'
-  const own = entries.map((entry) => entry.name)
+  const names = tally(entries.map((entry) => entry.name))
   const keys = entries.map((entry) =>
-    own.filter((key) => key === entry.name).length > 1 && !inBody(entry)
+    (names.get(entry.name) ?? 0) > 1 && !inBody(entry)
       ? `${entry.name}__${entry.location}`
       : entry.name,
   )
-  const doubled = keys.find((key, index) => keys.indexOf(key) !== index)
-  if (doubled !== undefined) return `two inputs become '${doubled}'`
+  const doubled = [...tally(keys)].find(([, count]) => count > 1)
+  if (doubled !== undefined) return `two inputs become '${doubled[0]}'`
   const safe = safeNames(keys)
   const inputs = entries.map((entry, index) => {
     const key = safe[index] ?? entry.name

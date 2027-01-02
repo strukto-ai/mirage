@@ -17,6 +17,7 @@ import pytest
 from mirage.utils.constants import NAME_MAX_BYTES
 from mirage.utils.naming import (
     SEPARATOR,
+    UniqueNames,
     file_id_name,
     fit_id_name,
     make_id_name,
@@ -121,3 +122,20 @@ def test_a_long_file_name_fits_name_max_and_keeps_id_and_extension(ext):
     assert byte_length(name) <= NAME_MAX_BYTES
     assert name.endswith(f"{SLACK_ID}{ext}")
     assert "�" not in name
+
+
+def test_a_name_another_has_is_numbered_and_each_given_is_held():
+    taken = {"a", "a-3"}
+    names = UniqueNames(taken, "-")
+    given = [names.give(name) for name in ("a", "a", "b", "b", "a-2")]
+    assert given == ["a-2", "a-4", "b", "b-2", "a-2-2"]
+    assert names.give("long", "lo") == "long"
+    assert names.give("long", "lo") == "lo-2"
+    assert "lo-2" in taken
+
+
+def test_thousands_alike_are_numbered_without_going_over_them_again():
+    names = UniqueNames(set(), "_")
+    for _ in range(1, 200_000):
+        names.give("x")
+    assert names.give("x") == "x_200000"

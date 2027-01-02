@@ -854,6 +854,8 @@ class MirageToolOperations:
         text, failed = await invoke_function(
             fn, arguments, self._session._cli_shell
         )
+        if not isinstance(text, str):
+            return ToolResult(mcp_text(text), False, text)
         if fn.output_schema is None:
             return ToolResult(text, failed)
         result = fn.mcp_result(text, failed)

@@ -40,7 +40,8 @@ export function requiresCli(operation: OpenAPIOperation): boolean {
  * written as JSON `content` sends its value as compact JSON text; cookies go
  * in one `Cookie` header, each value percent-encoded. A multipart body sends a
  * part per field: a file field's files from `files` (each name and bytes, by
- * key), a list of scalars as one part an item, an object as a JSON part; any
+ * key), a list of scalars as one part an item, an object as a JSON part, and a
+ * field with a style of its own as a form would; any
  * other body type sends its file's bytes or its text, else `stdin`. Throws an
  * Error for a key no binding takes, a required key missing, such a path value,
  * a header value holding a line break or NUL, or a form body that is not an
@@ -99,7 +100,7 @@ export function requestOf(
     } else if (value === null) {
       continue
     } else if (binding.location === 'query') {
-      query.push(...queryPairs(binding, value))
+      query.push(...styledPairs(binding, value))
     } else if (binding.location === 'cookie') {
       cookies.push(...cookiePairs(binding, value))
     } else {
@@ -130,7 +131,7 @@ export function requestOf(
     const pairs = Object.entries(payload).flatMap(([name, item]) =>
       item === null
         ? []
-        : queryPairs(
+        : styledPairs(
             encodings.get(name) ?? {
               key: name,
               location: 'body',
@@ -159,7 +160,8 @@ function written(binding: OpenAPIBinding, value: JsonValue, sep: string): string
 
 /**
  * A multipart body's parts, in the operation's field order: a file field's
- * files, a field whose encoding names a JSON type one JSON part, a list of
+ * files, a field whose encoding names a style one part for each pair a form
+ * would send, one whose encoding names a JSON type one JSON part, a list of
  * scalars one part an item, an object or a list of objects one JSON part, any
  * other value its text; a null or absent field sends nothing.
  */
@@ -192,6 +194,10 @@ function partsOf(
     }
     const value = fields.get(binding.name) ?? null
     if (value === null) continue
+    if (binding.style !== null) {
+      parts.push(...styledPairs(binding, value, String).map(([name, item]) => text(name, item)))
+      continue
+    }
     const own = binding.contentType ?? null
     if (own !== null && bodyKind(own) === 'json') {
       parts.push(text(binding.name, compactJsonText(value), own))
@@ -257,22 +263,28 @@ function cookiePairs(binding: OpenAPIBinding, value: JsonValue): string[] {
   return [`${binding.name}=${flat(value, ',', false, percentEncoded)}`]
 }
 
-/** A query param's pairs in its style, percent-encoded. */
-function queryPairs(binding: OpenAPIBinding, value: JsonValue): [string, string][] {
-  if (binding.style === 'json') {
-    return [[percentEncoded(binding.name), percentEncoded(compactJsonText(value))]]
-  }
-  const isObject = value !== null && typeof value === 'object' && !Array.isArray(value)
+/**
+ * A query param's or form field's pairs in its style, each name and value
+ * passed through `encode`. `deepObject` writes a list as it does an object,
+ * each item under its index (`expand[0]`), as Stripe takes one.
+ */
+function styledPairs(
+  binding: OpenAPIBinding,
+  value: JsonValue,
+  encode: (text: string) => string = percentEncoded,
+): [string, string][] {
+  const { name, style, explode } = binding
+  if (style === 'json') return [[encode(name), encode(compactJsonText(value))]]
+  const nested = value !== null && typeof value === 'object'
   let pairs: [string, string][]
-  if (binding.style === 'deepObject' && isObject) pairs = formPairs({ [binding.name]: value })
-  else if (binding.style === 'form' && binding.explode) {
-    if (Array.isArray(value)) pairs = value.map((item) => [binding.name, valueText(item)])
-    else if (isObject) pairs = Object.entries(value).map(([k, v]) => [k, valueText(v)])
-    else pairs = [[binding.name, valueText(value)]]
+  if (style === 'deepObject' && nested) pairs = formPairs({ [name]: value })
+  else if (style === 'form' && explode) {
+    if (Array.isArray(value)) pairs = value.map((item) => [name, valueText(item)])
+    else if (nested) pairs = Object.entries(value).map(([k, v]) => [k, valueText(v)])
+    else pairs = [[name, valueText(value)]]
   } else {
-    const sep =
-      binding.style === 'spaceDelimited' ? '%20' : binding.style === 'pipeDelimited' ? '%7C' : ','
-    return [[percentEncoded(binding.name), flat(value, sep, false, percentEncoded)]]
+    const sep = style === 'spaceDelimited' ? ' ' : style === 'pipeDelimited' ? '|' : null
+    return [[encode(name), flat(value, sep === null ? ',' : encode(sep), false, encode)]]
   }
-  return pairs.map(([k, v]) => [percentEncoded(k), percentEncoded(v)])
+  return pairs.map(([k, v]) => [encode(k), encode(v)])
 }

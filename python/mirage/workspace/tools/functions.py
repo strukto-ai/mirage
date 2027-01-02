@@ -40,6 +40,7 @@ from mirage.core.graphql.errors import GraphQLRequestError
 from mirage.core.graphql.types import GraphQLOperation, GraphQLSource
 from mirage.core.openapi.constants import LITERAL_KEYS, MAP_KEYS
 from mirage.core.openapi.errors import OpenAPIRequestError
+from mirage.core.openapi.media import answer_text, type_of_file
 from mirage.core.openapi.request import requires_cli
 from mirage.core.openapi.types import (
     OpenAPIFile,
@@ -1437,6 +1438,8 @@ async def call_function(
         FunctionError: the call failed, under ``claude_code``.
     """
     text, failed = await invoke_function(function, arguments, shell)
+    if not isinstance(text, str):
+        return text if mode == "codex" else _file_of(function, text)
     if mode == "codex":
         return function.mcp_result(text, failed)
     if failed:
@@ -1537,8 +1540,9 @@ async def invoke_function(
     function: ToolFunction,
     arguments: Mapping[str, JsonValue],
     shell: CLIShell,
-) -> tuple[str, bool]:
-    """Run one operation and return its text and failure flag.
+) -> tuple[str | dict[str, JsonValue], bool]:
+    """Run one operation and return its text, or an MCP result that holds
+    the file it is, and its failure flag.
 
     Args:
         function (ToolFunction): the installed operation.
@@ -1553,8 +1557,13 @@ async def invoke_function(
         return said, True
     call = CLIInvocation(function.owner, argv) if function.owner else None
     io = await shell(shell_join(argv), call)
-    out, err = await io.stdout_str(), await io.stderr_str()
     failed = io.exit_code != 0
+    if function.kind == "openapi" and not failed:
+        printed = await io.materialize_stdout()
+        if answer_text("", printed) is None:
+            url, media = f"tool:{function.name}", type_of_file(printed)
+            return _file_result(OpenAPIFile(url, media, printed)), False
+    out, err = await io.stdout_str(), await io.stderr_str()
     return ((err or out) if failed else out).removesuffix("\n"), failed
 
 

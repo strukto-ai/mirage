@@ -200,6 +200,36 @@ def test_a_form_with_a_file_or_only_multipart_is_multipart(extra, kind, style):
     assert op.bindings[1] == OpenAPIBinding("photo", "body", "photo", style)
 
 
+@pytest.mark.parametrize(
+    "written, sent",
+    [
+        ({}, [b"a b,c"]),
+        ({"collectionFormat": "csv"}, [b"a b,c"]),
+        ({"collectionFormat": "ssv"}, [b"a b c"]),
+        ({"collectionFormat": "pipes"}, [b"a b|c"]),
+        ({"collectionFormat": "multi"}, [b"a b", b"c"]),
+    ],
+)
+def test_a_list_beside_a_file_is_written_as_its_collection_format_says(
+    written, sent
+):
+    photo = {"name": "photo", "in": "formData", "type": "file"}
+    tags = {"name": "tags", "in": "formData", **TAGS, **written}
+    op = _one({"parameters": [ID, photo, tags]})
+    request = request_of(op, {"id": "1", "tags": ["a b", "c"]})
+    assert [part.data for part in request.parts or ()] == sent
+
+
+def test_a_list_beside_a_file_that_no_style_writes_is_skipped():
+    photo = {"name": "photo", "in": "formData", "type": "file"}
+    tags = {"name": "tags", "in": "formData", **TAGS}
+    with pytest.raises(OpenAPISpecError) as caught:
+        _one({"parameters": [ID, photo, {**tags, "collectionFormat": "tsv"}]})
+    assert str(caught.value).endswith(
+        "post-pets-id (form field 'tags' uses style 'tsv')"
+    )
+
+
 def test_the_answer_a_json_operation_gives_is_read():
     secret = {"type": "string", "x-nullable": True}
     pet = {"type": "object", "properties": {"secret": secret}}

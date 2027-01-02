@@ -20,6 +20,7 @@ import { GraphQLRequestError } from '../../core/graphql/errors.ts'
 import { OpenAPIRequestError } from '../../core/openapi/errors.ts'
 import type { GraphQLOperation } from '../../core/graphql/types.ts'
 import type { OpenAPIFile, OpenAPIOperation } from '../../core/openapi/types.ts'
+import { answerText, typeOfFile } from '../../core/openapi/media.ts'
 import { requiresCli } from '../../core/openapi/request.ts'
 import { optionSchema } from '../../commands/cli/graphql/options.ts'
 import { READ_METHODS } from '../../commands/cli/openapi/constants.ts'
@@ -1183,6 +1184,7 @@ export async function callFunction(
   signal?: AbortSignal,
 ): Promise<JsonValue> {
   const [text, failed] = await invokeFunction(one, given, (line, call) => shell(line, call, signal))
+  if (typeof text !== 'string') return mode === 'codex' ? text : fileOf(one, text)
   if (mode === 'codex') return one.mcpResult(text, failed)
   if (failed) throw new FunctionError(one.name, text)
   return parsed(text)
@@ -1257,7 +1259,7 @@ function composing(root: Record<string, JsonValue>): Record<string, JsonValue>[]
   return found
 }
 
-/** Run one operation and return its text and failure flag. */
+/** Run one operation and return its text, or an MCP result that holds the file it is, and its failure flag. */
 export async function invokeFunction(
   one: ToolFunction,
   given: Readonly<Record<string, JsonValue>>,
@@ -1265,7 +1267,7 @@ export async function invokeFunction(
     line: string,
     cliCall?: CLIInvocation,
   ) => Promise<Pick<IOResult, 'stdout' | 'stderr' | 'exitCode'>>,
-): Promise<[string, boolean]> {
+): Promise<[string | Record<string, JsonValue>, boolean]> {
   let argv: string[]
   try {
     await one.validateArguments(given)
@@ -1274,9 +1276,15 @@ export async function invokeFunction(
     return [`${one.words.join(' ')}: ${(error as Error).message}`, true]
   }
   const io = await shell(shellJoin(argv), one.owner ? { activity: one.owner, argv } : undefined)
-  const out = DEC.decode(await materialize(io.stdout))
-  const err = DEC.decode(await materialize(io.stderr))
+  const printed = await materialize(io.stdout)
   const failed = io.exitCode !== 0
+  if (!failed && one.kind === 'openapi' && answerText('', printed) === null)
+    return [
+      fileResult({ url: `tool:${one.name}`, mediaType: typeOfFile(printed), data: printed }),
+      false,
+    ]
+  const out = DEC.decode(printed)
+  const err = DEC.decode(await materialize(io.stderr))
   const said = failed ? err || out : out
   return [said.endsWith('\n') ? said.slice(0, -1) : said, failed]
 }

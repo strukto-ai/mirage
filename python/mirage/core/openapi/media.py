@@ -13,6 +13,7 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import logging
+import re
 from collections.abc import Sequence
 from typing import Literal
 
@@ -74,15 +75,42 @@ def is_text(media: str) -> bool:
     )
 
 
+# Media types of files, even one whose bytes read as text.
+FILE = re.compile(r"(?:audio|font|image|video)/.*|application/pdf")
+# What the files an answer may hold begin with.
+HEADS = (
+    (re.compile(rb"\x89PNG"), "image/png"),
+    (re.compile(rb"\xff\xd8\xff"), "image/jpeg"),
+    (re.compile(rb"GIF8"), "image/gif"),
+    (re.compile(rb"RIFF.{4}WEBP", re.DOTALL), "image/webp"),
+    (re.compile(rb"%PDF"), "application/pdf"),
+)
+
+
+def type_of_file(data: bytes) -> str:
+    """The media type of a file nothing names one for, by what it begins
+    with.
+
+    Args:
+        data (bytes): the file.
+    """
+    return next(
+        (media for start, media in HEADS if start.match(data)), OCTET_MEDIA
+    )
+
+
 def answer_text(media: str, body: bytes) -> str | None:
-    """An answer's text, less its last newline; None for a file: bytes that
-    are not UTF-8, of a type that names no text.
+    """An answer's text, less its last newline; None for a file: one its
+    type says it is, or bytes that are not UTF-8 of a type that names no
+    text.
 
     Args:
         media (str): the answer's media type, empty when it names none.
         body (bytes): what it carries.
     """
     named = body_kind(media) == "json" or is_text(media)
+    if not named and body and FILE.fullmatch(base_of(media)):
+        return None
     try:
         text = body.decode("utf-8-sig", "replace" if named else "strict")
     except UnicodeDecodeError as error:

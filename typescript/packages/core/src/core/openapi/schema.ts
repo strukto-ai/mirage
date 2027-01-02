@@ -15,6 +15,7 @@
 import type { JsonObject } from '../../types.ts'
 import { codePointCount, rstripChars } from '../../stdlib/str.ts'
 import { getLogger } from '../../utils/log.ts'
+import { UniqueNames } from '../../utils/naming.ts'
 import { asArray, asObject, isRecord } from '../../utils/records.ts'
 import {
   ANNOTATION_KEYS,
@@ -22,11 +23,11 @@ import {
   MAP_KEYS,
   MAX_INLINE_NODES,
   MAX_SCHEMA_DEPTH,
+  MAX_SCHEMA_NODES,
   NODE_CHARS,
   SAFE_NAME,
 } from './constants.ts'
-import { OpenAPISpecError } from './errors.ts'
-import { decodedPointer, pointer, resolved } from './pointer.ts'
+import { decodedPointer, pointer } from './pointer.ts'
 
 const logger = getLogger('mirage.core.openapi.schema')
 
@@ -36,14 +37,11 @@ type Mark = 'readOnly' | 'writeOnly'
 /** Schemas read past their limit or nested past `MAX_SCHEMA_DEPTH`; its message says which. */
 export class TooLarge extends Error {}
 
-/** `name` in the characters every tool API takes, and with a number where `taken` holds it, which then holds the result too. */
-function safeName(name: string, taken: Set<string>): string {
+/** `name` in the characters every tool API takes, and with a number where another has it. */
+function safeName(name: string, names: UniqueNames): string {
   const words = rstripChars(name.replace(/[^a-zA-Z0-9_.-]+/g, '_'), '_').replace(/^_+/, '')
   const base = SAFE_NAME.test(name) ? name : words.slice(0, 60) || 'input'
-  let other = base
-  for (let count = 2; taken.has(other); count += 1) other = `${base.slice(0, 60)}_${String(count)}`
-  taken.add(other)
-  return other
+  return names.give(base, base.slice(0, 60))
 }
 
 /**
@@ -51,8 +49,8 @@ function safeName(name: string, taken: Set<string>): string {
  * most 64. One that is so already keeps its spelling, and no other becomes it.
  */
 export function safeNames(names: readonly string[]): string[] {
-  const taken = new Set(names.filter((name) => SAFE_NAME.test(name)))
-  return names.map((name) => (SAFE_NAME.test(name) ? name : safeName(name, taken)))
+  const others = new UniqueNames(new Set(names.filter((name) => SAFE_NAME.test(name))), '_')
+  return names.map((name) => (SAFE_NAME.test(name) ? name : safeName(name, others)))
 }
 
 /** What a reference calls its type: the last part of its pointer. */
@@ -165,8 +163,11 @@ function normalizeV30(schema: unknown, json = -1): void {
 export class SchemaReader {
   /** The nodes read so far. */
   spent = 0
+  /** The steps taken so far to see what is marked in types that are only referred to. */
+  looked = 0
   private readonly kept: (readonly [string, string])[] = []
-  private readonly taken = new Set<string>()
+  private readonly known = new Map<string, readonly [string, boolean]>()
+  private readonly names = new UniqueNames(new Set(), '_')
   /** Whether the document writes OpenAPI 3.0's keywords, which are Swagger's too. */
   private readonly v30: boolean
 
@@ -221,25 +222,74 @@ export class SchemaReader {
     return read
   }
 
-  /** The reference to a type kept under `$defs`. */
-  private keep(ref: string): string {
-    let name = this.kept.find(([known]) => known === ref)?.[1]
-    if (name === undefined) {
-      name = safeName(nameOf(ref), this.taken)
-      this.kept.push([ref, name])
+  /** The name of a type kept under `$defs`, and whether it has the mark, which is then its property's too. */
+  private keep(ref: string, type: unknown): readonly [string, boolean] {
+    let known = this.known.get(ref)
+    if (known === undefined) {
+      known = [safeName(nameOf(ref), this.names), this.hasMark(type)]
+      this.known.set(ref, known)
+      this.kept.push([ref, known[0]])
     }
-    return `#/$defs/${name}`
+    return known
   }
 
-  /** The mark of a type that is only referred to, which is its property's too. */
-  private markOf(target: unknown): JsonObject {
-    try {
-      return marked(resolved(this.document, target), this.mark) ? { [this.mark]: true } : {}
-    } catch (error) {
-      if (!(error instanceof OpenAPISpecError)) throw error
-      logger.debug?.(`a type has no mark to read: ${error.message}`)
-      return {}
+  /**
+   * What a type is made of, as the document writes it: itself, what it refers
+   * to and every member of an `allOf`. Each is a step, and throws TooLarge past
+   * `MAX_SCHEMA_NODES` of them.
+   */
+  private *madeOf(type: unknown): Generator<JsonObject> {
+    const parts = [type]
+    const seen = new Set<JsonObject>()
+    for (const part of parts) {
+      this.looked += 1
+      if (this.looked > MAX_SCHEMA_NODES)
+        throw new TooLarge(`its schemas are made of more than ${String(MAX_SCHEMA_NODES)} others`)
+      if (!isRecord(part) || seen.has(part)) continue
+      seen.add(part)
+      yield part
+      if ('$ref' in part) {
+        try {
+          parts.push(pointer(this.document, part.$ref))
+        } catch (error) {
+          logger.debug?.(`a type is made of one the document lacks: ${String(error)}`)
+        }
+      }
+      for (const member of asArray(part.allOf)) parts.push(member)
     }
+  }
+
+  /** Whether a type has the mark. What it says beside its `$ref` counts over what it refers to. */
+  private hasMark(type: unknown): boolean {
+    for (const part of this.madeOf(type)) {
+      if (part[this.mark] === true) return true
+      if (part[this.mark] === false && '$ref' in part) return false
+    }
+    return false
+  }
+
+  /** Whether a type has a property of this name only with the mark. */
+  private leavesOut(type: unknown, name: string): boolean {
+    let marked = false
+    for (const part of this.madeOf(type)) {
+      const properties = asObject(part.properties)
+      if (!Object.hasOwn(properties, name)) continue
+      if (!this.hasMark(properties[name])) return false
+      marked = true
+    }
+    return marked
+  }
+
+  /** `read`, a type as read, without what it requires that one it only refers to leaves out. */
+  private asked(type: unknown, read: JsonObject): JsonObject {
+    const parts = partsOf(read)
+    if (!parts.some((part) => '$ref' in part)) return read
+    for (const part of parts) {
+      if (!Array.isArray(part.required)) continue
+      part.required = part.required.filter((name) => !this.leavesOut(type, String(name)))
+      if ((part.required as unknown[]).length === 0) delete part.required
+    }
+    return read
   }
 
   /**
@@ -291,7 +341,7 @@ export class SchemaReader {
         .filter(([key]) => key !== '$ref')
         .map(([key, value]) => [key, this.child(key, value, levels, stack, depth)]),
     )
-    if (!('$ref' in node)) return own
+    if (!('$ref' in node)) return this.asked(node, own)
     const ref = String(node.$ref)
     let target: unknown
     try {
@@ -302,10 +352,13 @@ export class SchemaReader {
     }
     const open = stack.find(([name]) => name === ref)
     if (open?.[1] === levels) return own
-    if (open !== undefined || levels < 0)
-      return { ...this.markOf(target), ...own, $ref: this.keep(ref) }
+    if (open !== undefined || levels < 0) {
+      const [name, marked] = this.keep(ref, target)
+      const mark = marked ? { [this.mark]: true } : {}
+      return this.asked(node, { ...mark, ...own, $ref: `#/$defs/${name}` })
+    }
     const inlined = this.expand(target, levels, [...stack, [ref, levels]], depth + 1)
-    return isRecord(inlined) ? { ...inlined, ...own } : inlined
+    return isRecord(inlined) ? this.asked(node, { ...inlined, ...own }) : inlined
   }
 
   /**
@@ -357,6 +410,6 @@ export function readSchemas<T>(
     reader = new SchemaReader(document, mark, true, limit)
     return make(reader)
   } finally {
-    budget.left -= reader.spent
+    budget.left -= reader.spent + reader.looked
   }
 }

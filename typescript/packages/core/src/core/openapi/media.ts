@@ -39,9 +39,13 @@ export function bodyKind(media: string | null): BodyKind | null {
   return 'raw'
 }
 
-/** An answer's text, less its last newline; null for a file: bytes that are not UTF-8, of a type that names no text. */
+/** Media types of files, even one whose bytes read as text. */
+const FILE = /^(?:audio|font|image|video)\/|^application\/pdf$/
+
+/** An answer's text, less its last newline; null for a file: one its type says it is, or bytes that are not UTF-8 of a type that names no text. */
 export function answerText(media: string, body: Uint8Array): string | null {
   const named = bodyKind(media) === 'json' || isText(media)
+  if (!named && body.length > 0 && FILE.test(baseOf(media))) return null
   try {
     const text = new TextDecoder('utf-8', { fatal: !named }).decode(body)
     if (named || !text.includes('\0')) return text.endsWith('\n') ? text.slice(0, -1) : text
@@ -49,6 +53,21 @@ export function answerText(media: string, body: Uint8Array): string | null {
     logger.debug?.(`an answer is no UTF-8 text: ${String(error)}`)
   }
   return null
+}
+
+/** What the files an answer may hold begin with. */
+const HEADS: readonly (readonly [RegExp, string])[] = [
+  [/^\x89PNG/, 'image/png'],
+  [/^\xff\xd8\xff/, 'image/jpeg'],
+  [/^GIF8/, 'image/gif'],
+  [/^RIFF.{4}WEBP/s, 'image/webp'],
+  [/^%PDF/, 'application/pdf'],
+]
+
+/** The media type of a file nothing names one for, by what it begins with. */
+export function typeOfFile(data: Uint8Array): string {
+  const head = new TextDecoder('latin1').decode(data.subarray(0, 12))
+  return HEADS.find(([start]) => start.test(head))?.[1] ?? OCTET_MEDIA
 }
 
 /** Whether a body of any other type is text a caller writes, rather than a file. */

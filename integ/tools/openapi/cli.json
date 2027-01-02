@@ -192,6 +192,19 @@
       }
     },
     {
+      "id": "openapi_form_list_in_deep_object_style",
+      "seq": 573107,
+      "targets": [
+        "cli-openapi"
+      ],
+      "command": "items rename-item --name-path one --expand owner --expand 'tag s'",
+      "expect": {
+        "exit": 0,
+        "stdout": "{\"method\":\"PUT\",\"path\":\"/items/one\",\"query\":\"\",\"trace\":null,\"type\":\"application/x-www-form-urlencoded\",\"body\":\"expand%5B0%5D=owner&expand%5B1%5D=tag%20s\"}\n",
+        "stderr": ""
+      }
+    },
+    {
       "id": "openapi_flags_whole_body",
       "seq": 573104,
       "targets": [
@@ -302,6 +315,20 @@
       }
     },
     {
+      "id": "openapi_multipart_field_in_deep_object_style",
+      "seq": 573108,
+      "targets": [
+        "cli-openapi",
+        "cli-openapi-yaml"
+      ],
+      "command": "printf 'hello' > /scratch/a.txt && items upload-file --file /scratch/a.txt --link '{\"create\": true}'",
+      "expect": {
+        "exit": 0,
+        "stdout": "{\"type\":\"multipart/form-data\",\"parts\":[{\"name\":\"file\",\"filename\":\"a.txt\",\"type\":\"application/octet-stream\",\"body\":\"hello\"},{\"name\":\"link[create]\",\"filename\":null,\"type\":null,\"body\":\"true\"}]}\n",
+        "stderr": ""
+      }
+    },
+    {
       "id": "openapi_multipart_missing_file_exits_2",
       "seq": 573035,
       "targets": [
@@ -325,7 +352,7 @@
       "command": "items upload-file --help",
       "expect": {
         "exit": 0,
-        "stdout": "usage: items upload-file --file PATH [--title TITLE] [--tags TAGS] [--no-tags] [-h]\n\nUpload a file.\n\noptions:\n  --file PATH    The file. (a workspace file) (required)\n  --title TITLE\n  --tags TAGS    (repeatable)\n  --no-tags      set --tags to an empty list\n  -h, --help     Show this help and exit\n",
+        "stdout": "usage: items upload-file --file PATH [--title TITLE] [--tags TAGS] [--no-tags] [--link JSON] [-h]\n\nUpload a file.\n\noptions:\n  --file PATH    The file. (a workspace file) (required)\n  --title TITLE\n  --tags TAGS    (repeatable)\n  --no-tags      set --tags to an empty list\n  --link JSON    A link to make.\n  -h, --help     Show this help and exit\n\nJSON options (schema):\n{\"--link\":{\"type\":\"object\",\"description\":\"A link to make.\"}}\n",
         "stderr": ""
       }
     },

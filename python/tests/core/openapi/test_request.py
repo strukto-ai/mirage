@@ -375,6 +375,10 @@ ASCII = "".join(chr(code) for code in range(0x20, 0x7F))
         ({"sp": ["a b", "c"]}, (("sp", "a%20b%20c"),)),
         ({"pp": ["a|b", "c"]}, (("pp", "a%7Cb%7Cc"),)),
         ({"deep": {"a": "x y"}}, (("deep%5Ba%5D", "x%20y"),)),
+        (
+            {"deep": ["a b", "c"]},
+            (("deep%5B0%5D", "a%20b"), ("deep%5B1%5D", "c")),
+        ),
         ({"v": "\u00e9"}, (("v", "%C3%A9"),)),
         ({"obj": {"k": "a,b"}}, (("obj", "k,a%2Cb"),)),
     ],
@@ -403,12 +407,17 @@ FORMED = {
                                 "properties": {
                                     "tags": {},
                                     "meta": {},
+                                    "lines": {},
                                     "spread": {},
                                     "csv": {},
                                 },
                             },
                             "encoding": {
                                 "meta": {
+                                    "style": "deepObject",
+                                    "explode": True,
+                                },
+                                "lines": {
                                     "style": "deepObject",
                                     "explode": True,
                                 },
@@ -443,6 +452,7 @@ def test_form_fields_follow_their_encoding():
         {
             "tags": ["a b", "c"],
             "meta": {"plan": "pro"},
+            "lines": [{"price": "p_1", "quantity": 2}],
             "spread": {"k": "v"},
             "csv": ["a,b", "c"],
         },
@@ -451,6 +461,8 @@ def test_form_fields_follow_their_encoding():
         ("tags", "a%20b"),
         ("tags", "c"),
         ("meta%5Bplan%5D", "pro"),
+        ("lines%5B0%5D%5Bprice%5D", "p_1"),
+        ("lines%5B0%5D%5Bquantity%5D", "2"),
         ("k", "v"),
         ("csv", "a%2Cb,c"),
     )
@@ -688,6 +700,51 @@ def test_a_multipart_body_sends_files_and_fields_as_parts():
         ("meta", b'{"k":1}', None, "application/json"),
     ]
     assert (request.json_body, request.form, request.raw) == (None, None, None)
+
+
+def test_a_multipart_field_follows_its_encodings_style_as_in_a_form():
+    properties = {
+        "file": {"type": "string", "format": "binary"},
+        "expand": {"type": "array", "items": {"type": "string"}},
+        "link": {"type": "object"},
+        "csv": {"type": "array"},
+        "piped": {"type": "array"},
+        "each": {"type": "array"},
+    }
+    deep = {"style": "deepObject", "explode": True}
+    encoding = {
+        "file": {"style": "form", "contentType": "image/png"},
+        "expand": deep,
+        "link": {**deep, "contentType": "application/json"},
+        "csv": {"explode": False},
+        "piped": {"style": "pipeDelimited", "explode": False},
+        "each": {"explode": True},
+    }
+    schema = {"type": "object", "properties": properties}
+    media = {"multipart/form-data": {"schema": schema, "encoding": encoding}}
+    post = {"summary": "s", "requestBody": {"content": media}}
+    request = request_of(
+        _one({"/files": {"post": post}}),
+        {
+            "file": "/a.png",
+            "expand": ["a b", "c"],
+            "link": {"create": True},
+            "csv": ["x", "y"],
+            "piped": ["x", "y"],
+            "each": ["x", "y"],
+        },
+        {"file": [("a.png", b"P")]},
+    )
+    assert [(p.name, p.data, p.content_type) for p in request.parts or ()] == [
+        ("file", b"P", "image/png"),
+        ("expand[0]", b"a b", None),
+        ("expand[1]", b"c", None),
+        ("link[create]", b"true", None),
+        ("csv", b"x,y", None),
+        ("piped", b"x|y", None),
+        ("each", b"x", None),
+        ("each", b"y", None),
+    ]
 
 
 def _raw(

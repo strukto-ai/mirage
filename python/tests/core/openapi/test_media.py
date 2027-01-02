@@ -14,7 +14,13 @@
 
 import pytest
 
-from mirage.core.openapi.media import body_kind, multipart_body, sent_type
+from mirage.core.openapi.media import (
+    answer_text,
+    body_kind,
+    multipart_body,
+    sent_type,
+    type_of_file,
+)
 from mirage.core.openapi.types import OpenAPIPart
 
 
@@ -47,6 +53,42 @@ def test_a_media_type_says_how_its_body_is_sent(media, kind):
 )
 def test_a_media_range_is_sent_as_octet_stream(media, sent):
     assert sent_type(media) == sent
+
+
+@pytest.mark.parametrize(
+    "media, body, text",
+    [
+        ("application/pdf", b"%PDF-1.4\n", None),
+        ("Image/PNG; q=1", b"text", None),
+        ("font/woff2", b"text", None),
+        ("image/png", b"", ""),
+        ("image/svg+xml", b"<svg/>\n", "<svg/>"),
+        ("text/csv", b"a,b\n", "a,b"),
+        ("application/octet-stream", b"text", "text"),
+        ("", b"%PDF-1.4", "%PDF-1.4"),
+    ],
+)
+def test_an_answer_is_text_unless_its_type_or_bytes_say_a_file(
+    media, body, text
+):
+    assert answer_text(media, body) == text
+
+
+@pytest.mark.parametrize(
+    "head, media",
+    [
+        (b"\x89PNG\r\n", "image/png"),
+        (b"\xff\xd8\xff\xe0", "image/jpeg"),
+        (b"GIF89a", "image/gif"),
+        (b"RIFF\n\x00\xff\x00WEBPVP8 ", "image/webp"),
+        (b"%PDF-1.7", "application/pdf"),
+        (b"RIFF\n\x00\xff\x00WAVE", "application/octet-stream"),
+        (b" %PDF-1.7", "application/octet-stream"),
+        (b"", "application/octet-stream"),
+    ],
+)
+def test_a_file_is_named_by_what_it_begins_with(head, media):
+    assert type_of_file(head) == media
 
 
 def test_a_multipart_body_quotes_names_and_types_each_part():

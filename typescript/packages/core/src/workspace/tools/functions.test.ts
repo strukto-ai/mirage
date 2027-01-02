@@ -1901,29 +1901,43 @@ describe('callFunction', () => {
   it.each(['claude_code', 'codex'] as const)(
     'answers with the file an API sends (%s)',
     async (codeMode) => {
-      const api = await servedOpenapi()
+      const spec = structuredClone(OPENAPI_SPEC) as unknown as { paths: Record<string, unknown> }
+      spec.paths['/uploads/picture'] = spec.paths['/uploads']
+      delete spec.paths['/uploads']
+      const api = await servedOpenapi(spec)
       const ws = new Workspace(
-        {},
+        { '/data': new RAMVFS() },
         { mode: MountMode.EXEC, machines: [new MontyRuntime()], codeMode },
       )
       try {
         const config = { spec: api.specUrl, base_url: api.url }
         ws.registerCli('items', await openapiCli(config), config, { shell: false, mcp: true })
+        await ws.shell("printf 'raw' > /data/a.bin")
         const replace = ws.tools.mcp.get('mcp__items__replace_item')
+        const upload = ws.tools.mcp.get('mcp__items__upload')
         const picture = { type: 'image', data: encodeBase64(PICTURE), mimeType: 'image/png' }
-        const shown = await replace?.execute({ id__path: 'picture' })
-        expect(shown?.mcp).toEqual({ content: [picture], isError: false })
-        expect(shown?.content[0]?.text).toBe(`image/png, ${String(PICTURE.length)} bytes`)
+        for (const shown of [
+          await replace?.execute({ id__path: 'picture' }),
+          await upload?.execute({ file: '/data/a.bin' }),
+        ]) {
+          expect(shown?.mcp).toEqual({ content: [picture], isError: false })
+          expect(shown?.content[0]?.text).toBe(`image/png, ${String(PICTURE.length)} bytes`)
+        }
         const file = (await replace?.execute({ id__path: 'octets' }))?.mcp
         const mimeType = 'application/octet-stream'
         const resource = { uri: `${api.url}/items/octets`, mimeType, blob: 'AAE=' }
         expect(file?.content).toEqual([{ type: 'resource', resource }])
         const block = codeMode === 'codex' ? 'reply["content"][0]' : 'reply'
-        const program = await ws.tools.codeExecute(
-          'monty',
-          `reply = await mcp__items__replace_item(id__path="picture")\nprint(${block}["data"])`,
-        )
-        expect(program.content[0]?.text).toBe(`${picture.data}\n`)
+        for (const call of [
+          'mcp__items__replace_item(id__path="picture")',
+          'mcp__items__upload(file="/data/a.bin")',
+        ]) {
+          const program = await ws.tools.codeExecute(
+            'monty',
+            `reply = await ${call}\nprint(${block}["data"])`,
+          )
+          expect(program.content[0]?.text).toBe(`${picture.data}\n`)
+        }
       } finally {
         await ws.close()
         await api.close()

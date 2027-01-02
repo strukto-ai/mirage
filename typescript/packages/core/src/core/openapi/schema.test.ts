@@ -140,6 +140,69 @@ describe('read-only and write-only properties', () => {
       required: ['key'],
     })
   })
+
+  it('asks for none that a type one kept under $defs is made of leaves out', () => {
+    const child = { $ref: '#/components/schemas/Node' }
+    const base = { $ref: '#/components/schemas/Base' }
+    const schemas = {
+      Root: { type: 'object', properties: { id: ID } },
+      Base: { allOf: [{ $ref: '#/components/schemas/Root' }], properties: { at: NAME } },
+      Plain: { type: 'object', properties: { label: NAME } },
+      Node: {
+        allOf: [base, { $ref: '#/components/schemas/Plain' }],
+        properties: {
+          name: NAME,
+          child,
+          within: { allOf: [base, { required: ['id', 'at'] }, { required: ['id'] }] },
+          beside: { ...base, required: ['id', 'at'] },
+          open: { allOf: [base, { properties: { id: NAME } }], required: ['id'] },
+        },
+        required: ['id', 'name'],
+      },
+    }
+    const read = { $ref: '#/$defs/Base' }
+    expect(posted(child, schemas).inputSchema.$defs).toEqual({
+      Node: {
+        allOf: [read, { $ref: '#/$defs/Plain' }],
+        properties: {
+          name: NAME,
+          child: { $ref: '#/$defs/Node' },
+          within: { allOf: [read, { required: ['at'] }, {}] },
+          beside: { ...read, required: ['at'] },
+          open: { allOf: [read, { properties: { id: NAME } }], required: ['id'] },
+        },
+        required: ['name'],
+      },
+      Base: { allOf: [{ $ref: '#/$defs/Root' }], properties: { at: NAME } },
+      Plain: schemas.Plain,
+      Root: { type: 'object', properties: {} },
+    })
+  })
+
+  it('looks once at each type that others are made of, and counts it', () => {
+    const level = (index: number) => ({
+      allOf: Array.from({ length: 12 }, () => ({ $ref: `#/components/schemas/L${String(index)}` })),
+    })
+    const levels = Object.fromEntries(
+      Array.from({ length: 9 }, (_, i) => [`L${String(i)}`, i === 8 ? {} : level(i + 1)]),
+    )
+    const child = { $ref: '#/components/schemas/Node' }
+    const nodes = { type: 'array', items: { type: 'object', properties: { child } } }
+    const Node = { allOf: [{ $ref: '#/components/schemas/L0' }], properties: { child } }
+    const holder = { type: 'object', properties: { nodes } }
+    const { $defs } = posted(holder, { ...levels, Node }).inputSchema
+    expect(($defs as Doc).Node).toEqual({
+      allOf: [{ $ref: '#/$defs/L0' }],
+      properties: { child: { $ref: '#/$defs/Node' } },
+    })
+
+    const Wide = { allOf: Array.from({ length: 20_000 }, () => ({})) }
+    const Big = { type: 'object', properties: { wide: { $ref: '#/components/schemas/Wide' } } }
+    const big = { type: 'array', items: { $ref: '#/components/schemas/Big' } }
+    expect(
+      posted({ type: 'object', properties: { big } }, { Big, Wide }).inputSchema.$defs,
+    ).toEqual({ Big: { title: 'Big', type: 'object' } })
+  })
 })
 
 describe('values OpenAPI 3.0 lets be null', () => {
@@ -224,6 +287,11 @@ describe('safeNames', () => {
     ],
   ])('names %j', (names, safe) => {
     expect(safeNames(names)).toEqual(safe)
+  })
+
+  it('numbers thousands that read alike', () => {
+    const names = Array.from({ length: 30_000 }, (_, i) => String.fromCodePoint(0x4e00 + i))
+    expect(safeNames(names).at(-1)).toBe('input_30000')
   })
 
   it('keeps the name the service takes in the binding and the description', () => {

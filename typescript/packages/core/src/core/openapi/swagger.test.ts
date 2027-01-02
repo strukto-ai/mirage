@@ -145,6 +145,30 @@ describe('a Swagger 2.0 document', () => {
     },
   )
 
+  it.each([
+    [undefined, ['a b,c']],
+    ['csv', ['a b,c']],
+    ['ssv', ['a b c']],
+    ['pipes', ['a b|c']],
+    ['multi', ['a b', 'c']],
+  ])('writes a list beside a file as its collectionFormat says (%s)', (collectionFormat, sent) => {
+    const photo = { name: 'photo', in: 'formData', type: 'file' }
+    const tags = { name: 'tags', in: 'formData', ...TAGS, collectionFormat }
+    const request = requestOf(one({ parameters: [ID, photo, tags] }), {
+      id: '1',
+      tags: ['a b', 'c'],
+    })
+    expect(request.parts?.map(({ data }) => new TextDecoder().decode(data))).toEqual(sent)
+  })
+
+  it('skips a list beside a file that no style writes', () => {
+    const photo = { name: 'photo', in: 'formData', type: 'file' }
+    const tags = { name: 'tags', in: 'formData', ...TAGS, collectionFormat: 'tsv' }
+    expect(() => one({ parameters: [ID, photo, tags] })).toThrow(
+      "post-pets-id (form field 'tags' uses style 'tsv')",
+    )
+  })
+
   it('reads the answer a JSON operation gives', () => {
     const pet = { type: 'object', properties: { secret: { type: 'string', 'x-nullable': true } } }
     const responses = { '200': { $ref: '#/responses/Pet' }, '404': { description: 'None.' } }

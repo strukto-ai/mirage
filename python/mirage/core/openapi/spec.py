@@ -51,7 +51,7 @@ from mirage.core.openapi.types import (
     OpenAPISource,
 )
 from mirage.types import JsonValue
-from mirage.utils.naming import slug
+from mirage.utils.naming import UniqueNames, slug
 from mirage.utils.records import as_array, as_object, pick_string
 
 logger = logging.getLogger(__name__)
@@ -424,17 +424,12 @@ def _found(
         command_name(pick_string(op, "operationId"), method, path)
         for path, method, _, op in out
     ]
-    taken = set(names)
+    others = UniqueNames(set(names), "-")
     given: set[str] = set()
     found: list[_Found] = []
     for name, (path, method, item, op) in zip(names, out, strict=True):
         if name in given:
-            own = name = slug(f"{method} {path}")
-            count = 2
-            while name in taken:
-                name = f"{own}-{count}"
-                count += 1
-            taken.add(name)
+            name = others.give(slug(f"{method} {path}"))
         given.add(name)
         found.append(_Found(name, path, method, item, op))
     return found, broken
@@ -645,9 +640,10 @@ def _unsendable(
         and schema.get("additionalProperties") is False
     ):
         return f"body on {verb}"
-    if body_kind(body.media) == "multipart" and not _flattens(schema):
+    multipart = body_kind(body.media) == "multipart"
+    if multipart and not _flattens(schema):
         return "multipart body that is not an object of named fields"
-    if not is_form(body.media):
+    if not multipart and not is_form(body.media):
         return None
     if schema.get("type", "object") != "object":
         return "form body that is not an object"
@@ -655,7 +651,8 @@ def _unsendable(
         style, explode = _style_of({"in": "query", **as_object(encoding)})
         if style not in STYLES["query"]:
             return f"form field {prop!r} uses style {style!r}"
-        if (style, explode) != ("form", True) and not _flattens(schema):
+        plain = multipart or (style, explode) == ("form", True)
+        if not plain and not _flattens(schema):
             return (
                 f"form field {prop!r} sets an encoding on a body taken whole"
             )
@@ -746,22 +743,35 @@ def _inputs_of(
             form_style = _style_of({"in": "query", **written_as})
             entries.append(_Entry(prop, "body", schema, needed, *form_style))
             continue
-        part_type = _part_type(written_as) if kind == "multipart" else None
-        file = kind == "multipart" and _is_file(schema)
-        if file:
+        if kind != "multipart":
+            entries.append(_Entry(prop, "body", schema, needed))
+            continue
+        part_style, explode = _part_style(schema, written_as)
+        if part_style == "file":
             note = _file_note(schema.get("description"))
             schema = {**schema, "description": note}
+        part_type = (
+            _part_type(written_as) if part_style in (None, "file") else None
+        )
         entries.append(
             _Entry(
-                prop,
-                "body",
-                schema,
-                needed,
-                "file" if file else None,
-                content_type=part_type,
+                prop, "body", schema, needed, part_style, explode, part_type
             )
         )
     return entries
+
+
+def _part_style(
+    schema: Mapping[str, Any], encoding: Mapping[str, Any]
+) -> tuple[str | None, bool]:
+    """How a multipart field is written, and whether a list of it spreads: as
+    a file, in the style its ``encoding`` names, which counts over a type
+    beside it, or, for None, by what its value is."""
+    if _is_file(schema):
+        return "file", False
+    if {"style", "explode"} & encoding.keys():
+        return _style_of({"in": "query", **encoding})
+    return None, False
 
 
 def _file_note(description: Any) -> str:
@@ -796,15 +806,15 @@ def _operation_of(
         )
         if part
     )
-    names = [entry.name for entry in entries]
+    names = Counter(entry.name for entry in entries)
     keys = [
         f"{entry.name}__{entry.location}"
-        if names.count(entry.name) > 1
+        if names[entry.name] > 1
         and entry.location not in ("body", "body_whole")
         else entry.name
         for entry in entries
     ]
-    doubled = next((key for key in keys if keys.count(key) > 1), None)
+    doubled = next((key for key, n in Counter(keys).items() if n > 1), None)
     if doubled is not None:
         return f"two inputs become {doubled!r}"
     properties: dict[str, Any] = {}

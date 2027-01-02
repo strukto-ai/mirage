@@ -165,6 +165,89 @@ def test_the_mark_of_a_type_one_under_defs_refers_to_is_read():
     )
 
 
+def test_a_type_under_defs_asks_for_none_that_one_it_is_made_of_leaves_out():
+    child = {"$ref": "#/components/schemas/Node"}
+    base = {"$ref": "#/components/schemas/Base"}
+    plain = _object({"label": NAME})
+    schemas = {
+        "Root": _object({"id": ID}),
+        "Base": {
+            "allOf": [{"$ref": "#/components/schemas/Root"}],
+            "properties": {"at": NAME},
+        },
+        "Plain": plain,
+        "Node": {
+            "allOf": [base, {"$ref": "#/components/schemas/Plain"}],
+            "properties": {
+                "name": NAME,
+                "child": child,
+                "within": {
+                    "allOf": [
+                        base,
+                        {"required": ["id", "at"]},
+                        {"required": ["id"]},
+                    ]
+                },
+                "beside": {**base, "required": ["id", "at"]},
+                "open": {
+                    "allOf": [base, {"properties": {"id": NAME}}],
+                    "required": ["id"],
+                },
+            },
+            "required": ["id", "name"],
+        },
+    }
+    read = {"$ref": "#/$defs/Base"}
+    assert _posted(child, schemas).input_schema["$defs"] == {
+        "Node": {
+            "allOf": [read, {"$ref": "#/$defs/Plain"}],
+            "properties": {
+                "name": NAME,
+                "child": {"$ref": "#/$defs/Node"},
+                "within": {"allOf": [read, {"required": ["at"]}, {}]},
+                "beside": {**read, "required": ["at"]},
+                "open": {
+                    "allOf": [read, {"properties": {"id": NAME}}],
+                    "required": ["id"],
+                },
+            },
+            "required": ["name"],
+        },
+        "Base": {
+            "allOf": [{"$ref": "#/$defs/Root"}],
+            "properties": {"at": NAME},
+        },
+        "Plain": plain,
+        "Root": _object({}),
+    }
+
+
+def test_each_type_others_are_made_of_is_looked_at_once_and_counted():
+    levels = {
+        f"L{i}": {"allOf": [{"$ref": f"#/components/schemas/L{i + 1}"}] * 12}
+        for i in range(8)
+    }
+    child = {"$ref": "#/components/schemas/Node"}
+    node = {
+        "allOf": [{"$ref": "#/components/schemas/L0"}],
+        "properties": {"child": child},
+    }
+    nodes = {"type": "array", "items": _object({"child": child})}
+    op = _posted(_object({"nodes": nodes}), {**levels, "L8": {}, "Node": node})
+    assert as_object(op.input_schema["$defs"])["Node"] == {
+        "allOf": [{"$ref": "#/$defs/L0"}],
+        "properties": {"child": {"$ref": "#/$defs/Node"}},
+    }
+
+    wide = {"allOf": [{} for _ in range(20_000)]}
+    big = _object({"wide": {"$ref": "#/components/schemas/Wide"}})
+    bigs = {"type": "array", "items": {"$ref": "#/components/schemas/Big"}}
+    op = _posted(_object({"big": bigs}), {"Big": big, "Wide": wide})
+    assert op.input_schema["$defs"] == {
+        "Big": {"title": "Big", "type": "object"}
+    }
+
+
 PET = {"type": "object", "properties": {"name": NAME}}
 REF = {"$ref": "#/components/schemas/Pet"}
 NOTHING = {"type": "null"}
@@ -256,6 +339,11 @@ def test_a_type_and_keys_named_as_an_object_is_built_are_read():
 )
 def test_safe_names(names, safe):
     assert safe_names(names) == safe
+
+
+def test_thousands_of_names_that_read_alike_are_numbered():
+    names = [chr(0x4E00 + i) for i in range(30_000)]
+    assert safe_names(names)[-1] == "input_30000"
 
 
 def test_the_name_the_service_takes_is_kept_in_binding_and_description():

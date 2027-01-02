@@ -66,8 +66,9 @@ def request_of(
     as compact JSON text; cookies go in one ``Cookie`` header, each value
     percent-encoded. A multipart body sends a part per field: a file
     field's files from ``files``, a list of scalars as one part an item,
-    an object as a JSON part; any other body type sends its file's bytes
-    or its text, else ``stdin``.
+    an object as a JSON part, and a field with a style of its own as a
+    form would; any other body type sends its file's bytes or its text,
+    else ``stdin``.
 
     Args:
         operation (OpenAPIOperation): the operation.
@@ -134,7 +135,7 @@ def request_of(
         elif value is None:
             continue
         elif binding.location == "query":
-            query.extend(_query_pairs(binding, value))
+            query.extend(_styled_pairs(binding, value))
         elif binding.location == "cookie":
             cookies += _cookie_pairs(binding, value)
         else:
@@ -170,7 +171,7 @@ def request_of(
             pair
             for name, item in payload.items()
             if item is not None
-            for pair in _query_pairs(
+            for pair in _styled_pairs(
                 encodings.get(name)
                 or OpenAPIBinding(name, "body", name, "form", True),
                 item,
@@ -202,7 +203,8 @@ def _parts_of(
     files: Mapping[str, Sequence[tuple[str, bytes]]],
 ) -> tuple[OpenAPIPart, ...]:
     """A multipart body's parts, in the operation's field order: a file
-    field's files, a field whose encoding names a JSON type one JSON
+    field's files, a field whose encoding names a style one part for each
+    pair a form would send, one whose encoding names a JSON type one JSON
     part, a list of scalars one part an item, an object or a list of
     objects one JSON part, any other value its text; a null or absent
     field sends nothing."""
@@ -223,6 +225,12 @@ def _parts_of(
             continue
         value = fields.get(binding.name)
         if value is None:
+            continue
+        if binding.style is not None:
+            parts.extend(
+                OpenAPIPart(name, item.encode())
+                for name, item in _styled_pairs(binding, value, str)
+            )
             continue
         if (
             binding.content_type is not None
@@ -329,34 +337,29 @@ def _cookie_pairs(binding: OpenAPIBinding, value: JsonValue) -> list[str]:
     return [f"{binding.name}={_flat(value, ',', False, percent_encoded)}"]
 
 
-def _query_pairs(
-    binding: OpenAPIBinding, value: JsonValue
+def _styled_pairs(
+    binding: OpenAPIBinding,
+    value: JsonValue,
+    encode: Callable[[str], str] = percent_encoded,
 ) -> list[tuple[str, str]]:
-    """A query param's pairs in its style, percent-encoded."""
-    if binding.style == "json":
-        return [
-            (
-                percent_encoded(binding.name),
-                percent_encoded(compact_json_text(value)),
-            )
-        ]
-    if binding.style == "deepObject" and isinstance(value, dict):
-        pairs = form_pairs({binding.name: value})
-    elif binding.style == "form" and binding.explode:
+    """A query param's or form field's pairs in its style, each name and
+    value passed through ``encode``. ``deepObject`` writes a list as it does
+    an object, each item under its index (``expand[0]``), as Stripe takes
+    one."""
+    name, style = binding.name, binding.style
+    if style == "json":
+        return [(encode(name), encode(compact_json_text(value)))]
+    if style == "deepObject" and isinstance(value, (dict, list)):
+        pairs = form_pairs({name: value})
+    elif style == "form" and binding.explode:
         if isinstance(value, list):
-            pairs = [(binding.name, value_text(item)) for item in value]
+            pairs = [(name, value_text(item)) for item in value]
         elif isinstance(value, dict):
             pairs = [(k, value_text(v)) for k, v in value.items()]
         else:
-            pairs = [(binding.name, value_text(value))]
+            pairs = [(name, value_text(value))]
     else:
-        sep = {"spaceDelimited": "%20", "pipeDelimited": "%7C"}.get(
-            str(binding.style), ","
-        )
-        return [
-            (
-                percent_encoded(binding.name),
-                _flat(value, sep, False, percent_encoded),
-            )
-        ]
-    return [(percent_encoded(k), percent_encoded(v)) for k, v in pairs]
+        joins = {"spaceDelimited": encode(" "), "pipeDelimited": encode("|")}
+        sep = joins.get(str(style), ",")
+        return [(encode(name), _flat(value, sep, False, encode))]
+    return [(encode(k), encode(v)) for k, v in pairs]
