@@ -170,3 +170,31 @@ it('reads TIME_STYLE on a line across mounts', async () => {
     await ws.close()
   }
 })
+
+// Rows from GNU du 9.7 (debian:stable-slim) over the same tree.
+it.each([
+  [
+    'du -B1 /a/f /a /b/g',
+    '4096\t/a/f\n8192\t/a/d/x\n12288\t/a/d\n4096\t/a/e\n20480\t/a\n4096\t/b/g\n',
+  ],
+  [
+    'du -B1 /a/d /a /b',
+    '8192\t/a/d/x\n12288\t/a/d\n4096\t/a/e\n12288\t/a\n4096\t/b/e\n12288\t/b\n',
+  ],
+  [
+    'du -s -B1 /a/d/x /a/d /a /b/e /b',
+    '8192\t/a/d/x\n4096\t/a/d\n12288\t/a\n4096\t/b/e\n8192\t/b\n',
+  ],
+  ['du --inodes /a/d /a /b', '2\t/a/d/x\n3\t/a/d\n1\t/a/e\n3\t/a\n1\t/b/e\n3\t/b\n'],
+  ['du -B1 /b/e /a/f', '4096\t/b/e\n4096\t/a/f\n'],
+  ['du -l -s -B1 /a/d /a /b', '12288\t/a/d\n24576\t/a\n12288\t/b\n'],
+])('counts a file or folder once over operands on several mounts: %s', async (line, expected) => {
+  const ws = new Workspace({ '/a': new RAMVFS(), '/b': new RAMVFS() }, { mode: MountMode.WRITE })
+  try {
+    await ws.shell('mkdir -p /a/d/x /a/e /b/e; echo hi > /a/f; echo ho > /a/d/x/h; echo yo > /b/g')
+    const io = await ws.shell(line)
+    expect([io.exitCode, io.stdoutText]).toEqual([0, expected])
+  } finally {
+    await ws.close()
+  }
+})

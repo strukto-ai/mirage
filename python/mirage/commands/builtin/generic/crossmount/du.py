@@ -178,6 +178,9 @@ async def run_du(
     done = [(step, io) for step, io, keep in zip(plan, ios, kept) if keep]
     found: list[list[PathRecord]] = [[] for _ in paths]
     present = [False] * len(paths)
+    # The operands that are folders, whose own blocks count with nothing
+    # left below them.
+    folders: list[PathSpec] = []
     merged = IOResult()
     for (index, start), io in done:
         owner = mounts.root_of(start.virtual) if mounts else None
@@ -186,12 +189,16 @@ async def run_du(
             for r in io.records or []
             if mounts is None or mounts.root_of(r.path.virtual) == owner
         ]
-        if start is paths[index]:
-            present[index] = bool(io.records)
-        elif all(
+        # A file walks to itself.
+        folder = all(
             leaf.rstrip("/") != start.virtual.rstrip("/")
             for leaf, _ in leaves_of(owned)
-        ):
+        )
+        if start is paths[index]:
+            present[index] = bool(io.records)
+            if folder:
+                folders.append(start)
+        elif folder:
             # A mount root holding nothing still gets its row, unless
             # the mount is one file (/.bash_history).
             found[index].append(PathRecord(start, index))
@@ -208,15 +215,23 @@ async def run_du(
         _count_once(paths, found, present)
     targets: list[PathSpec] = []
     measured: dict[PathSpec, list[PathRecord]] = {}
+    met: dict[PathSpec, list[str]] = {}
     records: list[PathRecord] = []
     for index, path in enumerate(paths):
         if present[index]:
             target = virtual_key(path)
             targets.append(target)
             measured[target] = found[index]
+            met[target] = [
+                *([path.virtual] if path in folders else []),
+                *(r.path.virtual for r in found[index] if r.size is None),
+            ]
             records += [PathRecord(target, index), *found[index]]
+    directories: list[str] = []
 
     async def entries(path: PathSpec) -> tuple[list[tuple[str, int]], int]:
+        nonlocal directories
+        directories = met[path]
         counted = leaves_of(measured[path])
         return counted, sum(size for _, size in counted)
 
@@ -234,12 +249,7 @@ async def run_du(
         compute_size=size,
         compute_entries=entries,
         flags=rendering,
-        directories=lambda: [
-            r.path.virtual
-            for rows in measured.values()
-            for r in rows
-            if r.size is None
-        ],
+        directories=lambda: directories,
         times=lambda: stamped,
     )
     merged.stderr = out.stderr + await materialize(merged.stderr)

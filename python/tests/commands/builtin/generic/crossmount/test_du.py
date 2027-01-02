@@ -187,3 +187,51 @@ async def test_time_style_reaches_a_line_across_mounts():
         assert all(len(row.split("\t")[1]) == 4 for row in rows)
     finally:
         await ws.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "line,expected",
+    [
+        (
+            "du -B1 /a/f /a /b/g",
+            "4096\t/a/f\n8192\t/a/d/x\n12288\t/a/d\n4096\t/a/e\n"
+            "20480\t/a\n4096\t/b/g\n",
+        ),
+        (
+            "du -B1 /a/d /a /b",
+            "8192\t/a/d/x\n12288\t/a/d\n4096\t/a/e\n12288\t/a\n"
+            "4096\t/b/e\n12288\t/b\n",
+        ),
+        (
+            "du -s -B1 /a/d/x /a/d /a /b/e /b",
+            "8192\t/a/d/x\n4096\t/a/d\n12288\t/a\n4096\t/b/e\n8192\t/b\n",
+        ),
+        (
+            "du --inodes /a/d /a /b",
+            "2\t/a/d/x\n3\t/a/d\n1\t/a/e\n3\t/a\n1\t/b/e\n3\t/b\n",
+        ),
+        (
+            "du -B1 /b/e /a/f",
+            "4096\t/b/e\n4096\t/a/f\n",
+        ),
+        (
+            "du -l -s -B1 /a/d /a /b",
+            "12288\t/a/d\n24576\t/a\n12288\t/b\n",
+        ),
+    ],
+)
+async def test_a_file_or_folder_counts_once_over_operands_on_several_mounts(
+    line, expected
+):
+    # Rows from GNU du 9.7 (debian:stable-slim) over the same tree.
+    ws = Workspace({"/a": RAMVFS(), "/b": RAMVFS()}, mode=MountMode.WRITE)
+    try:
+        await ws.shell(
+            "mkdir -p /a/d/x /a/e /b/e; echo hi > /a/f; "
+            "echo ho > /a/d/x/h; echo yo > /b/g"
+        )
+        io = await ws.shell(line)
+        assert (io.exit_code, await io.stdout_str()) == (0, expected)
+    finally:
+        await ws.close()

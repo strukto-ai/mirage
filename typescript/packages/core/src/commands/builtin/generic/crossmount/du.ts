@@ -170,6 +170,9 @@ export async function runDu(
   })
   const found: PathRecord[][] = paths.map(() => [])
   const present = paths.map(() => false)
+  // The operands that are folders, whose own blocks count with nothing left
+  // below them.
+  const folders = new Set<PathSpec>()
   let merged = new IOResult()
   for (const { step, io } of done) {
     const [index, start] = step
@@ -177,9 +180,12 @@ export async function runDu(
     const owned = (io.records ?? []).filter(
       (r) => mounts === undefined || mounts.rootOf(r.path.virtual) === owner,
     )
+    // A file walks to itself.
+    const folder = leavesOf(owned).every(([leaf]) => stripSlash(leaf) !== stripSlash(start.virtual))
     if (start === paths[index]) {
       present[index] = (io.records ?? []).length > 0
-    } else if (leavesOf(owned).every(([leaf]) => stripSlash(leaf) !== stripSlash(start.virtual))) {
+      if (folder) folders.add(start)
+    } else if (folder) {
       // A mount root holding nothing still gets its row, unless the mount
       // is one file (/.bash_history).
       found[index]?.push({ path: start, run: index })
@@ -197,14 +203,22 @@ export async function runDu(
   }
   if (!view.asBool('count_links')) countOnce(paths, found, present)
   const measured = new Map<PathSpec, PathRecord[]>()
+  const met = new Map<PathSpec, string[]>()
   const records: PathRecord[] = []
   paths.forEach((path, index) => {
     if (!present[index]) return
     const target = virtualKey(path)
-    measured.set(target, found[index] ?? [])
-    records.push({ path: target, run: index }, ...(found[index] ?? []))
+    const rows = found[index] ?? []
+    measured.set(target, rows)
+    met.set(target, [
+      ...(folders.has(path) ? [path.virtual] : []),
+      ...rows.flatMap((r) => (r.size === undefined ? [r.path.virtual] : [])),
+    ])
+    records.push({ path: target, run: index }, ...rows)
   })
+  let directories: readonly string[] = []
   const entries = (path: PathSpec): Promise<[[string, number][], number]> => {
+    directories = met.get(path) ?? []
     const counted = leavesOf(measured.get(path) ?? [])
     return Promise.resolve([counted, counted.reduce((acc, [, size]) => acc + size, 0)])
   }
@@ -222,10 +236,7 @@ export async function runDu(
     undefined,
     null,
     undefined,
-    () =>
-      [...measured.values()].flatMap((rows) =>
-        rows.flatMap((r) => (r.size === undefined ? [r.path.virtual] : [])),
-      ),
+    () => directories,
     undefined,
     undefined,
     () => stamped,
