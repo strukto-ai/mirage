@@ -15,9 +15,14 @@
 
 # Operations one spec may select.
 MAX_OPERATIONS = 1024
-# Schema nodes one operation's params and body may expand to.
-MAX_SCHEMA_NODES = 100_000
-# Schema nodes all selected operations together may expand to.
+# Schema nodes one operation's inputs may take with every type written in
+# place, about 50 KB; one past it keeps each type once under ``$defs``.
+MAX_INLINE_NODES = 2_000
+# Schema nodes one operation's inputs may take in all, and its answer's types.
+MAX_SCHEMA_NODES = 10_000
+MAX_ANSWER_NODES = 500
+# Schema nodes all selected operations' inputs may take together, and their
+# answers.
 MAX_SPEC_NODES = 1_000_000
 # Characters of a string that count as one more schema node.
 NODE_CHARS = 64
@@ -25,6 +30,19 @@ NODE_CHARS = 64
 MAX_SCHEMA_DEPTH = 256
 # Schema keys whose values are instance data, never references.
 LITERAL_KEYS = frozenset({"example", "examples", "default", "const", "enum"})
+# Schema keys that describe a value rather than constrain it.
+ANNOTATION_KEYS = frozenset(
+    {
+        "title",
+        "description",
+        "default",
+        "example",
+        "examples",
+        "deprecated",
+        "readOnly",
+        "writeOnly",
+    }
+)
 # Schema keys whose values map names to schemas, any name allowed.
 MAP_KEYS = frozenset(
     {
@@ -53,6 +71,22 @@ STYLES = {
 JSON_MEDIA = "application/json"
 FORM_MEDIA = "application/x-www-form-urlencoded"
 MULTIPART_MEDIA = "multipart/form-data"
+# The types of text that are not ``text/``, besides those ending ``+xml`` or
+# ``+yaml``.
+TEXT_MEDIA = frozenset(
+    {
+        "application/xml",
+        "application/yaml",
+        "application/x-yaml",
+        "application/ndjson",
+        "application/x-ndjson",
+        "application/jsonl",
+        "application/json-seq",
+        "application/javascript",
+        "application/graphql",
+        "application/sql",
+    }
+)
 # What a raw body whose media type is a range (``*/*``, ``image/*``) is
 # sent as.
 OCTET_MEDIA = "application/octet-stream"
@@ -117,3 +151,6 @@ TOTAL_KEYS = frozenset(
 )
 # A cookie's name: an RFC 6265 token.
 COOKIE_NAME = r"[!#$%&'*+\-.^_`|~0-9A-Za-z]+"
+# A property name every tool API takes: Claude's allows no other, and Claude
+# Code drops a tool that has one.
+SAFE_NAME = r"[a-zA-Z0-9_.-]{1,64}"

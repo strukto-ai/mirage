@@ -585,13 +585,50 @@ describe('requestOf beyond JSON and forms', () => {
     expect([request.jsonBody, request.form, request.raw]).toEqual([null, null, null])
   })
 
-  it('sends the raw bytes given for a body of another type', () => {
-    const op = one({
-      '/blob': { put: { summary: 's', requestBody: { content: { 'image/*': {} } } } },
+  const whole = { key: 'body', location: 'body_whole', name: 'body', explode: false }
+
+  function raw(media: string, required: boolean, schema?: Doc): OpenAPIOperation {
+    const content = { [media]: schema === undefined ? {} : { schema } }
+    const requestBody = { content, required, description: 'What to store.' }
+    return one({ '/blob': { put: { summary: 's', requestBody } } })
+  }
+
+  it.each([
+    ['image/*', 'application/octet-stream'],
+    ['application/pdf', 'application/pdf'],
+  ])('takes a file for a %s body, or standard input', (media, sent) => {
+    const op = raw(media, false, { type: 'string', format: 'binary' })
+    expect([op.body, op.bindings]).toEqual([media, [{ ...whole, style: 'file' }]])
+    expect(op.inputSchema).toEqual({
+      type: 'object',
+      properties: {
+        body: {
+          type: 'string',
+          description: `What to store. Sent as ${sent}. (a workspace file)`,
+        },
+      },
     })
-    expect([op.body, op.bindings]).toEqual(['image/*', []])
+    const files = { body: [['a.png', bytes('PNG')] as const] }
+    expect(requestOf(op, { body: '/a.png' }, files).raw).toEqual(bytes('PNG'))
     expect(requestOf(op, {}, {}, bytes('PNG')).raw).toEqual(bytes('PNG'))
     expect(requestOf(op, {}).raw).toBeNull()
+  })
+
+  it.each([
+    'text/csv',
+    'application/xml',
+    'application/rss+xml; charset=utf-8',
+    'application/yaml',
+  ])('takes the text of a %s body', (media) => {
+    const op = raw(media, true, { type: 'object', properties: { a: {} } })
+    expect([op.body, op.bindings]).toEqual([media, [{ ...whole, style: null }]])
+    expect(op.inputSchema.properties).toEqual({
+      body: { type: 'string', description: `What to store. Sent as ${media}.` },
+    })
+    expect(requestOf(op, { body: 'é,1' }).raw).toEqual(bytes('é,1'))
+    expect(requestOf(op, {}, {}, bytes('a,1')).raw).toEqual(bytes('a,1'))
+    expect(() => requestOf(op, {})).toThrow("missing 'body'")
+    expect(() => requestOf(op, { body: null })).toThrow("missing 'body'")
   })
 
   it('prefers JSON over multipart and multipart over raw', () => {

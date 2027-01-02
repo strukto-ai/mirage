@@ -29,13 +29,18 @@ from mirage.utils.encoding import percent_encoded
 
 
 def requires_cli(operation: OpenAPIOperation) -> bool:
-    """Whether the operation takes workspace files or standard input.
+    """Whether the operation takes workspace files, which only its command
+    reads.
 
     Args:
         operation (OpenAPIOperation): the selected operation.
     """
-    return body_kind(operation.body) == "raw" or any(
-        binding.style == "file" for binding in operation.bindings
+    return any(binding.style == "file" for binding in operation.bindings)
+
+
+def _is_whole(operation: OpenAPIOperation, key: str) -> bool:
+    return any(
+        b.location == "body_whole" and b.key == key for b in operation.bindings
     )
 
 
@@ -43,7 +48,7 @@ def request_of(
     operation: OpenAPIOperation,
     arguments: Mapping[str, JsonValue],
     files: Mapping[str, Sequence[tuple[str, bytes]]] | None = None,
-    raw: bytes | None = None,
+    stdin: bytes | None = None,
 ) -> OpenAPIRequest:
     """Split a command's JSON object into the request it describes.
 
@@ -61,15 +66,17 @@ def request_of(
     as compact JSON text; cookies go in one ``Cookie`` header, each value
     percent-encoded. A multipart body sends a part per field: a file
     field's files from ``files``, a list of scalars as one part an item,
-    an object as a JSON part; any other body type sends ``raw``.
+    an object as a JSON part; any other body type sends its file's bytes
+    or its text, else ``stdin``.
 
     Args:
         operation (OpenAPIOperation): the operation.
         arguments (Mapping[str, JsonValue]): the command's object.
         files (Mapping[str, Sequence[tuple[str, bytes]]] | None): each
             file field's files, by key, as name and bytes.
-        raw (bytes | None): the body of an operation whose media type is
-            neither JSON, a form nor multipart; None sends none.
+        stdin (bytes | None): standard input, the body of an operation
+            whose media type is neither JSON, a form nor multipart where
+            the command's object gives none.
 
     Raises:
         ValueError: a key no binding takes, a required key missing, a path
@@ -89,6 +96,8 @@ def request_of(
     required = operation.input_schema.get("required")
     properties = operation.input_schema.get("properties")
     for name in map(str, required) if isinstance(required, list) else ():
+        if kind == "raw" and stdin is not None and _is_whole(operation, name):
+            continue
         prop = properties.get(name) if isinstance(properties, dict) else None
         if (
             name not in arguments
@@ -147,6 +156,9 @@ def request_of(
             path, tuple(query), headers, None, None, parts=parts
         )
     if kind == "raw":
+        raw = stdin if whole is None else value_text(whole).encode()
+        if files:
+            raw = next(iter(files.values()))[0][1]
         return OpenAPIRequest(path, tuple(query), headers, None, None, raw=raw)
     if is_form(operation.body) and payload is not None:
         if not isinstance(payload, dict):

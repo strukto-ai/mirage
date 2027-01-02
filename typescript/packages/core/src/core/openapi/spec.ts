@@ -17,26 +17,51 @@ import { asArray, isRecord, pickString, asObject } from '../../utils/records.ts'
 import { slug } from '../../utils/naming.ts'
 import {
   COOKIE_NAME,
-  LITERAL_KEYS,
-  MAP_KEYS,
-  MAX_SCHEMA_DEPTH,
-  MAX_SCHEMA_NODES,
+  MAX_ANSWER_NODES,
   MAX_OPERATIONS,
+  MAX_SCHEMA_NODES,
   MAX_SPEC_NODES,
   METHODS,
-  NODE_CHARS,
   RESERVED_HEADERS,
   STYLES,
 } from './constants.ts'
 import { OpenAPISpecError } from './errors.ts'
 import { isForm } from './form.ts'
-import { baseOf, bodyKind } from './media.ts'
+import { baseOf, bodyKind, isText, sentType } from './media.ts'
+import { resolved } from './pointer.ts'
+import { readSchemas, safeNames, type SchemaReader, TooLarge } from './schema.ts'
+import { answerContent, upgraded } from './swagger.ts'
 import type { Location, OpenAPIOperation, OpenAPISource } from './types.ts'
 import { getLogger } from '../../utils/log.ts'
-import { codePointCount } from '../../stdlib/str.ts'
 
-type Found = readonly [string, string, JsonObject, JsonObject]
-type Entry = [string, Location, string, JsonValue, boolean]
+/** One operation the document holds, its path item's references followed, under the command name it gets. */
+interface Found {
+  readonly name: string
+  readonly path: string
+  readonly method: string
+  readonly item: JsonObject
+  readonly op: JsonObject
+}
+
+/** The body an operation sends: its media type, that type's schema as read, and how each field is encoded. */
+interface Body {
+  readonly media: string
+  readonly schema: JsonObject
+  readonly encoding: JsonObject
+  readonly required: boolean
+}
+
+/** One input of a command: where it goes, and its schema. */
+interface Entry {
+  key: string
+  readonly location: Location
+  readonly name: string
+  readonly schema: JsonObject
+  readonly required: boolean
+  readonly style: string | null
+  readonly explode: boolean
+  readonly contentType?: string
+}
 
 /** A string as it is, a number or boolean printed, anything else empty. */
 function textOf(value: unknown): string {
@@ -95,26 +120,35 @@ export function commandName(
   return name !== '' ? name : slug(`${method} ${path}`)
 }
 
+/** Whether a document is Swagger 2.0, whose version YAML may read as a number. Throws OpenAPISpecError for one that is not OpenAPI 3 either. */
+function isSwagger(document: JsonObject): boolean {
+  if (textOf(document.openapi).startsWith('3.')) return false
+  if (/^2(?:\.0)?$/.test(textOf(document.swagger))) return true
+  throw new OpenAPISpecError('not an OpenAPI 3 or Swagger 2.0 document')
+}
+
 /**
- * The operations of an OpenAPI 3 document as commands. With neither `tags`
- * nor `operations` every operation is selected; with either, the union of
- * what they select.
+ * The operations of an OpenAPI 3 or Swagger 2.0 document as commands. With
+ * neither `tags` nor `operations` every operation is selected; with either,
+ * the union of what they select.
  *
- * Under `unsupported: 'skip'` an operation that cannot become a command (no
- * description, servers of its own, a body or parameter the CLI cannot send,
- * or one `check` turns down) is left out and why is logged; under `'refuse'`
- * the spec is refused over it. `check` says why an operation still cannot
- * become a command, such as an input with no option name of its own; null
- * takes every one.
+ * Under `unsupported: 'skip'` an operation that cannot become a command
+ * (servers of its own, a body or parameter the CLI cannot send, a `$ref` to
+ * nothing, or one `check` turns down) is left out and why is logged; under
+ * `'refuse'` the spec is refused over it. `check` says why an operation still
+ * cannot become a command, such as an input with no option name of its own;
+ * null takes every one.
  *
  * `baseUrl` is where every call goes; an operation whose own servers include
- * it is not left out for naming them.
+ * it is not left out for naming them. `supplied` holds what every call
+ * already carries, each as its place and lower-case name (`header x-api-key`),
+ * which no command then asks for.
  *
- * Throws OpenAPISpecError: not an OpenAPI 3 document, a selection that is
- * empty, unknown or too large, a `$ref` outside the document or to nothing,
- * an operation named in `operations` that cannot become a command, any that
- * cannot under `'refuse'`, no selected operation that can, or selected
- * operations whose schemas together expand past `MAX_SPEC_NODES`.
+ * Throws OpenAPISpecError: not such a document, a selection that is empty,
+ * unknown or too large, an operation named in `operations` that cannot become
+ * a command, any that cannot under `'refuse'`, no selected operation that can,
+ * or selected operations whose schemas together take more than
+ * `MAX_SPEC_NODES`.
  */
 export function buildSource(
   document: JsonObject,
@@ -123,16 +157,15 @@ export function buildSource(
   baseUrl: string | null = null,
   unsupported: 'skip' | 'refuse' = 'skip',
   check: ((operation: OpenAPIOperation) => string | null) | null = null,
+  supplied: ReadonlySet<string> = new Set(),
 ): OpenAPISource {
-  const version = document.openapi
-  if (typeof version !== 'string' || !version.startsWith('3.')) {
-    if ('swagger' in document) {
-      throw new OpenAPISpecError('Swagger 2.0 is not supported; convert the spec to OpenAPI 3')
-    }
-    throw new OpenAPISpecError('not an OpenAPI 3 document')
-  }
-  const selected = select(found(document), tags, operations)
-  if (selected.length === 0) throw new OpenAPISpecError('no operations selected')
+  const swagger = isSwagger(document)
+  const [all, broken] = found(document)
+  const everything = tags === null && operations === null
+  const selected = everything ? all : select(all, tags, operations)
+  const skipped = everything ? broken : []
+  if (selected.length === 0 && skipped.length === 0)
+    throw new OpenAPISpecError('no operations selected')
   if (selected.length > MAX_OPERATIONS) {
     throw new OpenAPISpecError(
       `more than ${String(MAX_OPERATIONS)} operations selected; narrow them with tags or operations`,
@@ -140,35 +173,25 @@ export function buildSource(
   }
   const wanted = new Set(operations ?? [])
   const built: OpenAPIOperation[] = []
-  const skipped: [string, string][] = []
-  let spent = 0
-  let outputBudget = MAX_SPEC_NODES
-  for (const [path, method, item, op] of selected) {
-    const name = commandName(pickString(op, 'operationId'), method, path)
-    const budget = { left: MAX_SCHEMA_NODES }
-    let made = commandOf(document, baseUrl, name, path, method, item, op, budget)
-    spent += MAX_SCHEMA_NODES - budget.left
-    if (typeof made !== 'string' && check !== null) made = check(made) ?? made
-    if (spent > MAX_SPEC_NODES) {
+  const inputs = { left: MAX_SPEC_NODES }
+  const answers = { left: MAX_SPEC_NODES }
+  for (const one of selected) {
+    let made = commandOf(document, swagger, baseUrl, supplied, one, inputs)
+    if (inputs.left < 0) {
       throw new OpenAPISpecError(
         `the selected operations' schemas expand past ${String(MAX_SPEC_NODES)} nodes; narrow them with tags or operations`,
       )
     }
+    if (typeof made !== 'string' && check !== null) made = check(made) ?? made
     if (typeof made !== 'string') {
-      if (outputBudget > 0) {
-        const before = Math.min(outputBudget, MAX_SCHEMA_NODES)
-        const budget = { left: before }
-        const outputSchema = responseSchema(document, op, budget)
-        outputBudget -= before - budget.left
-        if (outputSchema) made = { ...made, outputSchema }
-      }
-      built.push(made)
+      const outputSchema = answerSchema(document, swagger, one.op, answers)
+      built.push(outputSchema === null ? made : { ...made, outputSchema })
       continue
     }
-    if (namesOf(op, method, path).some((known) => wanted.has(known))) {
-      throw new OpenAPISpecError(`operation '${name}' cannot become a command: ${made}`)
+    if (namesOf(one).some((known) => wanted.has(known))) {
+      throw new OpenAPISpecError(`operation '${one.name}' cannot become a command: ${made}`)
     }
-    skipped.push([name, made])
+    skipped.push([one.name, made])
   }
   const problems = skipped.map(([skip, reason]) => `${skip} (${reason})`).join(', ')
   if (built.length === 0) {
@@ -181,121 +204,79 @@ export function buildSource(
   return { title: textOf(asObject(document.info).title), operations: built }
 }
 
-/** Read one unambiguous JSON success schema without requiring it for CLI use. */
-function responseSchema(
+/**
+ * The schema of an operation's one JSON success answer, for whoever reads the
+ * tool's types; null for an answer that is ambiguous, or whose type the
+ * document does not hold.
+ */
+function answerSchema(
   document: JsonObject,
+  swagger: boolean,
   op: JsonObject,
   budget: { left: number },
 ): Record<string, JsonValue> | null {
-  const replies = Object.entries(asObject(op.responses)).filter(([key]) =>
+  const answers = Object.entries(asObject(op.responses)).filter(([key]) =>
     /^2(?:[0-9]{2}|XX)$/.test(key),
   )
-  if (replies.length !== 1) return null
-  let reply: JsonObject
+  if (answers.length !== 1) return null
   try {
-    reply = asObject(expand(document, replies[0]?.[1], [], budget))
+    const answer = resolved(document, answers[0]?.[1])
+    const content = swagger ? answerContent(document, op, answer) : asObject(answer.content)
+    const [media, ...others] = Object.entries(content)
+    if (media === undefined || others.length > 0 || bodyKind(media[0]) !== 'json') return null
+    const { schema } = asObject(media[1])
+    if (!isRecord(schema)) return null
+    resolved(document, schema)
+    const limit = Math.min(MAX_ANSWER_NODES, budget.left)
+    return readSchemas(document, 'writeOnly', budget, limit, (reader) =>
+      withDefinitions(reader.read(schema, 1), reader),
+    )
   } catch (error) {
     if (!(error instanceof OpenAPISpecError || error instanceof TooLarge)) throw error
-    logger.debug?.('skipping unsupported OpenAPI response schema')
+    logger.debug?.(`leaving out the schema of an answer: ${error.message}`)
     return null
   }
-  const content = Object.entries(asObject(reply.content))
-  if (content.length !== 1 || !content[0] || bodyKind(content[0][0]) !== 'json') return null
-  const { schema } = asObject(content[0][1])
-  if (!isRecord(schema)) return null
-  if (textOf(document.openapi).startsWith('3.0.')) normalizeV30(schema, false)
-  return schema as Record<string, JsonValue>
 }
 
-/** Translate OpenAPI 3.0 keywords, retaining explicit nulls through JSON body options. */
-function normalizeV30(schema: unknown, jsonBody: boolean): void {
-  if (!isRecord(schema)) return
-  if (schema.nullable === true && typeof schema.type === 'string') {
-    if (jsonBody && !('anyOf' in schema)) {
-      schema.anyOf = [{ type: schema.type }, { const: null }]
-      delete schema.type
-    } else {
-      schema.type = [schema.type, 'null']
-    }
-  }
-  delete schema.nullable
-  for (const [bound, exclusive] of [
-    ['minimum', 'exclusiveMinimum'],
-    ['maximum', 'exclusiveMaximum'],
-  ] as const) {
-    if (typeof schema[exclusive] !== 'boolean') continue
-    if (schema[exclusive] && bound in schema) {
-      schema[exclusive] = schema[bound]
-      Reflect.deleteProperty(schema, bound)
-    } else {
-      Reflect.deleteProperty(schema, exclusive)
-    }
-  }
-  for (const child of Object.values(asObject(schema.properties))) normalizeV30(child, jsonBody)
-  for (const key of ['items', 'additionalProperties', 'not']) {
-    if (key in schema) normalizeV30(schema[key], jsonBody)
-  }
-  for (const key of ['allOf', 'oneOf', 'anyOf']) {
-    for (const child of asArray(schema[key])) normalizeV30(child, jsonBody)
-  }
+/** A schema with the types it refers to under `$defs`. */
+function withDefinitions(schema: JsonObject, reader: SchemaReader): Record<string, JsonValue> {
+  const defs = reader.definitions()
+  const made = Object.keys(defs).length > 0 ? { ...schema, $defs: defs } : schema
+  return made as Record<string, JsonValue>
 }
 
-/** The command an operation becomes, or why it cannot become one; expanding its schemas spends `budget`. */
+/** The command an operation becomes, or why it cannot become one; its schemas are charged to `budget`. */
 function commandOf(
   document: JsonObject,
+  swagger: boolean,
   baseUrl: string | null,
-  name: string,
-  path: string,
-  method: string,
-  item: JsonObject,
-  op: JsonObject,
+  supplied: ReadonlySet<string>,
+  one: Found,
   budget: { left: number },
 ): OpenAPIOperation | string {
-  const text = [textOf(op.summary).trim(), textOf(op.description).trim()]
-    .filter((part) => part !== '')
-    .join('\n')
-  if (text === '') return 'no description'
-  if (ownServers(document, item, op, baseUrl)) return 'names its own servers'
-  let params: JsonObject[]
-  let body: JsonObject
-  try {
-    params = paramsOf(document, item, op, budget)
-    body = asObject(expand(document, op.requestBody ?? {}, [], budget))
-  } catch (error) {
-    if (!(error instanceof TooLarge)) throw error
-    return error.message
-  }
-  params.push(...undeclared(path, params))
+  const { path, method, item } = one
   const verb = method.toUpperCase()
-  const content =
-    (verb === 'GET' || verb === 'HEAD') &&
-    body.required !== true &&
-    !Object.values(asObject(body.content)).some((media) => isRecord(media) && 'schema' in media)
-      ? {}
-      : asObject(body.content)
-  const reason = unsendable(method, path, params, content)
-  if (reason !== null) return reason
-  const made = operation(
-    name,
-    pickString(op, 'operationId'),
-    text,
-    method,
-    path,
-    params,
-    body,
-    content,
-    textOf(document.openapi).startsWith('3.0.'),
-  )
-  const keys = made.bindings.map((binding) => binding.key)
-  const doubled = keys.find((key, index) => keys.indexOf(key) !== index)
-  if (doubled !== undefined) return `two inputs become '${doubled}'`
-  return made
+  if (ownServers(document, item, one.op, baseUrl)) return 'names its own servers'
+  try {
+    const op = swagger ? upgraded(document, item, one.op) : one.op
+    const params = paramsOf(document, swagger ? {} : item, op, supplied)
+    params.push(...undeclared(path, params))
+    const request = resolved(document, op.requestBody ?? {})
+    return readSchemas(document, 'readOnly', budget, MAX_SCHEMA_NODES, (reader) => {
+      const body = bodyOf(verb, request, reader)
+      const reason = unsendable(verb, path, params, body)
+      return reason ?? operationOf(one, inputsOf(params, body, reader), body, reader)
+    })
+  } catch (error) {
+    if (error instanceof TooLarge || error instanceof OpenAPISpecError) return error.message
+    throw error
+  }
 }
 
 /** What `operations` may call an operation: its command name, and its operationId when it has one. */
-function namesOf(op: JsonObject, method: string, path: string): string[] {
+function namesOf({ name, op }: Found): string[] {
   const id = pickString(op, 'operationId')
-  return [commandName(id, method, path), ...(id === null ? [] : [id])]
+  return [name, ...(id === null ? [] : [id])]
 }
 
 /**
@@ -321,42 +302,46 @@ function ownServers(
   return servers.some((server) => !isRecord(server) || !shared.has(textOf(server.url)))
 }
 
-/** A referenced path item, its chain of references followed and its operations left as written. */
-function pathItem(
-  document: JsonObject,
-  item: JsonObject,
-  seen: readonly string[] = [],
-): JsonObject {
-  const ref = item.$ref
-  if (typeof ref !== 'string' || !ref.startsWith('#/')) {
-    throw new OpenAPISpecError(`only local $ref is supported: '${textOf(ref)}'`)
-  }
-  if (seen.includes(ref)) {
-    throw new OpenAPISpecError(`path item $ref '${seen[0] ?? ref}' refers back to itself`)
-  }
-  const found = pointer(document, ref)
-  if (!isRecord(found)) throw new OpenAPISpecError(`$ref '${ref}' is not a path item`)
-  const target = '$ref' in found ? pathItem(document, found, [...seen, ref]) : found
-  const rest = Object.fromEntries(Object.entries(item).filter(([key]) => key !== '$ref'))
-  return { ...target, ...rest }
-}
-
-function found(document: JsonObject): Found[] {
-  const out: Found[] = []
-  for (const [path, item] of Object.entries(asObject(document.paths))) {
+/**
+ * Every operation of a document in its order, and each path it cannot read,
+ * with why. An operation whose command name another already took is named by
+ * its method and path instead.
+ */
+function found(document: JsonObject): [Found[], [string, string][]] {
+  const out: Omit<Found, 'name'>[] = []
+  const broken: [string, string][] = []
+  for (const [path, raw] of Object.entries(asObject(document.paths))) {
     if (path.startsWith('x-')) continue
-    if (!isRecord(item)) throw new OpenAPISpecError(`path '${path}' is not a mapping`)
-    const resolved = '$ref' in item ? pathItem(document, item) : item
-    for (const method of METHODS) {
-      const op = resolved[method]
-      if (op === undefined || op === null) continue
-      if (!isRecord(op)) {
-        throw new OpenAPISpecError(`${method.toUpperCase()} ${path} is not an operation`)
+    try {
+      const item = resolved(document, raw)
+      for (const method of METHODS) {
+        const op = item[method]
+        if (isRecord(op)) out.push({ path, method, item, op })
+        else if (op !== undefined && op !== null)
+          broken.push([`${method.toUpperCase()} ${path}`, 'not a mapping'])
       }
-      out.push([path, method, resolved, op])
+    } catch (error) {
+      if (!(error instanceof OpenAPISpecError)) throw error
+      broken.push([path, error.message])
     }
   }
-  return out
+  const names = out.map(({ op, method, path }) =>
+    commandName(pickString(op, 'operationId'), method, path),
+  )
+  const taken = new Set(names)
+  const given = new Set<string>()
+  const all = out.map((one, index): Found => {
+    let name = names[index] ?? ''
+    if (given.has(name)) {
+      const own = slug(`${one.method} ${one.path}`)
+      name = own
+      for (let count = 2; taken.has(name); count += 1) name = `${own}-${String(count)}`
+      taken.add(name)
+    }
+    given.add(name)
+    return { ...one, name }
+  })
+  return [all, broken]
 }
 
 function select(
@@ -364,17 +349,15 @@ function select(
   tags: readonly string[] | null,
   operations: readonly string[] | null,
 ): Found[] {
-  if (tags === null && operations === null) return all
   const wanted = new Set(operations ?? [])
   const tagged = new Set(tags ?? [])
   const known = new Set<string>()
   const seenTags = new Set<string>()
   const out: Found[] = []
   for (const entry of all) {
-    const [path, method, , op] = entry
-    const names = namesOf(op, method, path)
+    const names = namesOf(entry)
     for (const name of names) known.add(name)
-    const opTags = asArray(op.tags).map(textOf)
+    const opTags = asArray(entry.op.tags).map(textOf)
     for (const tag of opTags) seenTags.add(tag)
     const hit = names.some((name) => wanted.has(name)) || opTags.some((tag) => tagged.has(tag))
     if (hit) out.push(entry)
@@ -388,20 +371,24 @@ function select(
   return out
 }
 
+/** An operation's parameters and its path's, references followed, less the headers a client sets itself and what every call already carries. */
 function paramsOf(
   document: JsonObject,
   item: JsonObject,
   op: JsonObject,
-  budget: { left: number },
+  supplied: ReadonlySet<string>,
 ): JsonObject[] {
   const merged = new Map<string, JsonObject>()
   for (const raw of [...asArray(item.parameters), ...asArray(op.parameters)]) {
-    const param = asObject(expand(document, raw, [], budget))
+    const param = resolved(document, raw)
     merged.set(JSON.stringify([textOf(param.in), textOf(param.name)]), param)
   }
-  return [...merged.values()].filter(
-    (param) => !(param.in === 'header' && RESERVED_HEADERS.has(textOf(param.name).toLowerCase())),
-  )
+  return [...merged.values()].filter((param) => {
+    const name = textOf(param.name)
+    if (param.in !== 'header') return !supplied.has(`${textOf(param.in)} ${name}`)
+    const header = name.toLowerCase()
+    return !RESERVED_HEADERS.has(header) && !supplied.has(`header ${header}`)
+  })
 }
 
 /**
@@ -425,13 +412,28 @@ function undeclared(path: string, params: JsonObject[]): JsonObject[] {
 }
 
 /**
- * The body media type the CLI sends: JSON or a form first, then multipart,
- * then the first of any other type, whose bytes come from standard input.
+ * The body an operation sends, its schema read: JSON or a form first, then
+ * multipart, then the first of any other type. Null for none, as is an
+ * optional one on GET or HEAD with no schema (GitHub's `repos-get-content`).
  */
-function mediaOf(content: JsonObject): [string, JsonObject] | null {
+function bodyOf(verb: string, request: JsonObject, reader: SchemaReader): Body | null {
+  const content = Object.entries(asObject(request.content)).map(
+    ([media, value]) => [media, asObject(value)] as const,
+  )
+  const required = request.required === true
+  if (
+    ['GET', 'HEAD'].includes(verb) &&
+    !required &&
+    !content.some(([, value]) => 'schema' in value)
+  )
+    return null
   for (const wanted of [['json', 'form'], ['multipart'], ['raw']]) {
-    for (const [media, value] of Object.entries(content)) {
-      if (wanted.includes(bodyKind(media) ?? '')) return [media, asObject(value)]
+    for (const [media, value] of content) {
+      const kind = bodyKind(media) ?? ''
+      if (!wanted.includes(kind)) continue
+      const described = { description: request.description, ...asObject(value.schema) }
+      const schema = kind === 'raw' ? described : reader.read(value.schema, 1, kind === 'json')
+      return { media, schema, encoding: asObject(value.encoding), required }
     }
   }
   return null
@@ -482,17 +484,14 @@ function isFile(schema: unknown): boolean {
  * Why an operation cannot be sent as written, or null; fetch sends neither
  * TRACE nor a body on GET or HEAD, so neither host does, unless that body is a
  * form that can carry no field: no properties and `additionalProperties: false`,
- * as Stripe declares on every GET, which sends nothing. An optional GET or HEAD
- * body with no schema (GitHub's `repos-get-content`) is read as none before
- * this check.
+ * as Stripe declares on every GET, which sends nothing.
  */
 function unsendable(
-  method: string,
+  verb: string,
   path: string,
-  params: JsonObject[],
-  content: JsonObject,
+  params: readonly JsonObject[],
+  body: Body | null,
 ): string | null {
-  const verb = method.toUpperCase()
   if (verb === 'TRACE') return 'TRACE method'
   if (!path.startsWith('/')) return `path '${path}' does not start with /`
   for (const param of params) {
@@ -519,34 +518,23 @@ function unsendable(
       return `parameter '${name}' in ${textOf(param.in)} uses style '${style}'`
     }
   }
-  const media = mediaOf(content)
-  if (media !== null && (verb === 'GET' || verb === 'HEAD')) {
-    const schema = asObject(media[1].schema)
+  if (body === null) return null
+  const { media, schema, encoding } = body
+  if (verb === 'GET' || verb === 'HEAD') {
     const empty =
       Object.keys(asObject(schema.properties)).length === 0 && schema.additionalProperties === false
-    if (!(isForm(media[0]) && flattens(schema) && empty)) return `body on ${verb}`
+    if (!(isForm(media) && flattens(schema) && empty)) return `body on ${verb}`
   }
-  if (
-    media !== null &&
-    bodyKind(media[0]) === 'multipart' &&
-    !flattens(asObject(media[1].schema))
-  ) {
+  if (bodyKind(media) === 'multipart' && !flattens(schema)) {
     return 'multipart body that is not an object of named fields'
   }
-  if (
-    media !== null &&
-    isForm(media[0]) &&
-    (asObject(media[1].schema).type ?? 'object') !== 'object'
-  ) {
-    return 'form body that is not an object'
-  }
-  if (media !== null && isForm(media[0])) {
-    for (const [prop, encoding] of Object.entries(asObject(media[1].encoding))) {
-      const [style, explode] = styleOf({ in: 'query', ...asObject(encoding) })
-      if (STYLES.query?.has(style) !== true) return `form field '${prop}' uses style '${style}'`
-      if ((style !== 'form' || !explode) && !flattens(asObject(media[1].schema))) {
-        return `form field '${prop}' sets an encoding on a body taken whole`
-      }
+  if (!isForm(media)) return null
+  if ((schema.type ?? 'object') !== 'object') return 'form body that is not an object'
+  for (const [prop, written] of Object.entries(encoding)) {
+    const [style, explode] = styleOf({ in: 'query', ...asObject(written) })
+    if (STYLES.query?.has(style) !== true) return `form field '${prop}' uses style '${style}'`
+    if ((style !== 'form' || !explode) && !flattens(schema)) {
+      return `form field '${prop}' sets an encoding on a body taken whole`
     }
   }
   return null
@@ -579,232 +567,112 @@ function styleOf(param: JsonObject): [string, boolean] {
   return [style, typeof param.explode === 'boolean' ? param.explode : style === 'form']
 }
 
-function operation(
-  name: string,
-  operationId: string | null,
-  text: string,
-  method: string,
-  path: string,
-  params: JsonObject[],
-  body: JsonObject,
-  content: JsonObject,
-  openapi30: boolean,
-): OpenAPIOperation {
-  const styles = new Map<string, [string, boolean]>(
-    params.map((param) => [`${textOf(param.in)} ${textOf(param.name)}`, styleOf(param)]),
-  )
-  let entries: Entry[] = params.map((param) => {
+/** What an operation takes: each parameter, then each property of a body that has its own, or else the whole body. */
+function inputsOf(params: readonly JsonObject[], body: Body | null, reader: SchemaReader): Entry[] {
+  const entries = params.map((param): Entry => {
     const written = paramContent(param)
-    let schema: JsonObject = { ...asObject(written === null ? param.schema : written[1].schema) }
-    if (written !== null && bodyKind(written[0]) !== 'json') schema = { type: 'string' }
+    const [style, explode] = styleOf(param)
+    const schema =
+      written !== null && bodyKind(written[0]) !== 'json'
+        ? { type: 'string' }
+        : reader.read(written === null ? param.schema : written[1].schema)
+    const name = textOf(param.name)
+    const location = textOf(param.in) as Location
     if (textOf(param.description) !== '') schema.description = param.description
-    return [
-      textOf(param.name),
-      textOf(param.in) as Location,
-      textOf(param.name),
-      schema as JsonValue,
-      param.required === true || param.in === 'path',
-    ]
+    const required = param.required === true || location === 'path'
+    return { key: name, location, name, schema, required, style, explode }
   })
-  const media = mediaOf(content)
-  if (media !== null && isForm(media[0])) {
-    for (const [prop, encoding] of Object.entries(asObject(media[1].encoding))) {
-      styles.set(`body ${prop}`, styleOf({ in: 'query', ...asObject(encoding) }))
-    }
+  if (body === null) return entries
+  const { media, schema, encoding, required } = body
+  const kind = bodyKind(media)
+  if (kind === 'raw' || !flattens(schema)) {
+    const whole = { key: 'body', location: 'body_whole', name: 'body', required } as const
+    entries.push(
+      kind === 'raw'
+        ? { ...whole, schema: rawInput(body), style: isText(media) ? null : 'file', explode: false }
+        : { ...whole, schema, style: null, explode: false },
+    )
+    return entries
   }
-  const partTypes = new Map<string, string>()
-  if (media !== null && bodyKind(media[0]) === 'multipart') {
-    const encodings = asObject(media[1].encoding)
-    for (const [prop, value] of Object.entries(asObject(asObject(media[1].schema).properties))) {
-      if (isFile(value)) styles.set(`body ${prop}`, ['file', false])
-      const type = partType(encodings[prop])
-      if (type !== null) partTypes.set(prop, type)
+  const wanted = new Set(required ? asArray(schema.required).map(textOf) : [])
+  for (const [name, value] of Object.entries(asObject(schema.properties))) {
+    const own = { key: name, location: 'body', name, required: wanted.has(name) } as const
+    const prop = asObject(value)
+    if (kind === 'form') {
+      const [style, explode] = styleOf({ in: 'query', ...asObject(encoding[name]) })
+      entries.push({ ...own, schema: prop, style, explode })
+      continue
     }
+    const contentType = kind === 'multipart' ? partType(encoding[name]) : null
+    const typed = contentType === null ? {} : { contentType }
+    const file = kind === 'multipart' && isFile(prop)
+    const schema = file ? { ...prop, description: fileNote(prop.description) } : prop
+    entries.push({ ...own, schema, style: file ? 'file' : null, explode: false, ...typed })
   }
-  if (media !== null && bodyKind(media[0]) !== 'raw') {
-    const schema = asObject(media[1].schema)
-    const needed = body.required === true
-    if (flattens(schema)) {
-      const wanted = new Set(needed ? asArray(schema.required).map(textOf) : [])
-      for (const [prop, value] of Object.entries(asObject(schema.properties))) {
-        entries.push([prop, 'body', prop, value as JsonValue, wanted.has(prop)])
-      }
-    } else {
-      entries.push(['body', 'body_whole', 'body', schema as JsonValue, needed])
-    }
-  }
-  if (openapi30) {
-    const json = media !== null && !isForm(media[0])
-    for (const [, location, own, schema] of entries) {
-      if (styles.get(`${location} ${own}`)?.[0] === 'file') {
-        if (isRecord(schema)) delete schema.nullable
-        continue
-      }
-      normalizeV30(schema, json && (location === 'body' || location === 'body_whole'))
-    }
-  }
-  const counts = new Map<string, number>()
-  for (const [key] of entries) counts.set(key, (counts.get(key) ?? 0) + 1)
-  entries = entries.map(([key, location, own, schema, required]) => [
-    (counts.get(key) ?? 0) > 1 && location !== 'body' && location !== 'body_whole'
-      ? `${key}__${location}`
-      : key,
-    location,
-    own,
-    schema,
-    required,
-  ])
-  const inputSchema: Record<string, JsonValue> = {
+  return entries
+}
+
+/** A file input's description, which says the value is a path. */
+function fileNote(description: unknown): string {
+  return `${textOf(description)} (a workspace file)`.trim()
+}
+
+/** The input a body of any other type becomes: its text, or the workspace file that holds its bytes. */
+function rawInput({ media, schema }: Body): JsonObject {
+  const about = `${textOf(schema.description)} Sent as ${sentType(media)}.`.trim()
+  return { type: 'string', description: isText(media) ? about : fileNote(about) }
+}
+
+/** The command an operation's inputs make. Each input is keyed by its own name, or one that names its place, or that every tool API takes, where that will not do. */
+function operationOf(
+  { name, op, method, path }: Found,
+  entries: readonly Entry[],
+  body: Body | null,
+  reader: SchemaReader,
+): OpenAPIOperation | string {
+  const verb = method.toUpperCase()
+  const text = [textOf(op.summary).trim(), textOf(op.description).trim()]
+    .filter((part) => part !== '')
+    .join('\n')
+  const inBody = (entry: Entry): boolean =>
+    entry.location === 'body' || entry.location === 'body_whole'
+  const own = entries.map((entry) => entry.name)
+  const keys = entries.map((entry) =>
+    own.filter((key) => key === entry.name).length > 1 && !inBody(entry)
+      ? `${entry.name}__${entry.location}`
+      : entry.name,
+  )
+  const doubled = keys.find((key, index) => keys.indexOf(key) !== index)
+  if (doubled !== undefined) return `two inputs become '${doubled}'`
+  const safe = safeNames(keys)
+  const inputs = entries.map((entry, index) => {
+    const key = safe[index] ?? entry.name
+    if (key === keys[index]) return { ...entry, key }
+    const note = `Sent as \`${entry.name}\`.`
+    const description = `${textOf(entry.schema.description)} ${note}`.trim()
+    return { ...entry, key, schema: { ...entry.schema, description } }
+  })
+  const required = inputs.filter((entry) => entry.required).map(({ key }) => key)
+  const schema = {
     type: 'object',
-    properties: Object.fromEntries(entries.map(([key, , , schema]) => [key, schema])),
+    properties: Object.fromEntries(inputs.map(({ key, schema: own }) => [key, own])),
+    ...(required.length > 0 ? { required } : {}),
   }
-  const required = entries.filter((entry) => entry[4]).map(([key]) => key)
-  if (required.length > 0) inputSchema.required = required
   return {
     name,
-    operationId,
-    description: text,
-    method: method.toUpperCase(),
+    operationId: pickString(op, 'operationId'),
+    description: text === '' ? `${verb} ${path}` : text,
+    method: verb,
     path,
-    inputSchema,
-    bindings: entries.map(([key, location, own]) => {
-      const fallback: [string | null, boolean] =
-        location === 'body' && isForm(media === null ? null : media[0])
-          ? ['form', true]
-          : [null, false]
-      const [style, explode] = styles.get(`${location} ${own}`) ?? fallback
-      const contentType = location === 'body' ? partTypes.get(own) : undefined
-      return {
-        key,
-        location,
-        name: own,
-        style,
-        explode,
-        ...(contentType === undefined ? {} : { contentType }),
-      }
-    }),
-    body: media === null ? null : media[0],
+    inputSchema: withDefinitions(schema, reader),
+    bindings: inputs.map(({ key, location, name: own, style, explode, contentType }) => ({
+      key,
+      location,
+      name: own,
+      style,
+      explode,
+      ...(contentType === undefined ? {} : { contentType }),
+    })),
+    body: body === null ? null : body.media,
   }
-}
-
-/** An operation's schemas expanded past `MAX_SCHEMA_NODES` or nested past `MAX_SCHEMA_DEPTH`; its message says which. */
-class TooLarge extends Error {}
-
-/**
- * Charge one node, and one more per `NODE_CHARS` of a string or of a
- * mapping's keys: every operation keeps its own expansion. Throws TooLarge
- * once the budget is spent.
- */
-function spend(budget: { left: number }, node: unknown): void {
-  if (typeof node === 'string') budget.left -= 1 + Math.floor(codePointCount(node) / NODE_CHARS)
-  else if (isRecord(node)) {
-    const chars = Object.keys(node).reduce((sum, key) => sum + codePointCount(key), 0)
-    budget.left -= 1 + Math.floor(chars / NODE_CHARS)
-  } else budget.left -= 1
-  if (budget.left < 0)
-    throw new TooLarge(`its schemas expand past ${String(MAX_SCHEMA_NODES)} nodes`)
-}
-
-/** Charge every node of instance data kept as written. Throws TooLarge once the budget is spent. */
-function spendAll(budget: { left: number }, value: unknown): void {
-  const stack = [value]
-  while (stack.length > 0) {
-    const node = stack.pop()
-    spend(budget, node)
-    const children = Array.isArray(node)
-      ? (node as unknown[])
-      : isRecord(node)
-        ? Object.values(node)
-        : []
-    for (const item of children) stack.push(item)
-  }
-}
-
-/**
- * `node` with every local `$ref` replaced by what it points at; a ref already
- * being expanded (a cycle) keeps only its sibling keys. Instance data
- * (`example`, `default`, ...) is kept as written, and a property map's names
- * are names, never references; both are charged.
- */
-function expand(
-  document: JsonObject,
-  node: unknown,
-  stack: readonly string[],
-  budget: { left: number },
-  depth = 0,
-): unknown {
-  spend(budget, node)
-  if (depth > MAX_SCHEMA_DEPTH) {
-    throw new TooLarge(`its schemas nest past ${String(MAX_SCHEMA_DEPTH)} levels`)
-  }
-  if (Array.isArray(node))
-    return (node as unknown[]).map((item) => expand(document, item, stack, budget, depth + 1))
-  if (!isRecord(node)) return node
-  const ref = node.$ref
-  const siblings: JsonObject = Object.fromEntries(
-    Object.entries(node)
-      .filter(([key]) => ref === undefined || key !== '$ref')
-      .map(([key, value]) => [key, child(document, key, value, stack, budget, depth)]),
-  )
-  if (ref === undefined) return siblings
-  if (typeof ref !== 'string' || !ref.startsWith('#/')) {
-    throw new OpenAPISpecError(`only local $ref is supported: '${textOf(ref)}'`)
-  }
-  if (stack.includes(ref)) return siblings
-  const target = expand(document, pointer(document, ref), [...stack, ref], budget, depth + 1)
-  return isRecord(target) ? { ...target, ...siblings } : target
-}
-
-function child(
-  document: JsonObject,
-  key: string,
-  value: unknown,
-  stack: readonly string[],
-  budget: { left: number },
-  depth: number,
-): unknown {
-  if (LITERAL_KEYS.has(key) || key.startsWith('x-')) {
-    spendAll(budget, value)
-    return value
-  }
-  if (MAP_KEYS.has(key) && isRecord(value)) {
-    spend(budget, value)
-    return Object.fromEntries(
-      Object.entries(value).map(([name, schema]) => [
-        name,
-        expand(document, schema, stack, budget, depth + 1),
-      ]),
-    )
-  }
-  return expand(document, value, stack, budget, depth + 1)
-}
-
-/** A JSON pointer percent-decoded (RFC 6901 in a URI fragment); one that is not valid UTF-8 stays as written. */
-export function decodedPointer(ref: string): string {
-  try {
-    return decodeURIComponent(ref)
-  } catch (error) {
-    logger.debug?.(`keeping $ref ${ref} as written: ${String(error)}`)
-    return ref
-  }
-}
-
-function pointer(document: JsonObject, ref: string): unknown {
-  let current: unknown = document
-  for (const part of decodedPointer(ref.slice(2)).split('/')) {
-    const key = part.replaceAll('~1', '/').replaceAll('~0', '~')
-    if (isRecord(current) && key in current) {
-      current = current[key]
-    } else if (
-      Array.isArray(current) &&
-      key.length <= String(current.length).length &&
-      /^(?:0|[1-9][0-9]*)$/.test(key) &&
-      Number(key) < current.length
-    ) {
-      current = (current as unknown[])[Number(key)]
-    } else {
-      throw new OpenAPISpecError(`$ref '${ref}' points at nothing`)
-    }
-  }
-  return current
 }

@@ -12,8 +12,11 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { FORM_MEDIA, JSON_MEDIA, MULTIPART_MEDIA, OCTET_MEDIA } from './constants.ts'
+import { FORM_MEDIA, JSON_MEDIA, MULTIPART_MEDIA, OCTET_MEDIA, TEXT_MEDIA } from './constants.ts'
 import type { OpenAPIPart } from './types.ts'
+import { getLogger } from '../../utils/log.ts'
+
+const logger = getLogger('mirage.core.openapi.media')
 
 export type BodyKind = 'json' | 'form' | 'multipart' | 'raw'
 
@@ -34,6 +37,24 @@ export function bodyKind(media: string | null): BodyKind | null {
   if (base === FORM_MEDIA) return 'form'
   if (base === MULTIPART_MEDIA) return 'multipart'
   return 'raw'
+}
+
+/** An answer's text, less its last newline; null for a file: bytes that are not UTF-8, of a type that names no text. */
+export function answerText(media: string, body: Uint8Array): string | null {
+  const named = bodyKind(media) === 'json' || isText(media)
+  try {
+    const text = new TextDecoder('utf-8', { fatal: !named }).decode(body)
+    if (named || !text.includes('\0')) return text.endsWith('\n') ? text.slice(0, -1) : text
+  } catch (error) {
+    logger.debug?.(`an answer is no UTF-8 text: ${String(error)}`)
+  }
+  return null
+}
+
+/** Whether a body of any other type is text a caller writes, rather than a file. */
+export function isText(media: string): boolean {
+  const base = baseOf(media)
+  return base.startsWith('text/') || TEXT_MEDIA.has(base) || /\+(?:xml|yaml)$/.test(base)
 }
 
 /**

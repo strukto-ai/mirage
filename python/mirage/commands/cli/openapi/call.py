@@ -92,12 +92,17 @@ async def call_operation(
     try:
         arguments = flag_object(inputs, flags, texts)
         files = await _files_of(inputs, flags, ctx)
-        raw = (
+        given = any(
+            b.location == "body_whole" and b.key in arguments
+            for b in operation.bindings
+        )
+        piped = body_kind(operation.body) == "raw" and not given
+        stdin = (
             await materialize(ctx.stdin)
-            if body_kind(operation.body) == "raw" and ctx.stdin is not None
+            if piped and ctx.stdin is not None
             else None
         )
-        request = request_of(operation, arguments, files, raw)
+        request = request_of(operation, arguments, files, stdin)
         limit = (
             flags.as_int(flag_kwarg_name(MAX_PAGES_OPTION), MAX_PAGES)
             if paged

@@ -15,12 +15,12 @@
 import { apiRequest } from '../api/client.ts'
 import { ApiError, ResponseTooLargeError } from '../api/errors.ts'
 import type { OpenAPIConfig } from './config.ts'
-import { METHODS, MULTIPART_MEDIA } from './constants.ts'
+import { METHODS, MULTIPART_MEDIA, OCTET_MEDIA } from './constants.ts'
 import { MAX_REPLY } from '../api/constants.ts'
 import { OpenAPIHTTPError, OpenAPIRequestError } from './errors.ts'
-import { bodyKind, multipartBody, sentType } from './media.ts'
+import { answerText, baseOf, bodyKind, multipartBody, sentType } from './media.ts'
 import { requestOf, requiresCli } from './request.ts'
-import type { OpenAPIAnswer, OpenAPIOperation, OpenAPIRequest } from './types.ts'
+import type { OpenAPIAnswer, OpenAPIFile, OpenAPIOperation, OpenAPIRequest } from './types.ts'
 import { compactJsonBytes } from '../render/json.ts'
 import { MemoryExhausted } from '../../io/errors.ts'
 import { operationSpan } from '../../observe/trace.ts'
@@ -56,22 +56,20 @@ export class OpenAPIClient extends HTTPClient<OpenAPIConfig> {
     return new TextDecoder().decode(answer.data as Uint8Array)
   }
 
-  /** Call one operation with its original typed arguments and return one reply as tool text. */
+  /** Call one operation with its original typed arguments and return its reply as tool text, or as the file it is. */
   async execute(
     operation: OpenAPIOperation,
     args: Readonly<Record<string, JsonValue>>,
     signal?: AbortSignal,
     ids?: IdSource,
-  ): Promise<string> {
+  ): Promise<string | OpenAPIFile> {
     signal?.throwIfAborted()
-    if (requiresCli(operation)) {
-      throw new OpenAPIRequestError('files and stdin require the CLI')
-    }
+    if (requiresCli(operation)) throw new OpenAPIRequestError('files require the CLI')
     let request: OpenAPIRequest
     try {
       request = requestOf(operation, args)
-    } catch {
-      throw new OpenAPIRequestError('invalid OpenAPI arguments')
+    } catch (error) {
+      throw new OpenAPIRequestError((error as Error).message)
     }
     let answer: OpenAPIAnswer
     try {
@@ -81,16 +79,15 @@ export class OpenAPIClient extends HTTPClient<OpenAPIConfig> {
       if (error instanceof ResponseTooLargeError) {
         throw new OpenAPIRequestError('OpenAPI response too large')
       }
-      if (
-        (error instanceof OpenAPIHTTPError || error instanceof ApiError) &&
-        error.status !== null
-      ) {
+      if (error instanceof OpenAPIHTTPError) throw new OpenAPIRequestError(error.brief)
+      if (error instanceof ApiError && error.status !== null)
         throw new OpenAPIRequestError(`HTTP ${String(error.status)}`)
-      }
       throw new OpenAPIRequestError('OpenAPI request failed')
     }
-    const text = new TextDecoder().decode(answer.body)
-    return text.endsWith('\n') ? text.slice(0, -1) : text
+    const media = answer.headers['content-type'] ?? ''
+    const url = this.config.baseUrl.replace(/\/+$/, '') + request.path
+    const mediaType = baseOf(media) || OCTET_MEDIA
+    return answerText(media, answer.body) ?? { url, mediaType, data: answer.body }
   }
 
   /**
@@ -141,8 +138,12 @@ export class OpenAPIClient extends HTTPClient<OpenAPIConfig> {
     return this.call('GET', target.toString(), query, headers, null, signal)
   }
 
-  protected override httpError(status: number, body: string): OpenAPIHTTPError {
-    return new OpenAPIHTTPError(status, body)
+  protected override httpError(
+    status: number,
+    body: string,
+    retryAfter: string | null = null,
+  ): OpenAPIHTTPError {
+    return new OpenAPIHTTPError(status, body, retryAfter)
   }
 
   private async call(

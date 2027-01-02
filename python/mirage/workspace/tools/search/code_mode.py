@@ -86,7 +86,10 @@ def search(
 def _definition(fn: Operation, *, detach: bool = True) -> dict[str, JsonValue]:
     definition = fn.definition
     if definition is not None:
-        entry = copy.deepcopy(dict(definition)) if detach else dict(definition)
+        known = dict(definition)
+        if fn.result_schema is not None:
+            known["outputSchema"] = dict(fn.result_schema)
+        entry = copy.deepcopy(known) if detach else known
         if entry.get("description") is None:
             entry["description"] = fn.description
         return entry

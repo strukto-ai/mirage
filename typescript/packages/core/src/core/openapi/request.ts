@@ -21,12 +21,9 @@ import { formPairs, isForm } from './form.ts'
 import { bodyKind } from './media.ts'
 import type { OpenAPIBinding, OpenAPIOperation, OpenAPIPart, OpenAPIRequest } from './types.ts'
 
-/** Whether the operation takes workspace files or standard input. */
+/** Whether the operation takes workspace files, which only its command reads. */
 export function requiresCli(operation: OpenAPIOperation): boolean {
-  return (
-    bodyKind(operation.body) === 'raw' ||
-    operation.bindings.some((binding) => binding.style === 'file')
-  )
+  return operation.bindings.some((binding) => binding.style === 'file')
 }
 
 /**
@@ -44,15 +41,16 @@ export function requiresCli(operation: OpenAPIOperation): boolean {
  * in one `Cookie` header, each value percent-encoded. A multipart body sends a
  * part per field: a file field's files from `files` (each name and bytes, by
  * key), a list of scalars as one part an item, an object as a JSON part; any
- * other body type sends `raw`. Throws an Error for a key no binding takes, a
- * required key missing, such a path value, a header value holding a line
- * break or NUL, or a form body that is not an object.
+ * other body type sends its file's bytes or its text, else `stdin`. Throws an
+ * Error for a key no binding takes, a required key missing, such a path value,
+ * a header value holding a line break or NUL, or a form body that is not an
+ * object.
  */
 export function requestOf(
   operation: OpenAPIOperation,
   given: Readonly<Record<string, JsonValue>>,
   files: Readonly<Record<string, readonly (readonly [string, Uint8Array])[]>> = {},
-  raw: Uint8Array | null = null,
+  stdin: Uint8Array | null = null,
 ): OpenAPIRequest {
   let args = given
   const keys = new Set(operation.bindings.map((binding) => binding.key))
@@ -70,6 +68,7 @@ export function requestOf(
   const required = operation.inputSchema.required
   const properties = operation.inputSchema.properties
   for (const key of Array.isArray(required) ? required.map(String) : []) {
+    if (kind === 'raw' && stdin !== null && isWhole(operation, key)) continue
     const prop = isRecord(properties) ? properties[key] : undefined
     if (!Object.hasOwn(args, key) && isRecord(prop) && Object.hasOwn(prop, 'default'))
       args = { ...args, [key]: prop.default ?? null }
@@ -117,7 +116,11 @@ export function requestOf(
   if (kind === 'multipart') {
     return { path, query, headers, ...none, parts: partsOf(operation, new Map(fields), files) }
   }
-  if (kind === 'raw') return { path, query, headers, ...none, raw }
+  if (kind === 'raw') {
+    const file = Object.values(files)[0]?.[0]?.[1]
+    const text = whole === null ? null : new TextEncoder().encode(valueText(whole))
+    return { path, query, headers, ...none, raw: file ?? text ?? stdin }
+  }
   if (isForm(operation.body) && payload !== null) {
     if (typeof payload !== 'object' || Array.isArray(payload))
       throw new Error('a form body must be an object')
@@ -142,6 +145,10 @@ export function requestOf(
   }
   const hasBody = operation.body !== null && (wholeGiven || !wholeBody)
   return { path, query, headers, ...none, jsonBody: hasBody ? payload : null, hasBody }
+}
+
+function isWhole(operation: OpenAPIOperation, key: string): boolean {
+  return operation.bindings.some((b) => b.location === 'body_whole' && b.key === key)
 }
 
 /** A path or header value as one string: JSON text for a param written as JSON `content`, else its items joined by `sep`. */

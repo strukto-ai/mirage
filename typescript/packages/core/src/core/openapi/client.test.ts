@@ -14,7 +14,14 @@
 
 import { SpanStatusCode, trace, type Tracer } from '@opentelemetry/api'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { SPEC, servedOpenapi, type FakeAPI } from '../../../tests/fixtures/openapi_server.ts'
+import {
+  BINARY,
+  PICTURE,
+  SPEC,
+  servedOpenapi,
+  type FakeAPI,
+} from '../../../tests/fixtures/openapi_server.ts'
+import { ERROR_CHARS } from '../api/constants.ts'
 import { ApiError } from '../api/errors.ts'
 import { parseOpenAPIConfig } from './config.ts'
 import { requestOf } from './request.ts'
@@ -131,7 +138,7 @@ describe('OpenAPIClient', () => {
     if (op === undefined) throw new Error('no operation')
     const client = new OpenAPIClient(parseOpenAPIConfig({ spec: fake.specUrl, base_url: fake.url }))
     const text = await client.execute(op, args)
-    const seen = JSON.parse(text) as {
+    const seen = JSON.parse(text as string) as {
       headers: Record<string, string>
       body: string
     }
@@ -304,7 +311,7 @@ describe('OpenAPIClient', () => {
     const client = new OpenAPIClient(parseOpenAPIConfig({ spec: fake.specUrl, base_url: fake.url }))
     const text = await client.execute(operation, inputs)
     expect(fake.requests).toHaveLength(1)
-    expect(JSON.parse((JSON.parse(text) as { body: string }).body)).toEqual(inputs)
+    expect(JSON.parse((JSON.parse(text as string) as { body: string }).body)).toEqual(inputs)
   })
 
   it('traces calls and pages without spec discovery or payloads', async () => {
@@ -348,17 +355,85 @@ describe('OpenAPIClient', () => {
     }
   })
 
-  it('preserves only the status of a remote failure in a structured call', async () => {
-    const operation = buildSource(SPEC).operations.find((op) => op.name === 'replace-item')
-    if (operation === undefined) throw new Error('missing operation')
+  it.each([
+    ['missing', 'HTTP 404: {"error":"no such item"}'],
+    ['gone', 'HTTP 404'],
+    ['down', 'HTTP 502'],
+    ['moved', 'HTTP 302: redirect not followed'],
+  ])('answers a structured call with what the service said (%s)', async (id, message) => {
+    const replace = buildSource(SPEC).operations.find((op) => op.name === 'replace-item')
+    if (replace === undefined) throw new Error('missing operation')
     const fake = await served()
     const client = new OpenAPIClient(parseOpenAPIConfig({ spec: fake.specUrl, base_url: fake.url }))
-    await expect(client.execute(operation, { id__path: 'missing' })).rejects.toEqual(
-      new OpenAPIRequestError('HTTP 404'),
+    await expect(client.execute(replace, { id__path: id })).rejects.toEqual(
+      new OpenAPIRequestError(message),
     )
   })
 
-  it('refuses unknown arguments, files and stdin before structured I/O', async () => {
+  it.each([
+    [{ type: 'bearer', token: 'sk-live-1' }, '"authorization":"***"'],
+    [{ type: 'basic', username: 'ada', token: 'sk-live-1' }, '"authorization":"***"'],
+    [{ type: 'header', name: 'X-Trace', token: 'sk-live-1' }, '"x-trace":"***"'],
+  ])('masks the credentials a refusal quotes (%j)', async (auth, quoted) => {
+    const replace = buildSource(SPEC).operations.find((op) => op.name === 'replace-item')
+    if (replace === undefined) throw new Error('missing operation')
+    const fake = await served()
+    const client = new OpenAPIClient(
+      parseOpenAPIConfig({
+        spec: fake.specUrl,
+        base_url: fake.url,
+        auth,
+        headers: { 'X-Api-Key': 'configured-key', 'X-Tenant': 'eu' },
+      }),
+    )
+    const error = await client.execute(replace, { id__path: 'refused' }).catch((e: unknown) => e)
+    const { message } = error as Error
+    expect(message).toMatch(/^HTTP 422 \(Retry-After: 30\): \{"error":"name taken"/)
+    expect(message).toContain(quoted)
+    expect(message).toContain('"x-api-key":"***"')
+    expect(message).toContain('"x-tenant":"eu"')
+    expect(message).not.toMatch(/sk-live-1|configured-key|YWRhOnNrLWxpdmUtMQ/)
+  })
+
+  it('quotes a refusal up to the limit in a structured call, and whole on the command line', () => {
+    const error = new OpenAPIHTTPError(400, '\u{1F600}'.repeat(ERROR_CHARS + 1))
+    expect(error.brief).toBe(`HTTP 400: ${'\u{1F600}'.repeat(ERROR_CHARS)}…`)
+    expect(error.message).toBe(`HTTP 400: ${'\u{1F600}'.repeat(ERROR_CHARS + 1)}`)
+  })
+
+  it.each([
+    ['picture', 'image/png', PICTURE],
+    ['octets', 'application/octet-stream', new Uint8Array([0, 1])],
+    ['binary', 'application/octet-stream', BINARY],
+  ])('answers a structured call with the file the service sent (%s)', async (id, media, data) => {
+    const replace = buildSource(SPEC).operations.find((op) => op.name === 'replace-item')
+    if (replace === undefined) throw new Error('missing operation')
+    const fake = await served()
+    const client = new OpenAPIClient(
+      parseOpenAPIConfig({
+        spec: fake.specUrl,
+        base_url: `${fake.url}/`,
+        auth: { type: 'query', name: 'key', token: 'sk-live-1' },
+      }),
+    )
+    expect(await client.execute(replace, { id__path: id })).toEqual({
+      url: `${fake.url}/items/${id}`,
+      mediaType: media,
+      data,
+    })
+  })
+
+  it('reads text whatever its type says', async () => {
+    const replace = buildSource(SPEC).operations.find((op) => op.name === 'replace-item')
+    if (replace === undefined) throw new Error('missing operation')
+    const fake = await served()
+    const client = new OpenAPIClient(parseOpenAPIConfig({ spec: fake.specUrl, base_url: fake.url }))
+    expect(await client.execute(replace, { id__path: 'latin1' })).toBe('caf\ufffd')
+    const untyped = (await client.execute(replace, { id__path: 'x' })) as string
+    expect((JSON.parse(untyped) as { path: string }).path).toBe('/items/x')
+  })
+
+  it('refuses unknown arguments and files before structured I/O', async () => {
     const ops = new Map(buildSource(SPEC).operations.map((op) => [op.name, op]))
     const list = ops.get('list-items')
     const upload = ops.get('upload')
@@ -366,11 +441,11 @@ describe('OpenAPIClient', () => {
     if (!list || !upload || !blob) throw new Error('missing operation')
     const fake = await served()
     const client = new OpenAPIClient(parseOpenAPIConfig({ spec: fake.specUrl, base_url: fake.url }))
-    await expect(client.execute(list, { 'secret-key': 1 })).rejects.toEqual(
-      new OpenAPIRequestError('invalid OpenAPI arguments'),
+    await expect(client.execute(list, { page: 1 })).rejects.toEqual(
+      new OpenAPIRequestError("unknown argument 'page'"),
     )
     await expect(client.execute(upload, { file: '/data/item' })).rejects.toThrow('require the CLI')
-    await expect(client.execute(blob, {})).rejects.toThrow('require the CLI')
+    await expect(client.execute(blob, { body: '/data/item' })).rejects.toThrow('require the CLI')
     expect(fake.requests).toEqual([])
   })
 

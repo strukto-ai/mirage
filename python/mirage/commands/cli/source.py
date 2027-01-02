@@ -490,7 +490,6 @@ def flag_leaf(
             many = kind == "array" or (
                 isinstance(kind, list) and "array" in kind
             )
-            help_text = _flag_help(prop)
             arguments.append(
                 Argument(
                     option,
@@ -498,7 +497,7 @@ def flag_leaf(
                     action="append" if many else "store",
                     required=key in required,
                     metavar="PATH",
-                    help=f"{help_text or ''} (a workspace file)".strip(),
+                    help=_flag_help(prop),
                 )
             )
             inputs.append(FlagInput(option, key, "file", many))

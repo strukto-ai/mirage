@@ -15,9 +15,11 @@
 
 import json
 import logging
+import re
 from collections.abc import Mapping
 from typing import Any
 
+from mirage.core.api.constants import ERROR_CHARS
 from mirage.errors.types import FileTooLargeError
 from mirage.secrets.summary import mask_values
 from mirage.utils.records import as_object
@@ -44,6 +46,30 @@ class ApiError(Exception):
     def __init__(self, message: str, status: int | None = None) -> None:
         super().__init__(message)
         self.status = status
+
+
+def http_message(status: int, body: str, retry_after: str | None) -> str:
+    """A failed call as one line.
+
+    Args:
+        status (int): the HTTP status.
+        body (str): what the service said.
+        retry_after (str | None): how long it asks to wait.
+    """
+    wait = "" if retry_after is None else f" (Retry-After: {retry_after})"
+    return f"HTTP {status}{wait}" + (f": {body}" if body else "")
+
+
+def brief_error(text: str) -> str:
+    """As much of an error's text as a tool's answer quotes: none of a web
+    page, and ``ERROR_CHARS`` of anything else.
+
+    Args:
+        text (str): what the service said.
+    """
+    if re.match(r"\s*<(?:!doctype html|html)\b", text, re.IGNORECASE):
+        return ""
+    return text if len(text) <= ERROR_CHARS else f"{text[:ERROR_CHARS]}…"
 
 
 def header_secrets(headers: Mapping[str, str]) -> tuple[str, ...]:

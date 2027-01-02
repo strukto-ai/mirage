@@ -34,8 +34,8 @@ class OpenAPIBinding:
             ``deepObject``, ``pipeDelimited``, ``spaceDelimited`` in the
             query, ``simple`` in the path or a header, ``form`` in a
             cookie, ``json`` for a param the spec writes as JSON
-            ``content``); ``file`` for a multipart part that is a file;
-            None for any other body property.
+            ``content``); ``file`` for a workspace file, a multipart part
+            or the whole body; None for any other body input.
         explode (bool): whether a list or object spreads over several
             keys (``form``) or values (``simple``).
         content_type (str | None): the media type a multipart part is
@@ -65,8 +65,8 @@ class OpenAPIOperation:
             command's object, params and body flattened.
         bindings (tuple[OpenAPIBinding, ...]): where each key goes.
         body (str | None): the body's media type as the spec writes it:
-            JSON, a form, multipart, or any other, whose bytes come from
-            standard input; None for an operation without one.
+            JSON, a form, multipart, or any other, sent as the text or the
+            file given; None for an operation without one.
         output_schema (Mapping[str, JsonValue] | None): the schema of an
             unambiguous JSON success response, when declared.
     """
@@ -155,3 +155,18 @@ class OpenAPIAnswer:
 
     body: bytes
     headers: Mapping[str, str]
+
+
+@dataclass(frozen=True)
+class OpenAPIFile:
+    """A file a tool call answered with.
+
+    Args:
+        url (str): where it is.
+        media_type (str): its media type.
+        data (bytes): its bytes.
+    """
+
+    url: str
+    media_type: str
+    data: bytes

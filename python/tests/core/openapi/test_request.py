@@ -13,11 +13,13 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import copy
+from typing import Any
 
 import pytest
 
 from mirage.core.openapi.request import request_of
 from mirage.core.openapi.spec import build_source
+from mirage.core.openapi.types import OpenAPIBinding, OpenAPIOperation
 
 
 def _operation(document, name):
@@ -688,20 +690,61 @@ def test_a_multipart_body_sends_files_and_fields_as_parts():
     assert (request.json_body, request.form, request.raw) == (None, None, None)
 
 
-def test_a_body_of_another_type_sends_the_raw_bytes_given():
-    op = _one(
-        {
-            "/blob": {
-                "put": {
-                    "summary": "s",
-                    "requestBody": {"content": {"image/*": {}}},
-                }
-            }
-        }
-    )
-    assert (op.body, op.bindings) == ("image/*", ())
-    assert request_of(op, {}, raw=b"\x89PNG").raw == b"\x89PNG"
+def _raw(
+    media: str, required: bool, schema: dict[str, Any]
+) -> OpenAPIOperation:
+    body = {
+        "content": {media: {"schema": schema}},
+        "required": required,
+        "description": "What to store.",
+    }
+    return _one({"/blob": {"put": {"summary": "s", "requestBody": body}}})
+
+
+@pytest.mark.parametrize(
+    "media, sent",
+    [
+        ("image/*", "application/octet-stream"),
+        ("application/pdf", "application/pdf"),
+    ],
+)
+def test_a_body_of_bytes_takes_a_file_or_standard_input(media, sent):
+    op = _raw(media, False, {"type": "string", "format": "binary"})
+    binding = OpenAPIBinding("body", "body_whole", "body", "file")
+    assert (op.body, op.bindings) == (media, (binding,))
+    note = f"What to store. Sent as {sent}. (a workspace file)"
+    assert op.input_schema == {
+        "type": "object",
+        "properties": {"body": {"type": "string", "description": note}},
+    }
+    files = {"body": [("a.png", b"PNG")]}
+    assert request_of(op, {"body": "/a.png"}, files).raw == b"PNG"
+    assert request_of(op, {}, stdin=b"PNG").raw == b"PNG"
     assert request_of(op, {}).raw is None
+
+
+@pytest.mark.parametrize(
+    "media",
+    [
+        "text/csv",
+        "application/xml",
+        "application/rss+xml; charset=utf-8",
+        "application/yaml",
+    ],
+)
+def test_a_body_of_text_takes_its_text(media):
+    op = _raw(media, True, {"type": "object", "properties": {"a": {}}})
+    binding = OpenAPIBinding("body", "body_whole", "body")
+    assert (op.body, op.bindings) == (media, (binding,))
+    note = f"What to store. Sent as {media}."
+    assert op.input_schema["properties"] == {
+        "body": {"type": "string", "description": note}
+    }
+    assert request_of(op, {"body": "é,1"}).raw == "é,1".encode()
+    assert request_of(op, {}, stdin=b"a,1").raw == b"a,1"
+    for given in ({}, {"body": None}):
+        with pytest.raises(ValueError, match="missing 'body'"):
+            request_of(op, given)
 
 
 def test_json_is_preferred_over_multipart_and_multipart_over_raw():

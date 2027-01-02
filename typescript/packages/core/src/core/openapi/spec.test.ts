@@ -16,6 +16,7 @@ import { readFileSync } from 'node:fs'
 import { describe, expect, it, vi } from 'vitest'
 import { parse } from 'yaml'
 import {
+  MAX_INLINE_NODES,
   MAX_OPERATIONS,
   MAX_SCHEMA_DEPTH,
   MAX_SCHEMA_NODES,
@@ -152,14 +153,15 @@ describe('buildSource', () => {
     expect(at(operation(doc, 'create-item').inputSchema, 'properties', 'data')).toEqual(field)
   })
 
-  it('flattens a body object with local refs expanded and cycles cut', () => {
+  it('flattens a body object, a type that contains itself kept under $defs', () => {
     const op = operation(items(), 'create-item')
     expect(op.body).toBe('application/json')
-    expect(op.inputSchema).toEqual({
-      type: 'object',
-      properties: { name: { type: 'string', description: 'Its name.' }, parent: {} },
-      required: ['name'],
-    })
+    const properties = {
+      name: { type: 'string', description: 'Its name.' },
+      parent: { $ref: '#/$defs/Item' },
+    }
+    const item = { type: 'object', properties, required: ['name'] }
+    expect(op.inputSchema).toEqual({ ...item, $defs: { Item: item } })
   })
 
   it('spells a param a body property shares with its location', () => {
@@ -203,16 +205,15 @@ describe('buildSource', () => {
     expect(operation(doc, 'get-health').path).toBe('/health')
   })
 
-  it('refuses a path item reference cycle', () => {
+  it('skips a path whose reference refers back to itself', () => {
     const doc = items()
     at(doc, 'components').pathItems = {
       A: { $ref: '#/components/pathItems/B' },
       B: { $ref: '#/components/pathItems/A' },
     }
     at(doc, 'paths')['/loop'] = { $ref: '#/components/pathItems/A' }
-    expect(refusal(() => buildSource(doc))).toBe(
-      "path item $ref '#/components/pathItems/A' refers back to itself",
-    )
+    expect(buildSource(doc).operations).toHaveLength(4)
+    expect(problems(doc)).toBe("/loop ($ref '#/components/pathItems/A' refers back to itself)")
   })
 
   it('puts a non-object body under body', () => {
@@ -250,23 +251,25 @@ describe('buildSource', () => {
     expect(operation(doc, 'list-items').description).toBe('List them.')
   })
 
-  it('skips every operation without a summary or description', () => {
+  it('describes an operation the spec does not by its method and path', () => {
     const doc = items()
     delete at(doc, 'paths', '/items', 'get').description
     at(doc, 'paths', '/items/{id}', 'put').description = '  '
+    expect(operation(doc, 'list-items').description).toBe('GET /items')
+    expect(operation(doc, 'replace-item').description).toBe('PUT /items/{id}')
+  })
+
+  it('logs each operation it skips, and why', () => {
+    const doc = items()
+    at(doc, 'paths', '/items', 'get').servers = [{ url: 'https://other.example' }]
     const debug = vi.fn()
     const stopLog = onLog('mirage.core.openapi.spec', 'debug', debug)
     try {
-      const source = buildSource(doc)
-      expect(source.operations.map((op) => op.name)).toEqual(['create-item', 'post-items-id-tags'])
+      expect(buildSource(doc).operations).toHaveLength(3)
     } finally {
       stopLog()
     }
-    expect(debug.mock.calls).toEqual([
-      ["skipping operation 'list-items': no description"],
-      ["skipping operation 'replace-item': no description"],
-    ])
-    expect(problems(doc)).toBe('list-items (no description), replace-item (no description)')
+    expect(debug.mock.calls).toEqual([["skipping operation 'list-items': names its own servers"]])
   })
 
   it('skips an operation the CLI cannot send, in spec order', () => {
@@ -308,27 +311,29 @@ describe('buildSource', () => {
   })
 
   it('names every skipped operation when none is left', () => {
-    const paths = { '/a': { get: {} }, '/b': { get: {} } }
+    const get = { servers: [{ url: 'https://other.example' }] }
+    const paths = { '/a': { get }, '/b': { trace: {} } }
     expect(refusal(() => buildSource({ openapi: '3.0.0', paths }))).toBe(
-      'no selected operation can become a command: get-a (no description), get-b (no description)',
+      'no selected operation can become a command: get-a (names its own servers), trace-b (TRACE method)',
     )
   })
 
-  it.each([
-    [{}, 'no description'],
-    [{ description: 's', servers: [{ url: 'https://other.example' }] }, 'names its own servers'],
-  ])('checks description and servers before refs (%j)', (get, reason) => {
+  it('checks servers before refs', () => {
     const doc = items()
     at(doc, 'paths')['/b'] = {
-      get: { ...get, parameters: [{ $ref: '#/components/parameters/Nope' }] },
+      get: {
+        servers: [{ url: 'https://other.example' }],
+        parameters: [{ $ref: '#/components/parameters/Nope' }],
+      },
     }
-    expect(problems(doc)).toBe(`get-b (${reason})`)
+    expect(problems(doc)).toBe('get-b (names its own servers)')
   })
 
   it.each([
-    [{ swagger: '2.0', paths: {} }, 'Swagger 2.0 is not supported; convert the spec to OpenAPI 3'],
-    [{ paths: {} }, 'not an OpenAPI 3 document'],
+    [{ swagger: '1.2', paths: {} }, 'not an OpenAPI 3 or Swagger 2.0 document'],
+    [{ paths: {} }, 'not an OpenAPI 3 or Swagger 2.0 document'],
     [{ openapi: '3.1.0', paths: {} }, 'no operations selected'],
+    [{ swagger: '2.0', paths: {} }, 'no operations selected'],
   ])('refuses %j', (document, reason) => {
     expect(refusal(() => buildSource(document))).toBe(reason)
   })
@@ -340,24 +345,28 @@ describe('buildSource', () => {
     expect(problems(doc)).toBe("get-evil-example-x (path '@evil.example/x' does not start with /)")
   })
 
-  it('refuses an external ref', () => {
+  it.each([
+    ['https://elsewhere.example/types.json#/Gone', 'Gone'],
+    ['#/components/schemas/Gone', 'Gone'],
+    ['#/components/schemas/Gone%20away', 'Gone away'],
+  ])('gives a type the document does not hold by its name (%s)', (ref, title) => {
     const doc = items()
-    at(doc, 'components', 'schemas', 'Item', 'properties').parent = {
-      $ref: 'https://evil.example/x.json',
-    }
-    expect(refusal(() => buildSource(doc))).toBe(
-      "only local $ref is supported: 'https://evil.example/x.json'",
-    )
+    const parent = { $ref: ref, description: 'What holds it.' }
+    at(doc, 'components', 'schemas', 'Item', 'properties').parent = parent
+    const { properties } = operation(doc, 'create-item').inputSchema
+    expect((properties as Doc).parent).toEqual({ title, description: 'What holds it.' })
   })
 
-  it('refuses a ref to nothing', () => {
+  it.each([
+    [{ parameters: [{ $ref: '#/components/parameters/Gone' }] }, 'points at nothing'],
+    [{ requestBody: { $ref: '#/components/requestBodies/Gone' } }, 'points at nothing'],
+    [{ parameters: [{ $ref: '#/info/title' }] }, 'is not a mapping'],
+  ])('skips only the operation with a broken reference (%j)', (broken, reason) => {
     const doc = items()
-    at(doc, 'components', 'schemas', 'Item', 'properties').parent = {
-      $ref: '#/components/schemas/Gone',
-    }
-    expect(refusal(() => buildSource(doc))).toBe(
-      "$ref '#/components/schemas/Gone' points at nothing",
-    )
+    at(doc, 'paths')['/b'] = { post: { ...broken } }
+    expect(buildSource(doc).operations).toHaveLength(4)
+    const [ref] = /#[^"]*/.exec(JSON.stringify(broken)) ?? []
+    expect(problems(doc)).toBe(`post-b ($ref '${ref ?? ''}' ${reason})`)
   })
 
   it('selects the union of tags and operations', () => {
@@ -398,10 +407,16 @@ describe('a malformed spec', () => {
   })
 
   it.each([
-    [{ '/x': null }, "path '/x' is not a mapping"],
-    [{ '/x': { get: 'nope' } }, 'GET /x is not an operation'],
-  ])('refuses %j', (paths, reason) => {
-    expect(refusal(() => buildSource({ openapi: '3.0.0', paths }))).toBe(reason)
+    [{ '/x': null }, '/x (not a mapping)'],
+    [{ '/x': { get: 'nope' } }, 'GET /x (not a mapping)'],
+  ])('skips what is no operation in %j', (malformed, reason) => {
+    const ok = { '/ok': { get: { description: 's' } } }
+    const source = buildSource({ openapi: '3.0.0', paths: { ...malformed, ...ok } })
+    expect(source.operations.map((op) => op.name)).toEqual(['get-ok'])
+    expect(problems({ openapi: '3.0.0', paths: { ...malformed, ...ok } })).toBe(reason)
+    expect(refusal(() => buildSource({ openapi: '3.0.0', paths: malformed }))).toBe(
+      `no selected operation can become a command: ${reason}`,
+    )
   })
 
   it('skips an extension under paths', () => {
@@ -768,38 +783,70 @@ describe('review round 6', () => {
     const flags = { dependentSchemas: { $ref: { required: ['enabled'] } } }
     props.flags = flags
     const out = operation(doc, 'create-item').inputSchema.properties as Doc
-    expect(out.$ref).toEqual({ type: 'string' })
+    expect(out.ref).toEqual({ type: 'string', description: 'Sent as `$ref`.' })
     expect((out.name as Doc).example).toEqual({ $ref: 'customer-123' })
     expect(out.flags).toEqual(flags)
   })
 
-  it('skips a schema that expands past the budget', () => {
+  it('keeps each type once where writing them in place takes too many nodes', () => {
     const doc = items()
     const schemas = at(doc, 'components', 'schemas')
-    schemas.S0 = { type: 'string' }
-    for (let level = 1; level < 30; level++) {
+    schemas.S0 = { type: 'string', description: 'd'.repeat(NODE_CHARS * MAX_INLINE_NODES) }
+    for (let level = 1; level < 4; level++) {
       const below = { $ref: `#/components/schemas/S${String(level - 1)}` }
       schemas[`S${String(level)}`] = { type: 'object', properties: { a: below, b: below } }
     }
     at(doc, 'paths', '/items', 'post', 'requestBody', 'content', 'application/json').schema = {
-      $ref: '#/components/schemas/S29',
+      $ref: '#/components/schemas/S3',
     }
-    const source = buildSource(doc, ['items'])
-    expect(source.operations.map((op) => op.name)).toEqual(['list-items'])
-    expect(problems(doc, ['items'])).toBe(
-      `create-item (its schemas expand past ${String(MAX_SCHEMA_NODES)} nodes)`,
-    )
+    const below = { $ref: '#/$defs/S1' }
+    const input = { type: 'object', properties: { a: below, b: below } }
+    const leaf = { $ref: '#/$defs/S0' }
+    expect(operation(doc, 'create-item').inputSchema).toEqual({
+      type: 'object',
+      properties: { a: input, b: input },
+      $defs: { S0: schemas.S0, S1: { type: 'object', properties: { a: leaf, b: leaf } } },
+    })
   })
 
-  it('builds a schema nested within the depth limit', () => {
+  it('gives the types past the limit by name, those nearest the inputs first', () => {
     const doc = items()
-    chain(doc, MAX_SCHEMA_DEPTH / 2 - 8)
-    expect(operation(doc, 'create-item').name).toBe('create-item')
+    const schemas = at(doc, 'components', 'schemas')
+    const names = ['Near', 'Next', 'Far']
+    for (const [index, name] of names.entries()) {
+      const below = { $ref: `#/components/schemas/${names[index + 1] ?? 'Last'}` }
+      schemas[name] = {
+        type: 'object',
+        description: `${name}.`,
+        properties: { below },
+        example: 'x'.repeat((NODE_CHARS * MAX_SCHEMA_NODES) / 2.5),
+      }
+    }
+    schemas.Last = { enum: ['a'] }
+    const list = { type: 'array', items: { $ref: '#/components/schemas/Near' } }
+    at(doc, 'paths', '/items', 'post', 'requestBody', 'content', 'application/json').schema = {
+      type: 'object',
+      properties: { list },
+    }
+    const { $defs, properties } = operation(doc, 'create-item').inputSchema as Doc
+    expect(properties).toEqual({ list: { type: 'array', items: { $ref: '#/$defs/Near' } } })
+    expect(Object.keys($defs as Doc)).toEqual(names)
+    expect(at($defs as Doc, 'Next', 'properties')).toEqual({ below: { $ref: '#/$defs/Far' } })
+    expect(($defs as Doc).Far).toEqual({ title: 'Far', type: 'object', description: 'Far.' })
+  })
+
+  it('builds a chain of types longer than schemas may nest', () => {
+    const doc = items()
+    chain(doc, MAX_SCHEMA_DEPTH * 2)
+    const { $defs } = operation(doc, 'create-item').inputSchema as Doc
+    expect(Object.keys($defs as Doc)).toHaveLength(MAX_SCHEMA_DEPTH * 2 - 1)
   })
 
   it('skips a schema nested past the depth limit', () => {
     const doc = items()
-    chain(doc, MAX_SCHEMA_DEPTH * 2)
+    let schema: Doc = { type: 'string' }
+    for (let level = 0; level < MAX_SCHEMA_DEPTH; level++) schema = { not: schema }
+    at(doc, 'components', 'schemas', 'Item', 'properties').deep = schema
     const source = buildSource(doc, ['items'])
     expect(source.operations.map((op) => op.name)).toEqual(['list-items'])
     expect(problems(doc, ['items'])).toBe(
@@ -860,61 +907,41 @@ describe('loadDocument', () => {
   })
 })
 
-/** Operations whose bodies all refer to one schema that expands to 95,206 nodes: ten fit `MAX_SPEC_NODES`, eleven do not. */
-function fanOut(operations: number): Doc {
-  const schemas: Doc = { L0: { type: 'string' } }
-  for (let level = 1; level < 5; level++) {
-    const below = { $ref: `#/components/schemas/L${String(level - 1)}` }
-    schemas[`L${String(level)}`] = {
-      type: 'object',
-      properties: Object.fromEntries(
-        Array.from({ length: 13 }, (_, i) => [`p${String(i)}`, below]),
-      ),
-    }
+/** Operations whose bodies each take `nodes` and a few more, in instance data. */
+function heavy(operations: number, nodes: number): Doc {
+  const body = {
+    type: 'object',
+    properties: { a: { example: Array.from({ length: nodes }, (_, i) => i) } },
   }
-  const body = { $ref: '#/components/schemas/L4' }
-  const paths: Doc = {}
-  for (let i = 0; i < operations; i++) {
-    paths[`/op${String(i)}`] = {
-      post: {
-        description: 'd',
-        requestBody: { content: { 'application/json': { schema: body } } },
-      },
-    }
+  const post = {
+    description: 'd',
+    requestBody: { content: { 'application/json': { schema: body } } },
   }
-  return { openapi: '3.0.0', paths, components: { schemas } }
+  const paths = Array.from({ length: operations }, (_, i) => [`/op${String(i)}`, { post }])
+  return { openapi: '3.0.0', paths: Object.fromEntries(paths) as Doc }
 }
 
-// Each of the first three walks a spec to MAX_SPEC_NODES, a million nodes:
-// half a second on a laptop, but past vitest's 5 s default on a CI runner
-// under coverage with every core shard's worker busy.
+// Each walks a spec to MAX_SPEC_NODES, a million nodes: half a second on a
+// laptop, but past vitest's 5 s default on a CI runner under coverage with
+// every core shard's worker busy.
 describe('the spec budget', { timeout: 30_000 }, () => {
+  const most = MAX_SPEC_NODES / MAX_SCHEMA_NODES
+  const past = `the selected operations' schemas expand past ${String(MAX_SPEC_NODES)} nodes; narrow them with tags or operations`
+
   it('builds operations within it', () => {
-    expect(buildSource(fanOut(10)).operations).toHaveLength(10)
+    expect(buildSource(heavy(most, MAX_SCHEMA_NODES - 50)).operations).toHaveLength(most)
   })
 
   it('refuses operations past it together', () => {
-    expect(refusal(() => buildSource(fanOut(11)))).toBe(
-      `the selected operations' schemas expand past ${String(MAX_SPEC_NODES)} nodes; narrow them with tags or operations`,
-    )
+    expect(refusal(() => buildSource(heavy(most + 1, MAX_SCHEMA_NODES - 50)))).toBe(past)
   })
 
   it('counts operations skipped for size toward it', () => {
-    const doc = fanOut(10)
-    const schemas = at(doc, 'components', 'schemas')
-    schemas.S0 = { type: 'string' }
-    for (let level = 1; level < 30; level++) {
-      const below = { $ref: `#/components/schemas/S${String(level - 1)}` }
-      schemas[`S${String(level)}`] = { properties: { a: below, b: below } }
-    }
-    for (const item of Object.values(at(doc, 'paths'))) {
-      at(item as Doc, 'post', 'requestBody', 'content', 'application/json').schema = {
-        $ref: '#/components/schemas/S29',
-      }
-    }
-    expect(refusal(() => buildSource(doc))).toMatch(
-      `the selected operations' schemas expand past ${String(MAX_SPEC_NODES)} nodes`,
+    const size = `its schemas expand past ${String(MAX_SCHEMA_NODES)} nodes`
+    expect(refusal(() => buildSource(heavy(1, MAX_SCHEMA_NODES)))).toBe(
+      `no selected operation can become a command: post-op0 (${size})`,
     )
+    expect(refusal(() => buildSource(heavy(most, MAX_SCHEMA_NODES)))).toBe(past)
   })
 
   it.each([
@@ -932,8 +959,8 @@ describe('the spec budget', { timeout: 30_000 }, () => {
   it('counts text in code points, as python does', () => {
     const doc = items()
     const text = '\u{1F600}'.repeat((NODE_CHARS * MAX_SCHEMA_NODES * 3) / 4)
-    at(doc, 'components', 'schemas', 'Item', 'properties', 'name').example = text
-    expect(operation(doc, 'create-item').name).toBe('create-item')
+    at(doc, 'paths', '/items', 'get', 'parameters', '0', 'schema').example = text
+    expect(operation(doc, 'list-items').name).toBe('list-items')
   })
 
   it('counts property names', () => {

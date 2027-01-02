@@ -16,6 +16,7 @@ import type { JsonObject } from '../../types.ts'
 import { getLogger } from '../../utils/log.ts'
 import { maskValues } from '../../secrets/summary.ts'
 import { asObject, isRecord } from '../../utils/records.ts'
+import { ERROR_CHARS } from './constants.ts'
 
 const logger = getLogger('mirage.core.api.errors')
 
@@ -36,6 +37,19 @@ export class ApiError extends Error {
     this.name = 'ApiError'
     this.status = status
   }
+}
+
+/** A failed call as one line: its status, how long the service asks to wait, and what it said. */
+export function httpMessage(status: number, body: string, retryAfter: string | null): string {
+  const wait = retryAfter === null ? '' : ` (Retry-After: ${retryAfter})`
+  return `HTTP ${String(status)}${wait}${body === '' ? '' : `: ${body}`}`
+}
+
+/** As much of an error's text as a tool's answer quotes: none of a web page, and `ERROR_CHARS` of anything else. */
+export function briefError(text: string): string {
+  if (/^\s*<(?:!doctype html|html)\b/i.test(text)) return ''
+  const points = Array.from(text)
+  return points.length > ERROR_CHARS ? `${points.slice(0, ERROR_CHARS).join('')}…` : text
 }
 
 /** Credentials a service might echo, with or without a scheme. */

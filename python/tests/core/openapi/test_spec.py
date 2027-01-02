@@ -18,6 +18,7 @@ from typing import Any
 import pytest
 
 from mirage.core.openapi.constants import (
+    MAX_INLINE_NODES,
     MAX_OPERATIONS,
     MAX_SCHEMA_DEPTH,
     MAX_SCHEMA_NODES,
@@ -142,17 +143,18 @@ def test_only_openapi_30_schema_keywords_are_converted(items):
     )
 
 
-def test_a_body_object_flattens_with_local_refs_expanded_and_cycles_cut(items):
+def test_a_type_that_contains_itself_is_kept_under_defs(items):
     op = _operation(items, "create-item")
     assert op.body == "application/json"
-    assert op.input_schema == {
+    item = {
         "type": "object",
         "properties": {
             "name": {"type": "string", "description": "Its name."},
-            "parent": {},
+            "parent": {"$ref": "#/$defs/Item"},
         },
         "required": ["name"],
     }
+    assert op.input_schema == {**item, "$defs": {"Item": item}}
     assert op.bindings == (
         OpenAPIBinding("name", "body", "name"),
         OpenAPIBinding("parent", "body", "parent"),
@@ -205,16 +207,15 @@ def test_a_path_item_reference_chain_is_followed(items):
     assert _operation(items, "get-health").path == "/health"
 
 
-def test_a_path_item_reference_cycle_is_refused(items):
+def test_a_path_whose_reference_refers_back_to_itself_is_skipped(items):
     items["components"]["pathItems"] = {
         "A": {"$ref": "#/components/pathItems/B"},
         "B": {"$ref": "#/components/pathItems/A"},
     }
     items["paths"]["/loop"] = {"$ref": "#/components/pathItems/A"}
-    with pytest.raises(OpenAPISpecError) as caught:
-        build_source(items)
-    assert str(caught.value) == (
-        "path item $ref '#/components/pathItems/A' refers back to itself"
+    assert len(build_source(items).operations) == 4
+    assert _problems(items) == (
+        "/loop ($ref '#/components/pathItems/A' refers back to itself)"
     )
 
 
@@ -243,24 +244,22 @@ def test_a_summary_alone_describes_the_command(items):
     assert _operation(items, "list-items").description == "List them."
 
 
-def test_every_operation_without_a_summary_or_description_is_skipped(
-    items, caplog
-):
+def test_an_undescribed_operation_reads_its_method_and_path(items):
     items["paths"]["/items"]["get"].pop("description", None)
     items["paths"]["/items/{id}"]["put"]["description"] = "  "
+    assert _operation(items, "list-items").description == "GET /items"
+    assert _operation(items, "replace-item").description == "PUT /items/{id}"
+
+
+def test_each_skipped_operation_is_logged_with_its_reason(items, caplog):
+    items["paths"]["/items"]["get"]["servers"] = [
+        {"url": "https://other.example"}
+    ]
     with caplog.at_level(logging.DEBUG, logger="mirage.core.openapi.spec"):
-        source = build_source(items)
-    assert [op.name for op in source.operations] == [
-        "create-item",
-        "post-items-id-tags",
-    ]
+        assert len(build_source(items).operations) == 3
     assert caplog.messages == [
-        "skipping operation 'list-items': no description",
-        "skipping operation 'replace-item': no description",
+        "skipping operation 'list-items': names its own servers"
     ]
-    assert _problems(items) == (
-        "list-items (no description), replace-item (no description)"
-    )
 
 
 def test_an_operation_the_cli_cannot_send_is_skipped_in_spec_order(items):
@@ -305,50 +304,39 @@ def test_a_skipped_operation_reached_by_tag_beside_a_named_one_is_skipped(
 
 
 def test_every_skipped_operation_is_named_when_none_is_left():
-    paths = {"/a": {"get": {}}, "/b": {"get": {}}}
+    get = {"servers": [{"url": "https://other.example"}]}
+    paths = {"/a": {"get": get}, "/b": {"trace": {}}}
     with pytest.raises(OpenAPISpecError) as caught:
         build_source({"openapi": "3.0.0", "paths": paths})
     assert str(caught.value) == (
-        "no selected operation can become a command: get-a (no "
-        "description), get-b (no description)"
+        "no selected operation can become a command: get-a (names its own "
+        "servers), trace-b (TRACE method)"
     )
 
 
-@pytest.mark.parametrize(
-    "get, reason",
-    [
-        ({}, "no description"),
-        (
-            {
-                "description": "s",
-                "servers": [{"url": "https://other.example"}],
-            },
-            "names its own servers",
-        ),
-    ],
-)
-def test_description_and_servers_are_checked_before_refs(items, get, reason):
+def test_servers_are_checked_before_refs(items):
     items["paths"]["/b"] = {
         "get": {
-            **get,
+            "servers": [{"url": "https://other.example"}],
             "parameters": [{"$ref": "#/components/parameters/Nope"}],
         }
     }
-    assert _problems(items) == f"get-b ({reason})"
+    assert _problems(items) == "get-b (names its own servers)"
 
 
 @pytest.mark.parametrize(
     "document, reason",
     [
         (
-            {"swagger": "2.0", "paths": {}},
-            "Swagger 2.0 is not supported; convert the spec to OpenAPI 3",
+            {"swagger": "1.2", "paths": {}},
+            "not an OpenAPI 3 or Swagger 2.0 document",
         ),
-        ({"paths": {}}, "not an OpenAPI 3 document"),
+        ({"paths": {}}, "not an OpenAPI 3 or Swagger 2.0 document"),
         ({"openapi": "3.1.0", "paths": {}}, "no operations selected"),
+        ({"swagger": "2.0", "paths": {}}, "no operations selected"),
     ],
 )
-def test_a_document_that_is_not_openapi_3_or_has_nothing_is_refused(
+def test_a_document_of_another_kind_or_with_nothing_is_refused(
     document, reason
 ):
     with pytest.raises(OpenAPISpecError) as caught:
@@ -364,27 +352,51 @@ def test_a_path_that_could_leave_the_base_url_is_skipped(items):
     )
 
 
-def test_an_external_ref_is_refused(items):
+@pytest.mark.parametrize(
+    "ref, title",
+    [
+        ("https://elsewhere.example/types.json#/Gone", "Gone"),
+        ("#/components/schemas/Gone", "Gone"),
+        ("#/components/schemas/Gone%20away", "Gone away"),
+    ],
+)
+def test_a_type_the_document_does_not_hold_is_given_by_its_name(
+    items, ref, title
+):
     items["components"]["schemas"]["Item"]["properties"]["parent"] = {
-        "$ref": "https://evil.example/x.json"
+        "$ref": ref,
+        "description": "What holds it.",
     }
-    with pytest.raises(OpenAPISpecError) as caught:
-        build_source(items)
-    assert str(caught.value) == (
-        "only local $ref is supported: 'https://evil.example/x.json'"
-    )
+    op = _operation(items, "create-item")
+    assert op.input_schema["properties"]["parent"] == {
+        "title": title,
+        "description": "What holds it.",
+    }
 
 
-def test_a_ref_to_nothing_is_refused(items):
-    items["components"]["schemas"]["Item"]["properties"]["parent"] = {
-        "$ref": "#/components/schemas/Gone"
-    }
-    with pytest.raises(OpenAPISpecError) as caught:
-        build_source(items)
-    assert (
-        str(caught.value)
-        == "$ref '#/components/schemas/Gone' points at nothing"
-    )
+@pytest.mark.parametrize(
+    "broken, problem",
+    [
+        (
+            {"parameters": [{"$ref": "#/components/parameters/Gone"}]},
+            "$ref '#/components/parameters/Gone' points at nothing",
+        ),
+        (
+            {"requestBody": {"$ref": "#/components/requestBodies/Gone"}},
+            "$ref '#/components/requestBodies/Gone' points at nothing",
+        ),
+        (
+            {"parameters": [{"$ref": "#/info/title"}]},
+            "$ref '#/info/title' is not a mapping",
+        ),
+    ],
+)
+def test_only_the_operation_with_a_broken_reference_is_skipped(
+    items, broken, problem
+):
+    items["paths"]["/b"] = {"post": broken}
+    assert len(build_source(items).operations) == 4
+    assert _problems(items) == f"post-b ({problem})"
 
 
 def test_tags_and_operations_select_their_union(items):
@@ -468,16 +480,22 @@ def test_an_unknown_tag_is_refused(items):
 
 
 @pytest.mark.parametrize(
-    "paths, reason",
+    "malformed, reason",
     [
-        ({"/x": None}, "path '/x' is not a mapping"),
-        ({"/x": {"get": "nope"}}, "GET /x is not an operation"),
+        ({"/x": None}, "/x (not a mapping)"),
+        ({"/x": {"get": "nope"}}, "GET /x (not a mapping)"),
     ],
 )
-def test_a_malformed_path_or_operation_is_refused(paths, reason):
+def test_what_is_no_operation_is_skipped(malformed, reason):
+    paths = {**malformed, "/ok": {"get": {"description": "s"}}}
+    source = build_source({"openapi": "3.0.0", "paths": paths})
+    assert [op.name for op in source.operations] == ["get-ok"]
+    assert _problems({"openapi": "3.0.0", "paths": paths}) == reason
     with pytest.raises(OpenAPISpecError) as caught:
-        build_source({"openapi": "3.0.0", "paths": paths})
-    assert str(caught.value) == reason
+        build_source({"openapi": "3.0.0", "paths": malformed})
+    assert str(caught.value) == (
+        f"no selected operation can become a command: {reason}"
+    )
 
 
 def test_an_extension_under_paths_is_skipped():
@@ -884,27 +902,68 @@ def test_literal_values_and_property_names_are_not_refs(items):
     flags = {"dependentSchemas": {"$ref": {"required": ["enabled"]}}}
     item["properties"]["flags"] = flags
     props = _operation(items, "create-item").input_schema["properties"]
-    assert props["$ref"] == {"type": "string"}
+    assert props["ref"] == {"type": "string", "description": "Sent as `$ref`."}
     assert props["name"]["example"] == {"$ref": "customer-123"}
     assert props["flags"] == flags
 
 
-def test_a_schema_that_expands_past_the_budget_is_skipped(items):
-    schemas = {"S0": {"type": "string"}}
-    for level in range(1, 30):
+def test_each_type_is_kept_once_where_in_place_takes_too_many_nodes(items):
+    leaf = {
+        "type": "string",
+        "description": "d" * NODE_CHARS * MAX_INLINE_NODES,
+    }
+    schemas = items["components"]["schemas"]
+    schemas["S0"] = leaf
+    for level in range(1, 4):
         below = {"$ref": f"#/components/schemas/S{level - 1}"}
         schemas[f"S{level}"] = {
             "type": "object",
             "properties": {"a": below, "b": below},
         }
-    items["components"]["schemas"].update(schemas)
     body = items["paths"]["/items"]["post"]["requestBody"]["content"]
-    body["application/json"]["schema"] = {"$ref": "#/components/schemas/S29"}
-    source = build_source(items, tags=["items"])
-    assert [op.name for op in source.operations] == ["list-items"]
-    assert _problems(items, tags=["items"]) == (
-        f"create-item (its schemas expand past {MAX_SCHEMA_NODES} nodes)"
-    )
+    body["application/json"]["schema"] = {"$ref": "#/components/schemas/S3"}
+
+    def pair(name: str) -> dict[str, Any]:
+        below = {"$ref": f"#/$defs/{name}"}
+        return {"type": "object", "properties": {"a": below, "b": below}}
+
+    assert _operation(items, "create-item").input_schema == {
+        "type": "object",
+        "properties": {"a": pair("S1"), "b": pair("S1")},
+        "$defs": {"S0": leaf, "S1": pair("S0")},
+    }
+
+
+def test_types_past_the_limit_are_given_by_name_the_nearest_first(items):
+    names = ["Near", "Next", "Far"]
+    schemas = items["components"]["schemas"]
+    for name, below in zip(names, [*names[1:], "Last"], strict=True):
+        ref = {"$ref": f"#/components/schemas/{below}"}
+        schemas[name] = {
+            "type": "object",
+            "description": f"{name}.",
+            "properties": {"below": ref},
+            "example": "x" * (NODE_CHARS * MAX_SCHEMA_NODES * 2 // 5),
+        }
+    schemas["Last"] = {"enum": ["a"]}
+    near = {"type": "array", "items": {"$ref": "#/components/schemas/Near"}}
+    body = items["paths"]["/items"]["post"]["requestBody"]["content"]
+    body["application/json"]["schema"] = {
+        "type": "object",
+        "properties": {"list": near},
+    }
+    schema = _operation(items, "create-item").input_schema
+    assert schema["properties"] == {
+        "list": {"type": "array", "items": {"$ref": "#/$defs/Near"}}
+    }
+    defs = schema["$defs"]
+    assert list(defs) == names
+    assert defs["Next"]["properties"] == {"below": {"$ref": "#/$defs/Far"}}
+    assert defs["Far"] == {
+        "title": "Far",
+        "type": "object",
+        "description": "Far.",
+    }
 
 
 def _chain(items, levels):
@@ -924,8 +983,17 @@ def test_a_schema_nested_within_the_depth_limit_builds(items):
     assert _operation(items, "create-item").name == "create-item"
 
 
-def test_a_schema_nested_past_the_depth_limit_is_skipped(items):
+def test_a_chain_of_types_longer_than_schemas_may_nest_builds(items):
     _chain(items, MAX_SCHEMA_DEPTH * 2)
+    defs = _operation(items, "create-item").input_schema["$defs"]
+    assert len(defs) == MAX_SCHEMA_DEPTH * 2 - 1
+
+
+def test_a_schema_nested_past_the_depth_limit_is_skipped(items):
+    schema: dict[str, Any] = {"type": "string"}
+    for _ in range(MAX_SCHEMA_DEPTH):
+        schema = {"not": schema}
+    items["components"]["schemas"]["Item"]["properties"]["deep"] = schema
     source = build_source(items, tags=["items"])
     assert [op.name for op in source.operations] == ["list-items"]
     assert _problems(items, tags=["items"]) == (
@@ -940,42 +1008,35 @@ def test_a_composed_body_goes_under_body(items):
     assert op.bindings[-1] == OpenAPIBinding("body", "body_whole", "body")
 
 
-def _fan_out(operations: int) -> dict[str, Any]:
-    """Operations whose bodies all refer to one schema that expands to
-    95,206 nodes: ten fit ``MAX_SPEC_NODES``, eleven do not."""
-    schemas: dict[str, Any] = {"L0": {"type": "string"}}
-    for level in range(1, 5):
-        below = {"$ref": f"#/components/schemas/L{level - 1}"}
-        schemas[f"L{level}"] = {
-            "type": "object",
-            "properties": {f"p{i}": below for i in range(13)},
-        }
-    body = {"$ref": "#/components/schemas/L4"}
-    paths = {
-        f"/op{i}": {
-            "post": {
-                "description": "d",
-                "requestBody": {
-                    "content": {"application/json": {"schema": body}}
-                },
-            }
-        }
-        for i in range(operations)
+# Operations of the most nodes one may take that fit ``MAX_SPEC_NODES``.
+_MOST = MAX_SPEC_NODES // MAX_SCHEMA_NODES
+
+
+def _heavy(operations: int, nodes: int) -> dict[str, Any]:
+    """Operations whose bodies each take ``nodes`` and a few more, in
+    instance data."""
+    schema = {
+        "type": "object",
+        "properties": {"a": {"example": list(range(nodes))}},
+    }
+    post = {
+        "description": "d",
+        "requestBody": {"content": {"application/json": {"schema": schema}}},
     }
     return {
         "openapi": "3.0.0",
-        "paths": paths,
-        "components": {"schemas": schemas},
+        "paths": {f"/op{i}": {"post": post} for i in range(operations)},
     }
 
 
 def test_operations_within_the_spec_budget_build():
-    assert len(build_source(_fan_out(10)).operations) == 10
+    document = _heavy(_MOST, MAX_SCHEMA_NODES - 50)
+    assert len(build_source(document).operations) == _MOST
 
 
 def test_operations_past_the_spec_budget_together_are_refused():
     with pytest.raises(OpenAPISpecError) as caught:
-        build_source(_fan_out(11))
+        build_source(_heavy(_MOST + 1, MAX_SCHEMA_NODES - 50))
     assert str(caught.value) == (
         f"the selected operations' schemas expand past {MAX_SPEC_NODES} "
         "nodes; narrow them with tags or operations"
@@ -983,18 +1044,14 @@ def test_operations_past_the_spec_budget_together_are_refused():
 
 
 def test_operations_skipped_for_size_count_toward_the_spec_budget():
-    document = _fan_out(10)
-    doubling = {f"S{level}": {} for level in range(30)}
-    doubling["S0"] = {"type": "string"}
-    for level in range(1, 30):
-        below = {"$ref": f"#/components/schemas/S{level - 1}"}
-        doubling[f"S{level}"] = {"properties": {"a": below, "b": below}}
-    document["components"]["schemas"].update(doubling)
-    for item in document["paths"].values():
-        body = item["post"]["requestBody"]["content"]["application/json"]
-        body["schema"] = {"$ref": "#/components/schemas/S29"}
     with pytest.raises(OpenAPISpecError) as caught:
-        build_source(document)
+        build_source(_heavy(1, MAX_SCHEMA_NODES))
+    assert str(caught.value) == (
+        "no selected operation can become a command: post-op0 (its schemas "
+        f"expand past {MAX_SCHEMA_NODES} nodes)"
+    )
+    with pytest.raises(OpenAPISpecError) as caught:
+        build_source(_heavy(_MOST, MAX_SCHEMA_NODES))
     assert str(caught.value).startswith(
         f"the selected operations' schemas expand past {MAX_SPEC_NODES} nodes"
     )
@@ -1018,10 +1075,9 @@ def test_instance_data_counts_toward_the_budget(items, key, value):
 
 def test_text_counts_in_code_points(items):
     text = "\U0001f600" * (NODE_CHARS * MAX_SCHEMA_NODES * 3 // 4)
-    items["components"]["schemas"]["Item"]["properties"]["name"]["example"] = (
-        text
-    )
-    assert _operation(items, "create-item").name == "create-item"
+    limit = items["paths"]["/items"]["get"]["parameters"][0]
+    limit["schema"]["example"] = text
+    assert _operation(items, "list-items").name == "list-items"
 
 
 def test_property_names_count_toward_the_budget(items):

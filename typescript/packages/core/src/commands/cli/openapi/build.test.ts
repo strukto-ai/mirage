@@ -80,12 +80,11 @@ describe('buildCli', () => {
     })
   })
 
-  it('refuses two operations that become one command', async () => {
+  it('names an operation whose command another took by its method and path', () => {
     const spec = structuredClone(SPEC)
     spec.paths['/items'].get.operationId = 'create_item'
-    expect(await refusal(() => Promise.resolve(buildCli(buildSource(spec))))).toBe(
-      "operations 'create_item' and 'createItem' both become 'create-item'",
-    )
+    const names = buildCli(buildSource(spec)).spec.subcommands.map((leaf) => leaf.name)
+    expect(names.slice(0, 2)).toEqual(['create-item', 'post-items'])
   })
 
   it('takes a nullable file list option again for each file', () => {
@@ -147,13 +146,12 @@ describe('buildCli', () => {
     ).toBe("operation 'search-items': property 'help' has no option name of its own")
   })
 
-  it('names operations without an id by method and path', async () => {
+  it('numbers operations whose method and path read the same', () => {
     const paths = Object.fromEntries(
-      ['/a-b', '/a/b'].map((p) => [p, { get: { description: 's' } }]),
+      ['/a-b', '/a/b', '/a_b'].map((p) => [p, { get: { description: 's' } }]),
     )
-    expect(
-      await refusal(() => Promise.resolve(buildCli(buildSource({ openapi: '3.0.0', paths })))),
-    ).toBe("operations 'GET /a-b' and 'GET /a/b' both become 'get-a-b'")
+    const { subcommands } = buildCli(buildSource({ openapi: '3.0.0', paths })).spec
+    expect(subcommands.map((leaf) => leaf.name)).toEqual(['get-a-b', 'get-a-b-2', 'get-a-b-3'])
   })
 })
 
@@ -204,19 +202,39 @@ describe('openapiCli', () => {
     [{}, null],
     [
       { unsupported: 'refuse' },
-      'operations that cannot become commands: get-health (no description)',
+      'operations that cannot become commands: trace-health (TRACE method)',
     ],
   ])('passes base_url and unsupported (%j)', async (unsupported, message) => {
     const url = 'https://api.open-meteo.com/v1'
     const get = { operationId: 'getForecast', description: 's', servers: [{ url }] }
     const config = { spec: './m.json', base_url: url, ...unsupported }
-    const document = { openapi: '3.0.0', paths: { '/forecast': { get }, '/health': { get: {} } } }
+    const document = { openapi: '3.0.0', paths: { '/forecast': { get }, '/health': { trace: {} } } }
     if (message === null) {
       const cli = await openapiCli(config, document)
       expect(cli.spec.subcommands.map((leaf) => leaf.name)).toEqual(['get-forecast'])
       return
     }
     expect(await refusal(() => openapiCli(config, document))).toBe(message)
+  })
+
+  it.each([
+    [{}, ['Api-Version', 'key', 'X-Api-Key', 'q']],
+    [{ headers: { 'api-version': '2026-01-01' } }, ['key', 'X-Api-Key', 'q']],
+    [{ auth: { type: 'header', name: 'x-api-key', token: 't' } }, ['Api-Version', 'key', 'q']],
+    [{ auth: { type: 'query', name: 'key', token: 't' } }, ['Api-Version', 'X-Api-Key', 'q']],
+  ])('asks for no header or query value every call carries (%j)', async (sends, keys) => {
+    const required = { required: true, schema: { type: 'string' } }
+    const parameters = [
+      { name: 'Api-Version', in: 'header', ...required },
+      { name: 'key', in: 'query', ...required },
+      { name: 'X-Api-Key', in: 'header', ...required },
+      { name: 'q', in: 'query', ...required },
+    ]
+    const document = { openapi: '3.1.0', paths: { '/x': { get: { parameters } } } }
+    const config = { spec: './x.json', base_url: 'https://api.example.org', ...sends }
+    const [op] = (await discoverSource(config, document)).operations
+    expect(Object.keys(op?.inputSchema.properties ?? {})).toEqual(keys)
+    expect(op?.inputSchema.required).toEqual(keys)
   })
 
   it.each([
@@ -265,7 +283,7 @@ describe('openapiCli', () => {
     const message = await refusal(() =>
       openapiCli({ spec: `${fake.url}/gone/missing`, base_url: fake.url }),
     )
-    expect(message).toBe('cannot read the spec: HTTP 404')
+    expect(message).toBe('cannot read the spec: HTTP 404: {"error":"no such item"}')
   })
 
   it('refuses a spec past the cap', async () => {

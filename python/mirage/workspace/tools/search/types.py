@@ -55,6 +55,9 @@ class Operation(Protocol):
     def definition(self) -> Mapping[str, JsonValue] | None: ...
 
     @property
+    def result_schema(self) -> Mapping[str, JsonValue] | None: ...
+
+    @property
     def words(self) -> tuple[str, ...]: ...
 
 

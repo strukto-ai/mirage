@@ -34,7 +34,12 @@ import '../../clis/tvly.ts'
 import { ConfigClient } from '../../core/api/base.ts'
 import { isRecord, records } from '../../utils/records.ts'
 import { TOKEN, TOOLS, bearerConfig, servedMcp } from '../../../tests/fixtures/mcp_server.ts'
-import { SPEC as OPENAPI_SPEC, servedOpenapi } from '../../../tests/fixtures/openapi_server.ts'
+import {
+  PICTURE,
+  SPEC as OPENAPI_SPEC,
+  servedOpenapi,
+} from '../../../tests/fixtures/openapi_server.ts'
+import { encodeBase64 } from '../../stdlib/base64.ts'
 import { functionsCli } from '../../commands/cli/functions/build.ts'
 import { buildCli, mcpCli } from '../../commands/cli/mcp/build.ts'
 import { buildCli as openapiCliOf, openapiCli } from '../../commands/cli/openapi/build.ts'
@@ -1835,21 +1840,14 @@ describe('callFunction', () => {
       await ws.close()
     }
     const wrapped = { type: 'object', properties: { result: rows }, required: ['result'] }
-    for (const [fn, outputSchema] of [
-      [pages, page],
-      [items, wrapped],
+    for (const [fn, outputSchema, title] of [
+      [pages, page, 'List records a page at a time'],
+      [items, wrapped, 'List the items'],
     ] as const) {
-      expect(definitions(table, { query: fn.name })).toEqual({
-        tools: [
-          {
-            name: fn.name,
-            description: fn.description,
-            inputSchema: fn.inputSchema,
-            outputSchema,
-            annotations: { readOnlyHint: true },
-          },
-        ],
-      })
+      const { name, description, inputSchema } = fn
+      const known = { name, description, inputSchema, annotations: { title, readOnlyHint: true } }
+      expect(fn.definition).toEqual(known)
+      expect(definitions(table, { query: name })).toEqual({ tools: [{ ...known, outputSchema }] })
     }
     const shell = shellOf(0, '[1,2]\n', '')
     expect(await callFunction(items, {}, shell, 'codex')).toMatchObject({
@@ -1857,6 +1855,112 @@ describe('callFunction', () => {
       structuredContent: { result: [1, 2] },
     })
     expect(await callFunction(items, {}, shell, 'claude_code')).toEqual([1, 2])
+  })
+
+  it('gives an API operation a title and the hint that fits it', () => {
+    const spec = structuredClone(OPENAPI_SPEC)
+    Object.assign(spec.paths['/uploads'].post, { summary: `Upload ${'x'.repeat(60)}.` })
+    const fns = functionsOf(installOf('items', openapiCliOf(buildSource(spec))))
+    expect(
+      Object.fromEntries(fns.map((fn) => [fn.words[1], fn.definition?.annotations])),
+    ).toMatchObject({
+      'list-items': { title: 'List the items', readOnlyHint: true },
+      'create-item': { title: 'Create an item', destructiveHint: true },
+      upload: { title: 'Upload', destructiveHint: true },
+      'put-blob': { title: 'Store bytes', destructiveHint: true },
+    })
+  })
+
+  it('takes an API answer that strays from what its spec declares', async () => {
+    const spec = structuredClone(OPENAPI_SPEC)
+    const schema = {
+      type: 'object',
+      properties: { id: { type: 'string' }, at: { type: 'string' } },
+      required: ['id', 'at'],
+    }
+    Object.assign(spec.paths['/items'].get, {
+      responses: { '200': { content: { 'application/json': { schema } } } },
+    })
+    const [items] = functionsOf(installOf('items', openapiCliOf(buildSource(spec))))
+    if (items === undefined) throw new Error('no function')
+    for (const [text, structured] of [
+      ['{"id":7,"at":null}', { id: 7, at: null }],
+      ['{}', {}],
+      ['[1]', undefined],
+      ['gone for lunch', undefined],
+      ['', undefined],
+    ] as const) {
+      expect(await items.mcpResult(text, false)).toEqual({
+        content: [{ type: 'text', text }],
+        isError: false,
+        ...(structured === undefined ? {} : { structuredContent: structured }),
+      })
+    }
+  })
+
+  it.each(['claude_code', 'codex'] as const)(
+    'answers with the file an API sends (%s)',
+    async (codeMode) => {
+      const api = await servedOpenapi()
+      const ws = new Workspace(
+        {},
+        { mode: MountMode.EXEC, machines: [new MontyRuntime()], codeMode },
+      )
+      try {
+        const config = { spec: api.specUrl, base_url: api.url }
+        ws.registerCli('items', await openapiCli(config), config, { shell: false, mcp: true })
+        const replace = ws.tools.mcp.get('mcp__items__replace_item')
+        const picture = { type: 'image', data: encodeBase64(PICTURE), mimeType: 'image/png' }
+        const shown = await replace?.execute({ id__path: 'picture' })
+        expect(shown?.mcp).toEqual({ content: [picture], isError: false })
+        expect(shown?.content[0]?.text).toBe(`image/png, ${String(PICTURE.length)} bytes`)
+        const file = (await replace?.execute({ id__path: 'octets' }))?.mcp
+        const mimeType = 'application/octet-stream'
+        const resource = { uri: `${api.url}/items/octets`, mimeType, blob: 'AAE=' }
+        expect(file?.content).toEqual([{ type: 'resource', resource }])
+        const block = codeMode === 'codex' ? 'reply["content"][0]' : 'reply'
+        const program = await ws.tools.codeExecute(
+          'monty',
+          `reply = await mcp__items__replace_item(id__path="picture")\nprint(${block}["data"])`,
+        )
+        expect(program.content[0]?.text).toBe(`${picture.data}\n`)
+      } finally {
+        await ws.close()
+        await api.close()
+      }
+    },
+    30_000,
+  )
+
+  it('sends a body of text as given, and one of bytes from a workspace file', async () => {
+    const spec = structuredClone(OPENAPI_SPEC) as unknown as { paths: Record<string, unknown> }
+    const content = { 'text/csv': { schema: { type: 'string' } } }
+    spec.paths['/rows'] = {
+      put: { operationId: 'putRows', requestBody: { required: true, content } },
+    }
+    const api = await servedOpenapi(spec)
+    const ws = new Workspace({ '/data': new RAMVFS() }, { mode: MountMode.EXEC })
+    try {
+      const config = { spec: api.specUrl, base_url: api.url }
+      ws.registerCli('items', await openapiCli(config), config, { shell: false, mcp: true })
+      await ws.shell("printf 'raw' > /data/a.bin")
+      const tools = ws.tools.mcp
+      const rows = tools.get('mcp__items__put_rows')
+      const blob = tools.get('mcp__items__put_blob')
+      expect((await rows?.execute({}))?.isError).toBe(true)
+      expect((await rows?.execute({ body: 'a,b\n1,2\n' }))?.isError).toBeFalsy()
+      expect((await blob?.execute({ body: '/data/a.bin' }))?.isError).toBeFalsy()
+      expect((await blob?.execute({ body: '/data/none.bin' }))?.isError).toBe(true)
+      expect(
+        api.requests.map((sent) => [sent.path, sent.headers['content-type'], sent.body]),
+      ).toEqual([
+        ['/rows', 'text/csv', 'a,b\n1,2\n'],
+        ['/blobs', 'application/octet-stream', 'raw'],
+      ])
+    } finally {
+      await ws.close()
+      await api.close()
+    }
   })
 
   it('still enforces uniqueItems on OpenAPI operations', async () => {

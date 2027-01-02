@@ -40,3 +40,10 @@ MAX_REPLY = 16 * 1024 * 1024
 
 # The most of an error reply a client reads for its message.
 ERROR_BODY_BYTES = 64 * 1024
+
+# The most characters of an error reply a tool's answer quotes.
+ERROR_CHARS = 1000
+
+# A configured header this short is a setting, as a version is, and no
+# credential to mask wherever its characters appear in an error.
+MIN_SECRET_CHARS = 8

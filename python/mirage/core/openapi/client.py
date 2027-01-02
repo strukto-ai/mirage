@@ -22,12 +22,23 @@ from mirage.core.api.errors import ApiError, ResponseTooLargeError
 from mirage.core.api.http import HTTPClient, joined
 from mirage.core.api.types import ApiResponse
 from mirage.core.openapi.config import OpenAPIConfig
-from mirage.core.openapi.constants import METHODS, MULTIPART_MEDIA
+from mirage.core.openapi.constants import (
+    METHODS,
+    MULTIPART_MEDIA,
+    OCTET_MEDIA,
+)
 from mirage.core.openapi.errors import OpenAPIHTTPError, OpenAPIRequestError
-from mirage.core.openapi.media import body_kind, multipart_body, sent_type
+from mirage.core.openapi.media import (
+    answer_text,
+    base_of,
+    body_kind,
+    multipart_body,
+    sent_type,
+)
 from mirage.core.openapi.request import request_of, requires_cli
 from mirage.core.openapi.types import (
     OpenAPIAnswer,
+    OpenAPIFile,
     OpenAPIOperation,
     OpenAPIRequest,
 )
@@ -77,7 +88,7 @@ class OpenAPIClient(HTTPClient[OpenAPIConfig]):
         arguments: Mapping[str, JsonValue],
         *,
         ids: IdSource | None = None,
-    ) -> str:
+    ) -> str | OpenAPIFile:
         """Call one operation with its original typed arguments.
 
         Args:
@@ -86,31 +97,39 @@ class OpenAPIClient(HTTPClient[OpenAPIConfig]):
             ids (IdSource | None): source for multipart boundaries.
 
         Returns:
-            str: one reply as tool text, less its final newline.
+            str | OpenAPIFile: one reply as tool text, less its final
+                newline, or as the file it is.
 
         Raises:
-            OpenAPIRequestError: the inputs require a file or standard
-                input, cannot form a request, or the request failed.
+            OpenAPIRequestError: the inputs require a file, cannot form a
+                request, or the request failed.
         """
         if requires_cli(operation):
-            raise OpenAPIRequestError("files and stdin require the CLI")
+            raise OpenAPIRequestError("files require the CLI")
         try:
             request = request_of(operation, arguments)
-        except (ValueError, TypeError, RecursionError):
-            raise OpenAPIRequestError("invalid OpenAPI arguments") from None
+        except (ValueError, TypeError, RecursionError) as error:
+            raise OpenAPIRequestError(str(error)) from None
         try:
             answer = await self.send(operation, request, ids=ids)
         except MemoryExhausted:
             raise
         except ResponseTooLargeError:
             raise OpenAPIRequestError("OpenAPI response too large") from None
-        except (OpenAPIHTTPError, ApiError) as error:
+        except OpenAPIHTTPError as error:
+            raise OpenAPIRequestError(error.brief) from None
+        except ApiError as error:
             if error.status is not None:
                 raise OpenAPIRequestError(f"HTTP {error.status}") from None
             raise OpenAPIRequestError("OpenAPI request failed") from None
         except Exception:
             raise OpenAPIRequestError("OpenAPI request failed") from None
-        return answer.body.decode(errors="replace").removesuffix("\n")
+        media = answer.headers.get("content-type", "")
+        text = answer_text(media, answer.body)
+        if text is not None:
+            return text
+        url = self.config.base_url.rstrip("/") + request.path
+        return OpenAPIFile(url, base_of(media) or OCTET_MEDIA, answer.body)
 
     async def send(
         self,
@@ -180,8 +199,10 @@ class OpenAPIClient(HTTPClient[OpenAPIConfig]):
             None,
         )
 
-    def _http_error(self, status: int, body: str) -> OpenAPIHTTPError:
-        return OpenAPIHTTPError(status, body)
+    def _http_error(
+        self, status: int, body: str, retry_after: str | None = None
+    ) -> OpenAPIHTTPError:
+        return OpenAPIHTTPError(status, body, retry_after)
 
     async def _call(
         self,

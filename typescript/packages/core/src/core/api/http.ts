@@ -14,10 +14,12 @@
 
 import { apiRequest } from './client.ts'
 import type { HTTPConfig } from './config.ts'
-import { MAX_REPLY } from './constants.ts'
-import { ApiError } from './errors.ts'
+import { MAX_REPLY, MIN_SECRET_CHARS } from './constants.ts'
+import { ApiError, headerSecrets } from './errors.ts'
 import { GrantTokenManager } from '../../auth/oauth/grant.ts'
 import { authHeaders, authQuery, merged } from '../../auth/http.ts'
+import { percentEncoded } from '../../utils/encoding.ts'
+import { maskValues } from '../../secrets/summary.ts'
 import { BackendClient } from './base.ts'
 import type { ApiResponse } from './types.ts'
 
@@ -90,7 +92,11 @@ export abstract class HTTPClient<Config extends HTTPConfig> extends BackendClien
       errorOf: (response, body) =>
         renew && response.status === 401
           ? new RenewGrant()
-          : this.httpError(response.status, body.replace(/\n+$/, '')),
+          : this.httpError(
+              response.status,
+              this.masked(body.replace(/\n+$/, ''), headers),
+              response.headers.get('retry-after'),
+            ),
       headers,
       ...(data !== null ? { body: data as unknown as BodyInit } : {}),
       read: 'bytes_response',
@@ -105,7 +111,15 @@ export abstract class HTTPClient<Config extends HTTPConfig> extends BackendClien
     return answer
   }
 
-  protected httpError(status: number, _body: string): Error {
+  /** A service's words without the credentials it may echo: those configured, and those `sent` with the call. */
+  protected masked(text: string, sent: Readonly<Record<string, string>> = {}): string {
+    const { auth, headers } = this.config
+    const configured = Object.values(headers ?? {}).filter((one) => one.length >= MIN_SECRET_CHARS)
+    if (auth !== undefined && auth !== null) configured.push(auth.token, percentEncoded(auth.token))
+    return maskValues(text, [...configured, ...headerSecrets(sent)])
+  }
+
+  protected httpError(status: number, _body: string, _retryAfter: string | null = null): Error {
     return new ApiError(`HTTP ${String(status)}`, status)
   }
 }

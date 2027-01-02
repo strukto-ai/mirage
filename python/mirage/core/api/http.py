@@ -23,9 +23,11 @@ from mirage.auth.oauth.grant import GrantTokenManager
 from mirage.core.api.base import SessionClient
 from mirage.core.api.client import api_request
 from mirage.core.api.config import HTTPConfig
-from mirage.core.api.constants import MAX_REPLY
-from mirage.core.api.errors import ApiError
+from mirage.core.api.constants import MAX_REPLY, MIN_SECRET_CHARS
+from mirage.core.api.errors import ApiError, header_secrets
 from mirage.core.api.types import ApiResponse
+from mirage.secrets.summary import mask_values
+from mirage.utils.encoding import percent_encoded
 
 _Config = TypeVar("_Config", bound=HTTPConfig)
 
@@ -105,7 +107,7 @@ class HTTPClient(SessionClient, Generic[_Config]):
         def error_of(response: aiohttp.ClientResponse, text: str) -> Exception:
             if renew and response.status == 401:
                 return _RenewGrant()
-            return self._error_of(response, text)
+            return self._error_of(response, self._masked(text, headers))
 
         try:
             answer: ApiResponse = await api_request(
@@ -130,9 +132,33 @@ class HTTPClient(SessionClient, Generic[_Config]):
     def _error_of(
         self, response: aiohttp.ClientResponse, text: str
     ) -> Exception:
-        return self._http_error(response.status, text.rstrip("\n"))
+        return self._http_error(
+            response.status,
+            text.rstrip("\n"),
+            response.headers.get("Retry-After"),
+        )
 
-    def _http_error(self, status: int, body: str) -> Exception:
+    def _masked(self, text: str, sent: Mapping[str, str]) -> str:
+        """A service's words without the credentials it may echo: those
+        configured, and those sent with the call.
+
+        Args:
+            text (str): what the service said.
+            sent (Mapping[str, str]): the headers the call carried.
+        """
+        secrets = [
+            value
+            for one in (self.config.headers or {}).values()
+            if len(value := one.get_secret_value()) >= MIN_SECRET_CHARS
+        ]
+        if self.config.auth is not None:
+            token = self.config.auth.token.get_secret_value()
+            secrets += [token, percent_encoded(token)]
+        return mask_values(text, [*secrets, *header_secrets(sent)])
+
+    def _http_error(
+        self, status: int, body: str, retry_after: str | None = None
+    ) -> Exception:
         return ApiError(f"HTTP {status}", status)
 
 

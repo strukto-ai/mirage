@@ -122,11 +122,10 @@ export async function callOperation(
   try {
     args = flagObject(inputs, flags, texts)
     const files = await filesOf(inputs, flags, ctx)
-    const raw =
-      bodyKind(operation.body) === 'raw' && ctx.stdin !== null
-        ? await materialize(ctx.stdin, ctx.signal)
-        : null
-    request = requestOf(operation, args, files, raw)
+    const given = operation.bindings.some((b) => b.location === 'body_whole' && b.key in args)
+    const piped = bodyKind(operation.body) === 'raw' && !given
+    const stdin = piped && ctx.stdin !== null ? await materialize(ctx.stdin, ctx.signal) : null
+    request = requestOf(operation, args, files, stdin)
     if (paged) limit = flags.asInt(flagKwargName(MAX_PAGES_OPTION)) ?? MAX_PAGES
     if (limit < 1) throw new Error(`${MAX_PAGES_OPTION} must be at least 1`)
   } catch (error) {

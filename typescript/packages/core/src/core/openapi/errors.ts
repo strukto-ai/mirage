@@ -12,6 +12,8 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import { briefError, httpMessage } from '../api/errors.ts'
+
 /** The spec could not be read or made into a CLI. */
 export class OpenAPISpecError extends Error {
   constructor(message: string, options?: ErrorOptions) {
@@ -20,16 +22,18 @@ export class OpenAPISpecError extends Error {
   }
 }
 
-/** The service answered a call with an error status or a redirect; an empty body reads `HTTP <status>` alone. */
+/** The service answered a call with an error status or a redirect. Its message quotes the whole body, `brief` as much as a tool's answer does. */
 export class OpenAPIHTTPError extends Error {
-  readonly status: number
-  readonly body: string
+  readonly brief: string
 
-  constructor(status: number, body: string) {
-    super(body === '' ? `HTTP ${String(status)}` : `HTTP ${String(status)}: ${body}`)
+  constructor(
+    readonly status: number,
+    body: string,
+    retryAfter: string | null = null,
+  ) {
+    super(httpMessage(status, body, retryAfter))
     this.name = 'OpenAPIHTTPError'
-    this.status = status
-    this.body = body
+    this.brief = httpMessage(status, briefError(body), retryAfter)
   }
 }
 

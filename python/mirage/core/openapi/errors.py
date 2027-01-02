@@ -13,25 +13,29 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 
+from mirage.core.api.errors import brief_error, http_message
+
+
 class OpenAPISpecError(ValueError):
     """The spec could not be read or made into a CLI."""
 
 
 class OpenAPIHTTPError(Exception):
-    """The service answered a call with an error status or a redirect;
-    an empty body reads ``HTTP <status>`` alone.
+    """The service answered a call with an error status or a redirect. Its
+    message quotes the whole body, ``brief`` as much as a tool's answer does.
 
     Args:
         status (int): the HTTP status.
         body (str): the answer's body.
+        retry_after (str | None): how long the service asks to wait.
     """
 
-    def __init__(self, status: int, body: str) -> None:
-        super().__init__(
-            f"HTTP {status}: {body}" if body else f"HTTP {status}"
-        )
+    def __init__(
+        self, status: int, body: str, retry_after: str | None = None
+    ) -> None:
+        super().__init__(http_message(status, body, retry_after))
         self.status = status
-        self.body = body
+        self.brief = http_message(status, brief_error(body), retry_after)
 
 
 class OpenAPIRequestError(Exception):

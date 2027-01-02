@@ -1,12 +1,12 @@
 ---
 title: "Connect an OpenAPI Spec"
 sidebarTitle: "OpenAPI specs"
-description: "Point Mirage at an OpenAPI 3 spec and each operation becomes a shell command with one flag per input, a Code Mode function and, optionally, an MCP tool."
+description: "Point Mirage at an OpenAPI or Swagger spec and each operation becomes a shell command with one flag per input, a Code Mode function and, optionally, an MCP tool."
 icon: code
 ---
 
-An OpenAPI 3 spec is a source of tools: each operation in it becomes one
-subcommand of a shell command, with one flag per input, and one
+An OpenAPI 3 or Swagger 2.0 spec is a source of tools: each operation in it
+becomes one subcommand of a shell command, with one flag per input, and one
 [Code Mode](/home/tools/code-mode) function. `interfaces: {mcp: true}` also
 lists each operation as an [MCP tool](/home/tools/mcp-tools).
 
@@ -73,7 +73,7 @@ mirage shell -w demo -c "github licenses-get --license mit | jq -c '{key, name}'
 
 | `config` | What it is |
 | --- | --- |
-| `base_url` | Every request goes here plus the operation's path. The spec's own `servers` are not used. |
+| `base_url` | Every request goes here plus the operation's path. The spec's own `servers` are not used. For a Swagger 2.0 spec, include its `basePath`. |
 | `tags`, `operations` | Install only the operations with one of these tags, plus those named here (by operationId or command name). Without either, every operation. |
 | `headers` | Headers every call carries, such as a `User-Agent`. Values may be [credential pointers](/home/service-credentials). |
 | `auth`, `oauth` | How calls authenticate; see [Authentication](#authentication). Leave both out for a public API. |
@@ -92,10 +92,19 @@ For example, an update with a nullable `help` field can send
 `{"name": "pear", "help": null}` to clear the field, or omit `help` to
 leave it unchanged.
 
-Mirage sends these arguments directly to the API. On HTTP errors the tool
-reports the status and omits the response body. Operations that read a
-workspace file or standard input still run through the command handler
-and require inputs that can be expressed as flags.
+Mirage sends these arguments directly to the API. An operation that takes a
+workspace file still runs through the command handler and requires inputs
+that can be expressed as flags.
+
+| The API answers | The tool returns |
+| --- | --- |
+| JSON or other text | the text, and one JSON object also as `structuredContent` |
+| an image or a sound | an image or audio block |
+| any other file, such as a PDF | an embedded resource |
+| 400 or above | an error with the status, how long the API asks to wait, and up to 1,000 characters of its reply: `create-item: HTTP 429 (Retry-After: 30): {"error":"slow down"}` |
+
+A reply that departs from the spec is still returned as it came. The
+credentials Mirage sends are masked in an error that quotes them.
 
 ## How an operation becomes a command
 
@@ -105,14 +114,24 @@ GitHub's spec describes `GET /licenses/{license}` with operationId
 | In the spec | In the command |
 | --- | --- |
 | `operationId: licenses/get` | the subcommand `licenses-get`: the operationId in lower-case words joined by dashes. Without one, the method and path: `get-licenses-license` |
-| `summary` | its line in `github --help` |
+| `summary` | its line in `github --help`. Without a summary or description, `GET /licenses/{license}` |
 | `description` | the text of `github licenses-get --help` |
 | path, query, header and cookie parameters, and the body's top-level properties | its flags; [Shell commands](/home/tools/shell#how-arguments-become-flags) shows how each type reads |
 
 A parameter whose name another input also uses is spelled
-`<name>__<in>` (`id__path`, the flag `--id-path`). A body that is not an
-object of fixed properties goes whole under `--body`. `Accept`,
-`Content-Type` and `Authorization` parameters are left to Mirage.
+`<name>__<in>` (`id__path`, the flag `--id-path`). A name that tool APIs
+refuse loses those characters: `filter[state]` is the input `filter_state`
+and the flag `--filter-state`, and is sent as `filter[state]`. A body that
+is not an object of fixed properties goes whole under `--body`.
+
+Some of what a spec lists is no input. `Accept`, `Content-Type` and
+`Authorization` parameters are left to Mirage, and so is a header or query
+parameter that `config.headers` or `config.auth` already sends. Body
+properties marked `readOnly` are the API's to fill in.
+
+Each input's schema stands on its own, the types it refers to written in
+place. A type that contains itself, and every shared type of an operation
+with very large schemas, is kept once under `$defs`.
 
 | Call | Result |
 | --- | --- |
@@ -134,7 +153,8 @@ a `null` optional query or header value is left out.
 | A path placeholder no parameter declares, such as `{owner}` | A required string flag of that name. |
 | A `multipart/form-data` body | One flag per field; a file field (`format: binary`) takes the path of a workspace file. |
 | A form body (`application/x-www-form-urlencoded`) | One flag per field, each written as its `encoding` says (`deepObject` writes `metadata[plan]=pro`). |
-| A body of any other type, such as `application/octet-stream` | The bytes on standard input; `--help` says so. |
+| A text body, such as `text/csv` or `application/xml` | Its text under `--body`, or standard input without it. |
+| A body of any other type, such as `application/octet-stream` | The path of a workspace file under `--body`, or standard input without it. |
 
 ```bash
 printf 'hello' > /scratch/a.txt
@@ -254,22 +274,21 @@ except that `token_url` is required here.
 
 ## What is skipped
 
-An agent learns what a command does from its summary and description, so
-an operation with neither cannot become a command. By default Mirage
-skips such an operation, logs why at debug level, and installs the rest.
-With `unsupported: refuse` the whole spec is refused instead, naming every
-operation at fault:
+Mirage skips an operation it has no way to call, logs why at debug level,
+and installs the rest. With `unsupported: refuse` the whole spec is refused
+instead, naming every operation at fault:
 
 ```text
-OpenAPISpecError: operations that cannot become commands: list-address (no
-description), create-address (no description), ...
+OpenAPISpecError: operations that cannot become commands: search-orders
+(body on GET), trace-order (TRACE method)
 ```
 
 <Accordion title="Every reason an operation is skipped">
   An operation cannot become a command when it:
 
-  - has neither a summary nor a description;
   - names servers of its own, none of them the same URL as `base_url`;
+  - has a parameter, a body or a path item whose `$ref` points at nothing
+    in the document;
   - is a `TRACE`, or sends a body on `GET` or `HEAD`;
   - has a path that does not start with `/`;
   - sends a multipart body that is not an object of named fields, or a
@@ -280,16 +299,16 @@ description), create-address (no description), ...
     under `--body`;
   - has a parameter without a name, outside path, query, header and
     cookie, or in a style the command cannot write (`label`, `matrix`);
-  - has schemas past the size limit or two inputs with the same tool argument key;
+  - has schemas past the size limit, or the same parameter twice;
   - needs a command handler and has two inputs that become one flag or
     an input with no usable flag name, such as `help`.
 
   Under either setting the spec is refused when an operation named in
   `operations` is one of these, or when no selected operation can become
-  a command. A spec is also refused when it cannot be read, is not
-  OpenAPI 3 (convert a Swagger 2.0 spec first), names a tag or operation
-  it lacks, selects more than 1024 operations, or holds a `$ref` outside
-  the document.
+  a command. A spec is also refused when it cannot be read, is neither
+  OpenAPI 3 nor Swagger 2.0, lacks a tag or operation the config names,
+  or selects more than 1024 operations. A type the document does not hold
+  is given by its name and takes any value.
 </Accordion>
 
 <Accordion title="YAML specs on Cloudflare Workers">
