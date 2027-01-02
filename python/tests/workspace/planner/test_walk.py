@@ -1803,6 +1803,36 @@ async def test_nothing_is_read_beside_a_stat_that_tells_first(view, options):
     assert levels.asked == []
 
 
+# A file has nothing to read below it, and a name with an extension is most
+# likely a file's.
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("word", "asked"),
+    [
+        ("a.txt", []),
+        ("../b.tar.gz", []),
+        ("a", ["/m"]),
+        ("a.d/", ["/m"]),
+        ("a.d/b", ["/m"]),
+        (".git", ["/m"]),
+        (".", ["/m"]),
+        ("..", ["/m"]),
+        ("", ["/m"]),
+    ],
+)
+async def test_a_word_with_an_extension_waits_for_its_stat(word, asked):
+    levels = _Levels({"/m": ["f"]})
+    operand = replace(PathSpec.from_str_path("/m"), raw_path=word)
+    first = FirstRead(levels.read_tree, _VIEW, whole=False)
+    row = FileStat(name="m", type=DIR)
+    assert await first.beside(_answers(row), operand)(operand) is row
+    assert levels.asked == asked
+    # A folder after all is read as the walk opens it, and once.
+    assert await first.read_tree(operand, level=True) is not None
+    assert levels.asked == ["/m"]
+    await first.aclose()
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("view", "options", "call"),

@@ -15,6 +15,7 @@
 import asyncio
 import heapq
 import logging
+import posixpath
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterable
 from dataclasses import dataclass, field
 from itertools import takewhile
@@ -637,7 +638,7 @@ class FirstRead:
             ):
                 return await stat(path)
             self._begun = True
-            if await self._waits_for_stat(path):
+            if await self._waits_for_stat(operand):
                 return await stat(path)
             options = self._options(path)
             self._call = _call_key(path, options)
@@ -702,12 +703,15 @@ class FirstRead:
 
     async def _waits_for_stat(self, path: PathSpec) -> bool:
         """Whether nothing may be read before the operand's stat is in: the
-        stat costs no call, so it tells for free, or the mount may refuse the
-        walk.
+        stat costs no call, so it tells for free, the mount may refuse the
+        walk, or the word has an extension, so it most likely names a file,
+        which has nothing to read below it.
 
         Args:
             path (PathSpec): the operand.
         """
+        if posixpath.splitext(path.raw_path)[1]:
+            return True
         mounts = self._mounts
         if self._asks_mount and (
             mounts is None

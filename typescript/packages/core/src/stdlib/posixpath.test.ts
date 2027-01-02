@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { expect, it } from 'vitest'
-import { dirname, relpath } from './posixpath.ts'
+import { dirname, relpath, splitext } from './posixpath.ts'
 
 it.each([
   ['a/b', 'a'],
@@ -23,6 +23,26 @@ it.each([
   ['', ''],
 ])('dirname(%j) is %j', (path, expected) => {
   expect(dirname(path)).toBe(expected)
+})
+
+// As Python's `posixpath.splitext` cuts them.
+it.each([
+  ['a.txt', 'a', '.txt'],
+  ['/a.d/b.tar.gz', '/a.d/b.tar', '.gz'],
+  ['v1.2', 'v1', '.2'],
+  ['a.', 'a', '.'],
+  ['..a.b', '..a', '.b'],
+  ['a..b', 'a.', '.b'],
+  ['a', 'a', ''],
+  ['/a.d/b', '/a.d/b', ''],
+  ['a.d/', 'a.d/', ''],
+  ['.git', '.git', ''],
+  ['a/..b', 'a/..b', ''],
+  ['.', '.', ''],
+  ['..', '..', ''],
+  ['', '', ''],
+])('splitext(%j) is %j and %j', (path, root, extension) => {
+  expect(splitext(path)).toEqual([root, extension])
 })
 
 it.each([
