@@ -36,6 +36,7 @@ import {
   type D1DatabaseLike,
 } from '../src/index.ts'
 import { DurableObjectPagedSqlDriver } from '../src/paged/driver.ts'
+import { buildVfs } from '../src/vfs/registry.ts'
 import { knownProviders } from '@struktoai/mirage-core/machine/registry'
 import { PipeServer } from '@struktoai/mirage-core/mount/sftp'
 import type { SqlDriver } from '@struktoai/mirage-core/vfs/sql/types'
@@ -370,6 +371,52 @@ export class SqlObject extends DurableObject<Env> {
  */
 function echoContainer(): RelayedContainer {
   let running = false
+interface BucketLine {
+  readonly endpoint: string
+  readonly line: string
+}
+
+/** A line over a bucket, and how long each timer still set once it is done would run. */
+async function bucketLine(call: BucketLine): Promise<Response> {
+  const { setTimeout: set, clearTimeout: clear } = globalThis
+  const live = new Map<unknown, number | undefined>()
+  globalThis.setTimeout = ((fn: (...args: unknown[]) => void, ms?: number, ...args: unknown[]) => {
+    const id: unknown = set(() => {
+      live.delete(id)
+      fn(...args)
+    }, ms)
+    live.set(id, ms)
+    return id
+  }) as typeof setTimeout
+  globalThis.clearTimeout = ((id?: number) => {
+    live.delete(id)
+    clear(id)
+  }) as typeof clearTimeout
+  const vfs = await buildVfs('r2', {
+    bucket: 'b',
+    endpoint: call.endpoint,
+    access_key_id: 'key',
+    secret_access_key: 'secret',
+    force_path_style: true,
+    timeout: 1,
+  })
+  const ws = new Workspace({ '/b': vfs }, { mode: MountMode.EXEC })
+  try {
+    const result = await ws.shell(call.line)
+    await ws.close()
+    await new Promise((resolve) => set(resolve, 0))
+    return Response.json({
+      exit: result.exitCode,
+      stdout: decoder.decode(result.stdout),
+      stderr: decoder.decode(result.stderr),
+      timers: [...live.values()],
+    })
+  } finally {
+    globalThis.setTimeout = set
+    globalThis.clearTimeout = clear
+  }
+}
+
   return {
     get running() {
       return running
@@ -436,6 +483,7 @@ export default {
     if (pathname === '/add-machine') return addRemoteMonty()
     if (pathname.startsWith('/cells/')) {
       const stub = env.SQL_OBJECTS.get(env.SQL_OBJECTS.idFromName(pathname))
+    if (pathname === '/bucket') return bucketLine((await request.json()) as BucketLine)
       try {
         return await stub.fetch(request)
       } catch (error) {

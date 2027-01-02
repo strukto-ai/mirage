@@ -315,6 +315,31 @@ describe('mirage in workerd', () => {
     }
   })
 
+  // A timer still set keeps the object it was set in awake, and billed.
+  it.each([
+    ['f.txt', { exit: 0, stdout: 'from the bucket\n', stderr: '' }],
+    ['slow.txt', { exit: 1, stdout: '', stderr: 'cat: no answer for 1s\n' }],
+  ])('leaves no timer behind a request to a bucket for %s', async (name, answer) => {
+    const server: Server = createServer((req, res) => {
+      if (req.url?.startsWith('/b/slow.txt') === true) return
+      const found = req.url?.startsWith('/b/f.txt') === true
+      res.writeHead(found ? 200 : 404, { etag: '"1"', 'content-type': 'text/plain' })
+      res.end(found && req.method === 'GET' ? 'from the bucket\n' : '')
+    })
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+    const endpoint = `http://127.0.0.1:${String((server.address() as AddressInfo).port)}`
+    try {
+      const response = await worker.fetch('http://cloudflare.test/bucket', {
+        method: 'POST',
+        body: JSON.stringify({ endpoint, line: `cat /b/${name}` }),
+      })
+      expect(await response.json()).toEqual({ ...answer, timers: [] })
+    } finally {
+      server.closeAllConnections()
+      server.close()
+    }
+  })
+
   it('refuses a write past max_memory', async () => {
     const [, copy, after] = await run(
       ['seq 1 700000 > /tmp/a', 'cp /tmp/a /tmp/b', 'echo ok'],
