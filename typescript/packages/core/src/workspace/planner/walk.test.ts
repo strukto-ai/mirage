@@ -1747,6 +1747,30 @@ describe('SiblingReads', () => {
     expect(levels.asked).toEqual([])
   })
 
+  // A file has nothing to read below it, and a name with an extension is most
+  // likely a file's.
+  it.each([
+    ['a.txt', []],
+    ['../b.tar.gz', []],
+    ['a', ['/m']],
+    ['a.d/', ['/m']],
+    ['a.d/b', ['/m']],
+    ['.git', ['/m']],
+    ['.', ['/m']],
+    ['..', ['/m']],
+    ['', ['/m']],
+  ])('lets a word with an extension wait for its stat (%j)', async (rawPath, asked) => {
+    const levels = new Levels({ '/m': ['f'] })
+    const operand = new PathSpec({ virtual: '/m', directory: '/m', vfsPath: 'm', rawPath })
+    const first = new FirstRead(levels.readTree, undefined, { whole: false })
+    expect(await first.beside(answering(FOLDER), operand)(operand)).toBe(FOLDER)
+    expect(levels.asked).toEqual(asked)
+    // A folder after all is read as the walk opens it, and once.
+    expect(await first.readTree(operand, undefined, true)).not.toBeNull()
+    expect(levels.asked).toEqual(['/m'])
+    await first.close()
+  })
+
   it.each<
     [
       MountView,

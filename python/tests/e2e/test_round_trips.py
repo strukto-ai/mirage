@@ -196,7 +196,8 @@ class Searched(Trees):
 # How many times each line waits for the mount, and how many calls that
 # takes: on a mount that lists a folder at a time, on one that answers a
 # whole tree, and on one whose index covers it too. A walk in another order
-# than its names' (``-r``) asks for each folder as it opens it.
+# than its names' (``-r``) asks for each folder as it opens it. What is named
+# as a file is asks for nothing below it.
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("line", "cwd", "listed", "trees", "searched"),
@@ -227,6 +228,10 @@ class Searched(Trees):
         ),
         ("ls /m/*/automations/x0/config.json", "/", (5, 25), (5, 25), (5, 25)),
         ("sort /m/*/AGENT.md", "/", (5, 25), (5, 25), (5, 25)),
+        ("du /m/a00/AGENT.md", "/", (1, 1), (1, 1), (1, 1)),
+        ("tree /m/a00/AGENT.md", "/", (1, 1), (1, 1), (1, 1)),
+        ("find /m/a00/AGENT.md -size +0", "/", (1, 1), (1, 1), (1, 1)),
+        ("tar -cf - /m/a00/AGENT.md | wc -c", "/", (2, 2), (2, 2), (2, 2)),
         ("ls /m/a00/AGENT.md", "/", (2, 2), (2, 2), (2, 2)),
         ("ls -l /m/a00/AGENT.md", "/", (2, 2), (2, 2), (2, 2)),
         ("ls -la /m/a00/AGENT.md", "/", (1, 3), (1, 3), (1, 3)),

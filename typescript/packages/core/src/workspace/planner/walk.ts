@@ -30,6 +30,7 @@ import { rstripSlash, stripSlash, compareCodePoints, compareComponents } from '.
 import { getLogger } from '../../utils/log.ts'
 import type { WalkTree, WalkFileCharge, ReadTree, WalkCall } from './types.ts'
 import { abortable, mergeSignals } from '../../stdlib/asyncio.ts'
+import { splitext } from '../../stdlib/posixpath.ts'
 
 const logger = getLogger('mirage.workspace.planner.walk')
 
@@ -473,7 +474,7 @@ export class FirstRead {
       )
         return stat(path)
       this.begun = true
-      if (await this.waitsForStat(path)) return stat(path)
+      if (await this.waitsForStat(operand)) return stat(path)
       const stopped = mergeSignals(this.options.signal, this.stop.signal)
       // A stat already out would hear of a line that was ended with nothing
       // waiting for it.
@@ -526,9 +527,12 @@ export class FirstRead {
 
   /**
    * Whether nothing may be read before the operand's stat is in: the stat costs
-   * no call, so it tells for free, or the mount may refuse the walk.
+   * no call, so it tells for free, the mount may refuse the walk, or the word
+   * has an extension, so it most likely names a file, which has nothing to read
+   * below it.
    */
   private async waitsForStat(path: PathSpec): Promise<boolean> {
+    if (splitext(path.rawPath)[1] !== '') return true
     const { mounts } = this
     if (
       this.options.asksMount === true &&

@@ -19,6 +19,14 @@ export function dirname(path: string): string {
   return at === 0 ? '/' : path.slice(0, at)
 }
 
+/** A path cut before the extension of its last name; the dots a name opens with start none. */
+export function splitext(path: string): [root: string, extension: string] {
+  let name = path.lastIndexOf('/') + 1
+  while (path[name] === '.') name += 1
+  const at = path.lastIndexOf('.')
+  return at > name ? [path.slice(0, at), path.slice(at)] : [path, '']
+}
+
 /** How to reach `target` from the folder `start`, both absolute and with no `..` in them. */
 export function relpath(target: string, start: string): string {
   const to = target.split('/').filter(Boolean)

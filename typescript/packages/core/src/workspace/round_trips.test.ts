@@ -240,6 +240,10 @@ const CASES: Case[] = [
   ['cat /m/*/automations/x0/config.json', '/', [6, 25], [6, 25], [6, 25]],
   ['ls /m/*/automations/x0/config.json', '/', [5, 25], [5, 25], [5, 25]],
   ['sort /m/*/AGENT.md', '/', [5, 25], [5, 25], [5, 25]],
+  ['du /m/a00/AGENT.md', '/', [1, 1], [1, 1], [1, 1]],
+  ['tree /m/a00/AGENT.md', '/', [1, 1], [1, 1], [1, 1]],
+  ['find /m/a00/AGENT.md -size +0', '/', [1, 1], [1, 1], [1, 1]],
+  ['tar -cf - /m/a00/AGENT.md | wc -c', '/', [2, 2], [2, 2], [2, 2]],
   ['ls /m/a00/AGENT.md', '/', [2, 2], [2, 2], [2, 2]],
   ['ls -l /m/a00/AGENT.md', '/', [2, 2], [2, 2], [2, 2]],
   ['ls -la /m/a00/AGENT.md', '/', [1, 3], [1, 3], [1, 3]],
@@ -289,7 +293,8 @@ const CASES: Case[] = [
 // How many times each line waits for the mount, and how many calls that takes:
 // on a mount that lists a folder at a time, on one that answers a whole tree,
 // and on one whose index covers it too. A walk in another order than its names'
-// (`-r`) asks for each folder as it opens it.
+// (`-r`) asks for each folder as it opens it. What is named as a file is asks
+// for nothing below it.
 it.each(CASES)('%s in %s waits for its mount no more than it must', async (...row) => {
   const [line, cwd, listed, trees, searched] = row
   const expected = await plain(line, cwd)
