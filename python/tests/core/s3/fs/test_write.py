@@ -14,6 +14,7 @@
 
 import asyncio
 import hashlib
+from types import SimpleNamespace
 
 from mirage.core.s3.client import S3StorageClient
 from mirage.core.s3.fs.write import write
@@ -23,6 +24,8 @@ from tests.e2e.s3_mock import S3_SESSION
 
 
 class _FakeClient:
+    meta = SimpleNamespace(endpoint_url="https://s3.amazonaws.com")
+
     def __init__(self, puts: list[tuple[str, bytes, str | None]]) -> None:
         self._puts = puts
 

@@ -20,6 +20,7 @@ from pathlib import Path
 
 import pytest
 
+from mirage.core.s3.client import S3StorageClient
 from mirage.core.s3.driver import _connect
 from mirage.types import MountMode, WritePolicy
 from mirage.utils.loader import load_attr
@@ -44,10 +45,8 @@ def _stub(name: str) -> VFS:
     vfs = cls.__new__(cls)
     vfs.name = name
     if isinstance(vfs, S3VFS):
-        vfs.config = S3Config(
-            bucket="b", endpoint_url="https://s3.amazonaws.com"
-        )
-        vfs._endpoint = vfs.config.endpoint_url
+        config = S3Config(bucket="b", endpoint_url="https://s3.amazonaws.com")
+        vfs.client = S3StorageClient(config, cls.provider)
     return vfs
 
 
@@ -96,6 +95,18 @@ def test_every_backend_declares_the_shared_condition_modes(name):
         operation: sorted(modes)
         for operation, modes in _stub(name).condition_support.items()
     } == _CONDITIONS["condition_modes"]["vfs"][name]
+
+
+@pytest.mark.parametrize("name, has", _CONDITIONS["s3_providers"].items())
+def test_every_s3_provider_does_what_the_shared_table_says(name, has):
+    vfs = (
+        S3VFS(S3Config(bucket="b", endpoint_url="https://store.invalid"))
+        if name == "s3+endpoint"
+        else _stub(name)
+    )
+    provider = vfs.client.provider
+    traits = ("conditional_parts", "equal_parts", "md5_etag")
+    assert [trait for trait in traits if getattr(provider, trait)] == has
 
 
 def test_create_only_support_does_not_admit_a_conditional_mount(monkeypatch):

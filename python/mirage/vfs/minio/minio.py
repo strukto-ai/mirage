@@ -12,6 +12,8 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+from mirage.core.s3.constants import CUSTOM_CONDITION_SUPPORT
+from mirage.core.s3.types import S3Provider
 from mirage.types import VFSName
 from mirage.vfs.minio.config import MinIOConfig
 from mirage.vfs.s3_alias import S3AliasVFS
@@ -19,6 +21,7 @@ from mirage.vfs.s3_alias import S3AliasVFS
 
 class MinIOVFS(S3AliasVFS):
     name: str = VFSName.MINIO
+    provider = S3Provider(conditions=CUSTOM_CONDITION_SUPPORT, md5_etag=True)
 
     def __init__(self, config: MinIOConfig) -> None:
         super().__init__(config)

@@ -142,6 +142,10 @@ $ grep -c signup /r2/data/events.jsonl
 On a `write` mount, redirects, `cp`, `mv` and `rm` change objects in the bucket.
 For `write: conditional`, see [S3-compatible VFSes](/home/setup/s3#s3-compatible-vfses).
 
+Mount a bucket as `r2`, not as `s3` with R2's endpoint. Mirage knows how R2
+differs only by the VFS's name: as `s3` it is any other server, which under
+`write: conditional` is sent a large file whole and refuses `cp`, `mv` and `rm`.
+
 ## SDK guides
 
 <CardGroup cols={2}>

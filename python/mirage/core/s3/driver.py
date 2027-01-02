@@ -120,7 +120,7 @@ async def _connect(client: S3StorageClient) -> AsyncIterator[S3Conn]:
     # client". Opening one per operation cost ~49ms against ~2ms for a
     # reused one, so a battery of small ops paid the client, not the request.
     sdk = await client.cached_client(lambda: create_s3_client(client.config))
-    yield S3Conn(client=sdk, config=client.config)
+    yield S3Conn(client=sdk, config=client.config, provider=client.provider)
 
 
 def _page_prefix_lookup(page: Listing) -> Callable[[str], bool | None]:
@@ -373,8 +373,7 @@ async def _put_if(
 async def _put_stream(
     conn: S3Conn, key: str, data: ByteSource, cond: WriteCondition
 ) -> ObjectMeta:
-    # Custom endpoints retain their established conditional PUT protocol.
-    if not isinstance(cond, AnyWrite) and conn.config.endpoint_url:
+    if not isinstance(cond, AnyWrite) and not conn.provider.conditional_parts:
         async with ByteSpool() as spool:
             await spool.fill(data)
             if spool.size > 5 * 1024**3:
@@ -406,7 +405,11 @@ async def _put_stream(
                 size += len(chunk)
                 view = memoryview(chunk)
                 while view:
-                    part = PART_SIZE << (len(parts) // PART_DOUBLING)
+                    part = (
+                        PART_SIZE
+                        if conn.provider.equal_parts
+                        else PART_SIZE << (len(parts) // PART_DOUBLING)
+                    )
                     take = part - len(buffer)
                     buffer += view[:take]
                     view = view[take:]

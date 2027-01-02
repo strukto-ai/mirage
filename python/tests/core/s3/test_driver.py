@@ -19,9 +19,14 @@ from mirage.context.session_context import (
 )
 from mirage.core.api.errors import PaginationStalledError
 from mirage.core.object_store.errors import ConditionLostError
-from mirage.core.s3.constants import MAX_PARTS, PART_DOUBLING
+from mirage.core.s3.constants import (
+    AWS,
+    CUSTOM,
+    MAX_PARTS,
+    PART_DOUBLING,
+)
 from mirage.core.s3.driver import DRIVER
-from mirage.core.s3.types import S3Conn
+from mirage.core.s3.types import S3Conn, S3Provider
 from mirage.utils.errors import MirageAbortError
 from mirage.vfs.s3.config import S3Config
 from tests.core.s3.conftest import LOST_CODES, client_error
@@ -50,7 +55,7 @@ async def test_head_and_list_timestamp_format(input, expected):
         }
     ]
     client.get_paginator.return_value.paginate.return_value = pages
-    conn = S3Conn(client, S3Config(bucket="b"))
+    conn = S3Conn(client, S3Config(bucket="b"), AWS)
     assert (await DRIVER.head(conn, "a.txt")).modified == expected
     children = [child async for child in DRIVER.list_children(conn, "")]
     assert children[0].modified == expected
@@ -76,7 +81,7 @@ async def test_cancelling_a_listing_stops_the_paginator(listing):
 
     client = Mock()
     client.get_paginator.return_value.paginate.return_value = pages()
-    conn = S3Conn(client, S3Config(bucket="b"))
+    conn = S3Conn(client, S3Config(bucket="b"), AWS)
 
     async def collect():
         async for entry in listing(conn, ""):
@@ -109,7 +114,7 @@ async def test_a_listing_merges_files_and_prefixes_in_raw_key_order():
         {"Contents": [{"Key": "p/😁"}]},
     ]
     client.get_paginator.return_value.paginate.return_value = pages
-    conn = S3Conn(client, S3Config(bucket="b"))
+    conn = S3Conn(client, S3Config(bucket="b"), AWS)
     assert [
         (row.key, row.kind) async for row in DRIVER.list_children(conn, "p/")
     ] == [
@@ -135,7 +140,7 @@ async def test_a_listing_carries_the_etag_head_stats():
         {"Contents": [{"Key": "a.txt", "Size": 7, "ETag": etag}]}
     ]
     client.get_paginator.return_value.paginate.return_value = pages
-    conn = S3Conn(client, S3Config(bucket="b"))
+    conn = S3Conn(client, S3Config(bucket="b"), AWS)
     head = await DRIVER.head(conn, "a.txt")
     children = [child async for child in DRIVER.list_children(conn, "")]
     subtree = [row async for row in DRIVER.list_subtree(conn, "")]
@@ -154,7 +159,7 @@ async def test_a_matched_write_loses_only_on_its_key(case):
     client.put_object = AsyncMock(
         side_effect=client_error(case["code"], case["status"], "PutObject")
     )
-    conn = S3Conn(client, S3Config(bucket="b"))
+    conn = S3Conn(client, S3Config(bucket="b"), AWS)
     with pytest.raises(ConditionLostError if case["lost"] else ClientError):
         await DRIVER.put_if(conn, "k", b"x", MatchWrite("v1"))
 
@@ -167,7 +172,7 @@ def _copy_missing_with_probe(code: str, status: int) -> S3Conn:
     client.head_object = AsyncMock(
         side_effect=client_error(code, status, "HeadObject")
     )
-    return S3Conn(client, S3Config(bucket="b"))
+    return S3Conn(client, S3Config(bucket="b"), AWS)
 
 
 @pytest.mark.asyncio
@@ -193,7 +198,7 @@ async def test_a_move_whose_source_vanishes_before_its_copy_is_enoent():
         side_effect=client_error("NoSuchKey", 404, "CopyObject")
     )
     client.delete_object = AsyncMock()
-    conn = S3Conn(client, S3Config(bucket="b"))
+    conn = S3Conn(client, S3Config(bucket="b"), AWS)
     with pytest.raises(FileNotFoundError):
         await DRIVER.move_file(conn, "src", "dst")
     client.delete_object.assert_not_called()
@@ -222,7 +227,7 @@ async def test_a_missing_pinned_revision_is_no_missing_file(
     gone = client_error(code, 404, "GetObject")
     client = Mock()
     client.get_object = AsyncMock(side_effect=gone)
-    conn = S3Conn(client, S3Config(bucket="b"))
+    conn = S3Conn(client, S3Config(bucket="b"), AWS)
     if missing:
         assert await DRIVER.get_versioned(conn, "k", revision) is None
         return
@@ -302,7 +307,7 @@ async def test_streamed_upload_uses_bounded_parts_and_conditions(
         return_value={"ETag": '"large"'}
     )
     client.abort_multipart_upload = AsyncMock()
-    conn = S3Conn(client, S3Config(bucket="b"))
+    conn = S3Conn(client, S3Config(bucket="b"), AWS)
     closed = []
 
     async def source():
@@ -351,14 +356,13 @@ async def test_streamed_parts_carry_their_bytes_as_they_went():
             yield data[offset : offset + 65521]
 
     await DRIVER.put_stream(
-        S3Conn(client, S3Config(bucket="b")), "k", source(), ANY_WRITE
+        S3Conn(client, S3Config(bucket="b"), AWS), "k", source(), ANY_WRITE
     )
     assert [len(body) for body in bodies] == [part, part, 37]
     assert b"".join(bodies) == data
 
 
-@pytest.mark.asyncio
-async def test_streamed_parts_double_past_the_part_cap(monkeypatch):
+async def _part_sizes(monkeypatch, size: int, provider: S3Provider):
     monkeypatch.setattr("mirage.core.s3.driver.PART_SIZE", 16)
     client = Mock()
     client.create_multipart_upload = AsyncMock(
@@ -366,22 +370,38 @@ async def test_streamed_parts_double_past_the_part_cap(monkeypatch):
     )
     client.upload_part = AsyncMock(return_value={"ETag": '"part"'})
     client.complete_multipart_upload = AsyncMock(return_value={})
-    size = MAX_PARTS * 16 + 1
 
     async def source():
         for offset in range(0, size, 16):
             yield b"x" * min(16, size - offset)
 
     result = await DRIVER.put_stream(
-        S3Conn(client, S3Config(bucket="b")), "k", source(), ANY_WRITE
+        S3Conn(client, S3Config(bucket="b"), provider),
+        "k",
+        source(),
+        ANY_WRITE,
     )
     sizes = [len(c.kwargs["Body"]) for c in client.upload_part.call_args_list]
     assert result.size == sum(sizes) == size
+    return sizes
+
+
+@pytest.mark.asyncio
+async def test_streamed_parts_double_past_the_part_cap(monkeypatch):
+    sizes = await _part_sizes(monkeypatch, MAX_PARTS * 16 + 1, AWS)
     assert (
         sizes[: 2 * PART_DOUBLING]
         == [16] * PART_DOUBLING + [32] * PART_DOUBLING
     )
     assert len(sizes) < MAX_PARTS
+
+
+@pytest.mark.asyncio
+async def test_streamed_parts_stay_one_size_where_they_must(monkeypatch):
+    sizes = await _part_sizes(
+        monkeypatch, 2 * PART_DOUBLING * 16 + 1, S3Provider(equal_parts=True)
+    )
+    assert sizes == [16] * (2 * PART_DOUBLING) + [1]
 
 
 @pytest.mark.asyncio
@@ -394,7 +414,7 @@ async def test_failed_multipart_upload_is_aborted(failure):
     client.upload_part = AsyncMock(return_value={"ETag": '"part"'})
     client.complete_multipart_upload = AsyncMock(return_value={})
     client.abort_multipart_upload = AsyncMock()
-    conn = S3Conn(client, S3Config(bucket="b"))
+    conn = S3Conn(client, S3Config(bucket="b"), AWS)
     closed = []
     if failure == "part":
         client.upload_part.side_effect = OSError("upload failed")
@@ -441,9 +461,7 @@ async def test_custom_endpoint_keeps_conditional_single_put(
 ):
     client = Mock()
     client.put_object = AsyncMock(return_value={"ETag": '"new"'})
-    conn = S3Conn(
-        client, S3Config(bucket="b", endpoint_url="https://store.invalid")
-    )
+    conn = S3Conn(client, S3Config(bucket="b"), CUSTOM)
     data = b"x" * (8 * 1024 * 1024)
     result = await DRIVER.put_stream(conn, "k", data, condition)
     assert result.size == len(data)
@@ -547,7 +565,7 @@ async def test_a_failed_move_compensates_only_its_copy(case):
     client.delete_object = delete
     with pytest.raises(Exception) as raised:
         await DRIVER.move_file_if(
-            S3Conn(client, S3Config(bucket="b")),
+            S3Conn(client, S3Config(bucket="b"), AWS),
             "src",
             "dst",
             ANY_WRITE,
@@ -583,7 +601,7 @@ async def test_cancel_after_confirmed_copy_recovers_before_source_delete():
     try:
         with pytest.raises(MirageAbortError):
             await DRIVER.move_file_if(
-                S3Conn(client, S3Config(bucket="b")),
+                S3Conn(client, S3Config(bucket="b"), AWS),
                 "src",
                 "dst",
                 ABSENT_WRITE,
@@ -616,7 +634,7 @@ async def test_cancel_during_source_delete_joins_a_confirmed_refusal():
     client.delete_object = delete
     task = asyncio.create_task(
         DRIVER.move_file_if(
-            S3Conn(client, S3Config(bucket="b")),
+            S3Conn(client, S3Config(bucket="b"), AWS),
             "src",
             "dst",
             ABSENT_WRITE,
@@ -654,7 +672,7 @@ async def test_cancel_after_source_delete_commit_keeps_the_surviving_copy():
     client.delete_object = delete
     task = asyncio.create_task(
         DRIVER.move_file_if(
-            S3Conn(client, S3Config(bucket="b")),
+            S3Conn(client, S3Config(bucket="b"), AWS),
             "src",
             "dst",
             ABSENT_WRITE,
@@ -681,7 +699,11 @@ async def test_move_does_not_require_new_destination_read_permissions():
     )
     client.delete_object = AsyncMock(return_value={})
     assert await DRIVER.move_file_if(
-        S3Conn(client, S3Config(bucket="b")), "src", "dst", ANY_WRITE, "source"
+        S3Conn(client, S3Config(bucket="b"), AWS),
+        "src",
+        "dst",
+        ANY_WRITE,
+        "source",
     )
     assert "IfNoneMatch" not in client.copy_object.call_args.kwargs
     assert client.delete_object.call_args.kwargs["Key"] == "src"
@@ -708,7 +730,7 @@ async def test_cancellation_during_compensation_still_joins_its_request():
     client.delete_object = delete
     move = asyncio.create_task(
         DRIVER.move_file_if(
-            S3Conn(client, S3Config(bucket="b")),
+            S3Conn(client, S3Config(bucket="b"), AWS),
             "src",
             "dst",
             ABSENT_WRITE,
@@ -746,7 +768,7 @@ async def test_cancelled_delete_with_unknown_outcome_is_bounded_and_keeps_copy(
     client.delete_object = delete
     move = asyncio.create_task(
         DRIVER.move_file_if(
-            S3Conn(client, S3Config(bucket="b")),
+            S3Conn(client, S3Config(bucket="b"), AWS),
             "src",
             "dst",
             ABSENT_WRITE,
@@ -783,7 +805,7 @@ async def test_repeated_cancel_keeps_ownership_of_a_refused_source_delete():
     client.delete_object = delete
     move = asyncio.create_task(
         DRIVER.move_file_if(
-            S3Conn(client, S3Config(bucket="b")),
+            S3Conn(client, S3Config(bucket="b"), AWS),
             "src",
             "dst",
             ABSENT_WRITE,
@@ -819,7 +841,7 @@ async def test_competing_destination_creation_names_the_destination():
     client.delete_object = AsyncMock()
     with pytest.raises(ConditionLostError) as raised:
         await DRIVER.move_file_if(
-            S3Conn(client, S3Config(bucket="b")),
+            S3Conn(client, S3Config(bucket="b"), AWS),
             "src",
             "dst",
             ANY_WRITE,
@@ -843,6 +865,6 @@ async def test_truncated_listing_needs_a_fresh_token(token, error):
     pages.__aiter__.return_value = [page, page]
     client = Mock()
     client.get_paginator.return_value.paginate.return_value = pages
-    conn = S3Conn(client, S3Config(bucket="b"))
+    conn = S3Conn(client, S3Config(bucket="b"), AWS)
     with pytest.raises(error):
         _ = [child async for child in DRIVER.list_children(conn, "")]

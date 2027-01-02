@@ -6,8 +6,8 @@ import { ConditionLostError } from '../object_store/errors.ts'
 import { requireHook } from '../object_store/driver.ts'
 import type { S3Config } from '../../vfs/s3/config.ts'
 import { LOST_CODES, sdkError } from '../../../tests/core/s3/_test_util.ts'
-import type { S3Module } from './types.ts'
-import { MAX_PARTS, PART_DOUBLING } from './constants.ts'
+import type { S3Module, S3Provider } from './types.ts'
+import { AWS, CUSTOM, MAX_PARTS, PART_DOUBLING } from './constants.ts'
 import { DRIVER } from './driver.ts'
 import type { S3Conn } from './types.ts'
 
@@ -22,6 +22,7 @@ describe('S3 metadata timestamps', () => {
   ])('HEAD and LIST agree with Python for %s', async (input, expected) => {
     const conn: S3Conn = {
       config: { bucket: 'b' } as S3Config,
+      provider: AWS,
       mod: { HeadObjectCommand: Command, ListObjectsV2Command: Command } as unknown as S3Module,
       send: () =>
         Promise.resolve({
@@ -53,6 +54,7 @@ describe('an S3 listing', () => {
         .mockResolvedValueOnce({ Contents: [{ Key: 'b.txt' }] })
       const conn: S3Conn = {
         config: { bucket: 'b' } as S3Config,
+        provider: AWS,
         mod: { ListObjectsV2Command: Command } as unknown as S3Module,
         send,
       }
@@ -87,6 +89,7 @@ describe('an S3 listing', () => {
     })
     const conn: S3Conn = {
       config: { bucket: 'b' } as S3Config,
+      provider: AWS,
       mod: { ListObjectsV2Command: Command } as unknown as S3Module,
       send: () => {
         started()
@@ -109,6 +112,7 @@ describe('an S3 listing', () => {
     const controller = new AbortController()
     const conn: S3Conn = {
       config: { bucket: 'b' } as S3Config,
+      provider: AWS,
       mod: { ListObjectsV2Command: Command } as unknown as S3Module,
       send: () => {
         controller.abort()
@@ -133,6 +137,7 @@ describe('an S3 listing', () => {
       .mockResolvedValueOnce({ Contents: [{ Key: 'p/😁' }] })
     const conn: S3Conn = {
       config: { bucket: 'b' } as S3Config,
+      provider: AWS,
       mod: { ListObjectsV2Command: Command } as unknown as S3Module,
       send,
     }
@@ -153,6 +158,7 @@ describe('an S3 listing', () => {
     const etag = '"9a0364b9e99bb480dd25e1f0284c8555"'
     const conn: S3Conn = {
       config: { bucket: 'b' } as S3Config,
+      provider: AWS,
       mod: { HeadObjectCommand: Command, ListObjectsV2Command: Command } as unknown as S3Module,
       send: () =>
         Promise.resolve({
@@ -174,6 +180,7 @@ describe('an S3 listing', () => {
 function failing(send: (cmd: { input: Record<string, unknown> }) => Promise<never>): S3Conn {
   return {
     config: { bucket: 'b' } as S3Config,
+    provider: AWS,
     mod: {
       PutObjectCommand: Command,
       CopyObjectCommand: Command,
@@ -214,6 +221,7 @@ describe('a missing pinned revision', () => {
     })
     const conn: S3Conn = {
       config: { bucket: 'b' } as S3Config,
+      provider: AWS,
       mod: { GetObjectCommand: Command } as unknown as S3Module,
       send: () => Promise.reject(gone),
     }
@@ -274,6 +282,7 @@ describe('a move', () => {
     const sent: Command[] = []
     const conn: S3Conn = {
       config: { bucket: 'b' } as S3Config,
+      provider: AWS,
       mod: {
         HeadObjectCommand: HeadObject,
         CopyObjectCommand: CopyObject,
@@ -300,6 +309,7 @@ class AbortMultipart extends Command {}
 function uploadConnection(sent: Command[], failure?: string): S3Conn {
   return {
     config: { bucket: 'b' } as S3Config,
+    provider: AWS,
     mod: {
       PutObjectCommand: Command,
       CreateMultipartUploadCommand: CreateMultipart,
@@ -378,7 +388,8 @@ describe('streamed uploads', () => {
     expect(Buffer.compare(Buffer.concat(bodies), data)).toBe(0)
   })
 
-  it('doubles its parts past the part cap', async () => {
+  /** The sizes of the parts an upload of `size` bytes is sent in, where one starts at 16. */
+  async function partSizes(size: number, provider: S3Provider): Promise<number[]> {
     vi.resetModules()
     vi.doMock('./constants.ts', async (original) => ({
       ...(await original<Record<string, unknown>>()),
@@ -387,27 +398,37 @@ describe('streamed uploads', () => {
     try {
       const { DRIVER: small } = await import('./driver.ts')
       const sent: Command[] = []
-      const size = MAX_PARTS * 16 + 1
       async function* source(): AsyncGenerator<Uint8Array> {
         await Promise.resolve()
         for (let offset = 0; offset < size; offset += 16)
           yield new Uint8Array(Math.min(16, size - offset))
       }
-      const result = await small.putStream?.(uploadConnection(sent), 'k', source(), ANY_WRITE)
-      const sizes = sent
+      const conn = { ...uploadConnection(sent), provider }
+      const result = await small.putStream?.(conn, 'k', source(), ANY_WRITE)
+      expect(result?.size).toBe(size)
+      return sent
         .filter((c) => c instanceof UploadPart)
         .map((c) => (c.input.Body as Uint8Array).length)
-      expect(result?.size).toBe(size)
-      expect(sizes.reduce((a, b) => a + b, 0)).toBe(size)
-      expect(sizes.slice(0, 2 * PART_DOUBLING)).toEqual([
-        ...Array<number>(PART_DOUBLING).fill(16),
-        ...Array<number>(PART_DOUBLING).fill(32),
-      ])
-      expect(sizes.length).toBeLessThan(MAX_PARTS)
     } finally {
       vi.doUnmock('./constants.ts')
       vi.resetModules()
     }
+  }
+
+  it('doubles its parts past the part cap', async () => {
+    const size = MAX_PARTS * 16 + 1
+    const sizes = await partSizes(size, AWS)
+    expect(sizes.reduce((a, b) => a + b, 0)).toBe(size)
+    expect(sizes.slice(0, 2 * PART_DOUBLING)).toEqual([
+      ...Array<number>(PART_DOUBLING).fill(16),
+      ...Array<number>(PART_DOUBLING).fill(32),
+    ])
+    expect(sizes.length).toBeLessThan(MAX_PARTS)
+  })
+
+  it('keeps its parts one size for a provider that wants them equal', async () => {
+    const sizes = await partSizes(2 * PART_DOUBLING * 16 + 1, { equalParts: true })
+    expect(sizes).toEqual([...Array<number>(2 * PART_DOUBLING).fill(16), 1])
   })
 
   it.each(['source', 'part', 'condition', 'cancel'])('aborts after %s failure', async (failure) => {
@@ -438,15 +459,13 @@ describe('streamed uploads', () => {
 it.each(['presigned', 'custom'])('keeps %s uploads on the single-PUT fallback', async (kind) => {
   const sent: Command[] = []
   const base = uploadConnection(sent)
-  const config: S3Config = {
+  const presigned: S3Config = {
     ...base.config,
-    ...(kind === 'presigned'
-      ? { presignedUrlProvider: () => Promise.resolve('https://store.invalid/object') }
-      : { endpoint: 'https://store.invalid' }),
+    presignedUrlProvider: () => Promise.resolve('https://store.invalid/object'),
   }
   const data = new Uint8Array(8 * 1024 * 1024)
   const result = await DRIVER.putStream?.(
-    { ...base, config },
+    { ...base, ...(kind === 'presigned' ? { config: presigned } : { provider: CUSTOM }) },
     'k',
     data,
     kind === 'presigned' ? { kind: 'any' } : { kind: 'match', version: 'old' },
@@ -525,6 +544,7 @@ describe('a failed move compensates only its copy', () => {
     const calls: Record<string, unknown>[] = []
     const conn: S3Conn = {
       config: { bucket: 'b' } as S3Config,
+      provider: AWS,
       mod: {
         HeadObjectCommand: MoveHead,
         CopyObjectCommand: MoveCopy,
@@ -629,6 +649,7 @@ it('compensates cancellation after a confirmed copy before source deletion', asy
   const deleted: string[] = []
   const conn: S3Conn = {
     config: { bucket: 'b' } as S3Config,
+    provider: AWS,
     mod: { CopyObjectCommand: MoveCopy, DeleteObjectCommand: MoveDelete } as unknown as S3Module,
     send(cmd: unknown) {
       if (cmd instanceof MoveCopy) {
@@ -651,6 +672,7 @@ it('does not require new destination read permissions for a move', async () => {
   const sent: Record<string, unknown>[] = []
   const conn: S3Conn = {
     config: { bucket: 'b' } as S3Config,
+    provider: AWS,
     mod: {
       HeadObjectCommand: MoveHead,
       CopyObjectCommand: MoveCopy,
@@ -684,6 +706,7 @@ it('keeps the abort result when cancellation arrives during compensation', async
   ])
   const conn: S3Conn = {
     config: { bucket: 'b' } as S3Config,
+    provider: AWS,
     mod: { CopyObjectCommand: MoveCopy, DeleteObjectCommand: MoveDelete } as unknown as S3Module,
     send(cmd: unknown) {
       if (cmd instanceof MoveCopy) return Promise.resolve({ CopyObjectResult: { ETag: '"copy"' } })
@@ -719,6 +742,7 @@ it('bounds an unknown source delete and reports partial completion on cancellati
   const deleted: string[] = []
   const conn: S3Conn = {
     config: { bucket: 'b' } as S3Config,
+    provider: AWS,
     mod: { CopyObjectCommand: MoveCopy, DeleteObjectCommand: MoveDelete } as unknown as S3Module,
     send(cmd: unknown, options?: { abortSignal?: AbortSignal }) {
       if (cmd instanceof MoveCopy) return Promise.resolve({ CopyObjectResult: { ETag: '"copy"' } })
@@ -763,6 +787,7 @@ it.each(['refused', 'committed'])(
     const deleted: string[] = []
     const conn: S3Conn = {
       config: { bucket: 'b' } as S3Config,
+      provider: AWS,
       mod: { CopyObjectCommand: MoveCopy, DeleteObjectCommand: MoveDelete } as unknown as S3Module,
       send(cmd: unknown) {
         if (cmd instanceof MoveCopy) {
@@ -805,6 +830,7 @@ it('competing destination creation names the destination', async () => {
   let heads = 0
   const conn: S3Conn = {
     config: { bucket: 'b' } as S3Config,
+    provider: AWS,
     mod: { HeadObjectCommand: MoveHead, CopyObjectCommand: MoveCopy } as unknown as S3Module,
     send(cmd: unknown): Promise<Record<string, unknown>> {
       if (cmd instanceof MoveHead) {

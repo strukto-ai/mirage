@@ -182,7 +182,7 @@ async def read_many(
     """
     config = client.config
     sdk = await client.cached_client(lambda: create_s3_client(config))
-    conn = S3Conn(client=sdk, config=config)
+    conn = S3Conn(client=sdk, config=config, provider=client.provider)
     left = inline_bytes
 
     def reserved(size: int) -> bool:

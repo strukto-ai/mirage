@@ -19,6 +19,10 @@ import { R2Config } from './config.ts'
 
 export class R2VFS extends S3AliasVFS<R2Config, RedactedSchema<typeof R2Config>> {
   constructor(config: R2Config) {
-    super(VFSName.R2, config, R2Config)
+    super(VFSName.R2, config, R2Config, {
+      conditionalParts: true,
+      equalParts: true,
+      md5Etag: true,
+    })
   }
 }

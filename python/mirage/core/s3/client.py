@@ -12,18 +12,60 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import os
 from collections.abc import Iterable
 from typing import Any
+from urllib.parse import urlparse
 
 from mirage.core.api.base import BackendClient
 from mirage.core.api.pool import ClientFactory, LoopClientCache
 from mirage.core.api.responses import FoundPaths, ResponseCache
+from mirage.core.s3.constants import AWS, AWS_DOMAINS, CUSTOM
+from mirage.core.s3.types import S3Provider
 from mirage.vfs.s3.config import S3Config
 
 
+def _aws_endpoint(endpoint: str) -> bool:
+    host = urlparse(endpoint).hostname or ""
+    return any(
+        host == domain or host.endswith("." + domain) for domain in AWS_DOMAINS
+    )
+
+
+def declared_endpoint(config: S3Config) -> str | None:
+    """The endpoint a mount declares.
+
+    The config's, else ``AWS_ENDPOINT_URL_S3`` or ``AWS_ENDPOINT_URL``
+    unless ``AWS_IGNORE_CONFIGURED_ENDPOINT_URLS`` is true. An endpoint
+    set only in an AWS profile is not read.
+
+    Args:
+        config (S3Config): the mount's config.
+    """
+    if config.endpoint_url:
+        return config.endpoint_url
+    env = os.environ
+    if env.get("AWS_IGNORE_CONFIGURED_ENDPOINT_URLS", "").lower() == "true":
+        return None
+    return (
+        env.get("AWS_ENDPOINT_URL_S3") or env.get("AWS_ENDPOINT_URL") or None
+    )
+
+
 class S3StorageClient(BackendClient):
-    def __init__(self, config: S3Config) -> None:
+    """A mount's S3 clients, one for each event loop.
+
+    Args:
+        config (S3Config): the bucket, endpoint and credentials.
+        provider (S3Provider | None): what the store does, where the
+            mount's VFS names one.
+    """
+
+    def __init__(
+        self, config: S3Config, provider: S3Provider | None = None
+    ) -> None:
         self.config = config
+        self._provider = provider
         # One live client per event loop, the way GridFSClient keeps its
         # motor client. Opening one costs ~50ms (botocore builds the S3
         # service model and a fresh connection pool), so the old
@@ -35,6 +77,28 @@ class S3StorageClient(BackendClient):
         # against the dependency direction.
         self._clients = LoopClientCache[Any]("s3")
         self.found = FoundPaths()
+
+    @property
+    def provider(self) -> S3Provider:
+        """What the store this client's requests go to does.
+
+        The one its VFS named, else AWS's or another server's, as its
+        endpoint is. One the config carries is fixed; without it, it is
+        the endpoint the running loop's client opened with, and before
+        that client opens, the environment's, which it will read. Mirrors
+        TS ``provider``, whose client opens for each op.
+        """
+        if self._provider is not None:
+            return self._provider
+        endpoint = self.config.endpoint_url
+        if not endpoint:
+            opened = self.open_client()
+            endpoint = (
+                declared_endpoint(self.config)
+                if opened is None
+                else str(opened.meta.endpoint_url)
+            )
+        return AWS if not endpoint or _aws_endpoint(endpoint) else CUSTOM
 
     def caches(self) -> Iterable[ResponseCache[Any, Any]]:
         return (self.found,)

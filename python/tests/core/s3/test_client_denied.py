@@ -19,6 +19,7 @@ import pytest
 from botocore.exceptions import ClientError
 
 from mirage.core.s3.client import S3StorageClient
+from mirage.core.s3.constants import AWS
 from mirage.core.s3.driver import DRIVER
 from mirage.core.s3.fs.checksum import checksum
 from mirage.core.s3.fs.read import read
@@ -90,7 +91,7 @@ def _wired(
         return sdk
 
     monkeypatch.setattr(client, "cached_client", cached_client)
-    return client, S3Conn(sdk, config)
+    return client, S3Conn(sdk, config, AWS)
 
 
 @pytest.mark.asyncio

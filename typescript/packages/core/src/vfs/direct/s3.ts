@@ -12,13 +12,14 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { S3StorageClient } from '../../core/s3/client.ts'
+import { S3StorageClient, declaredEndpoint } from '../../core/s3/client.ts'
+import type { S3Provider } from '../../core/s3/types.ts'
 import { VFSName } from '../../types.ts'
 import { VFSConfigError } from '../errors.ts'
 import type { S3Config as S3CoreConfig, S3HttpAgents } from '../s3/config.ts'
 import { normalizeKeyPrefix } from '../../utils/key_prefix.ts'
 import { S3_FAMILY_RENAME, S3Config as S3CoreConfigSchema } from '../s3/config.ts'
-import { S3VFS as CoreS3VFS, declaredEndpoint } from '../s3/s3.ts'
+import { S3VFS as CoreS3VFS } from '../s3/s3.ts'
 import { s3StorageLocation } from '../s3/storage_id.ts'
 import type { RedactedSchema } from '../secrets.ts'
 import * as z from 'zod'
@@ -65,9 +66,7 @@ export class S3VFS extends CoreS3VFS {
   readonly config: S3Config
   override readonly client: S3StorageClient
 
-  private readonly declared: string | undefined
-
-  constructor(config: S3Config) {
+  constructor(config: S3Config, provider?: S3Provider) {
     super()
     const normalized = normalizeKeyPrefix(config.keyPrefix)
     const cfg: S3Config = { ...config }
@@ -77,29 +76,22 @@ export class S3VFS extends CoreS3VFS {
       delete cfg.keyPrefix
     }
     this.config = cfg
-    this.declared = declaredEndpoint(cfg)
+    const endpoint = declaredEndpoint(cfg)
     const proxy = cfg.proxy
     const agents = S3VFS.proxyAgents
     if (proxy !== undefined && proxy !== '' && agents === null) {
       throw new VFSConfigError('s3: this host cannot send requests through a proxy; drop proxy')
     }
-    this.client = new S3StorageClient({
-      ...cfg,
-      ...(this.declared !== undefined ? { endpoint: this.declared } : {}),
-      ...(proxy !== undefined && proxy !== '' && agents !== null
-        ? { httpAgentProvider: () => agents(proxy) }
-        : {}),
-    })
-  }
-
-  /**
-   * The endpoint this mount's writes go to. One declared when the mount was
-   * built is fixed, and the client is pinned to it; without one, the
-   * environment is read again, as each op's client reads it. Mirrors
-   * Python's `resolved_endpoint`.
-   */
-  override get resolvedEndpoint(): string | undefined {
-    return this.declared ?? declaredEndpoint(this.config)
+    this.client = new S3StorageClient(
+      {
+        ...cfg,
+        ...(endpoint !== undefined ? { endpoint } : {}),
+        ...(proxy !== undefined && proxy !== '' && agents !== null
+          ? { httpAgentProvider: () => agents(proxy) }
+          : {}),
+      },
+      provider,
+    )
   }
 
   override storageLocation(): string {

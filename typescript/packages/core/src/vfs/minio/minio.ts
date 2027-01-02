@@ -12,6 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import { CUSTOM_CONDITION_SUPPORT } from '../../core/s3/constants.ts'
 import { VFSName } from '../../types.ts'
 import type { RedactedSchema } from '../secrets.ts'
 import { S3AliasVFS } from '../s3_alias.ts'
@@ -19,6 +20,9 @@ import { MinIOConfig } from './config.ts'
 
 export class MinIOVFS extends S3AliasVFS<MinIOConfig, RedactedSchema<typeof MinIOConfig>> {
   constructor(config: MinIOConfig) {
-    super(VFSName.MINIO, config, MinIOConfig)
+    super(VFSName.MINIO, config, MinIOConfig, {
+      conditions: CUSTOM_CONDITION_SUPPORT,
+      md5Etag: true,
+    })
   }
 }

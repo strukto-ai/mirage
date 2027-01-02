@@ -19,6 +19,6 @@ import { GCSConfig } from './config.ts'
 
 export class GCSVFS extends S3AliasVFS<GCSConfig, RedactedSchema<typeof GCSConfig>> {
   constructor(config: GCSConfig) {
-    super(VFSName.GCS, config, GCSConfig)
+    super(VFSName.GCS, config, GCSConfig, { md5Etag: true })
   }
 }

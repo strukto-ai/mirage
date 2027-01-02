@@ -16,6 +16,7 @@ import asyncio
 import hashlib
 from contextlib import ExitStack
 from datetime import datetime, timezone
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from mirage.core.ram.fs.mkdir import mkdir as mem_mkdir
@@ -60,6 +61,8 @@ class AsyncMockPaginator:
 
 
 class AsyncMockS3Client:
+    meta = SimpleNamespace(endpoint_url="https://s3.amazonaws.com")
+
     def __init__(self, objects: dict[str, bytes]) -> None:
         self.objects = objects
 

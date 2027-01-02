@@ -12,6 +12,7 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+from mirage.core.s3.types import S3Provider
 from mirage.types import VFSName
 from mirage.vfs.s3_alias import S3AliasVFS
 from mirage.vfs.wasabi.config import WasabiConfig
@@ -19,6 +20,7 @@ from mirage.vfs.wasabi.config import WasabiConfig
 
 class WasabiVFS(S3AliasVFS):
     name: str = VFSName.WASABI
+    provider = S3Provider(md5_etag=True)
 
     def __init__(self, config: WasabiConfig) -> None:
         super().__init__(config)

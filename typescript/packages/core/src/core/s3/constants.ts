@@ -13,6 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { ConditionSupport } from '../../cache/types.ts'
+import type { S3Provider } from './types.ts'
 
 export const SCOPE_ERROR = 5000
 export const CONDITION_LOST_CODES: ReadonlySet<string> = new Set([
@@ -43,18 +44,6 @@ export const PART_SIZE = 8 * 1024 * 1024
 export const PART_DOUBLING = 1024
 export const MAX_PARTS = 10000
 
-// The stores whose ETag is an object's MD5 for a single-part upload kept
-// unencrypted, so md5sum can take it instead of reading the object.
-export const MD5_ETAG_STORES: ReadonlySet<string> = new Set([
-  's3',
-  'r2',
-  'gcs',
-  'minio',
-  'ceph',
-  'digitalocean',
-  'wasabi',
-])
-
 export const CONDITION_SUPPORT: ConditionSupport = {
   put: ['absent', 'match'],
   copy: ['absent', 'match'],
@@ -63,6 +52,11 @@ export const CONDITION_SUPPORT: ConditionSupport = {
 export const CUSTOM_CONDITION_SUPPORT: ConditionSupport = { put: ['absent', 'match'] }
 
 export const AWS_DOMAINS: readonly string[] = ['amazonaws.com', 'amazonaws.com.cn']
+
+/** AWS itself. */
+export const AWS: S3Provider = { conditionalParts: true, md5Etag: true }
+/** What the `s3` VFS takes any other endpoint to be: it may be MinIO. */
+export const CUSTOM: S3Provider = { conditions: CUSTOM_CONDITION_SUPPORT, md5Etag: true }
 
 // An S3 error code safe to log: a short token, not free text that could hold
 // a URL or a credential.

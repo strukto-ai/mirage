@@ -19,6 +19,6 @@ import { CephConfig } from './config.ts'
 
 export class CephVFS extends S3AliasVFS<CephConfig, RedactedSchema<typeof CephConfig>> {
   constructor(config: CephConfig) {
-    super(VFSName.CEPH, config, CephConfig)
+    super(VFSName.CEPH, config, CephConfig, { md5Etag: true })
   }
 }

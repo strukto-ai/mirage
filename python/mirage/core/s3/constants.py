@@ -15,6 +15,7 @@
 import re
 
 from mirage.cache.types import ConditionSupport
+from mirage.core.s3.types import S3Provider
 
 AWS_DOMAINS = ("amazonaws.com", "amazonaws.com.cn")
 
@@ -25,6 +26,11 @@ CONDITION_SUPPORT: ConditionSupport = {
 }
 
 CUSTOM_CONDITION_SUPPORT: ConditionSupport = {"put": CONDITION_SUPPORT["put"]}
+
+# AWS itself, and what the ``s3`` VFS takes any other endpoint to be: it
+# may be MinIO.
+AWS = S3Provider(conditional_parts=True, md5_etag=True)
+CUSTOM = S3Provider(conditions=CUSTOM_CONDITION_SUPPORT, md5_etag=True)
 
 SCOPE_ERROR = 5000
 CONDITION_LOST_CODES = frozenset(
@@ -51,12 +57,6 @@ MAX_PARTS = 10000
 # next window is asked for once half of the current one is read.
 LAST_WINDOW = 8 * 1024 * 1024
 PREFETCH_WINDOW = 1024 * 1024
-
-# The stores whose ETag is an object's MD5 for a single-part upload kept
-# unencrypted, so md5sum can take it instead of reading the object.
-MD5_ETAG_STORES = frozenset(
-    {"s3", "r2", "gcs", "minio", "ceph", "digitalocean", "wasabi"}
-)
 
 # An S3 error code safe to log: a short token, not free text that could
 # hold a URL or a credential.

@@ -12,21 +12,17 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import os
 from collections.abc import AsyncIterator, Callable, Sequence
 from typing import Any
-from urllib.parse import urlparse
 
 from mirage.cache.types import ConditionSupport, ReplaceRequest
 from mirage.core.generic.rewrite import append_by_streamed_rewrite
-from mirage.core.s3.client import S3StorageClient
+from mirage.core.s3.client import S3StorageClient, declared_endpoint
 from mirage.core.s3.constants import (
-    AWS_DOMAINS,
+    AWS,
     CONCURRENT_READS,
     CONDITION_SUPPORT,
-    CUSTOM_CONDITION_SUPPORT,
     DEFAULT_CHUNK_SIZE,
-    MD5_ETAG_STORES,
 )
 from mirage.core.s3.fs.checksum import checksum as _checksum
 from mirage.core.s3.fs.copy import copy as _copy
@@ -48,6 +44,7 @@ from mirage.core.s3.fs.truncate import truncate as _truncate
 from mirage.core.s3.fs.unlink import unlink as _unlink
 from mirage.core.s3.fs.write import replace as _replace
 from mirage.core.s3.fs.write import write as _write
+from mirage.core.s3.types import S3Provider
 from mirage.errors.fs import eisdir, exdev
 from mirage.io.types import ByteSource
 from mirage.types import DirListing, FileRead, FileStat, PathSpec, VFSName
@@ -57,36 +54,11 @@ from mirage.vfs.s3.storage_id import s3_storage_location
 from mirage.vfs.types import BatchStream, ReadDirOptions
 
 
-def _aws_endpoint(endpoint: str) -> bool:
-    host = urlparse(endpoint).hostname or ""
-    return any(
-        host == domain or host.endswith("." + domain) for domain in AWS_DOMAINS
-    )
-
-
-def _declared_endpoint(config: S3Config) -> str | None:
-    """The endpoint a mount declares, for its write-condition row.
-
-    The config's, else ``AWS_ENDPOINT_URL_S3`` or ``AWS_ENDPOINT_URL``
-    unless ``AWS_IGNORE_CONFIGURED_ENDPOINT_URLS`` is true. An endpoint
-    set only in an AWS profile is not read.
-
-    Args:
-        config (S3Config): the mount's config.
-    """
-    if config.endpoint_url:
-        return config.endpoint_url
-    env = os.environ
-    if env.get("AWS_IGNORE_CONFIGURED_ENDPOINT_URLS", "").lower() == "true":
-        return None
-    return (
-        env.get("AWS_ENDPOINT_URL_S3") or env.get("AWS_ENDPOINT_URL") or None
-    )
-
-
 class S3VFS(VFS):
     client: S3StorageClient
     name: str = VFSName.S3
+    # None: what the endpoint says it is.
+    provider: S3Provider | None = None
     # byte store: stat() sizes every file from metadata
     sizes_always_known: bool = True
     caches_reads: bool = True
@@ -114,41 +86,21 @@ class S3VFS(VFS):
     def __init__(self, config: S3Config) -> None:
         super().__init__()
         self.config = config
-        self._endpoint = _declared_endpoint(config)
+        endpoint = declared_endpoint(config)
         pinned = (
-            config.model_copy(update={"endpoint_url": self._endpoint})
-            if self._endpoint and not config.endpoint_url
+            config.model_copy(update={"endpoint_url": endpoint})
+            if endpoint and not config.endpoint_url
             else config
         )
-        self.client = S3StorageClient(pinned)
+        self.client = S3StorageClient(pinned, self.provider)
 
     @property
     def condition_support(self) -> ConditionSupport:
-        endpoint = self.resolved_endpoint()
-        if self.name == "minio" or (
-            self.name == "s3" and endpoint and not _aws_endpoint(endpoint)
-        ):
-            return CUSTOM_CONDITION_SUPPORT
-        return CONDITION_SUPPORT
+        conditions = self.client.provider.conditions
+        return CONDITION_SUPPORT if conditions is None else conditions
 
     async def _replace(self, request: ReplaceRequest) -> FileStat | None:
         return await _replace(self.client, request)
-
-    def resolved_endpoint(self) -> str | None:
-        """The endpoint this mount's writes go to.
-
-        One declared when the mount was built is fixed, and the client is
-        pinned to it. Without one, it is the endpoint the running loop's
-        client opened with, and before that client opens, the environment,
-        which it will read. Mirrors TS ``resolvedEndpoint``, whose client
-        opens for each op.
-        """
-        if self._endpoint:
-            return self._endpoint
-        client = self.client.open_client()
-        if client is not None:
-            return str(client.meta.endpoint_url)
-        return _declared_endpoint(self.config)
 
     async def readdir(
         self, path: PathSpec, *, options: ReadDirOptions = ReadDirOptions()
@@ -214,10 +166,10 @@ class S3VFS(VFS):
         await _copy_from(self.client, source.client, src, dst)
 
     async def checksum(self, path: PathSpec, algorithm: str) -> str | None:
-        if self.name not in MD5_ETAG_STORES:
+        provider = self.client.provider
+        if not provider.md5_etag:
             return None
-        aws = self.name == VFSName.S3 and not self._endpoint
-        return await _checksum(self.client, path, algorithm, aws)
+        return await _checksum(self.client, path, algorithm, provider is AWS)
 
     async def exists(self, path: PathSpec) -> bool:
         return await _exists(self.client, path)

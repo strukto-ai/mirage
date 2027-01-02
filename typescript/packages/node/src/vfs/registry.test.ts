@@ -26,7 +26,8 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import { buildVfs, CONFIG_SCHEMAS, knownVfsNames, registerVfs } from './registry.ts'
-import { S3Config } from '@struktoai/mirage-core/vfs/direct/s3'
+import type { ConditionSupport } from '@struktoai/mirage-core/cache/types'
+import { S3Config, type S3VFS } from '@struktoai/mirage-core/vfs/direct/s3'
 import { compareCodePoints } from '@struktoai/mirage-core/stdlib/str'
 
 // Custom registrations need no VFSName.
@@ -503,12 +504,34 @@ describe('the write-condition table covers the registry', () => {
       ),
       'utf8',
     ),
-  ) as { vfs: Record<string, string[]>; browser_only: string[] }
+  ) as {
+    vfs: Record<string, string[]>
+    browser_only: string[]
+    s3_providers: Record<string, string[]>
+    condition_modes: { vfs: Record<string, ConditionSupport>; 's3+endpoint': ConditionSupport }
+  }
 
   it('has a row for every registered VFS and none that is stale', () => {
     // The browser registers a backend of its own (opfs); its twin checks it.
     const rows = Object.keys(fixture.vfs).filter((n) => !fixture.browser_only.includes(n))
     expect(new Set(rows)).toEqual(new Set(BUILTIN_VFS_NAMES))
+  })
+
+  it.each(Object.entries(fixture.s3_providers))('says what %s does', async (name, has) => {
+    // A provider is what its VFS is named, wherever it answers from.
+    const custom = name === 's3+endpoint'
+    const vfs = (await buildVfs(custom ? 's3' : name, {
+      bucket: 'b',
+      region: 'r',
+      endpoint_url: name === 's3' ? 'https://s3.amazonaws.com' : 'http://127.0.0.1:9000',
+      ...(name === 'oci' ? { namespace: 'n' } : {}),
+    })) as S3VFS
+    const { conditionalParts, equalParts, md5Etag } = vfs.client.provider
+    const does = { conditional_parts: conditionalParts, equal_parts: equalParts, md5_etag: md5Etag }
+    expect(Object.keys(does).filter((key) => does[key as keyof typeof does] === true)).toEqual(has)
+    expect(vfs.conditionSupport).toEqual(
+      custom ? fixture.condition_modes['s3+endpoint'] : fixture.condition_modes.vfs[name],
+    )
   })
 })
 
