@@ -729,16 +729,32 @@ class _DispatchReader:
             logger.debug("no ignore file at %s: %s", path, exc)
             return None
 
-    async def list_ahead(self, dirs: Sequence[str]) -> None:
-        """List ``dirs`` together, ahead of the walk that asks for their
-        ``names``.
+    async def list_above(
+        self,
+        sources: IgnoreSources,
+        concurrent_reads: Callable[[str], int],
+        folders: Sequence[PathSpec],
+    ) -> None:
+        """List the directories above ``folders`` whose ``names`` their walks
+        ask for, all together, where a mount takes that many calls beside one
+        for each folder.
 
         Args:
-            dirs (Sequence[str]): the directories' virtual paths.
+            sources (IgnoreSources): which ignore files the walks read.
+            concurrent_reads (Callable[[str], int]): how many calls the mount
+                serving a path takes at once.
+            folders (Sequence[PathSpec]): the folders searched.
         """
-        for dir_ in dirs:
-            if dir_ not in self._listed:
-                self._listed[dir_] = asyncio.ensure_future(self._list(dir_))
+        above = {
+            dir_
+            for folder in folders
+            for dir_ in root_parents(folder.virtual, sources, self)
+        }
+        most = min(concurrent_reads(folder.virtual) for folder in folders)
+        if len(folders) + len(above) > most:
+            return
+        for dir_ in sorted(above - self._listed.keys()):
+            self._listed[dir_] = asyncio.ensure_future(self._list(dir_))
         await asyncio.gather(*self._listed.values(), return_exceptions=True)
 
     async def names(self, dir_: str) -> frozenset[str] | None:
@@ -1023,27 +1039,6 @@ async def rg_generic(
 
         reader = ignore_reader(ctx.vfs, ctx.walk_root, retained)
 
-        async def above(folders: Sequence[PathSpec]) -> None:
-            """List the folders above those searched, which the walk reads
-            ignore files by, beside the searches, where a mount takes all of
-            them at once.
-
-            Args:
-                folders (Sequence[PathSpec]): the folders being searched.
-            """
-            if reader is None or concurrent_reads is None:
-                return
-            dirs = {
-                dir_
-                for folder in folders
-                for dir_ in root_parents(
-                    folder.virtual, f.ignore_sources, reader
-                )
-            }
-            most = min(concurrent_reads(folder.virtual) for folder in folders)
-            if len(folders) + len(dirs) <= most:
-                await reader.list_ahead(sorted(dirs))
-
         if binding is not None:
             hints = (
                 compiled_hints(pat.stream)
@@ -1065,7 +1060,9 @@ async def rg_generic(
                 originals,
                 pat.stream if pat and not fl.as_paths("ignore_file") else None,
                 walk.ignores,
-                above,
+                partial(reader.list_above, f.ignore_sources, concurrent_reads)
+                if reader is not None and concurrent_reads is not None
+                else None,
             )
             read, readdir, stat = inputs.read, inputs.readdir, inputs.stat
             settled = inputs.settled

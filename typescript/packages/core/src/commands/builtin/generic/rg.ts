@@ -575,9 +575,21 @@ class DispatchReader implements IgnoreReader {
     }
   }
 
-  /** List `dirs` together, ahead of the walk that asks for their `names`. */
-  async listAhead(dirs: readonly string[]): Promise<void> {
-    for (const dir of dirs) if (!this.listed.has(dir)) this.listed.set(dir, this.list(dir))
+  /**
+   * List the directories above `folders` whose `names` their walks ask for, all
+   * together, where a mount takes that many calls beside one for each folder.
+   * Mirrors Python's `list_above`.
+   */
+  async listAbove(
+    sources: IgnoreSources,
+    concurrentReads: (path: string) => number,
+    folders: readonly PathSpec[],
+  ): Promise<void> {
+    const above = new Set(folders.flatMap((folder) => rootParents(folder.virtual, sources, this)))
+    const most = Math.min(...folders.map((folder) => concurrentReads(folder.virtual)))
+    if (folders.length + above.size > most) return
+    for (const dir of [...above].sort(compareCodePoints))
+      if (!this.listed.has(dir)) this.listed.set(dir, this.list(dir))
     await Promise.allSettled(this.listed.values())
   }
 
@@ -797,20 +809,10 @@ export async function rgGeneric(
     let next: SearchInputs['next']
     let enter: EnterFolder = listFolder
     const mounts = mountsOf(ctx)
+    const concurrentReads = mounts?.concurrentReads
     const reader = ignoreReader(ctx.vfs, ctx.walkRoot, (path) =>
       retainedRead === undefined ? Promise.resolve(null) : retainedRead(path),
     )
-    // The listings of the folders above those searched, which the walk reads
-    // ignore files by, go out beside the searches, where a mount takes all of
-    // them at once.
-    const above = async (folders: readonly PathSpec[]): Promise<void> => {
-      if (reader === null) return
-      const dirs = new Set(folders.flatMap((d) => rootParents(d.virtual, f.ignoreSources, reader)))
-      const most = Math.min(...folders.map((d) => mounts?.concurrentReads?.(d.virtual) ?? 1))
-      if (folders.length + dirs.size <= most) {
-        await reader.listAhead([...dirs].sort(compareCodePoints))
-      }
-    }
     if (binding !== undefined) {
       const hints =
         pat !== null &&
@@ -827,7 +829,9 @@ export async function rgGeneric(
         originals,
         pat !== null && fl.asPaths('ignore_file').length === 0 ? pat.stream : null,
         walk.ignores,
-        above,
+        reader === null || concurrentReads === undefined
+          ? undefined
+          : (folders) => reader.listAbove(f.ignoreSources, concurrentReads, folders),
       )
       read = inputs.read
       readdir = inputs.readdir
@@ -892,7 +896,6 @@ export async function rgGeneric(
     // fan-out that would search the mount itself is off too.
     const boundary = f.oneFileSystem ? (mounts ?? null) : null
     const stopped = new Set<string>()
-    const concurrentReads = mounts?.concurrentReads
     const filesFound = (
       readdirFn: (path: string) => Promise<string[]>,
       statFn: (path: string) => Promise<FileStat>,
