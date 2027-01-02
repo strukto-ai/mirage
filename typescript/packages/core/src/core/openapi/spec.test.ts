@@ -15,6 +15,9 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it, vi } from 'vitest'
 import { parse } from 'yaml'
+import { ITEM_BYTES } from '../../io/constants.ts'
+import { MemoryExhausted } from '../../io/errors.ts'
+import { MemoryBudget, runWithMemory } from '../../io/memory.ts'
 import {
   MAX_INLINE_NODES,
   MAX_OPERATIONS,
@@ -949,6 +952,21 @@ describe('the spec budget', { timeout: 30_000 }, () => {
 
   it('refuses operations past it together', () => {
     expect(refusal(() => buildSource(heavy(most + 1, MAX_SCHEMA_NODES - 50)))).toBe(past)
+  })
+
+  it('stops where they take more memory than the workspace has', async () => {
+    let made = 0
+    const count = () => {
+      made += 1
+      return null
+    }
+    const budget = new MemoryBudget(5 * ITEM_BYTES * MAX_SCHEMA_NODES, () => 0)
+    const build = async () =>
+      Promise.resolve(
+        buildSource(heavy(most, MAX_SCHEMA_NODES - 50), null, null, null, 'skip', count),
+      )
+    await expect(runWithMemory(budget, build)).rejects.toThrow(MemoryExhausted)
+    expect(made).toBeLessThan(10)
   })
 
   it('counts operations skipped for size toward it', () => {

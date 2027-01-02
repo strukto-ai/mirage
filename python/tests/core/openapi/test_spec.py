@@ -34,6 +34,9 @@ from mirage.core.openapi.errors import (
 from mirage.core.openapi.request import request_of
 from mirage.core.openapi.spec import build_source, command_name, load_document
 from mirage.core.openapi.types import OpenAPIBinding
+from mirage.io.constants import ITEM_BYTES
+from mirage.io.errors import MemoryExhausted
+from mirage.io.memory import MemoryBudget, run_with_memory
 
 
 def _operation(document: dict[str, Any], name: str):
@@ -1057,6 +1060,20 @@ def test_operations_past_the_spec_budget_together_are_refused():
         f"the selected operations' schemas expand past {MAX_SPEC_NODES} "
         "nodes; narrow them with tags or operations"
     )
+
+
+@pytest.mark.asyncio
+async def test_operations_stop_at_the_memory_the_workspace_has():
+    made: list[str] = []
+    document = _heavy(_MOST, MAX_SCHEMA_NODES - 50)
+
+    async def build() -> None:
+        build_source(document, check=lambda one: made.append(one.name))
+
+    budget = MemoryBudget(5 * ITEM_BYTES * MAX_SCHEMA_NODES, lambda: 0)
+    with pytest.raises(MemoryExhausted):
+        await run_with_memory(budget, build())
+    assert len(made) < 10
 
 
 def test_operations_skipped_for_size_count_toward_the_spec_budget():

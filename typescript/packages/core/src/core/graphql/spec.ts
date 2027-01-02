@@ -41,6 +41,7 @@ import { TypeInfo, visitWithTypeInfo } from 'graphql/utilities/TypeInfo.js'
 import { validate } from 'graphql/validation/validate.js'
 import { valueFromASTUntyped } from 'graphql/utilities/valueFromASTUntyped.js'
 
+import { JsonMemory } from '../../io/memory.ts'
 import type { JsonObject, JsonValue } from '../../types.ts'
 import { slug, UniqueNames } from '../../utils/naming.ts'
 import { getLogger } from '../../utils/log.ts'
@@ -407,7 +408,8 @@ function chosen<T>(
  * The named operations of a document, each typed by `schema` when there is
  * one. `selected` keeps those it names. Throws GraphQLSpecError for a document
  * that is not GraphQL, holds anything but named queries, mutations and
- * fragments, or does not match the schema.
+ * fragments, or does not match the schema, and MemoryExhausted for operations
+ * that take more than the running workspace's budget has left.
  */
 export function buildSource(
   document: string,
@@ -447,17 +449,22 @@ export function buildSource(
   const types = schema === null ? null : typed(schema)
   const results = schema === null ? null : new ResultTypes(parsed, schema, fragments)
   const all = [...named.values()]
+  const memory = new JsonMemory()
   const operations = chosen(all, selected).map(([name, definition]): GraphQLOperation => {
     const used = usedFragments(definition, fragments)
+    const sent = sentText([definition, ...used])
+    const input = inputSchema(definition, used, types)
+    const output = results === null ? answerKeys(definition) : results.answer(definition)
+    memory.add(sent, input, output)
     return {
       name,
       operationId: definition.name?.value ?? '',
       description: descriptionOf(definition, schema),
-      document: sentText([definition, ...used]),
+      document: sent,
       selection: null,
       write: definition.operation === OperationTypeNode.MUTATION,
-      inputSchema: inputSchema(definition, used, types),
-      outputSchema: results === null ? answerKeys(definition) : results.answer(definition),
+      inputSchema: input,
+      outputSchema: output,
     }
   })
   return { document, operations }
@@ -496,6 +503,7 @@ export function generateSource(
     return [command, one.name, one]
   })
   if (!named.length) throw new GraphQLSpecError('the GraphQL schema has no query or mutation')
+  const memory = new JsonMemory()
   const operations = chosen(named, selected).map(([name, root]): GraphQLOperation => {
     const one = generated(root)
     const { document, selection } = one
@@ -507,6 +515,8 @@ export function generateSource(
       const key = Object.hasOwn(properties, SELECT) ? RESERVED_SELECT : SELECT
       properties[key] = { type: 'string', description: selectHelp(one) }
     }
+    const output = new ResultTypes(parsed, schema, new Map()).answer(definition)
+    memory.add(document, selection, input, output)
     return {
       name,
       operationId: root.name,
@@ -515,7 +525,7 @@ export function generateSource(
       selection,
       write: root.kind === 'mutation',
       inputSchema: input,
-      outputSchema: new ResultTypes(parsed, schema, new Map()).answer(definition),
+      outputSchema: output,
     }
   })
   return { document: endpoint, operations }

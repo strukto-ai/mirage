@@ -13,6 +13,8 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { describe, expect, it } from 'vitest'
+import { MemoryExhausted } from '../../io/errors.ts'
+import { MemoryBudget, runWithMemory } from '../../io/memory.ts'
 import type { JsonObject } from '../../types.ts'
 import { MAX_OPERATIONS } from './constants.ts'
 import { GraphQLSpecError } from './errors.ts'
@@ -408,6 +410,25 @@ it('refuses operations whose inputs take too much together', () => {
   expect(() => buildSource(queries(700), schema)).toThrow(
     "the selected operations' inputs expand past 1000000 nodes; narrow them with operations",
   )
+})
+
+it('stops where operations take more memory than the workspace has', async () => {
+  const fields = each(300, (i) => `f${i}: ID`)
+  const taking = schemaFromSdl(`type Query { a(in: Big): ID } input Big { ${fields} }`)
+  const queries = each(20, (i) => `query Q${i}($in: Big) { k${i}: a(in: $in) }`)
+  const giving = schemaFromSdl(
+    `type Query { ${each(20, (i) => `q${i}: Big`)} } type Big { ${fields} }`,
+  )
+  const budget = new MemoryBudget(100_000, () => 0)
+  for (const build of [
+    () => buildSource(queries, taking),
+    () => generateSource(ENDPOINT, giving),
+  ]) {
+    expect(build().operations).toHaveLength(20)
+    await expect(runWithMemory(budget, async () => Promise.resolve(build()))).rejects.toThrow(
+      MemoryExhausted,
+    )
+  }
 })
 
 it('allows many distinct response keys without spending the comparison budget', () => {

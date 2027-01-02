@@ -12,12 +12,19 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from contextvars import ContextVar
 from typing import TypeVar
 
-from mirage.io.constants import MAX_BODY_BYTES
+from mirage.io.constants import (
+    ITEM_BYTES,
+    KEY_BYTES,
+    LIST_BYTES,
+    MAX_BODY_BYTES,
+    OBJECT_BYTES,
+)
 from mirage.io.errors import MemoryExhausted
+from mirage.types import JsonValue
 
 T = TypeVar("T")
 
@@ -109,3 +116,36 @@ def check_memory(size: int) -> None:
     room = memory_room()
     if room is not None and size > room:
         raise MemoryExhausted()
+
+
+class JsonMemory:
+    """JSON values made one after another, refused once they take more
+    together than the running workspace's budget has left. Mirrors
+    TypeScript's ``JsonMemory``."""
+
+    def __init__(self) -> None:
+        self._size = 0
+
+    def add(self, *values: "JsonValue | Mapping[str, JsonValue]") -> None:
+        """Count the next of them.
+
+        Args:
+            values (JsonValue | Mapping[str, JsonValue]): those just made.
+
+        Raises:
+            MemoryExhausted: that is too much.
+        """
+        if memory_budget() is None:
+            return
+        rest = [*values]
+        while rest:
+            value = rest.pop()
+            if isinstance(value, str):
+                self._size += len(value)
+            elif isinstance(value, list):
+                self._size += LIST_BYTES + ITEM_BYTES * len(value)
+                rest.extend(value)
+            elif isinstance(value, Mapping):
+                self._size += OBJECT_BYTES + KEY_BYTES * len(value)
+                rest.extend(value.values())
+        check_memory(self._size)

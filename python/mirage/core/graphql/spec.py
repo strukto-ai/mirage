@@ -86,6 +86,7 @@ from mirage.core.graphql.schema import (
 from mirage.core.graphql.types import GraphQLOperation, GraphQLSource
 from mirage.core.openapi.constants import MAX_INLINE_NODES, MAX_SPEC_NODES
 from mirage.core.openapi.schema import SchemaReader, TooLarge, read_schemas
+from mirage.io.memory import JsonMemory
 from mirage.types import JsonValue
 from mirage.utils.naming import UniqueNames, slug
 from mirage.utils.records import as_object
@@ -586,6 +587,8 @@ def build_source(
         GraphQLSpecError: the document is not GraphQL, holds anything but
             named queries, mutations and fragments, or does not match the
             schema.
+        MemoryExhausted: its operations take more than the running
+            workspace's budget has left.
     """
     try:
         parsed = parse(document)
@@ -626,21 +629,26 @@ def build_source(
         _check_document(parsed, schema)
     types = _typed(schema) if schema else None
     results = _ResultTypes(parsed, schema, fragments) if schema else None
+    memory = JsonMemory()
     operations = []
     for name, definition in _chosen(list(named.values()), selected):
         used = _used_fragments(definition, fragments)
+        sent = _sent_text(definition, used)
+        inputs = _input_schema(definition, used, types)
+        output = (
+            results.answer(definition) if results else _answer_keys(definition)
+        )
+        memory.add(sent, inputs, output)
         operations.append(
             GraphQLOperation(
                 name=name,
                 operation_id=definition.name.value if definition.name else "",
                 description=_description_of(definition, schema),
-                document=_sent_text(definition, used),
+                document=sent,
                 selection=None,
                 write=definition.operation is OperationType.MUTATION,
-                input_schema=_input_schema(definition, used, types),
-                output_schema=results.answer(definition)
-                if results
-                else _answer_keys(definition),
+                input_schema=inputs,
+                output_schema=output,
             )
         )
     return GraphQLSource(document=document, operations=tuple(operations))
@@ -694,6 +702,7 @@ def generate_source(
         named.append((command, root.name, root))
     if not named:
         raise GraphQLSpecError("the GraphQL schema has no query or mutation")
+    memory = JsonMemory()
     operations = []
     for name, root in _chosen(named, selected):
         one = generated(root)
@@ -709,6 +718,8 @@ def generate_source(
                 "type": "string",
                 "description": _select_help(one),
             }
+        output = _ResultTypes(parsed, schema, {}).answer(definition)
+        memory.add(text, one.selection, inputs, output)
         operations.append(
             GraphQLOperation(
                 name=name,
@@ -718,9 +729,7 @@ def generate_source(
                 selection=one.selection,
                 write=root.kind == "mutation",
                 input_schema=inputs,
-                output_schema=_ResultTypes(parsed, schema, {}).answer(
-                    definition
-                ),
+                output_schema=output,
             )
         )
     return GraphQLSource(document=endpoint, operations=tuple(operations))

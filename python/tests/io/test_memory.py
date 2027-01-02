@@ -14,15 +14,23 @@
 
 import pytest
 
-from mirage.io.constants import MAX_BODY_BYTES
+from mirage.io.constants import (
+    ITEM_BYTES,
+    KEY_BYTES,
+    LIST_BYTES,
+    MAX_BODY_BYTES,
+    OBJECT_BYTES,
+)
 from mirage.io.errors import MemoryExhausted
 from mirage.io.memory import (
+    JsonMemory,
     MemoryBudget,
     body_limit,
     check_memory,
     memory_room,
     run_with_memory,
 )
+from mirage.types import JsonValue
 
 
 def test_outside_a_workspace_nothing_is_capped():
@@ -52,6 +60,28 @@ async def test_no_budget_caps_nothing():
         check_memory(1 << 40)
 
     await run_with_memory(None, hold())
+
+
+_MADE: dict[str, JsonValue] = {"a": [1, None], "b": "text"}
+_SIZE = OBJECT_BYTES + 2 * KEY_BYTES + LIST_BYTES + 2 * ITEM_BYTES + 4
+
+
+@pytest.mark.asyncio
+async def test_json_is_refused_once_all_of_it_takes_more_than_is_left():
+    async def make() -> None:
+        memory = JsonMemory()
+        memory.add(_MADE, None)
+        memory.add("y")
+        with pytest.raises(MemoryExhausted):
+            memory.add("z")
+
+    await run_with_memory(MemoryBudget(_SIZE + 1, lambda: 0), make())
+
+
+def test_json_is_not_counted_outside_a_workspace():
+    memory = JsonMemory()
+    memory.add(_MADE)
+    assert vars(memory) == vars(JsonMemory())
 
 
 @pytest.mark.asyncio

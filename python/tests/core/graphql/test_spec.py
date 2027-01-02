@@ -26,6 +26,8 @@ from mirage.core.graphql.spec import (
     saved_source,
 )
 from mirage.core.graphql.types import GraphQLSource
+from mirage.io.errors import MemoryExhausted
+from mirage.io.memory import MemoryBudget, run_with_memory
 from mirage.types import JsonValue
 from mirage.utils.records import as_object
 
@@ -501,6 +503,34 @@ def test_operations_whose_inputs_take_too_much_together_are_refused(
         GraphQLSpecError, match="inputs expand past 5000 nodes; narrow them"
     ):
         build_source("\n".join(queries), schema)
+
+
+@pytest.mark.asyncio
+async def test_operations_stop_at_the_memory_the_workspace_has() -> None:
+    fields = " ".join(f"f{i}: ID" for i in range(300))
+    taking = schema_from_sdl(
+        f"type Query {{ a(in: Big): ID }} input Big {{ {fields} }}"
+    )
+    queries = "\n".join(
+        f"query Q{i}($in: Big) {{ k{i}: a(in: $in) }}" for i in range(20)
+    )
+    answers = " ".join(f"q{i}: Big" for i in range(20))
+    giving = schema_from_sdl(
+        f"type Query {{ {answers} }} type Big {{ {fields} }}"
+    )
+
+    async def build(generated: bool) -> GraphQLSource:
+        if generated:
+            return generate_source(ENDPOINT, giving)
+        return build_source(queries, taking)
+
+    for generated in (False, True):
+        source = await build(generated)
+        assert len(source.operations) == 20
+        with pytest.raises(MemoryExhausted):
+            await run_with_memory(
+                MemoryBudget(100_000, lambda: 0), build(generated)
+            )
 
 
 def test_distinct_response_keys_do_not_spend_the_comparison_budget() -> None:

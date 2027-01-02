@@ -22,6 +22,12 @@ PIPE_CAPACITY = 4 * CHUNK_SIZE
 MAX_MEMORY = 96 << 20
 # The most decoded bytes one buffered API reply may hold.
 MAX_BODY_BYTES = 64 * 1024 * 1024
+# About what JSON takes in memory beside its text: an object and each key of
+# one, a list and each item of one.
+OBJECT_BYTES = 56
+KEY_BYTES = 48
+LIST_BYTES = 32
+ITEM_BYTES = 8
 # What a spool keeps in memory before it moves to a file, and the block it
 # reads and writes that file in.
 SPOOL_MEMORY_LIMIT = 1024 * 1024

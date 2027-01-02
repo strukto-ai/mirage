@@ -14,8 +14,15 @@
 
 import { describe, expect, it } from 'vitest'
 import { MemoryExhausted } from './errors.ts'
-import { MemoryBudget, bodyLimit, checkMemory, memoryRoom, runWithMemory } from './memory.ts'
-import { MAX_BODY_BYTES } from './constants.ts'
+import {
+  JsonMemory,
+  MemoryBudget,
+  bodyLimit,
+  checkMemory,
+  memoryRoom,
+  runWithMemory,
+} from './memory.ts'
+import { ITEM_BYTES, KEY_BYTES, LIST_BYTES, MAX_BODY_BYTES, OBJECT_BYTES } from './constants.ts'
 
 describe('memory budget', () => {
   it('caps nothing outside a workspace', () => {
@@ -44,6 +51,29 @@ describe('memory budget', () => {
       checkMemory(2 ** 40)
       return Promise.resolve()
     })
+  })
+})
+
+describe('JSON made a part at a time', () => {
+  const made = { a: [1, null], b: 'text' }
+  const size = OBJECT_BYTES + 2 * KEY_BYTES + LIST_BYTES + 2 * ITEM_BYTES + 4
+
+  it('is refused once all of it takes more than is left', async () => {
+    await runWithMemory(new MemoryBudget(size + 1, () => 0), () => {
+      const memory = new JsonMemory()
+      memory.add(made, null)
+      memory.add('y')
+      expect(() => {
+        memory.add('z')
+      }).toThrow(MemoryExhausted)
+      return Promise.resolve()
+    })
+  })
+
+  it('is not counted outside a workspace', () => {
+    const memory = new JsonMemory()
+    memory.add(made)
+    expect(memory).toEqual(new JsonMemory())
   })
 })
 

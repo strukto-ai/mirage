@@ -50,6 +50,7 @@ from mirage.core.openapi.types import (
     OpenAPIOperation,
     OpenAPISource,
 )
+from mirage.io.memory import JsonMemory
 from mirage.types import JsonValue
 from mirage.utils.naming import UniqueNames, slug
 from mirage.utils.records import as_array, as_object, pick_string
@@ -220,6 +221,8 @@ def build_source(
             ``refuse``, no selected operation that can, or selected
             operations whose schemas together take more than
             ``MAX_SPEC_NODES``.
+        MemoryExhausted: they take more than the running workspace's budget
+            has left.
     """
     swagger = _is_swagger(document)
     every, broken = _found(document)
@@ -234,6 +237,7 @@ def build_source(
     built: list[OpenAPIOperation] = []
     inputs = [MAX_SPEC_NODES]
     answers = [MAX_SPEC_NODES]
+    memory = JsonMemory()
     for one in selected:
         made = _command_of(document, swagger, base_url, supplied, one, inputs)
         if inputs[0] < 0:
@@ -245,6 +249,7 @@ def build_source(
             made = check(made) or made
         if isinstance(made, OpenAPIOperation):
             output = _answer_schema(document, swagger, one.op, answers)
+            memory.add(made.input_schema, output)
             built.append(replace(made, output_schema=output))
             continue
         if not wanted.isdisjoint(_names_of(one)):

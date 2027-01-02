@@ -13,6 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { JsonObject, JsonValue } from '../../types.ts'
+import { JsonMemory } from '../../io/memory.ts'
 import { asArray, isRecord, pickString, asObject } from '../../utils/records.ts'
 import { slug, UniqueNames } from '../../utils/naming.ts'
 import {
@@ -148,7 +149,8 @@ function isSwagger(document: JsonObject): boolean {
  * unknown or too large (OpenAPISelectionError), an operation named in `operations` that cannot become
  * a command, any that cannot under `'refuse'`, no selected operation that can,
  * or selected operations whose schemas together take more than
- * `MAX_SPEC_NODES`.
+ * `MAX_SPEC_NODES`. Throws MemoryExhausted where they take more than the
+ * running workspace's budget has left.
  */
 export function buildSource(
   document: JsonObject,
@@ -171,6 +173,7 @@ export function buildSource(
   const built: OpenAPIOperation[] = []
   const inputs = { left: MAX_SPEC_NODES }
   const answers = { left: MAX_SPEC_NODES }
+  const memory = new JsonMemory()
   for (const one of selected) {
     let made = commandOf(document, swagger, baseUrl, supplied, one, inputs)
     if (inputs.left < 0) {
@@ -181,6 +184,7 @@ export function buildSource(
     if (typeof made !== 'string' && check !== null) made = check(made) ?? made
     if (typeof made !== 'string') {
       const outputSchema = answerSchema(document, swagger, one.op, answers)
+      memory.add(made.inputSchema, outputSchema)
       built.push(outputSchema === null ? made : { ...made, outputSchema })
       continue
     }
