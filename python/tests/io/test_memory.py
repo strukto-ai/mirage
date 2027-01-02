@@ -67,20 +67,18 @@ _SIZE = OBJECT_BYTES + 2 * KEY_BYTES + LIST_BYTES + 2 * ITEM_BYTES + 4
 
 
 @pytest.mark.asyncio
-async def test_json_is_refused_once_all_of_it_takes_more_than_is_left():
-    async def make() -> None:
+async def test_json_fits_until_all_of_it_takes_more_than_is_left():
+    async def make() -> list[bool]:
         memory = JsonMemory()
-        memory.add(_MADE, None)
-        memory.add("y")
-        with pytest.raises(MemoryExhausted):
-            memory.add("z")
+        return [memory.fits(_MADE, None), memory.fits("y"), memory.fits("z")]
 
-    await run_with_memory(MemoryBudget(_SIZE + 1, lambda: 0), make())
+    budget = MemoryBudget(_SIZE + 1, lambda: 0)
+    assert await run_with_memory(budget, make()) == [True, True, False]
 
 
 def test_json_is_not_counted_outside_a_workspace():
     memory = JsonMemory()
-    memory.add(_MADE)
+    assert memory.fits(_MADE)
     assert vars(memory) == vars(JsonMemory())
 
 

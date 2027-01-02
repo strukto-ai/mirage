@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { briefError, httpMessage } from '../api/errors.ts'
-import { MAX_OPERATIONS, TAGS_NAMED } from './constants.ts'
+import { TAGS_NAMED } from './constants.ts'
 
 /** The spec could not be read or made into a CLI. */
 export class OpenAPISpecError extends Error {
@@ -23,13 +23,16 @@ export class OpenAPISpecError extends Error {
   }
 }
 
-/** More operations are selected than one tool may hold. `tags` counts those under each tag, the most first. */
+/** More is selected than one tool may hold, of what `problem` says. `tags` counts the operations under each tag, the most first. */
 export class OpenAPISelectionError extends OpenAPISpecError {
-  constructor(readonly tags: ReadonlyMap<string, number>) {
+  constructor(
+    problem: string,
+    readonly tags: ReadonlyMap<string, number>,
+  ) {
     const named = [...tags].slice(0, TAGS_NAMED).map(([tag, count]) => `${tag} (${String(count)})`)
     const more = tags.size > named.length ? ` and ${String(tags.size - named.length)} more` : ''
     super(
-      `more than ${String(MAX_OPERATIONS)} operations selected; narrow them with tags or operations` +
+      `${problem}; narrow them with tags or operations` +
         (named.length > 0 ? `. Tags: ${named.join(', ')}${more}` : ''),
     )
     this.name = 'OpenAPISelectionError'

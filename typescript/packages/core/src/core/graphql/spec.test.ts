@@ -13,7 +13,6 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { describe, expect, it } from 'vitest'
-import { MemoryExhausted } from '../../io/errors.ts'
 import { MemoryBudget, runWithMemory } from '../../io/memory.ts'
 import type { JsonObject } from '../../types.ts'
 import { MAX_OPERATIONS } from './constants.ts'
@@ -426,7 +425,7 @@ it('stops where operations take more memory than the workspace has', async () =>
   ]) {
     expect(build().operations).toHaveLength(20)
     await expect(runWithMemory(budget, async () => Promise.resolve(build()))).rejects.toThrow(
-      MemoryExhausted,
+      'the selected operations take more memory than is left; narrow them with operations',
     )
   }
 })

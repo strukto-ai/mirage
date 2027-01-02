@@ -16,7 +16,7 @@
 from collections.abc import Mapping
 
 from mirage.core.api.errors import brief_error, http_message
-from mirage.core.openapi.constants import MAX_OPERATIONS, TAGS_NAMED
+from mirage.core.openapi.constants import TAGS_NAMED
 
 
 class OpenAPISpecError(ValueError):
@@ -24,21 +24,22 @@ class OpenAPISpecError(ValueError):
 
 
 class OpenAPISelectionError(OpenAPISpecError):
-    """More operations are selected than one tool may hold.
+    """More is selected than one tool may hold.
 
     Args:
-        tags (Mapping[str, int]): how many are under each tag, the most
-            first.
+        problem (str): of what.
+        tags (Mapping[str, int]): how many operations are under each tag,
+            the most first.
     """
 
-    def __init__(self, tags: Mapping[str, int]) -> None:
+    def __init__(self, problem: str, tags: Mapping[str, int]) -> None:
         named = [f"{tag} ({count})" for tag, count in tags.items()]
         shown = ", ".join(named[:TAGS_NAMED])
         if len(named) > TAGS_NAMED:
             shown += f" and {len(named) - TAGS_NAMED} more"
         super().__init__(
-            f"more than {MAX_OPERATIONS} operations selected; narrow them "
-            "with tags or operations" + (f". Tags: {shown}" if shown else "")
+            f"{problem}; narrow them with tags or operations"
+            + (f". Tags: {shown}" if shown else "")
         )
         self.tags = tags
 

@@ -35,7 +35,6 @@ from mirage.core.openapi.request import request_of
 from mirage.core.openapi.spec import build_source, command_name, load_document
 from mirage.core.openapi.types import OpenAPIBinding
 from mirage.io.constants import ITEM_BYTES
-from mirage.io.errors import MemoryExhausted
 from mirage.io.memory import MemoryBudget, run_with_memory
 
 
@@ -1066,13 +1065,18 @@ def test_operations_past_the_spec_budget_together_are_refused():
 async def test_operations_stop_at_the_memory_the_workspace_has():
     made: list[str] = []
     document = _heavy(_MOST, MAX_SCHEMA_NODES - 50)
+    document["paths"]["/op0"]["post"]["tags"] = ["heavy"]
 
     async def build() -> None:
         build_source(document, check=lambda one: made.append(one.name))
 
     budget = MemoryBudget(5 * ITEM_BYTES * MAX_SCHEMA_NODES, lambda: 0)
-    with pytest.raises(MemoryExhausted):
+    with pytest.raises(OpenAPISelectionError) as caught:
         await run_with_memory(budget, build())
+    assert str(caught.value) == (
+        "the selected operations take more memory than is left; narrow them "
+        f"with tags or operations. Tags: heavy ({_MOST})"
+    )
     assert len(made) < 10
 
 

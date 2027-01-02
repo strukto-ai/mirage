@@ -26,7 +26,6 @@ from mirage.core.graphql.spec import (
     saved_source,
 )
 from mirage.core.graphql.types import GraphQLSource
-from mirage.io.errors import MemoryExhausted
 from mirage.io.memory import MemoryBudget, run_with_memory
 from mirage.types import JsonValue
 from mirage.utils.records import as_object
@@ -527,7 +526,7 @@ async def test_operations_stop_at_the_memory_the_workspace_has() -> None:
     for generated in (False, True):
         source = await build(generated)
         assert len(source.operations) == 20
-        with pytest.raises(MemoryExhausted):
+        with pytest.raises(GraphQLSpecError, match="more memory than is left"):
             await run_with_memory(
                 MemoryBudget(100_000, lambda: 0), build(generated)
             )

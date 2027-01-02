@@ -93,6 +93,11 @@ from mirage.utils.records import as_object
 
 logger = logging.getLogger(__name__)
 
+_TOO_LARGE = (
+    "the selected operations take more memory than is left; narrow them "
+    "with operations"
+)
+
 _One = TypeVar("_One")
 
 
@@ -586,8 +591,7 @@ def build_source(
     Raises:
         GraphQLSpecError: the document is not GraphQL, holds anything but
             named queries, mutations and fragments, or does not match the
-            schema.
-        MemoryExhausted: its operations take more than the running
+            schema; or its operations take more than the running
             workspace's budget has left.
     """
     try:
@@ -638,7 +642,8 @@ def build_source(
         output = (
             results.answer(definition) if results else _answer_keys(definition)
         )
-        memory.add(sent, inputs, output)
+        if not memory.fits(sent, inputs, output):
+            raise GraphQLSpecError(_TOO_LARGE)
         operations.append(
             GraphQLOperation(
                 name=name,
@@ -719,7 +724,8 @@ def generate_source(
                 "description": _select_help(one),
             }
         output = _ResultTypes(parsed, schema, {}).answer(definition)
-        memory.add(text, one.selection, inputs, output)
+        if not memory.fits(text, one.selection, inputs, output):
+            raise GraphQLSpecError(_TOO_LARGE)
         operations.append(
             GraphQLOperation(
                 name=name,

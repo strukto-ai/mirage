@@ -58,21 +58,21 @@ describe('JSON made a part at a time', () => {
   const made = { a: [1, null], b: 'text' }
   const size = OBJECT_BYTES + 2 * KEY_BYTES + LIST_BYTES + 2 * ITEM_BYTES + 4
 
-  it('is refused once all of it takes more than is left', async () => {
+  it('fits until all of it takes more than is left', async () => {
     await runWithMemory(new MemoryBudget(size + 1, () => 0), () => {
       const memory = new JsonMemory()
-      memory.add(made, null)
-      memory.add('y')
-      expect(() => {
-        memory.add('z')
-      }).toThrow(MemoryExhausted)
+      expect([memory.fits(made, null), memory.fits('y'), memory.fits('z')]).toEqual([
+        true,
+        true,
+        false,
+      ])
       return Promise.resolve()
     })
   })
 
   it('is not counted outside a workspace', () => {
     const memory = new JsonMemory()
-    memory.add(made)
+    expect(memory.fits(made)).toBe(true)
     expect(memory).toEqual(new JsonMemory())
   })
 })

@@ -215,14 +215,13 @@ def build_source(
             command then asks for.
 
     Raises:
-        OpenAPISpecError: not such a document, a selection that is empty,
-            unknown or too large, an operation named in ``operations``
-            that cannot become a command, any that cannot under
-            ``refuse``, no selected operation that can, or selected
-            operations whose schemas together take more than
-            ``MAX_SPEC_NODES``.
-        MemoryExhausted: they take more than the running workspace's budget
-            has left.
+        OpenAPISpecError: not such a document, a selection that is empty or
+            unknown, an operation named in ``operations`` that cannot
+            become a command, any that cannot under ``refuse``, or no
+            selected operation that can.
+        OpenAPISelectionError: more operations than ``MAX_OPERATIONS``, or
+            ones that take more than ``MAX_SPEC_NODES`` or the running
+            workspace's budget has left.
     """
     swagger = _is_swagger(document)
     every, broken = _found(document)
@@ -232,7 +231,10 @@ def build_source(
     if not selected and not skipped:
         raise OpenAPISpecError("no operations selected")
     if len(selected) > MAX_OPERATIONS:
-        raise OpenAPISelectionError(_tag_counts(selected))
+        raise OpenAPISelectionError(
+            f"more than {MAX_OPERATIONS} operations selected",
+            _tag_counts(selected),
+        )
     wanted = set(operations or ())
     built: list[OpenAPIOperation] = []
     inputs = [MAX_SPEC_NODES]
@@ -241,15 +243,20 @@ def build_source(
     for one in selected:
         made = _command_of(document, swagger, base_url, supplied, one, inputs)
         if inputs[0] < 0:
-            raise OpenAPISpecError(
-                f"the selected operations' schemas expand past "
-                f"{MAX_SPEC_NODES} nodes; narrow them with tags or operations"
+            raise OpenAPISelectionError(
+                "the selected operations' schemas expand past "
+                f"{MAX_SPEC_NODES} nodes",
+                _tag_counts(selected),
             )
         if isinstance(made, OpenAPIOperation) and check is not None:
             made = check(made) or made
         if isinstance(made, OpenAPIOperation):
             output = _answer_schema(document, swagger, one.op, answers)
-            memory.add(made.input_schema, output)
+            if not memory.fits(made.input_schema, output):
+                raise OpenAPISelectionError(
+                    "the selected operations take more memory than is left",
+                    _tag_counts(selected),
+                )
             built.append(replace(made, output_schema=output))
             continue
         if not wanted.isdisjoint(_names_of(one)):

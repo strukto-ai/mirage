@@ -85,16 +85,14 @@ export function checkMemory(size: number): void {
   if (room !== null && size > room) throw new MemoryExhausted()
 }
 
-/**
- * JSON values made one after another, refused once they take more together
- * than the running workspace's budget has left. Mirrors Python's `JsonMemory`.
- */
+/** JSON values made one after another, counted against the running workspace's budget. Mirrors Python's `JsonMemory`. */
 export class JsonMemory {
   private size = 0
 
-  /** Count the next of them, and throw MemoryExhausted when that is too much. */
-  add(...values: readonly unknown[]): void {
-    if (memoryBudget() === null) return
+  /** Whether the next of them fit beside those before. */
+  fits(...values: readonly unknown[]): boolean {
+    const room = memoryRoom()
+    if (room === null) return true
     const rest = [...values]
     while (rest.length > 0) {
       const value = rest.pop()
@@ -106,6 +104,6 @@ export class JsonMemory {
         : OBJECT_BYTES + KEY_BYTES * items.length
       for (const item of items) rest.push(item)
     }
-    checkMemory(this.size)
+    return this.size <= room
   }
 }

@@ -119,24 +119,21 @@ def check_memory(size: int) -> None:
 
 
 class JsonMemory:
-    """JSON values made one after another, refused once they take more
-    together than the running workspace's budget has left. Mirrors
-    TypeScript's ``JsonMemory``."""
+    """JSON values made one after another, counted against the running
+    workspace's budget. Mirrors TypeScript's ``JsonMemory``."""
 
     def __init__(self) -> None:
         self._size = 0
 
-    def add(self, *values: "JsonValue | Mapping[str, JsonValue]") -> None:
-        """Count the next of them.
+    def fits(self, *values: "JsonValue | Mapping[str, JsonValue]") -> bool:
+        """Whether the next of them fit beside those before.
 
         Args:
             values (JsonValue | Mapping[str, JsonValue]): those just made.
-
-        Raises:
-            MemoryExhausted: that is too much.
         """
-        if memory_budget() is None:
-            return
+        room = memory_room()
+        if room is None:
+            return True
         rest = [*values]
         while rest:
             value = rest.pop()
@@ -148,4 +145,4 @@ class JsonMemory:
             elif isinstance(value, Mapping):
                 self._size += OBJECT_BYTES + KEY_BYTES * len(value)
                 rest.extend(value.values())
-        check_memory(self._size)
+        return self._size <= room

@@ -64,6 +64,9 @@ import type { GraphQLOperation, GraphQLSource } from './types.ts'
 
 const logger = getLogger('mirage.core.graphql.spec')
 
+const TOO_LARGE =
+  'the selected operations take more memory than is left; narrow them with operations'
+
 /** What a schema says of the operations read against it. */
 interface Typed {
   readonly schema: GraphQLSchema
@@ -408,8 +411,8 @@ function chosen<T>(
  * The named operations of a document, each typed by `schema` when there is
  * one. `selected` keeps those it names. Throws GraphQLSpecError for a document
  * that is not GraphQL, holds anything but named queries, mutations and
- * fragments, or does not match the schema, and MemoryExhausted for operations
- * that take more than the running workspace's budget has left.
+ * fragments, or does not match the schema, and for operations that take more
+ * than the running workspace's budget has left.
  */
 export function buildSource(
   document: string,
@@ -455,7 +458,7 @@ export function buildSource(
     const sent = sentText([definition, ...used])
     const input = inputSchema(definition, used, types)
     const output = results === null ? answerKeys(definition) : results.answer(definition)
-    memory.add(sent, input, output)
+    if (!memory.fits(sent, input, output)) throw new GraphQLSpecError(TOO_LARGE)
     return {
       name,
       operationId: definition.name?.value ?? '',
@@ -516,7 +519,7 @@ export function generateSource(
       properties[key] = { type: 'string', description: selectHelp(one) }
     }
     const output = new ResultTypes(parsed, schema, new Map()).answer(definition)
-    memory.add(document, selection, input, output)
+    if (!memory.fits(document, selection, input, output)) throw new GraphQLSpecError(TOO_LARGE)
     return {
       name,
       operationId: root.name,

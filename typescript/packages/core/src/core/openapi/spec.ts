@@ -145,12 +145,11 @@ function isSwagger(document: JsonObject): boolean {
  * already carries, each as its place and lower-case name (`header x-api-key`),
  * which no command then asks for.
  *
- * Throws OpenAPISpecError: not such a document, a selection that is empty,
- * unknown or too large (OpenAPISelectionError), an operation named in `operations` that cannot become
- * a command, any that cannot under `'refuse'`, no selected operation that can,
- * or selected operations whose schemas together take more than
- * `MAX_SPEC_NODES`. Throws MemoryExhausted where they take more than the
- * running workspace's budget has left.
+ * Throws OpenAPISpecError: not such a document, a selection that is empty or
+ * unknown, an operation named in `operations` that cannot become a command,
+ * any that cannot under `'refuse'`, or no selected operation that can. Throws
+ * OpenAPISelectionError for more operations than `MAX_OPERATIONS`, or ones that
+ * take more than `MAX_SPEC_NODES` or the running workspace's budget has left.
  */
 export function buildSource(
   document: JsonObject,
@@ -168,7 +167,11 @@ export function buildSource(
   const skipped = everything ? broken : []
   if (selected.length === 0 && skipped.length === 0)
     throw new OpenAPISpecError('no operations selected')
-  if (selected.length > MAX_OPERATIONS) throw new OpenAPISelectionError(tagCounts(selected))
+  const refuse = (problem: string): never => {
+    throw new OpenAPISelectionError(problem, tagCounts(selected))
+  }
+  if (selected.length > MAX_OPERATIONS)
+    refuse(`more than ${String(MAX_OPERATIONS)} operations selected`)
   const wanted = new Set(operations ?? [])
   const built: OpenAPIOperation[] = []
   const inputs = { left: MAX_SPEC_NODES }
@@ -176,15 +179,13 @@ export function buildSource(
   const memory = new JsonMemory()
   for (const one of selected) {
     let made = commandOf(document, swagger, baseUrl, supplied, one, inputs)
-    if (inputs.left < 0) {
-      throw new OpenAPISpecError(
-        `the selected operations' schemas expand past ${String(MAX_SPEC_NODES)} nodes; narrow them with tags or operations`,
-      )
-    }
+    if (inputs.left < 0)
+      refuse(`the selected operations' schemas expand past ${String(MAX_SPEC_NODES)} nodes`)
     if (typeof made !== 'string' && check !== null) made = check(made) ?? made
     if (typeof made !== 'string') {
       const outputSchema = answerSchema(document, swagger, one.op, answers)
-      memory.add(made.inputSchema, outputSchema)
+      if (!memory.fits(made.inputSchema, outputSchema))
+        refuse('the selected operations take more memory than is left')
       built.push(outputSchema === null ? made : { ...made, outputSchema })
       continue
     }
