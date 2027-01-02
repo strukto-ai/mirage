@@ -24,8 +24,8 @@ export interface S3Module {
 
 /**
  * How an S3-compatible provider differs from the others. Each provider's VFS
- * declares its own. The `s3` VFS goes by its endpoint: AWS or not. Mirrors
- * Python's S3Provider.
+ * declares its own. The `s3` VFS goes by its endpoint. Mirrors Python's
+ * S3Provider.
  */
 export interface S3Provider {
   /** Which requests it checks a condition on (write, copy, delete); all of them when left out. */

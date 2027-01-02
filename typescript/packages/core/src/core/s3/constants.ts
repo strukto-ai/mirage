@@ -51,12 +51,19 @@ export const CONDITION_SUPPORT: ConditionSupport = {
 }
 export const CUSTOM_CONDITION_SUPPORT: ConditionSupport = { put: ['absent', 'match'] }
 
-export const AWS_DOMAINS: readonly string[] = ['amazonaws.com', 'amazonaws.com.cn']
-
 /** AWS itself. */
 export const AWS: S3Provider = { conditionalParts: true, md5Etag: true }
+/** Cloudflare R2. */
+export const R2: S3Provider = { conditionalParts: true, equalParts: true, md5Etag: true }
 /** Any other endpoint of the `s3` VFS. It gets MinIO's limits, since it may be MinIO. */
 export const CUSTOM: S3Provider = { conditions: CUSTOM_CONDITION_SUPPORT, md5Etag: true }
+
+/** The providers the `s3` VFS knows by their address. */
+export const PROVIDER_DOMAINS: ReadonlyMap<string, S3Provider> = new Map([
+  ['amazonaws.com', AWS],
+  ['amazonaws.com.cn', AWS],
+  ['r2.cloudflarestorage.com', R2],
+])
 
 // An S3 error code safe to log: a short token, not free text that could hold
 // a URL or a credential.

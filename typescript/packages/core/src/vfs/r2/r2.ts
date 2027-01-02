@@ -12,6 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import { R2 } from '../../core/s3/constants.ts'
 import { VFSName } from '../../types.ts'
 import type { RedactedSchema } from '../secrets.ts'
 import { S3AliasVFS } from '../s3_alias.ts'
@@ -19,10 +20,6 @@ import { R2Config } from './config.ts'
 
 export class R2VFS extends S3AliasVFS<R2Config, RedactedSchema<typeof R2Config>> {
   constructor(config: R2Config) {
-    super(VFSName.R2, config, R2Config, {
-      conditionalParts: true,
-      equalParts: true,
-      md5Etag: true,
-    })
+    super(VFSName.R2, config, R2Config, R2)
   }
 }

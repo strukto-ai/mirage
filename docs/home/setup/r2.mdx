@@ -142,10 +142,6 @@ $ grep -c signup /r2/data/events.jsonl
 On a `write` mount, redirects, `cp`, `mv` and `rm` change objects in the bucket.
 For `write: conditional`, see [S3-compatible VFSes](/home/setup/s3#s3-compatible-vfses).
 
-Use `vfs: r2` for an R2 bucket, not `vfs: s3` with R2's endpoint. Both connect,
-but with `write: conditional` on, `s3` refuses `cp`, `mv` and `rm`, and can fail
-on a large file.
-
 ## SDK guides
 
 <CardGroup cols={2}>

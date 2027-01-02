@@ -10,7 +10,7 @@ class S3Provider:
     """How an S3-compatible provider differs from the others.
 
     Each provider's VFS declares its own. The ``s3`` VFS goes by its
-    endpoint: AWS or not.
+    endpoint.
 
     Args:
         conditions (ConditionSupport | None): which requests it checks a

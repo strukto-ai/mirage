@@ -20,7 +20,7 @@ import type { S3Config } from '../../vfs/s3/config.ts'
 import { BackendClient } from '../api/base.ts'
 import { FoundPaths, type ResponseCache } from '../api/responses.ts'
 import { getLogger } from '../../utils/log.ts'
-import { AWS, AWS_DOMAINS, CUSTOM } from './constants.ts'
+import { AWS, CUSTOM, PROVIDER_DOMAINS } from './constants.ts'
 import type { S3Provider } from './types.ts'
 
 const logger = getLogger('mirage.core.s3.client')
@@ -49,15 +49,18 @@ export function declaredEndpoint(config: S3Config): string | undefined {
   return env.AWS_ENDPOINT_URL !== '' ? env.AWS_ENDPOINT_URL : undefined
 }
 
-function awsEndpoint(endpoint: string): boolean {
+function providerAt(endpoint: string | undefined): S3Provider {
+  if (endpoint === undefined) return AWS
   let host: string
   try {
     host = new URL(endpoint).hostname
   } catch (error) {
     logger.debug?.(`endpoint not parsed: ${endpoint}: ${String(error)}`)
-    return false
+    return CUSTOM
   }
-  return AWS_DOMAINS.some((domain) => host === domain || host.endsWith(`.${domain}`))
+  for (const [domain, provider] of PROVIDER_DOMAINS)
+    if (host === domain || host.endsWith(`.${domain}`)) return provider
+  return CUSTOM
 }
 
 export class S3StorageClient extends BackendClient {
@@ -77,15 +80,21 @@ export class S3StorageClient extends BackendClient {
   }
 
   /**
+   * Where this client's requests go; undefined for AWS's default. With none in
+   * the config, the environment is read each time, as each op's client reads
+   * it. Mirrors Python's `endpoint`.
+   */
+  get endpoint(): string | undefined {
+    return declaredEndpoint(this.config)
+  }
+
+  /**
    * How the store behind this client differs from S3. A VFS built for one
-   * provider, such as `r2`, says so itself. The `s3` VFS goes by its endpoint:
-   * AWS or not. With no endpoint in the config, the environment is read each
-   * time, as each op's client reads it. Mirrors Python's `provider`.
+   * provider, such as `r2`, says so itself. The `s3` VFS goes by its endpoint.
+   * Mirrors Python's `provider`.
    */
   get provider(): S3Provider {
-    if (this.declared !== undefined) return this.declared
-    const endpoint = declaredEndpoint(this.config)
-    return endpoint === undefined || awsEndpoint(endpoint) ? AWS : CUSTOM
+    return this.declared ?? providerAt(this.endpoint)
   }
 
   override caches(): readonly ResponseCache<unknown, unknown>[] {

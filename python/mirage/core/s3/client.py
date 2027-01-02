@@ -20,16 +20,19 @@ from urllib.parse import urlparse
 from mirage.core.api.base import BackendClient
 from mirage.core.api.pool import ClientFactory, LoopClientCache
 from mirage.core.api.responses import FoundPaths, ResponseCache
-from mirage.core.s3.constants import AWS, AWS_DOMAINS, CUSTOM
+from mirage.core.s3.constants import AWS, CUSTOM, PROVIDER_DOMAINS
 from mirage.core.s3.types import S3Provider
 from mirage.vfs.s3.config import S3Config
 
 
-def _aws_endpoint(endpoint: str) -> bool:
+def _provider_at(endpoint: str | None) -> S3Provider:
+    if not endpoint:
+        return AWS
     host = urlparse(endpoint).hostname or ""
-    return any(
-        host == domain or host.endswith("." + domain) for domain in AWS_DOMAINS
-    )
+    for domain, provider in PROVIDER_DOMAINS.items():
+        if host == domain or host.endswith("." + domain):
+            return provider
+    return CUSTOM
 
 
 def declared_endpoint(config: S3Config) -> str | None:
@@ -79,25 +82,30 @@ class S3StorageClient(BackendClient):
         self.found = FoundPaths()
 
     @property
+    def endpoint(self) -> str | None:
+        """Where this client's requests go, None for AWS's default.
+
+        With none in the config, it is the one the running loop's client
+        opened with, or the environment's before it opens. Mirrors TS
+        ``endpoint``, whose client opens for each op.
+        """
+        if self.config.endpoint_url:
+            return self.config.endpoint_url
+        opened = self.open_client()
+        if opened is None:
+            return declared_endpoint(self.config)
+        return str(opened.meta.endpoint_url)
+
+    @property
     def provider(self) -> S3Provider:
         """How the store behind this client differs from S3.
 
         A VFS built for one provider, such as ``r2``, says so itself. The
-        ``s3`` VFS goes by its endpoint: AWS or not. With no endpoint in
-        the config, that is the one the running loop's client opened with,
-        or the environment's before it opens. Mirrors TS ``provider``.
+        ``s3`` VFS goes by its endpoint. Mirrors TS ``provider``.
         """
         if self._provider is not None:
             return self._provider
-        endpoint = self.config.endpoint_url
-        if not endpoint:
-            opened = self.open_client()
-            endpoint = (
-                declared_endpoint(self.config)
-                if opened is None
-                else str(opened.meta.endpoint_url)
-            )
-        return AWS if not endpoint or _aws_endpoint(endpoint) else CUSTOM
+        return _provider_at(self.endpoint)
 
     def caches(self) -> Iterable[ResponseCache[Any, Any]]:
         return (self.found,)

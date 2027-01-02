@@ -158,8 +158,8 @@ How `write: conditional` behaves depends on where the bucket is:
   ignores the condition on a copy or a delete runs it unconditioned.
   On R2 only writes are sure to be checked: `cp`, `mv` and `rm` may still
   replace or delete a file that changed after it was read.
-- **MinIO, and the `s3` VFS pointed at a non-AWS endpoint:** only writes
-  carry it. Mirage refuses anything that would copy or delete within the
+- **MinIO, and the `s3` VFS pointed at any endpoint but AWS's or R2's:** only
+  writes carry it. Mirage refuses anything that would copy or delete within the
   mount (`cp`, `mv`, `rm`, `find -delete`) with `ENOTSUP`.
 - **A TypeScript browser mount signed by presigned URLs:** cannot declare
   `write: conditional`.

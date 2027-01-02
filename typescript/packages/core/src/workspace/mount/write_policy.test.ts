@@ -19,7 +19,10 @@ import type { ConditionSupport } from '../../cache/types.ts'
 import { CONDITION_SUPPORT as BOX_SUPPORT } from '../../core/box/constants.ts'
 import { CONDITION_SUPPORT as DROPBOX_SUPPORT } from '../../core/dropbox/constants.ts'
 import {
+  AWS,
+  CUSTOM,
   CUSTOM_CONDITION_SUPPORT,
+  R2,
   CONDITION_SUPPORT as S3_SUPPORT,
 } from '../../core/s3/constants.ts'
 import { MountMode, WritePolicy } from '../../types.ts'
@@ -99,15 +102,24 @@ describe('coerceWritePolicy', () => {
 
 describe('writeConditions', () => {
   it.each([
-    ['none declared', undefined, 's3'],
-    ['regional', 'https://s3.us-west-2.amazonaws.com', 's3'],
-    ['china', 'https://s3.cn-north-1.amazonaws.com.cn', 's3'],
-    ['custom', 'http://127.0.0.1:9000', 's3+endpoint'],
-  ] as const)('judges an s3 mount on its declared endpoint: %s', (_name, endpoint, expected) => {
-    const vfs = stub('s3', { bucket: 'b', ...(endpoint !== undefined ? { endpoint } : {}) })
-    const want = expected === 's3' ? (CONDITIONS.vfs.s3 ?? []) : CONDITIONS['s3+endpoint']
-    expect([...writeConditions(vfs)].sort()).toEqual([...want].sort())
-  })
+    ['none declared', undefined, 's3', AWS],
+    ['regional', 'https://s3.us-west-2.amazonaws.com', 's3', AWS],
+    ['china', 'https://s3.cn-north-1.amazonaws.com.cn', 's3', AWS],
+    ['R2', 'https://account.r2.cloudflarestorage.com', 'r2', R2],
+    ['R2 in the EU', 'https://account.eu.r2.cloudflarestorage.com', 'r2', R2],
+    ['lookalike', 'https://r2.cloudflarestorage.com.test', 's3+endpoint', CUSTOM],
+    ['custom', 'http://127.0.0.1:9000', 's3+endpoint', CUSTOM],
+  ] as const)(
+    'judges an s3 mount on its declared endpoint: %s',
+    (_name, endpoint, row, provider) => {
+      const config = { bucket: 'b', ...(endpoint !== undefined ? { endpoint } : {}) }
+      const vfs = stub('s3', config) as S3VFS
+      const want = row === 's3+endpoint' ? CONDITIONS[row] : (CONDITIONS.vfs[row] ?? [])
+      expect([...writeConditions(vfs)].sort()).toEqual([...want].sort())
+      expect(vfs.client.provider).toBe(provider)
+      expect(vfs.resolvedEndpoint).toBe(endpoint)
+    },
+  )
 
   it('gives a presigned-URL config no condition', () => {
     // The browser's fetch client would drop a condition on the way out.

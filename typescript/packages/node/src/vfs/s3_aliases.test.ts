@@ -52,6 +52,7 @@ import { WasabiConfig } from '@struktoai/mirage-core/vfs/wasabi/config'
 import { WasabiVFS } from '@struktoai/mirage-core/vfs/wasabi/wasabi'
 
 const CREDS = { bucket: 'b', accessKeyId: 'AKIA-LEAK', secretAccessKey: 'SECRET-LEAK' }
+const R2_ENDPOINT = 'https://account-123.r2.cloudflarestorage.com'
 
 const REGION_CASES = [
   {
@@ -461,7 +462,10 @@ async function* nineMegabytes(): AsyncGenerator<Uint8Array> {
 }
 
 // Mirrors python's test_a_streamed_conditional_write_is_sent_in_parts.
-it('r2: a streamed conditional write is sent in parts', async () => {
+it.each([
+  ['r2', new R2VFS({ ...CREDS, accountId: 'account-123' })],
+  ["s3 at R2's address", new S3VFS({ ...CREDS, endpoint: R2_ENDPOINT })],
+])('%s: a streamed conditional write is sent in parts', async (_name, vfs) => {
   // Whole, it would be held until its end: R2 compares as the parts end.
   const sdk = mockClient(S3Client)
   sdk.on(CreateMultipartUploadCommand).resolves({ UploadId: 'upload' })
@@ -469,7 +473,7 @@ it('r2: a streamed conditional write is sent in parts', async () => {
   sdk.on(CompleteMultipartUploadCommand).resolves({ ETag: '"new"' })
   sdk.on(PutObjectCommand).resolves({ ETag: '"new"' })
   try {
-    const written = await new R2VFS({ ...CREDS, accountId: 'account-123' })._replace({
+    const written = await vfs._replace({
       path: PathSpec.fromStrPath('/r2/f', 'f'),
       body: nineMegabytes(),
       condition: { kind: 'match', version: 'old' },

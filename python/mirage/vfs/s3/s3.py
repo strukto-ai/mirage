@@ -57,7 +57,7 @@ from mirage.vfs.types import BatchStream, ReadDirOptions
 class S3VFS(VFS):
     client: S3StorageClient
     name: str = VFSName.S3
-    # None: what the endpoint says it is.
+    # None: the endpoint decides.
     provider: S3Provider | None = None
     # byte store: stat() sizes every file from metadata
     sizes_always_known: bool = True
@@ -101,6 +101,10 @@ class S3VFS(VFS):
 
     async def _replace(self, request: ReplaceRequest) -> FileStat | None:
         return await _replace(self.client, request)
+
+    def resolved_endpoint(self) -> str | None:
+        """The endpoint this mount's requests go to, None for AWS's default."""
+        return self.client.endpoint
 
     async def readdir(
         self, path: PathSpec, *, options: ReadDirOptions = ReadDirOptions()

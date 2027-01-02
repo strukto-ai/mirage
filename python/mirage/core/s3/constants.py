@@ -17,8 +17,6 @@ import re
 from mirage.cache.types import ConditionSupport
 from mirage.core.s3.types import S3Provider
 
-AWS_DOMAINS = ("amazonaws.com", "amazonaws.com.cn")
-
 CONDITION_SUPPORT: ConditionSupport = {
     "put": frozenset({"absent", "match"}),
     "copy": frozenset({"absent", "match"}),
@@ -27,10 +25,18 @@ CONDITION_SUPPORT: ConditionSupport = {
 
 CUSTOM_CONDITION_SUPPORT: ConditionSupport = {"put": CONDITION_SUPPORT["put"]}
 
-# AWS, and any other endpoint of the ``s3`` VFS. The second gets MinIO's
-# limits, since it may be MinIO.
 AWS = S3Provider(conditional_parts=True, md5_etag=True)
+R2 = S3Provider(conditional_parts=True, equal_parts=True, md5_etag=True)
+# Any other endpoint of the ``s3`` VFS. It gets MinIO's limits, since it
+# may be MinIO.
 CUSTOM = S3Provider(conditions=CUSTOM_CONDITION_SUPPORT, md5_etag=True)
+
+# The providers the ``s3`` VFS knows by their address.
+PROVIDER_DOMAINS = {
+    "amazonaws.com": AWS,
+    "amazonaws.com.cn": AWS,
+    "r2.cloudflarestorage.com": R2,
+}
 
 SCOPE_ERROR = 5000
 CONDITION_LOST_CODES = frozenset(

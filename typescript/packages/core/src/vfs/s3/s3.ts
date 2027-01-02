@@ -70,6 +70,11 @@ export class S3VFS extends VFS<S3StorageClient> {
     return this.readMany === S3VFS.prototype.readMany
   }
 
+  /** The endpoint this mount's requests go to; undefined for AWS's default. */
+  get resolvedEndpoint(): string | undefined {
+    return this.client.endpoint
+  }
+
   /** Whether requests go through presigned URLs, which carry no condition. */
   get presigned(): boolean {
     return this.client.config.presignedUrlProvider !== undefined
