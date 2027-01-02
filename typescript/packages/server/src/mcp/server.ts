@@ -148,7 +148,8 @@ const DISCOVERY_TOOLS: typeof TOOLS = [
       properties: {
         query: {
           type: 'string',
-          description: 'Search names, descriptions and parameters.',
+          description:
+            'A few words of the name, description or parameters, and the source, such as "linear create issue".',
           pattern: '\\S',
           maxLength: 256,
         },
