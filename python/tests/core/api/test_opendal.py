@@ -23,12 +23,12 @@ from mirage.core.api.opendal import Listing, Upload
 # A listing is cancelled while its request is open, and the thread stands
 # still until the answer is in, before Python gets to free the listing.
 CANCELLED_MID_REQUEST = """
-import asyncio, threading, time
+import asyncio, threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import opendal
 from mirage.core.api.opendal import Listing
 
-asked, answer = threading.Event(), threading.Event()
+asked, answer, answered = (threading.Event() for _ in range(3))
 
 class Hub(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
@@ -39,8 +39,12 @@ class Hub(BaseHTTPRequestHandler):
         self.send_header("Content-Length", "2")
         self.end_headers()
         self.wfile.write(b"[]")
+        answered.set()
     def log_message(self, *args):
         pass
+
+hub = ThreadingHTTPServer(("127.0.0.1", 0), Hub)
+threading.Thread(target=hub.serve_forever, daemon=True).start()
 
 class Entries:
     def __init__(self, inner):
@@ -53,34 +57,38 @@ class Entries:
         return step
 
 class Operator:
-    def __init__(self, op):
-        self.op = op
+    def __init__(self):
+        # Each has connections of its own.
+        self.op = opendal.AsyncOperator(
+            "hf",
+            repo_type="bucket",
+            repo_id="o/b",
+            endpoint=f"http://127.0.0.1:{hub.server_port}",
+        )
     async def list(self, path, recursive):
         return Entries(await self.op.list(path, recursive=recursive))
 
 def stand_still(step):
-    if step.cancelled():
+    if step.cancelled() and not answer.is_set():
         answer.set()
-        time.sleep(0.05)
+        answered.wait(10)
+        # A call made since has come back, so opendal has that answer too.
+        later = threading.Thread(target=asyncio.run, args=(read(),))
+        later.start()
+        later.join()
 
-async def read(op):
+async def read():
     try:
-        async for entry in Listing(op, "/", recursive=True):
+        async for entry in Listing(Operator(), "/", recursive=True):
             pass
     except ValueError:
         pass
 
 async def main():
-    hub = ThreadingHTTPServer(("127.0.0.1", 0), Hub)
-    threading.Thread(target=hub.serve_forever, daemon=True).start()
-    endpoint = f"http://127.0.0.1:{hub.server_port}"
     for _ in range(5):
-        asked.clear()
-        answer.clear()
-        op = opendal.AsyncOperator(
-            "hf", repo_type="bucket", repo_id="o/b", endpoint=endpoint
-        )
-        reading = asyncio.create_task(read(Operator(op)))
+        for event in (asked, answer, answered):
+            event.clear()
+        reading = asyncio.create_task(read())
         await asyncio.to_thread(asked.wait, 10)
         reading.cancel()
         await asyncio.wait((reading,))
