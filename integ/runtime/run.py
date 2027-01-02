@@ -1745,20 +1745,42 @@ async def _say_where_stuck(ws: Workspace, where: str) -> None:
     await _print_stdin_holders(err)
 
 
-def _calls_match(actual: list[str], expected: list[str]) -> bool:
-    """Whether each call is spelled as its expected one, a ``?`` there
+def _spelled_as(call: str, expected: str) -> bool:
+    """Whether a call is spelled as the expected one, a ``?`` there
     standing for any one character, as in a name a command draws (zip's
     ``ziXXXXXX``).
 
     Args:
-        actual (list[str]): the calls made.
-        expected (list[str]): the calls the step expects.
+        call (str): the call made.
+        expected (str): the call the step expects.
     """
-    return len(actual) == len(expected) and all(
-        len(call) == len(want)
-        and all(w in ("?", c) for c, w in zip(call, want, strict=True))
-        for call, want in zip(actual, expected, strict=True)
+    return len(call) == len(expected) and all(
+        want in ("?", char) for char, want in zip(call, expected, strict=True)
     )
+
+
+def _calls_match(actual: list[str], expected: list[str | list[str]]) -> bool:
+    """Whether the calls are the expected ones in their order. A list among
+    those holds calls that go out together, which may come in any order.
+
+    Args:
+        actual (list[str]): the calls made.
+        expected (list[str | list[str]]): the calls the step expects.
+    """
+    made = iter(actual)
+    for entry in expected:
+        together = [entry] if isinstance(entry, str) else list(entry)
+        while together:
+            call = next(made, None)
+            found = [
+                want
+                for want in together
+                if call is not None and _spelled_as(call, want)
+            ]
+            if not found:
+                return False
+            together.remove(found[0])
+    return next(made, None) is None
 
 
 async def _run_step(

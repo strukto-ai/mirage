@@ -126,7 +126,7 @@ interface Expect {
   ops_count?: Record<string, number>
   backend_reads?: Record<string, number>
   backend_counts?: Record<string, number>
-  native_calls?: string[]
+  native_calls?: (string | string[])[]
   value?: unknown
   // An expect keyed by language, as `program` is: each language's own
   // answer for the step.
@@ -1724,20 +1724,32 @@ async function sayWhereStuck(ws: Workspace, where: string, ended: AbortSignal): 
   await printStdinHolders(ended)
 }
 
-// Whether each call is spelled as its expected one, a `?` there standing for
-// any one character, as in a name a command draws (zip's `ziXXXXXX`). Both
-// are read by code point, as Python reads them.
-export function callsMatch(actual: readonly string[], expected: readonly string[]): boolean {
-  return (
-    actual.length === expected.length &&
-    actual.every((call, at) => {
-      const made = [...call]
-      const want = [...(expected[at] ?? '')]
-      return (
-        made.length === want.length && made.every((char, i) => want[i] === '?' || want[i] === char)
-      )
-    })
-  )
+// Whether a call is spelled as the expected one, a `?` there standing for any
+// one character, as in a name a command draws (zip's `ziXXXXXX`). Both are
+// read by code point, as Python reads them.
+function spelledAs(call: string, expected: string): boolean {
+  const made = [...call]
+  const want = [...expected]
+  return made.length === want.length && made.every((char, i) => want[i] === '?' || want[i] === char)
+}
+
+// Whether the calls are the expected ones in their order. A list among those
+// holds calls that go out together, which may come in any order.
+export function callsMatch(
+  actual: readonly string[],
+  expected: readonly (string | readonly string[])[],
+): boolean {
+  let at = 0
+  for (const entry of expected) {
+    const together = typeof entry === 'string' ? [entry] : [...entry]
+    while (together.length > 0) {
+      const call = actual[at++]
+      const found = together.findIndex((want) => call !== undefined && spelledAs(call, want))
+      if (found < 0) return false
+      together.splice(found, 1)
+    }
+  }
+  return at === actual.length
 }
 
 async function runStep(
