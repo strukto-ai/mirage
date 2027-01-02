@@ -12,6 +12,7 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+from collections import deque
 from collections.abc import Iterable, Mapping
 from typing import Generic, TypeVar
 
@@ -24,10 +25,12 @@ from mirage.core.api.base import SessionClient
 from mirage.core.api.client import api_request
 from mirage.core.api.config import HTTPConfig
 from mirage.core.api.constants import MAX_REPLY, MIN_SECRET_CHARS
-from mirage.core.api.errors import ApiError, header_secrets
+from mirage.core.api.errors import (
+    ApiError,
+    header_secrets,
+    without_secrets,
+)
 from mirage.core.api.types import ApiResponse
-from mirage.secrets.summary import mask_values
-from mirage.utils.encoding import percent_encoded
 
 _Config = TypeVar("_Config", bound=HTTPConfig)
 
@@ -50,8 +53,9 @@ class HTTPClient(SessionClient, Generic[_Config]):
             if config.oauth is not None
             else None
         )
-        # What the grant's latest call carried, which a reply may echo.
-        self._bearer = ""
+        # What the grant's calls carried, which a reply may echo: a call may
+        # still be waiting that carried the token before.
+        self._bearers: deque[str] = deque(maxlen=2)
 
     async def close(self) -> None:
         """Close the pool, and the grant's when it has one."""
@@ -82,7 +86,7 @@ class HTTPClient(SessionClient, Generic[_Config]):
         if self.grant is None:
             return await self._sent(method, url, outgoing, data)
         bearer, generation = await self.grant.bearer()
-        self._bearer = bearer
+        self._carry(bearer)
         try:
             return await self._sent(
                 method,
@@ -94,7 +98,7 @@ class HTTPClient(SessionClient, Generic[_Config]):
         except _RenewGrant:
             self.grant.expire(generation)
         bearer, _ = await self.grant.bearer()
-        self._bearer = bearer
+        self._carry(bearer)
         return await self._sent(
             method, url, merged(outgoing, {"Authorization": bearer}), data
         )
@@ -111,7 +115,7 @@ class HTTPClient(SessionClient, Generic[_Config]):
         def error_of(response: aiohttp.ClientResponse, text: str) -> Exception:
             if renew and response.status == 401:
                 return _RenewGrant()
-            return self._error_of(response, self._masked(text, headers))
+            return self._error_of(response, text)
 
         try:
             answer: ApiResponse = await api_request(
@@ -133,22 +137,28 @@ class HTTPClient(SessionClient, Generic[_Config]):
             raise self._http_error(answer.status, "redirect not followed")
         return answer
 
+    def _carry(self, bearer: str) -> None:
+        if bearer not in self._bearers:
+            self._bearers.append(bearer)
+
     def _error_of(
         self, response: aiohttp.ClientResponse, text: str
     ) -> Exception:
+        """The error a reply with an error status is, in the service's own
+        words."""
+        wait = response.headers.get("Retry-After")
         return self._http_error(
             response.status,
-            text.rstrip("\n"),
-            response.headers.get("Retry-After"),
+            self._masked(text.rstrip("\n")),
+            None if wait is None else self._masked(wait),
         )
 
-    def _masked(self, text: str, sent: Mapping[str, str] | None = None) -> str:
+    def _masked(self, text: str) -> str:
         """A service's words without the credentials it may echo: those
-        configured, the grant's, and those sent with the call.
+        configured, and those of the grant.
 
         Args:
             text (str): what the service said.
-            sent (Mapping[str, str] | None): the headers the call carried.
         """
         secrets = [
             value
@@ -156,13 +166,13 @@ class HTTPClient(SessionClient, Generic[_Config]):
             if len(value := one.get_secret_value()) >= MIN_SECRET_CHARS
         ]
         if self.config.auth is not None:
-            token = self.config.auth.token.get_secret_value()
-            secrets += [token, percent_encoded(token)]
-        carried = {"Authorization": self._bearer}
-        return mask_values(
-            text,
-            [*secrets, *header_secrets(carried), *header_secrets(sent or {})],
+            secrets.append(self.config.auth.token.get_secret_value())
+        secrets += header_secrets(
+            auth_headers(self.config.headers, self.config.auth)
         )
+        for bearer in self._bearers:
+            secrets += header_secrets({"Authorization": bearer})
+        return without_secrets(text, secrets)
 
     def _http_error(
         self, status: int, body: str, retry_after: str | None = None

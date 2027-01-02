@@ -13,6 +13,7 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import json
+from base64 import b64encode
 from contextlib import asynccontextmanager
 
 import pytest
@@ -83,6 +84,7 @@ async def test_traces_http_and_graphql_failures_without_query_data(
         (200, RESULT),
         (200, '{"errors":[{"message":"private-error"}]}'),
         (403, "private-denial"),
+        (200, '{"data":{"user":null},"errors":[{"message":"private-error"}]}'),
     ) as (endpoint, seen):
         async with GraphQLClient(GraphQLConfig(base_url=endpoint)) as client:
             with provider.get_tracer("test").start_as_current_span(
@@ -92,11 +94,18 @@ async def test_traces_http_and_graphql_failures_without_query_data(
                 for _ in range(2):
                     with pytest.raises(GraphQLRequestError):
                         await client.execute(FIND, {"id": "private-id"})
+                partial = await client.execute(FIND, {"id": "private-id"})
+                assert partial.data == {"user": None}
                 assert trace.get_current_span() is parent
         for _, headers, _ in seen:
             assert "traceparent" not in headers and "tracestate" not in headers
-    ok, partial, denied, tool = exported.get_finished_spans()
-    for span, status in ((ok, 200), (partial, 200), (denied, 403)):
+    ok, refused, denied, half, tool = exported.get_finished_spans()
+    for span, status in (
+        (ok, 200),
+        (refused, 200),
+        (denied, 403),
+        (half, 200),
+    ):
         assert span.name == "api.request"
         assert span.parent == tool.context
         assert not span.events
@@ -174,6 +183,11 @@ async def test_sends_one_operation_of_a_document_with_its_fragments():
         (307, "moved", "HTTP 307: redirect not followed"),
         (403, "secret-token", "HTTP 403: ***"),
         (
+            403,
+            '{"errors":[{"message":"no \\u0073ecret-token"}]}',
+            'HTTP 403: [{"message":"no ***"}]',
+        ),
+        (
             429,
             '{"errors":[{"message":"slow"}]}',
             'HTTP 429 (Retry-After: 30): [{"message":"slow"}]',
@@ -243,10 +257,25 @@ async def test_returns_what_an_answer_holds_beside_what_went_wrong():
 
 
 @pytest.mark.asyncio
-async def test_hides_the_token_of_a_grant_an_answer_echoes():
-    said = {"data": {}, "errors": [{"message": "not for granted-token"}]}
+async def test_hides_a_basic_credential_an_answer_echoes():
+    sent = b64encode(b"ada:secret-token").decode()
+    said = {"data": {}, "errors": [{"message": f"Basic {sent}, or {sent}"}]}
+    async with served((200, json.dumps(said))) as (endpoint, _):
+        auth = {"type": "basic", "username": "ada", "token": "secret-token"}
+        config = GraphQLConfig(base_url=endpoint, auth=auth)
+        async with GraphQLClient(config) as client:
+            answer = await client.execute(FIND, {"id": "u1"})
+    assert answer.errors == 'GraphQL errors: [{"message":"***, or ***"}]'
+
+
+@pytest.mark.asyncio
+async def test_hides_the_tokens_of_a_grant_an_answer_echoes():
+    said = {"data": {}, "errors": [{"message": "not granted-1 or granted-2"}]}
     async with served(
-        (200, '{"access_token":"granted-token"}'), (200, json.dumps(said))
+        (200, '{"access_token":"granted-1"}'),
+        (401, "expired"),
+        (200, '{"access_token":"granted-2"}'),
+        (200, json.dumps(said)),
     ) as (endpoint, _):
         config = GraphQLConfig(
             base_url=endpoint,
@@ -258,7 +287,7 @@ async def test_hides_the_token_of_a_grant_an_answer_echoes():
         )
         async with GraphQLClient(config) as client:
             answer = await client.execute(FIND, {"id": "u1"})
-    assert answer.errors == 'GraphQL errors: [{"message":"not for ***"}]'
+    assert answer.errors == 'GraphQL errors: [{"message":"not *** or ***"}]'
 
 
 @pytest.mark.asyncio

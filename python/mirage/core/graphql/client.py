@@ -32,7 +32,7 @@ from mirage.core.graphql.request import request_of
 from mirage.core.graphql.types import GraphQLAnswer, GraphQLOperation
 from mirage.core.render.json import compact_json_bytes, compact_json_text
 from mirage.io.errors import MemoryExhausted
-from mirage.observe.trace import operation_span
+from mirage.observe.trace import fail_operation, operation_span
 from mirage.types import JsonValue
 from mirage.utils.json import strict_json
 from mirage.utils.records import as_object
@@ -185,13 +185,16 @@ class GraphQLClient(HTTPClient[GraphQLConfig]):
             )
             data = as_object(reply).get("data")
             if isinstance(data, dict):
+                if errors is not None:
+                    fail_operation(span)
                 return GraphQLAnswer(data, errors)
             raise GraphQLRequestError(errors or "invalid GraphQL response")
 
     def _http_error(
         self, status: int, body: str, retry_after: str | None = None
     ) -> _GraphQLHTTPError:
-        said = _errors_in(error_body(body)) or body
+        # Reading JSON undoes its escapes, and so may write a credential out.
+        said = self._masked(_errors_in(error_body(body)) or body)
         return _GraphQLHTTPError(
             http_message(status, brief_error(said), retry_after), status
         )

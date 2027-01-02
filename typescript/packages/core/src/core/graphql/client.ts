@@ -19,7 +19,7 @@ import { requestOf } from './request.ts'
 import type { GraphQLAnswer, GraphQLOperation } from './types.ts'
 import { compactJsonBytes, compactJsonText } from '../render/json.ts'
 import { MemoryExhausted } from '../../io/errors.ts'
-import { operationSpan } from '../../observe/trace.ts'
+import { failOperation, operationSpan } from '../../observe/trace.ts'
 import type { JsonObject, JsonValue } from '../../types.ts'
 import { asObject, isRecord } from '../../utils/records.ts'
 import { HTTPClient } from '../api/http.ts'
@@ -117,7 +117,10 @@ export class GraphQLClient extends HTTPClient<GraphQLConfig> {
       const said = errorsIn(reply)
       const errors = said === null ? null : `GraphQL errors: ${briefError(this.masked(said))}`
       const { data } = asObject(reply)
-      if (isRecord(data)) return { data: data as Record<string, JsonValue>, errors }
+      if (isRecord(data)) {
+        if (errors !== null) failOperation(span)
+        return { data: data as Record<string, JsonValue>, errors }
+      }
       throw new GraphQLRequestError(errors ?? 'invalid GraphQL response')
     })
   }
@@ -129,7 +132,8 @@ export class GraphQLClient extends HTTPClient<GraphQLConfig> {
   ): GraphQLHTTPError {
     let said = body
     try {
-      said = errorsIn(JSON.parse(body) as JsonValue) ?? body
+      // Reading JSON undoes its escapes, and so may write a credential out.
+      said = this.masked(errorsIn(JSON.parse(body) as JsonValue) ?? body)
     } catch {
       logger.debug?.('an error body is not JSON')
     }

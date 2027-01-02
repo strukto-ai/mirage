@@ -15,11 +15,9 @@
 import { apiRequest } from './client.ts'
 import type { HTTPConfig } from './config.ts'
 import { MAX_REPLY, MIN_SECRET_CHARS } from './constants.ts'
-import { ApiError, headerSecrets } from './errors.ts'
+import { ApiError, headerSecrets, withoutSecrets } from './errors.ts'
 import { GrantTokenManager } from '../../auth/oauth/grant.ts'
 import { authHeaders, authQuery, merged } from '../../auth/http.ts'
-import { percentEncoded } from '../../utils/encoding.ts'
-import { maskValues } from '../../secrets/summary.ts'
 import { BackendClient } from './base.ts'
 import type { ApiResponse } from './types.ts'
 
@@ -32,8 +30,8 @@ export abstract class HTTPClient<Config extends HTTPConfig> extends BackendClien
 
   readonly grant: GrantTokenManager | null
 
-  /** What the grant's latest call carried, which a reply may echo. */
-  private bearer = ''
+  /** What the grant's calls carried, which a reply may echo: a call may still be waiting that carried the token before. */
+  private bearers: readonly string[] = []
 
   constructor(config: Config) {
     super()
@@ -66,7 +64,7 @@ export abstract class HTTPClient<Config extends HTTPConfig> extends BackendClien
     const grant = this.grant
     if (grant === null) return this.sent(method, url, outgoing, data, signal)
     const [bearer, generation] = await grant.bearer(signal)
-    this.bearer = bearer
+    this.carry(bearer)
     try {
       return await this.sent(
         method,
@@ -81,7 +79,7 @@ export abstract class HTTPClient<Config extends HTTPConfig> extends BackendClien
       grant.expire(generation)
     }
     const [renewed] = await grant.bearer(signal)
-    this.bearer = renewed
+    this.carry(renewed)
     return this.sent(method, url, merged(outgoing, { Authorization: renewed }), data, signal)
   }
 
@@ -95,13 +93,7 @@ export abstract class HTTPClient<Config extends HTTPConfig> extends BackendClien
   ): Promise<ApiResponse> {
     const answer = (await apiRequest(method, url.toString(), {
       errorOf: (response, body) =>
-        renew && response.status === 401
-          ? new RenewGrant()
-          : this.httpError(
-              response.status,
-              this.masked(body.replace(/\n+$/, ''), headers),
-              response.headers.get('retry-after'),
-            ),
+        renew && response.status === 401 ? new RenewGrant() : this.answeredError(response, body),
       headers,
       ...(data !== null ? { body: data as unknown as BodyInit } : {}),
       read: 'bytes_response',
@@ -116,13 +108,30 @@ export abstract class HTTPClient<Config extends HTTPConfig> extends BackendClien
     return answer
   }
 
-  /** A service's words without the credentials it may echo: those configured, the grant's, and those `sent` with the call. */
-  protected masked(text: string, sent: Readonly<Record<string, string>> = {}): string {
+  private carry(bearer: string): void {
+    if (!this.bearers.includes(bearer)) this.bearers = [...this.bearers.slice(-1), bearer]
+  }
+
+  /** A service's words without the credentials it may echo: those configured, and those of the grant. */
+  protected masked(text: string): string {
     const { auth, headers } = this.config
-    const configured = Object.values(headers ?? {}).filter((one) => one.length >= MIN_SECRET_CHARS)
-    if (auth !== undefined && auth !== null) configured.push(auth.token, percentEncoded(auth.token))
-    const carried = headerSecrets({ Authorization: this.bearer })
-    return maskValues(text, [...configured, ...carried, ...headerSecrets(sent)])
+    const secrets = Object.values(headers ?? {}).filter((one) => one.length >= MIN_SECRET_CHARS)
+    if (auth !== undefined && auth !== null) secrets.push(auth.token)
+    const carried = this.bearers.map((Authorization) => ({ Authorization }))
+    return withoutSecrets(text, [
+      ...secrets,
+      ...[authHeaders(headers, auth), ...carried].flatMap(headerSecrets),
+    ])
+  }
+
+  /** The error a reply with an error status is, in the service's own words. */
+  protected answeredError(response: Response, body: string): Error {
+    const wait = response.headers.get('retry-after')
+    return this.httpError(
+      response.status,
+      this.masked(body.replace(/\n+$/, '')),
+      wait === null ? null : this.masked(wait),
+    )
   }
 
   protected httpError(status: number, _body: string, _retryAfter: string | null = null): Error {

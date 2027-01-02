@@ -43,7 +43,7 @@ export class OpenAPIClient extends HTTPClient<OpenAPIConfig> {
     const headers = shared ? authHeaders(this.config.headers) : {}
     const carried = Object.keys(headers).length > 0
     const answer = (await apiRequest('GET', this.config.spec, {
-      errorOf: (response, body) => this.httpError(response.status, body.replace(/\n+$/, '')),
+      errorOf: (response, body) => this.answeredError(response, body),
       headers,
       read: 'bytes_response',
       maxBodyBytes: MAX_REPLY,

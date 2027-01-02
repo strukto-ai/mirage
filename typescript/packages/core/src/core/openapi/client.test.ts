@@ -12,6 +12,8 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import { createServer } from 'node:http'
+import type { AddressInfo } from 'node:net'
 import { SpanStatusCode, trace, type Tracer } from '@opentelemetry/api'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
@@ -227,6 +229,25 @@ describe('OpenAPIClient', () => {
     const seen = JSON.parse(new TextDecoder().decode(body)) as Record<string, unknown>
     expect(seen.headers).toEqual({ authorization: 'Bearer t', 'x-tenant': 't1' })
     expect([fake.specAuth, fake.specTenant]).toEqual([['nope'], ['t1']])
+  })
+
+  it('masks the headers a spec request carried, wherever its refusal quotes them', async () => {
+    const key = 'configured/key'
+    const server = createServer((_request, response) => {
+      response.writeHead(403, { 'Retry-After': key })
+      response.end(`{"sent":"configured\\/key","short":"k1"}`)
+    })
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+    const url = `http://127.0.0.1:${String((server.address() as AddressInfo).port)}`
+    const headers = { 'X-Tenant': key, 'X-Service-Key': 'k1' }
+    const config = parseOpenAPIConfig({ spec: `${url}/spec.json`, base_url: url, headers })
+    try {
+      await expect(new OpenAPIClient(config).fetchSpec()).rejects.toThrow(
+        'HTTP 403 (Retry-After: ***): {"sent":"***","short":"***"}',
+      )
+    } finally {
+      server.close()
+    }
   })
 
   it('sends no headers to a spec on another origin', async () => {

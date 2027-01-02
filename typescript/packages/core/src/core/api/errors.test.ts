@@ -14,7 +14,7 @@
 
 import { expect, it, vi } from 'vitest'
 import { onLog } from '../../test-utils.ts'
-import { errorBody } from './errors.ts'
+import { errorBody, headerSecrets, withoutSecrets } from './errors.ts'
 
 it('reads a JSON object and nothing else', () => {
   expect(errorBody('{"error": "gone"}')).toEqual({ error: 'gone' })
@@ -24,4 +24,32 @@ it('reads a JSON object and nothing else', () => {
   expect(errorBody('<html>s3cret</html>')).toEqual({})
   stopLog()
   expect(diagnostic.mock.calls).toEqual([['an error body is not JSON']])
+})
+
+it.each([
+  ['as it is', 'no a/b+c="d" here'],
+  ['percent-encoded', 'no a%2Fb%2Bc%3D%22d%22 here'],
+  ['percent-encoded in lower case', 'no a%2fb%2bc%3d%22d%22 here'],
+  ['as PHP escapes it', String.raw`no a\/b+c=\"d\" here`],
+  ['as Java escapes it', String.raw`no a/b\u002bc\u003D\u0022d\u0022 here`],
+])('masks a credential written %s', (_, text) => {
+  expect(withoutSecrets(text, ['a/b+c="d"'])).toBe('no *** here')
+})
+
+it('masks one that holds another whole, and nothing for none', () => {
+  expect(withoutSecrets('Bearer abc, abc, ab', ['abc', 'Bearer abc', ''])).toBe('***, ***, ab')
+  expect(withoutSecrets('.* é', ['.*', 'é'])).toBe('*** ***')
+  expect(withoutSecrets('as it was', [''])).toBe('as it was')
+})
+
+it('takes the value of a header for a credential by its name', () => {
+  const headers = {
+    authorization: 'Bearer one',
+    'X-Service-Key': 'two',
+    'x-auth-token': 'three four',
+    Cookie: 'sid=five',
+    'Notion-Version': '2026-03-11',
+    Accept: 'text/plain',
+  }
+  expect(headerSecrets(headers)).toEqual(['Bearer one', 'one', 'two', 'three four', 'sid=five'])
 })

@@ -84,6 +84,7 @@ describe('GraphQLClient', () => {
       [200, RESULT],
       [200, '{"errors":[{"message":"private-error"}]}'],
       [403, 'private-denial'],
+      [200, '{"data":{"user":null},"errors":[{"message":"private-error"}]}'],
     )
     const client = new GraphQLClient(parseConfigWithSchema(GraphQLConfig, { base_url: endpoint }))
     const span = { setStatus: vi.fn(), setAttribute: vi.fn(), end: vi.fn() }
@@ -94,12 +95,13 @@ describe('GraphQLClient', () => {
       await run()
       await expect(run()).rejects.toThrow(GraphQLRequestError)
       await expect(run()).rejects.toThrow(GraphQLRequestError)
+      expect((await run()).data).toEqual({ user: null })
       for (const { headers } of seen) {
         expect(headers.traceparent).toBeUndefined()
         expect(headers.tracestate).toBeUndefined()
       }
       expect(startSpan.mock.calls).toEqual(
-        Array.from({ length: 3 }, () => [
+        Array.from({ length: 4 }, () => [
           'api.request',
           { attributes: { 'mirage.api.kind': 'graphql', 'http.request.method': 'POST' } },
         ]),
@@ -110,12 +112,13 @@ describe('GraphQLClient', () => {
         ['mirage.operation.failed', true],
         ['http.response.status_code', 403],
         ['mirage.operation.failed', true],
+        ['http.response.status_code', 200],
+        ['mirage.operation.failed', true],
       ])
-      expect(span.setStatus.mock.calls).toEqual([
-        [{ code: SpanStatusCode.ERROR }],
-        [{ code: SpanStatusCode.ERROR }],
-      ])
-      expect(span.end).toHaveBeenCalledTimes(3)
+      expect(span.setStatus.mock.calls).toEqual(
+        Array.from({ length: 3 }, () => [{ code: SpanStatusCode.ERROR }]),
+      )
+      expect(span.end).toHaveBeenCalledTimes(4)
     } finally {
       stub.mockRestore()
     }
@@ -182,6 +185,7 @@ describe('GraphQLClient', () => {
   it.each<[number, string | Buffer, string]>([
     [307, 'moved', 'HTTP 307: redirect not followed'],
     [403, 'secret-token', 'HTTP 403: ***'],
+    [403, '{"errors":[{"message":"no \\u0073ecret-token"}]}', 'HTTP 403: [{"message":"no ***"}]'],
     [429, '{"errors":[{"message":"slow"}]}', 'HTTP 429 (Retry-After: 30): [{"message":"slow"}]'],
     [502, '<!DOCTYPE html><p>down</p>', 'HTTP 502'],
     [
@@ -235,9 +239,26 @@ describe('GraphQLClient', () => {
     expect(await client.execute(FIND, { id: 'u1' })).toEqual({ data: {}, errors: null })
   })
 
-  it('hides the token of a grant an answer echoes', async () => {
-    const said = JSON.stringify({ data: {}, errors: [{ message: 'not for granted-token' }] })
-    const { endpoint } = await served([200, '{"access_token":"granted-token"}'], [200, said])
+  it('hides a basic credential an answer echoes', async () => {
+    const sent = Buffer.from('ada:secret-token').toString('base64')
+    const said = JSON.stringify({ data: {}, errors: [{ message: `Basic ${sent}, or ${sent}` }] })
+    const { endpoint } = await served([200, said])
+    const auth = { type: 'basic', username: 'ada', token: 'secret-token' }
+    const client = new GraphQLClient(
+      parseConfigWithSchema(GraphQLConfig, { base_url: endpoint, auth }),
+    )
+    const { errors } = await client.execute(FIND, { id: 'u1' })
+    expect(errors).toBe('GraphQL errors: [{"message":"***, or ***"}]')
+  })
+
+  it('hides the tokens of a grant an answer echoes, the one before the last too', async () => {
+    const said = JSON.stringify({ data: {}, errors: [{ message: 'not granted-1 or granted-2' }] })
+    const { endpoint } = await served(
+      [200, '{"access_token":"granted-1"}'],
+      [401, 'expired'],
+      [200, '{"access_token":"granted-2"}'],
+      [200, said],
+    )
     const client = new GraphQLClient(
       parseConfigWithSchema(GraphQLConfig, {
         base_url: endpoint,
@@ -245,7 +266,7 @@ describe('GraphQLClient', () => {
       }),
     )
     const { errors } = await client.execute(FIND, { id: 'u1' })
-    expect(errors).toBe('GraphQL errors: [{"message":"not for ***"}]')
+    expect(errors).toBe('GraphQL errors: [{"message":"not *** or ***"}]')
   })
 
   it('cuts what went wrong to the characters an answer quotes', async () => {

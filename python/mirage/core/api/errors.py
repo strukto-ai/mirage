@@ -16,7 +16,7 @@
 import json
 import logging
 import re
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from typing import Any
 
 from mirage.core.api.constants import ERROR_CHARS
@@ -72,6 +72,10 @@ def brief_error(text: str) -> str:
     return text if len(text) <= ERROR_CHARS else f"{text[:ERROR_CHARS]}…"
 
 
+# The name of a header that holds a credential.
+CREDENTIAL = re.compile("auth|cookie|key|password|secret|token", re.IGNORECASE)
+
+
 def header_secrets(headers: Mapping[str, str]) -> tuple[str, ...]:
     """Collect credentials a service might echo, with or without a scheme.
 
@@ -80,12 +84,47 @@ def header_secrets(headers: Mapping[str, str]) -> tuple[str, ...]:
     """
     values: list[str] = []
     for name, value in headers.items():
-        if name.lower() in ("authorization", "proxy-authorization"):
-            values.append(value)
+        if not CREDENTIAL.search(name):
+            continue
+        values.append(value)
+        if name.lower().endswith("authorization") and " " in value:
             values.append(value.partition(" ")[2].strip())
-        elif name.lower() in ("x-api-key", "cookie"):
-            values.append(value)
     return tuple(values)
+
+
+def _hex(value: int, width: int) -> str:
+    """A number in hex digits of either case, for a pattern."""
+    digits = f"{value:0{width}x}"
+    return re.sub("[a-f]", lambda m: f"[{m[0]}{m[0].upper()}]", digits)
+
+
+def _written(char: str) -> str:
+    """A pattern for a character as a service may write it: as it is,
+    percent-encoded, or as JSON escapes it."""
+    utf16 = char.encode("utf-16-be")
+    units = [
+        int.from_bytes(utf16[at : at + 2]) for at in range(0, len(utf16), 2)
+    ]
+    escaped = "".join(rf"\\u{_hex(unit, 4)}" for unit in units)
+    percent = "".join(f"%{_hex(byte, 2)}" for byte in char.encode())
+    slash = r"\\?" if char in '"/\\' else ""
+    return f"(?:{slash}{re.escape(char)}|{percent}|{escaped})"
+
+
+def without_secrets(text: str, secrets: Iterable[str]) -> str:
+    """What a service said with each secret replaced by ``***``, however it
+    wrote them; the longest first, so one that holds another is masked
+    whole.
+
+    Args:
+        text (str): what the service said.
+        secrets (Iterable[str]): the credentials it may echo.
+    """
+    patterns = [
+        "".join(map(_written, secret))
+        for secret in sorted({*secrets} - {""}, key=len, reverse=True)
+    ]
+    return re.sub("|".join(patterns), "***", text) if patterns else text
 
 
 def mask_error(value: Any, secrets: tuple[str, ...]) -> Any:
