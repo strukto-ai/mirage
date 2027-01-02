@@ -146,7 +146,7 @@ describe('codeExecuteDescription', () => {
       'import asyncio',
       'import json',
       '{name, description, inputSchema}',
-      'await tool_search(query="...", limit=8)',
+      'await tool_search(query="linear create issue", limit=8)',
       'matches["tools"]',
       'match["inputSchema"]',
       'await tools[match["name"]](args)',
