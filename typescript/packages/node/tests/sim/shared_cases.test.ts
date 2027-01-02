@@ -36,7 +36,7 @@ interface Sweep<T> {
 type Scenario<T> = (gate: Gate, afterwards: (cleanup: () => Promise<void>) => void) => Promise<T>
 
 interface Step {
-  expect?: { native_calls?: string[] }
+  expect?: { native_calls?: (string | string[])[] }
 }
 
 /** What this test reads of a shared case. The runner reads the rest. */
@@ -186,7 +186,8 @@ function sharedCase(name: string, testCase: Case): Scenario<Outcome> {
     const lines = recordLines(ws)
     const problems: string[] = []
     for (const [index, step] of (testCase.steps ?? []).entries()) {
-      const { native_calls: expected, ...expect } = step.expect ?? {}
+      const { native_calls, ...expect } = step.expect ?? {}
+      const expected = native_calls?.flat()
       const before = nativeLogs(ws).map((log) => log.length)
       const alone = { ...testCase, steps: [{ ...step, expect }] }
       problems.push(...(await runSteps(ws, `${name} line ${String(index)}`, alone, handles)))
